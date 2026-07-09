@@ -142,6 +142,10 @@ but-schemars.workspace = true
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSWorkspace"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSURL"] }
 
+[target.'cfg(unix)'.dependencies]
+# Raise the open-file soft limit at startup so large rebases don't hit EMFILE (#14260).
+rlimit = "0.10.2"
+
 [dev-dependencies]
 but-api = { path = ".", features = ["legacy"] }
 but-testsupport.workspace = true

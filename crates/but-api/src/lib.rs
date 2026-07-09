@@ -61,6 +61,8 @@ pub mod open;
 
 pub mod panic_capture;
 
+pub mod fd_limit;
+
 pub mod ai;
 
 pub use but_transaction::{WorkspaceState, workspace_state};
