@@ -4,7 +4,7 @@ use anyhow::bail;
 use bstr::ByteSlice;
 use gix::{object::tree::EntryKind, prelude::ObjectIdExt};
 
-use crate::{DiffSpec, HunkHeader, HunkRange, UnifiedPatch, apply_hunks};
+use crate::{DiffSpec, HunkHeader, HunkRange, UnifiedPatch, append_after_last_line, apply_hunks};
 
 pub mod create_tree {
 
@@ -229,7 +229,7 @@ pub fn apply_worktree_changes<'repo>(
             };
 
             let selected_hunks = change_request.hunk_headers.drain(..);
-            let (hunks_to_commit, rejected) =
+            let (mut hunks_to_commit, rejected) =
                 to_additive_hunks(selected_hunks, &worktree_hunks, &worktree_hunks_no_context)?;
 
             change_request.hunk_headers = rejected;
@@ -281,6 +281,14 @@ pub fn apply_worktree_changes<'repo>(
                 &mut pipeline,
                 &index,
             )?;
+            if let Some(last_hunk) = worktree_hunks_no_context.last() {
+                append_after_last_line(
+                    &mut hunks_to_commit,
+                    *last_hunk,
+                    worktree_base.as_bstr(),
+                    current_worktree.as_bstr(),
+                );
+            }
             let base_with_patches = apply_hunks(
                 worktree_base.as_bstr(),
                 current_worktree.as_bstr(),

@@ -1,5 +1,6 @@
+use bstr::ByteSlice;
 use but_core::DiffSpec;
-use but_testsupport::writable_scenario;
+use but_testsupport::{CommandExt, git, hunk_header, writable_scenario};
 use gix::object::tree::EntryKind;
 
 #[test]
@@ -197,6 +198,89 @@ fn rename_with_new_directory_at_old_path_keeps_directory() -> anyhow::Result<()>
         a.mode().is_tree(),
         "`A` must be a directory, not a leftover blob"
     );
+    Ok(())
+}
+
+#[test]
+fn selected_lines_stay_separate_from_a_last_line_without_line_ending() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("unborn-empty");
+    let file = repo.workdir().expect("non-bare").join("file");
+    for (committed, worktree, selection, expected, reason) in [
+        (
+            "5\r\n6",
+            "5\r\n6\r\n7\r\n8\r\n9",
+            &[("-0,0", "+4,2")][..],
+            "5\r\n6\r\n8\r\n9",
+            "lines added after the last line stay after it",
+        ),
+        (
+            "6",
+            "6\r\n7\r\n8",
+            &[("-0,0", "+3,1")],
+            "6\r\n8",
+            "the worktree has the line ending if the only committed line has none",
+        ),
+        (
+            "a\nb\nc\nd\nx",
+            "A\nd\nx\ny\nz\n",
+            &[
+                ("-0,0", "+1,1"),
+                ("-2,2", "+0,0"),
+                ("-0,0", "+5,1"),
+                ("-5,1", "+0,0"),
+            ],
+            "A\na\nd\nz\n",
+            "selecting its removal after an addition leaves the order in other hunks alone",
+        ),
+        (
+            "a {\n}",
+            "a {\n}\nb {\n}\n",
+            &[("-0,0", "+3,2")],
+            "a {\n}\nb {\n}\n",
+            "also if a line added after it looks the same",
+        ),
+        (
+            "a\nb",
+            "a\nB\nc",
+            &[("-0,0", "+3,1")],
+            "a\nc\nb",
+            "additions go before a last line that was edited, like before any edited line",
+        ),
+        (
+            "a\nb\n",
+            "a\nB",
+            &[("-0,0", "+2,1")],
+            "a\nB\nb\n",
+            "the last line of the worktree can be the one without line ending",
+        ),
+    ] {
+        std::fs::write(&file, committed)?;
+        git(&repo).args(["add", "file"]).run();
+        git(&repo)
+            .args(["commit", "--allow-empty", "-m", "base"])
+            .run();
+        std::fs::write(&file, worktree)?;
+
+        let mut changes = vec![Ok(DiffSpec {
+            hunk_headers: (selection.iter())
+                .map(|(old, new)| hunk_header(old, new))
+                .collect(),
+            ..spec(None, "file")
+        })];
+        let base = repo.head_tree_id()?.detach();
+        let (tree, _) = but_core::tree::apply_worktree_changes(base, &repo, &mut changes, 3)?;
+        assert!(
+            changes.iter().all(Result::is_ok),
+            "the selection must be accepted: {changes:?}"
+        );
+        let tree = tree.object()?.into_tree();
+        let entry = tree.lookup_entry_by_path("file")?.expect("file exists");
+        assert_eq!(
+            entry.object()?.into_blob().data.as_bstr(),
+            expected,
+            "{reason}"
+        );
+    }
     Ok(())
 }
 

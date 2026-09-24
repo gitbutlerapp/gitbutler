@@ -486,7 +486,7 @@ mod hunk {
     use anyhow::bail;
     use bstr::ByteSlice;
     use but_core::{
-        ChangeState, HunkHeader, TreeChange, UnifiedPatch, apply_hunks,
+        ChangeState, HunkHeader, TreeChange, UnifiedPatch, append_after_last_line, apply_hunks,
         worktree::worktree_file_to_git_in_buf,
     };
     use gix::{
@@ -595,6 +595,18 @@ mod hunk {
         }
         worktree_file_to_git_in_buf(&mut new, &md, rela_path, &worktree_path, pipeline, index)?;
 
+        if !old.ends_with(b"\n")
+            && let Some(UnifiedPatch::Patch { hunks, .. }) =
+                wt_change.unified_patch_with_filter(repo, 0, &mut diff_filter)?
+            && let Some(last_hunk) = hunks.last()
+        {
+            append_after_last_line(
+                &mut hunks_to_keep,
+                last_hunk.into(),
+                old.as_bstr(),
+                new.as_bstr(),
+            );
+        }
         let base_with_patches = apply_hunks(old.as_bstr(), new.as_bstr(), &hunks_to_keep)?;
 
         let to_worktree = pipeline.convert_to_worktree(
