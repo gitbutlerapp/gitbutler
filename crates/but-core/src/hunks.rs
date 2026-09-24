@@ -266,6 +266,8 @@ pub fn diff_specs_with_changes(
 /// Note that we assume that both images are human-readable because we assume lines to be present,
 /// either with Windows or Unix newlines, and we assume that the hunks match up with these lines.
 /// This constraint means that the tokens used for diffing are the same lines.
+///
+/// The last line of either image may lack a line ending. It gets one if another line follows it in the result.
 pub fn apply_hunks(
     old_image: &BStr,
     new_image: &BStr,
@@ -276,6 +278,16 @@ pub fn apply_hunks(
     let mut new_cursor = 1; /* 1-based counting */
     let mut new_iter = new_image.lines_with_terminator();
     let mut result_image: BString = Vec::with_capacity(old_image.len().max(new_image.len())).into();
+    let line_ending = match new_image.rfind_byte(b'\n') {
+        Some(pos) if new_image[..pos].ends_with(b"\r") => "\r\n",
+        _ => "\n",
+    };
+    let mut push_line = |line: &[u8]| {
+        if !result_image.is_empty() && !result_image.ends_with(b"\n") {
+            result_image.extend_from_slice(line_ending.as_bytes());
+        }
+        result_image.extend_from_slice(line);
+    };
 
     // To each selected hunk, put the old-lines into a buffer.
     // Skip over the old hunk in old hunk in old lines.
@@ -293,7 +305,7 @@ pub fn apply_hunks(
             })?;
         let catchup_base_lines = old_iter.by_ref().take(old_skips);
         for old_line in catchup_base_lines {
-            result_image.extend_from_slice(old_line);
+            push_line(old_line);
         }
         let _consume_old_hunk_to_replace_with_new = old_iter
             .by_ref()
@@ -312,16 +324,47 @@ pub fn apply_hunks(
                 .skip(new_skips)
                 .take(selected_hunk.new_lines as usize);
             for new_line in new_hunk_lines {
-                result_image.extend_from_slice(new_line);
+                push_line(new_line);
             }
         }
         new_cursor += new_skips + selected_hunk.new_lines as usize;
     }
 
     for line in old_iter {
-        result_image.extend_from_slice(line);
+        push_line(line);
     }
     Ok(result_image)
+}
+
+/// Make the additions in `hunks` that were made after the last line of `old_image` go after it.
+///
+/// If that line has no line ending, adding lines after it changes it, and the diff shows it as replaced by itself and
+/// these additions. When it's kept, they would go before it, like all additions that replace a line.
+///
+/// `last_diff_hunk` is the last hunk of the diff between `old_image` and `new_image`, without context lines.
+pub fn append_after_last_line(
+    hunks: &mut [HunkHeader],
+    last_diff_hunk: HunkHeader,
+    old_image: &BStr,
+    new_image: &BStr,
+) {
+    let HunkHeader {
+        old_start: last_line,
+        new_start,
+        ..
+    } = last_diff_hunk;
+    let line_index = |line_number: u32| (line_number as usize).saturating_sub(1);
+    let only_lines_were_added = (old_image.lines().skip(line_index(last_line)))
+        .eq(new_image.lines().skip(line_index(new_start)).take(1));
+    let removes_last_line =
+        (hunks.iter()).any(|hunk| hunk.old_lines != 0 && hunk.old_range().end() > last_line);
+    if old_image.ends_with(b"\n") || !only_lines_were_added || removes_last_line {
+        return;
+    }
+    let added_after_it = |hunk: &&mut HunkHeader| hunk.old_lines == 0 && hunk.new_start > new_start;
+    for hunk in hunks.iter_mut().filter(added_after_it) {
+        hunk.old_start = last_line + 1;
+    }
 }
 
 /// The range of a hunk as denoted by a 1-based starting line, and the amount of lines from there.

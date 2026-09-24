@@ -63,8 +63,8 @@ pub use diff_types::{DiffSpec, HunkHeader, ModeFlags};
 
 mod hunks;
 pub use hunks::{
-    HunkRange, SingleHunk, apply_hunks, changes_with_hunks, diff_spec_with_changes,
-    diff_specs_with_changes, hunks_from_changes, worktree_hunks,
+    HunkRange, SingleHunk, append_after_last_line, apply_hunks, changes_with_hunks,
+    diff_spec_with_changes, diff_specs_with_changes, hunks_from_changes, worktree_hunks,
 };
 
 pub mod commit;

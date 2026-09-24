@@ -1,6 +1,6 @@
 use bstr::{BString, ByteSlice};
 use but_core::{DiffSpec, HunkHeader, UnifiedPatch};
-use but_testsupport::{git_status, hunk_header, visualize_disk_tree_skip_dot_git};
+use but_testsupport::{CommandExt, git, git_status, hunk_header, visualize_disk_tree_skip_dot_git};
 use but_workspace::discard_workspace_changes;
 use snapbox::prelude::*;
 
@@ -773,6 +773,55 @@ fn hunk_removal_of_modifications() -> anyhow::Result<()> {
 "#]]
     );
 
+    Ok(())
+}
+
+#[test]
+fn last_line_without_line_ending_stays_above_lines_added_after_it() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("unborn-empty");
+    let file = repo.workdir().expect("non-bare").join("file");
+    let context_lines = 3;
+    for (committed, worktree, discard, expected, reason) in [
+        (
+            "5\n6",
+            "5\n6\n7\n8\n9\n",
+            &[("-2,1", "+1,5"), ("-1,2", "+2,1")][..],
+            "5\n6\n7\n8\n9\n",
+            "the last line keeps its line ending as lines follow it",
+        ),
+        (
+            "5\n6",
+            "5\n6\n7\n8\n9\n",
+            &[("-2,1", "+1,5"), ("-1,2", "+2,2")],
+            "5\n6\n8\n9\n",
+            "also if an added line is discarded along with it",
+        ),
+        (
+            "5\n6",
+            "5\nsix\n7\n",
+            &[("-2,1", "+1,3"), ("-1,2", "+2,1")],
+            "5\n7\n6",
+            "additions go before a last line that was edited, like before any edited line",
+        ),
+    ] {
+        std::fs::write(&file, committed)?;
+        git(&repo).args(["add", "file"]).run();
+        git(&repo)
+            .args(["commit", "--allow-empty", "-m", "base"])
+            .run();
+        std::fs::write(&file, worktree)?;
+
+        let spec = DiffSpec {
+            previous_path: None,
+            path: "file".into(),
+            hunk_headers: (discard.iter())
+                .map(|(old, new)| hunk_header(old, new))
+                .collect(),
+        };
+        let dropped = discard_workspace_changes(&repo, Some(spec), context_lines)?;
+        assert!(dropped.is_empty(), "all lines were found: {dropped:?}");
+        assert_eq!(std::fs::read(&file)?.as_bstr(), expected, "{reason}");
+    }
     Ok(())
 }
 
