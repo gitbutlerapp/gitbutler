@@ -695,53 +695,108 @@ impl GitLabClient {
         Ok(mr)
     }
 
-    /// Fetch pipeline jobs for the latest commit on a given branch reference.
+    /// The address of the GitLab instance itself.
+    fn web_base(&self) -> &str {
+        (self.base_url.strip_suffix("/api/v4")).unwrap_or(&self.base_url)
+    }
+
+    /// The merge requests from branches named `branch`, newest first, or `None` if GitLab has no
+    /// project at `project_path`.
     ///
-    /// Returns an empty vec if GitLab has no pipeline for the latest commit on the ref.
+    /// Only GraphQL has the pipeline of a merge request's head commit. In REST, `pipelines/latest`
+    /// knows branch pipelines alone, and `head_pipeline` can still be that of an earlier commit.
+    async fn merge_request_pipelines(
+        &self,
+        project_path: &str,
+        branch: &str,
+    ) -> Result<Option<Vec<MergeRequestPipeline>>> {
+        const QUERY: &str = "query($project: ID!, $branch: String!) {
+            project(fullPath: $project) {
+                mergeRequests(sourceBranches: [$branch], sort: CREATED_DESC) {
+                    nodes { sourceProjectId targetProjectId headPipeline { id status } }
+                }
+            }
+        }";
+
+        #[derive(Deserialize)]
+        struct Reply {
+            data: Option<Data>,
+            errors: Option<serde_json::Value>,
+        }
+        #[derive(Deserialize)]
+        struct Data {
+            project: Option<Project>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Project {
+            merge_requests: MergeRequests,
+        }
+        #[derive(Deserialize)]
+        struct MergeRequests {
+            nodes: Vec<MergeRequestPipeline>,
+        }
+
+        let variables = serde_json::json!({ "project": project_path, "branch": branch });
+        let response = self
+            .client
+            .get(format!("{}/api/graphql", self.web_base()))
+            .query(&[("query", QUERY), ("variables", &variables.to_string())])
+            .send()
+            .await
+            .with_context(|| format!("Failed to get GitLab pipeline for branch '{branch}'"))?;
+        if !response.status().is_success() {
+            return Err(anyhow::Error::from(HttpStatusError {
+                status: response.status(),
+            })
+            .context("Failed to get pipeline for branch"));
+        }
+        let reply: Reply = response
+            .json()
+            .await
+            .with_context(|| format!("Failed to parse GitLab pipeline for branch '{branch}'"))?;
+        if let Some(errors) = reply.errors {
+            bail!("GitLab could not look up the pipeline for branch '{branch}': {errors}");
+        }
+        Ok(reply
+            .data
+            .and_then(|data| data.project)
+            .map(|project| project.merge_requests.nodes))
+    }
+
+    /// Fetch the jobs of the pipeline GitLab shows on the merge request from `reference`.
+    ///
+    /// Returns an empty vec if there is no such merge request or pipeline.
     pub async fn list_pipeline_jobs_for_ref(
         &self,
         project_id: GitLabProjectId,
         reference: &str,
     ) -> Result<Vec<GitLabPipelineJob>> {
-        #[derive(Deserialize)]
-        struct GitLabPipelineResponse {
-            id: i64,
-            status: String,
-            web_url: Option<String>,
-        }
-
-        let url = format!("{}/projects/{}/pipelines/latest", self.base_url, project_id);
-        let response = self
-            .client
-            .get(&url)
-            .query(&[("ref", reference)])
-            .send()
-            .await
-            .with_context(|| {
-                format!("Failed to get latest GitLab pipeline for ref '{reference}'")
-            })?;
-
-        if !response.status().is_success() {
-            let status = response.status();
-            if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::NOT_FOUND
-            {
-                return Ok(Vec::new());
+        let path = project_id.full_path();
+        let merge_requests = match self.merge_request_pipelines(&path, reference).await? {
+            Some(merge_requests) => merge_requests,
+            // Unlike REST, GraphQL doesn't redirect from the old path of a project that moved.
+            None => {
+                let project = self.fetch_project(project_id.clone()).await?;
+                self.merge_request_pipelines(&project.path_with_namespace, reference)
+                    .await?
+                    .unwrap_or_default()
             }
-            return Err(anyhow::Error::from(HttpStatusError { status })
-                .context("Failed to get latest pipeline for ref"));
-        }
-
-        let pipeline: GitLabPipelineResponse = response
-            .json()
-            .await
-            .with_context(|| format!("Failed to parse GitLab pipeline for ref '{reference}'"))?;
-
-        let pipeline_web_url = pipeline.web_url;
-        let pipeline_status = Some(pipeline.status);
+        };
+        // A fork's branch can have the same name.
+        let Some(pipeline) = (merge_requests.into_iter())
+            .find(|mr| mr.source_project_id == Some(mr.target_project_id))
+            .and_then(|mr| mr.head_pipeline)
+        else {
+            return Ok(Vec::new());
+        };
+        let pipeline_id: i64 = (pipeline.id.rsplit('/').next())
+            .and_then(|number| number.parse().ok())
+            .with_context(|| format!("Unexpected GitLab pipeline id '{}'", pipeline.id))?;
 
         let jobs_url = format!(
-            "{}/projects/{}/pipelines/{}/jobs",
-            self.base_url, project_id, pipeline.id
+            "{}/projects/{}/pipelines/{pipeline_id}/jobs",
+            self.base_url, project_id
         );
         let mut jobs = Vec::new();
         let mut next_page = Some("1".to_string());
@@ -751,8 +806,7 @@ impl GitLabClient {
         while let Some(page) = next_page.take() {
             if pages_iterated >= MAX_PIPELINE_JOB_PAGES || !seen_pages.insert(page.clone()) {
                 bail!(
-                    "Stopped listing GitLab jobs for pipeline {} after unsafe pagination state",
-                    pipeline.id
+                    "Stopped listing GitLab jobs for pipeline {pipeline_id} after unsafe pagination state"
                 );
             }
             pages_iterated += 1;
@@ -764,7 +818,7 @@ impl GitLabClient {
                 .send()
                 .await
                 .with_context(|| {
-                    format!("Failed to list GitLab jobs for pipeline {}", pipeline.id)
+                    format!("Failed to list GitLab jobs for pipeline {pipeline_id}")
                 })?;
 
             if !response.status().is_success() {
@@ -777,7 +831,7 @@ impl GitLabClient {
             next_page = next_page_from_headers(response.headers());
             let mut page_jobs: Vec<GitLabPipelineJob> =
                 response.json().await.with_context(|| {
-                    format!("Failed to parse GitLab jobs for pipeline {}", pipeline.id)
+                    format!("Failed to parse GitLab jobs for pipeline {pipeline_id}")
                 })?;
             if page_jobs.is_empty() {
                 break;
@@ -785,13 +839,34 @@ impl GitLabClient {
             jobs.append(&mut page_jobs);
         }
 
-        let jobs = normalize_pipeline_jobs(
-            jobs,
-            pipeline_web_url,
-            pipeline_status,
-            &self.base_url,
-            project_id,
-        );
+        // The list leaves out child pipelines and external CI. Where it doesn't account for the
+        // pipeline's status, the pipeline is a check itself, unless nothing ran (`[skip ci]`).
+        let status = pipeline.status.to_lowercase();
+        let accounted_for = jobs.iter().any(|job| match status.as_str() {
+            "success" => true,
+            "failed" | "canceled" | "manual" => job.status == status && !job.allow_failure,
+            _ => !matches!(
+                job.status.as_str(),
+                "success" | "skipped" | "failed" | "canceled" | "manual"
+            ),
+        });
+        if !accounted_for && status != "skipped" {
+            let web_url = format!("{}/{path}/-/pipelines/{pipeline_id}", self.web_base());
+            jobs.push(GitLabPipelineJob {
+                // Negative, to not be the id of some job.
+                id: -pipeline_id,
+                name: format!("Pipeline #{pipeline_id}"),
+                status,
+                allow_failure: false,
+                started_at: None,
+                finished_at: None,
+                web_url: Some(web_url.clone()),
+                pipeline: GitLabPipelineRef {
+                    id: pipeline_id,
+                    web_url: Some(web_url),
+                },
+            });
+        }
         Ok(jobs)
     }
 }
@@ -810,44 +885,6 @@ fn next_page_from_headers(headers: &HeaderMap) -> Option<String> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
-}
-
-fn normalize_pipeline_jobs(
-    jobs: Vec<GitLabPipelineJob>,
-    pipeline_web_url: Option<String>,
-    pipeline_status: Option<String>,
-    base_url: &str,
-    project_id: GitLabProjectId,
-) -> Vec<GitLabPipelineJob> {
-    let web_base = base_url
-        .strip_suffix("/api/v4")
-        .unwrap_or(base_url)
-        .trim_end_matches('/');
-    let username = project_id.username();
-    let project_name = project_id.project_name();
-
-    jobs.into_iter()
-        .map(|mut job| {
-            if job.web_url.is_none() {
-                job.web_url = pipeline_web_url
-                    .clone()
-                    .or_else(|| job.pipeline.web_url.clone())
-                    .or_else(|| {
-                        Some(format!(
-                            "{}/{}/{}/-/pipelines/{}",
-                            web_base, username, project_name, job.pipeline.id
-                        ))
-                    });
-            }
-            if job.pipeline.web_url.is_none() {
-                job.pipeline.web_url = pipeline_web_url.clone().or_else(|| job.web_url.clone());
-            }
-            if job.pipeline.status.is_none() {
-                job.pipeline.status = pipeline_status.clone();
-            }
-            job
-        })
-        .collect()
 }
 
 pub struct CreateMergeRequestParams<'a> {
@@ -1034,8 +1071,22 @@ pub struct GitLabPipelineJob {
 pub struct GitLabPipelineRef {
     pub id: i64,
     pub web_url: Option<String>,
-    #[serde(default)]
-    pub status: Option<String>,
+}
+
+/// A merge request in GraphQL, with the pipeline of its head commit.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MergeRequestPipeline {
+    source_project_id: Option<i64>,
+    target_project_id: i64,
+    head_pipeline: Option<HeadPipeline>,
+}
+
+#[derive(Deserialize)]
+struct HeadPipeline {
+    /// Such as `gid://gitlab/Ci::Pipeline/42`.
+    id: String,
+    status: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -1219,33 +1270,11 @@ pub(crate) fn resolve_account(
 #[cfg(test)]
 mod tests {
     use super::{
-        GitLabMergeRequest, GitLabPipelineJob, GitLabPipelineRef, MAX_MERGE_REQUEST_REQUESTS,
-        MergeRequest, merge_request_page_is_safe, next_page_from_headers, normalize_pipeline_jobs,
-        refusal, repo_owner_from_path_with_namespace, update_draft_state_in_title,
+        GitLabMergeRequest, MAX_MERGE_REQUEST_REQUESTS, MergeRequest, merge_request_page_is_safe,
+        next_page_from_headers, refusal, repo_owner_from_path_with_namespace,
+        update_draft_state_in_title,
     };
     use reqwest::header::{HeaderMap, HeaderValue};
-
-    fn job(
-        id: i64,
-        pipeline_id: i64,
-        web_url: Option<&str>,
-        pipeline_web_url: Option<&str>,
-    ) -> GitLabPipelineJob {
-        GitLabPipelineJob {
-            id,
-            name: format!("job-{id}"),
-            status: "success".into(),
-            allow_failure: false,
-            started_at: None,
-            finished_at: None,
-            web_url: web_url.map(str::to_owned),
-            pipeline: GitLabPipelineRef {
-                id: pipeline_id,
-                web_url: pipeline_web_url.map(str::to_owned),
-                status: None,
-            },
-        }
-    }
 
     #[test]
     fn reads_next_page_from_headers() {
@@ -1348,47 +1377,6 @@ mod tests {
         assert_eq!(
             update_draft_state_in_title("Draft: Rename API validation", false),
             "Rename API validation"
-        );
-    }
-
-    #[test]
-    fn normalize_pipeline_jobs_prefers_pipeline_url_and_backfills_job_urls() {
-        let jobs = normalize_pipeline_jobs(
-            vec![job(1, 123, None, None), job(2, 123, None, None)],
-            Some("https://gitlab.example/pipelines/123".into()),
-            Some("success".into()),
-            "https://gitlab.example/api/v4",
-            crate::GitLabProjectId::new("group", "repo"),
-        );
-
-        assert_eq!(
-            jobs[0].web_url.as_deref(),
-            Some("https://gitlab.example/pipelines/123")
-        );
-        assert_eq!(
-            jobs[1].web_url.as_deref(),
-            Some("https://gitlab.example/pipelines/123")
-        );
-        assert_eq!(
-            jobs[0].pipeline.web_url.as_deref(),
-            Some("https://gitlab.example/pipelines/123")
-        );
-        assert_eq!(jobs[0].pipeline.status.as_deref(), Some("success"));
-    }
-
-    #[test]
-    fn normalize_pipeline_jobs_synthesizes_pipeline_url_when_missing_everywhere() {
-        let jobs = normalize_pipeline_jobs(
-            vec![job(1, 123, None, None)],
-            None,
-            None,
-            "https://gitlab.example/api/v4",
-            crate::GitLabProjectId::new("group", "repo"),
-        );
-
-        assert_eq!(
-            jobs[0].web_url.as_deref(),
-            Some("https://gitlab.example/group/repo/-/pipelines/123")
         );
     }
 

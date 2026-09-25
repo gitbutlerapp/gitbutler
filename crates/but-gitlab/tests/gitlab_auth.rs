@@ -621,13 +621,31 @@ fn mock_gitlab_reads(replies: Vec<Reply>) -> (String, ReadMockServer) {
 
 const TOKEN: &str = "synthetic-token-that-must-not-leak";
 const MERGE_STATUS: &str = r#"{"merge_status":"can_be_merged","user_notes_count":0}"#;
-const PIPELINE: &str = r#"{"id":5,"status":"success","web_url":null}"#;
 const PROJECT: &str = r#"{"id":7,"path_with_namespace":"group/repo","ssh_url_to_repo":"git@gitlab.example:group/repo.git","http_url_to_repo":"https://gitlab.example/group/repo.git","default_branch":"main"}"#;
 
 fn mr(iid: i64) -> String {
     format!(
         r#"{{"web_url":"https://gitlab.example/mr/{iid}","iid":{iid},"title":"MR {iid}","description":null,"author":null,"labels":[],"draft":false,"source_branch":"topic-{iid}","target_branch":"main","sha":"0123456789abcdef0123456789abcdef01234567","merge_commit_sha":null,"squash_commit_sha":null,"created_at":null,"updated_at":null,"merged_at":null,"closed_at":null,"project_id":7,"source_project_id":7,"target_project_id":7,"assignees":[],"reviewers":[],"merge_when_pipeline_succeeds":false}}"#
     )
+}
+
+/// A merge request into project 7 as GraphQL has it, with the id and status of its pipeline.
+fn merge_request(source_project: i64, pipeline: Option<(&str, &str)>) -> String {
+    let pipeline = pipeline.map_or("null".to_owned(), |(id, status)| {
+        format!(r#"{{"id":"gid://gitlab/Ci::Pipeline/{id}","status":"{status}"}}"#)
+    });
+    format!(
+        r#"{{"sourceProjectId":{source_project},"targetProjectId":7,"headPipeline":{pipeline}}}"#
+    )
+}
+
+fn merge_requests(nodes: &[String]) -> String {
+    let nodes = nodes.join(",");
+    format!(r#"{{"data":{{"project":{{"mergeRequests":{{"nodes":[{nodes}]}}}}}}}}"#)
+}
+
+fn pipeline() -> String {
+    merge_requests(&[merge_request(7, Some(("5", "SUCCESS")))])
 }
 
 fn job(id: i64) -> String {
@@ -732,12 +750,12 @@ fn rejected_token_on_read_paths_carries_the_unauthorized_code_on_every_seam() {
             (Read::PipelineJobs, vec![reply(401, REJECTED)]),
             (
                 Read::PipelineJobs,
-                vec![reply(200, PIPELINE), reply(401, REJECTED)],
+                vec![reply(200, pipeline()), reply(401, REJECTED)],
             ),
             (
                 Read::PipelineJobs,
                 vec![
-                    reply(200, PIPELINE),
+                    reply(200, pipeline()),
                     page(format!("[{}]", job(1)), "2"),
                     reply(401, REJECTED),
                 ],
@@ -882,9 +900,24 @@ fn read_failures_other_than_a_rejected_token_stay_unclassified() {
             (Read::Get, vec![reply(403, REJECTED)], "403"),
             (Read::MergeStatus, vec![reply(403, REJECTED)], "403"),
             (Read::PipelineJobs, vec![reply(500, REJECTED)], "500"),
+            (Read::PipelineJobs, vec![reply(403, REJECTED)], "403"),
             (
                 Read::PipelineJobs,
-                vec![reply(200, PIPELINE), reply(403, REJECTED)],
+                vec![
+                    reply(200, r#"{"data":{"project":null}}"#),
+                    reply(404, REJECTED),
+                ],
+                "404",
+            ),
+            // GraphQL reports its own errors with a 200.
+            (
+                Read::PipelineJobs,
+                vec![reply(200, r#"{"errors":[{"message":"Timeout"}]}"#)],
+                "Timeout",
+            ),
+            (
+                Read::PipelineJobs,
+                vec![reply(200, pipeline()), reply(403, REJECTED)],
                 "403",
             ),
         ];
@@ -924,17 +957,145 @@ fn read_failures_other_than_a_rejected_token_stay_unclassified() {
 }
 
 #[test]
-fn ci_reads_keep_treating_a_forbidden_or_missing_pipeline_as_no_checks() {
+fn checks_come_from_the_pipeline_of_the_projects_own_newest_merge_request() {
     memory_keyring::install();
 
     run(async {
-        for status in [403, 404] {
-            let fixture = stored_account(vec![reply(status, REJECTED)]).await;
+        let fork = merge_request(8, Some(("6", "FAILED")));
+        let newest = merge_request(7, Some(("5", "SUCCESS")));
+        let older = merge_request(7, Some(("4", "FAILED")));
+        let fixture = stored_account(vec![
+            reply(200, merge_requests(&[fork, newest, older])),
+            reply(200, format!("[{}]", job(1))),
+        ])
+        .await;
+        perform(Read::PipelineJobs, &fixture.storage, &fixture.account)
+            .await
+            .expect("the pipeline should be found");
+        let requests = fixture.server.finish();
+        let lookup = urlencoding::decode(&requests[1]).expect("the query should be UTF-8");
+        for part in [
+            "/api/graphql?",
+            r#""project":"group/repo""#,
+            r#""branch":"main""#,
+            "sourceBranches:+[$branch],+sort:+CREATED_DESC",
+        ] {
+            assert!(
+                lookup.contains(part),
+                "the newest merge requests of the branch are asked for with {part}: {lookup}"
+            );
+        }
+        assert_eq!(
+            requests[2], "/api/v4/projects/group%2Frepo/pipelines/5/jobs?per_page=100&page=1",
+            "a fork's merge request and an older one don't decide the checks"
+        );
+    });
+}
+
+#[test]
+fn branches_without_a_merge_request_pipeline_have_no_checks() {
+    memory_keyring::install();
+
+    run(async {
+        for body in [
+            merge_requests(&[]),
+            merge_requests(&[merge_request(8, Some(("6", "SUCCESS")))]),
+            merge_requests(&[merge_request(7, None)]),
+        ] {
+            let fixture = stored_account(vec![reply(200, body.as_str())]).await;
             let jobs = perform(Read::PipelineJobs, &fixture.storage, &fixture.account)
                 .await
-                .expect("a pipeline GitLab hides or lacks is an empty check list");
+                .expect("a missing pipeline is no failure");
             fixture.server.finish();
-            assert_eq!(jobs, 0, "HTTP {status} on the latest pipeline stays empty");
+            assert_eq!(jobs, 0, "there is no pipeline to list jobs of: {body}");
+        }
+    });
+}
+
+#[test]
+fn checks_of_a_project_that_moved_are_found_at_its_new_path() {
+    memory_keyring::install();
+
+    run(async {
+        let missing = r#"{"data":{"project":null}}"#;
+        let fixture = stored_account(vec![
+            reply(200, missing),
+            reply(200, PROJECT.replace("group/repo", "new-group/repo")),
+            reply(200, pipeline()),
+            reply(200, format!("[{}]", job(1))),
+        ])
+        .await;
+        let jobs = perform(Read::PipelineJobs, &fixture.storage, &fixture.account)
+            .await
+            .expect("a project that moved should still be found");
+        let requests = fixture.server.finish();
+        assert_eq!(jobs, 1, "the jobs are those of the project that moved");
+        assert_eq!(
+            requests[2], "/api/v4/projects/group%2Frepo",
+            "REST is asked where the project is now"
+        );
+        assert!(
+            requests[3].contains("new-group%2Frepo"),
+            "the pipeline is looked up again at the new path: {}",
+            requests[3]
+        );
+    });
+}
+
+#[test]
+fn a_pipeline_whose_status_no_job_explains_is_a_check_itself() {
+    memory_keyring::install();
+
+    run(async {
+        let passed = job(1);
+        let failed = passed.replace("success", "failed");
+        let optional = failed.replace(r#""allow_failure":false"#, r#""allow_failure":true"#);
+        let running = passed.replace("success", "running");
+        for (status, jobs, is_check) in [
+            ("FAILED", vec![&passed, &failed], false),
+            ("FAILED", vec![&passed, &optional], true),
+            ("FAILED", vec![], true),
+            ("RUNNING", vec![&passed, &running], false),
+            ("RUNNING", vec![&passed], true),
+            ("SUCCESS", vec![&passed, &optional], false),
+            ("SUCCESS", vec![], true),
+            ("SKIPPED", vec![], false),
+        ] {
+            let listed: Vec<_> = jobs.iter().map(|job| job.as_str()).collect();
+            let fixture = stored_account(vec![
+                reply(
+                    200,
+                    merge_requests(&[merge_request(7, Some(("5", status)))]),
+                ),
+                reply(200, format!("[{}]", listed.join(","))),
+            ])
+            .await;
+            let checks = but_gitlab::checks::list_pipeline_jobs_for_ref(
+                Some(&fixture.account),
+                GitLabProjectId::new("group", "repo"),
+                "main",
+                &fixture.storage,
+            )
+            .await
+            .expect("the pipeline should be readable");
+            fixture.server.finish();
+            let added: Vec<_> = checks[jobs.len()..]
+                .iter()
+                .map(|check| (check.name.as_str(), check.status.to_uppercase()))
+                .collect();
+            let expected = is_check.then(|| ("Pipeline #5", status.to_owned()));
+            assert_eq!(
+                added,
+                Vec::from_iter(expected),
+                "only a status that no job explains is a check: {status} with {listed:?}"
+            );
+            for check in &checks[jobs.len()..] {
+                let url = check.web_url.as_deref().unwrap_or_default();
+                assert!(
+                    url.ends_with("/group/repo/-/pipelines/5"),
+                    "the check opens the pipeline's page: {url}"
+                );
+            }
         }
     });
 }
@@ -966,7 +1127,7 @@ fn read_paths_still_return_data_across_pages() {
             (
                 Read::PipelineJobs,
                 vec![
-                    reply(200, PIPELINE),
+                    reply(200, pipeline()),
                     page(format!("[{}]", job(1)), "2"),
                     reply(200, format!("[{}]", job(2))),
                 ],

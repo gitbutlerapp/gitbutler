@@ -12,7 +12,6 @@ fn job(status: &str, web_url: Option<&str>) -> but_gitlab::GitLabPipelineJob {
         pipeline: but_gitlab::GitLabPipelineRef {
             id: 7,
             web_url: None,
-            status: None,
         },
     }
 }
