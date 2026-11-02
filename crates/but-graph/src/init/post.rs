@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Context as _;
-use but_core::RefMetadata;
 use gix::reference::Category;
 use petgraph::{
     Direction,
@@ -72,13 +71,13 @@ impl Graph {
         }
     }
 
-    fn split_segment<T: RefMetadata>(
+    fn split_segment(
         &mut self,
         sidx: NodeIndex,
         cidx_for_new_segment: CommitIndex,
         segment_name: Option<gix::refs::FullName>,
         refs_by_id: Option<&RefsById>,
-        meta: &OverlayMetadata<'_, T>,
+        meta: &OverlayMetadata<'_, '_>,
         worktree_by_branch: &WorktreeByBranch,
     ) -> anyhow::Result<SegmentIndex> {
         let s = &mut self[sidx];
@@ -166,9 +165,9 @@ impl Graph {
     /// branches are extracted: routing through a remote reference is harmless
     /// as the editor never rewrites remotes, and workspace segments must
     /// survive as the workspace's own head.
-    pub(crate) fn land_worktree_lanes_on_commits<T: RefMetadata>(
+    pub(crate) fn land_worktree_lanes_on_commits(
         &mut self,
-        meta: &OverlayMetadata<'_, T>,
+        meta: &OverlayMetadata<'_, '_>,
         worktree_by_branch: &WorktreeByBranch,
     ) -> anyhow::Result<()> {
         let owners = self.checkout_owners();

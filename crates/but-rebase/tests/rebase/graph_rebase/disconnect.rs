@@ -11,7 +11,7 @@ use crate::utils::{fixture_writable, standard_options};
 
 #[test]
 fn disconnect_and_remove_middle_commit_in_linear_history() -> Result<()> {
-    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("four-commits")?;
+    let (repo, _tmpdir, mut db) = fixture_writable("four-commits")?;
 
     snapbox::assert_data_eq!(
         visualize_commit_graph_all(&repo)?,
@@ -27,14 +27,13 @@ fn disconnect_and_remove_middle_commit_in_linear_history() -> Result<()> {
 
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
     )?
     .validated()?;
     let mut ws = graph.into_workspace()?;
-    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+    let mut editor = Editor::create(&mut ws, &repo, &mut db)?;
 
     let b = repo.rev_parse_single("HEAD~")?.detach();
     let b_selector = editor
@@ -86,7 +85,7 @@ fn disconnect_and_remove_middle_commit_in_linear_history() -> Result<()> {
 
 #[test]
 fn disconnect_and_remove_two_middle_commits_in_linear_history() -> Result<()> {
-    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("four-commits")?;
+    let (repo, _tmpdir, mut db) = fixture_writable("four-commits")?;
 
     snapbox::assert_data_eq!(
         visualize_commit_graph_all(&repo)?,
@@ -102,14 +101,13 @@ fn disconnect_and_remove_two_middle_commits_in_linear_history() -> Result<()> {
 
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
     )?
     .validated()?;
     let mut ws = graph.into_workspace()?;
-    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+    let mut editor = Editor::create(&mut ws, &repo, &mut db)?;
 
     let b = repo.rev_parse_single("HEAD~")?.detach();
     let b_selector = editor
@@ -164,7 +162,7 @@ fn disconnect_and_remove_two_middle_commits_in_linear_history() -> Result<()> {
 
 #[test]
 fn disconnect_and_remove_commit_in_merge_history_rewires_children() -> Result<()> {
-    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("merge-in-the-middle")?;
+    let (repo, _tmpdir, mut db) = fixture_writable("merge-in-the-middle")?;
 
     snapbox::assert_data_eq!(
         visualize_commit_graph_all(&repo)?,
@@ -184,14 +182,13 @@ fn disconnect_and_remove_commit_in_merge_history_rewires_children() -> Result<()
 
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
     )?
     .validated()?;
     let mut ws = graph.into_workspace()?;
-    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+    let mut editor = Editor::create(&mut ws, &repo, &mut db)?;
 
     let a = repo.rev_parse_single("A")?.detach();
     let a_selector = editor
@@ -221,11 +218,12 @@ fn disconnect_and_remove_commit_in_merge_history_rewires_children() -> Result<()
     └── ·4023659 (⌂)
         └── ►[1]:anon:
             └── ·01c4df0 (⌂)
-                ├── ►[3]:anon:
-                │   └── 🏁·8f0d338 (⌂) ►A, ►main, ►tags/base
+                ├── ►[3]:A
+                │   └── ►[4]:main
+                │       └── 🏁·8f0d338 (⌂) ►tags/base
                 └── ►[2]:B
                     └── ·984fd1c (⌂)
-                        └── → segment ·8f0d338
+                        └── → segment A
 
 "#]]
     );
@@ -256,7 +254,7 @@ fn disconnect_and_remove_commit_in_merge_history_rewires_children() -> Result<()
 
 #[test]
 fn disconnect_and_remove_second_parent_of_merge_keeps_parent_order() -> Result<()> {
-    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("merge-in-the-middle")?;
+    let (repo, _tmpdir, mut db) = fixture_writable("merge-in-the-middle")?;
 
     let a = repo.rev_parse_single("A")?.detach();
     let b = repo.rev_parse_single("B")?.detach();
@@ -266,14 +264,13 @@ fn disconnect_and_remove_second_parent_of_merge_keeps_parent_order() -> Result<(
 
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
     )?
     .validated()?;
     let mut ws = graph.into_workspace()?;
-    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+    let mut editor = Editor::create(&mut ws, &repo, &mut db)?;
 
     let b_selector = editor
         .select_commit(b)
@@ -306,7 +303,7 @@ fn disconnect_and_remove_second_parent_of_merge_keeps_parent_order() -> Result<(
 
 #[test]
 fn disconnect_and_remove_merge_with_two_parents_and_two_children() -> Result<()> {
-    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("merge-with-two-children")?;
+    let (repo, _tmpdir, mut db) = fixture_writable("merge-with-two-children")?;
 
     snapbox::assert_data_eq!(
         visualize_commit_graph_all(&repo)?,
@@ -330,14 +327,13 @@ fn disconnect_and_remove_merge_with_two_parents_and_two_children() -> Result<()>
 
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
     )?
     .validated()?;
     let mut ws = graph.into_workspace()?;
-    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+    let mut editor = Editor::create(&mut ws, &repo, &mut db)?;
 
     let merge = repo.rev_parse_single("M")?.detach();
     let merge_selector = editor
@@ -367,16 +363,17 @@ fn disconnect_and_remove_merge_with_two_parents_and_two_children() -> Result<()>
     └── ·87269f1 (⌂)
         ├── ►[1]:C1
         │   └── ·3e50be4 (⌂)
-        │       ├── ►[2]:anon:
-        │       │   └── ·bc0e772 (⌂) ►M, ►P1
-        │       │       └── ►[3]:main
-        │       │           └── 🏁·7674a5e (⌂) ►tags/base
+        │       ├── ►[2]:M
+        │       │   └── ►[3]:P1
+        │       │       └── ·bc0e772 (⌂)
+        │       │           └── ►[4]:main
+        │       │               └── 🏁·7674a5e (⌂) ►tags/base
         │       └── ►[2]:P2
         │           └── ·392a8f8 (⌂)
         │               └── → segment main
         └── ►[1]:C2
             └── ·c291781 (⌂)
-                ├── → segment ·bc0e772
+                ├── → segment M
                 └── → segment P2
 
 "#]]
@@ -441,7 +438,7 @@ fn disconnect_and_remove_merge_with_two_parents_and_two_children() -> Result<()>
 
 #[test]
 fn disconnect_and_remove_merge_with_two_parents_and_two_children_from_one_side() -> Result<()> {
-    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("merge-with-two-children")?;
+    let (repo, _tmpdir, mut db) = fixture_writable("merge-with-two-children")?;
 
     snapbox::assert_data_eq!(
         visualize_commit_graph_all(&repo)?,
@@ -465,14 +462,13 @@ fn disconnect_and_remove_merge_with_two_parents_and_two_children_from_one_side()
 
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
     )?
     .validated()?;
     let mut ws = graph.into_workspace()?;
-    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+    let mut editor = Editor::create(&mut ws, &repo, &mut db)?;
 
     let merge = repo.rev_parse_single("M")?.detach();
     let m_reference = "refs/heads/M".try_into()?;
@@ -583,7 +579,7 @@ fn disconnect_and_remove_merge_with_two_parents_and_two_children_from_one_side()
 }
 #[test]
 fn disconnect_remove_merge_with_two_parents_and_two_children_children_only() -> Result<()> {
-    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("merge-with-two-children")?;
+    let (repo, _tmpdir, mut db) = fixture_writable("merge-with-two-children")?;
 
     snapbox::assert_data_eq!(
         visualize_commit_graph_all(&repo)?,
@@ -607,14 +603,13 @@ fn disconnect_remove_merge_with_two_parents_and_two_children_children_only() -> 
 
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
     )?
     .validated()?;
     let mut ws = graph.into_workspace()?;
-    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+    let mut editor = Editor::create(&mut ws, &repo, &mut db)?;
 
     let merge = repo.rev_parse_single("M")?.detach();
     let m_reference = "refs/heads/M".try_into()?;
@@ -745,20 +740,19 @@ fn disconnect_remove_merge_with_two_parents_and_two_children_children_only() -> 
 
 #[test]
 fn disconnect_fails_when_parents_to_disconnect_is_none() -> Result<()> {
-    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("merge-with-two-children")?;
+    let (repo, _tmpdir, mut db) = fixture_writable("merge-with-two-children")?;
 
     let before = visualize_commit_graph_all(&repo)?;
 
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
     )?
     .validated()?;
     let mut ws = graph.into_workspace()?;
-    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+    let mut editor = Editor::create(&mut ws, &repo, &mut db)?;
 
     let merge = repo.rev_parse_single("M")?.detach();
     let m_reference = "refs/heads/M".try_into()?;
@@ -828,20 +822,19 @@ fn disconnect_fails_when_parents_to_disconnect_is_none() -> Result<()> {
 
 #[test]
 fn disconnect_fails_fast_if_parent_to_disconnect_is_not_direct_parent() -> Result<()> {
-    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("merge-with-two-children")?;
+    let (repo, _tmpdir, mut db) = fixture_writable("merge-with-two-children")?;
 
     let before = visualize_commit_graph_all(&repo)?;
 
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
     )?
     .validated()?;
     let mut ws = graph.into_workspace()?;
-    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+    let mut editor = Editor::create(&mut ws, &repo, &mut db)?;
 
     let merge = repo.rev_parse_single("M")?.detach();
     let m_reference = "refs/heads/M".try_into()?;
@@ -911,20 +904,19 @@ fn disconnect_fails_fast_if_parent_to_disconnect_is_not_direct_parent() -> Resul
 
 #[test]
 fn disconnect_fails_fast_if_child_to_disconnect_is_not_direct_child() -> Result<()> {
-    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("merge-with-two-children")?;
+    let (repo, _tmpdir, mut db) = fixture_writable("merge-with-two-children")?;
 
     let before = visualize_commit_graph_all(&repo)?;
 
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
     )?
     .validated()?;
     let mut ws = graph.into_workspace()?;
-    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+    let mut editor = Editor::create(&mut ws, &repo, &mut db)?;
 
     let merge = repo.rev_parse_single("M")?.detach();
     let m_reference = "refs/heads/M".try_into()?;
