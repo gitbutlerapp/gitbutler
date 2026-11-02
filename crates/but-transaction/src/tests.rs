@@ -1,4 +1,4 @@
-use but_core::{DiffSpec, DryRun, RefMetadata};
+use but_core::{DiffSpec, DryRun};
 use but_ctx::Context;
 use but_oplog::legacy::{OperationKind, SnapshotDetails};
 use but_rebase::graph_rebase::mutate::{InsertSide, RelativeTo};
@@ -291,8 +291,10 @@ fn create_reference_at_commit_then_commit_and_checkout() {
                 "the new branch must start at the requested base, not the old HEAD"
             );
             assert_eq!(
-                ctx.meta()
+                ctx.db
+                    .get_cache()
                     .unwrap()
+                    .meta()
                     .branch_stack_order(new_branch.as_ref())
                     .unwrap(),
                 Some(vec![new_branch.clone()]),
@@ -542,6 +544,37 @@ fn checkout_dry_run_only_previews_the_new_head() {
 }
 
 #[test]
+fn create_independent_branch_restores_saved_stacks_from_an_overlapping_checkout() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+    env.setup_metadata(&["B", "A"]);
+    env.invoke_git("checkout -b top A");
+    let repo = but_testsupport::open_repo(env.projects_root()).unwrap();
+    let mut ctx = Context::from_repo_for_testing(repo)
+        .map(Context::with_memory_app_cache)
+        .unwrap();
+    let fresh = FullName::try_from("refs/heads/fresh").unwrap();
+
+    with_transaction(
+        &mut ctx,
+        SnapshotDetails::new(OperationKind::CreateBranch),
+        DryRun::No,
+        |mut tx| tx.create_reference(fresh.as_ref(), None, None),
+    )
+    .unwrap();
+
+    for branch in ["A", "B", "top", "fresh"] {
+        env.invoke_git(&format!(
+            "merge-base --is-ancestor {branch} gitbutler/workspace"
+        ));
+    }
+    assert_eq!(
+        env.invoke_git("symbolic-ref --short HEAD"),
+        "gitbutler/workspace",
+        "the workspace keeps the remembered sibling alongside the current and new branches"
+    );
+}
+
+#[test]
 fn create_reference_records_branch_stack_order_in_single_branch_mode() {
     let env = Sandbox::open_scenario_with_target_and_default_settings("one-stack");
     env.invoke_git("checkout main");
@@ -573,8 +606,10 @@ fn create_reference_records_branch_stack_order_in_single_branch_mode() {
         "single-branch transaction should persist the created reference"
     );
     assert_eq!(
-        ctx.meta()
+        ctx.db
+            .get_cache()
             .unwrap()
+            .meta()
             .branch_stack_order(new_branch.as_ref())
             .unwrap(),
         Some(vec![new_branch]),
@@ -614,8 +649,10 @@ fn create_reference_rolls_back_branch_stack_order_in_single_branch_mode() {
         "rolled-back single-branch transaction should remove the created reference"
     );
     assert_eq!(
-        ctx.meta()
+        ctx.db
+            .get_cache()
             .unwrap()
+            .meta()
             .branch_stack_order(main.as_ref())
             .unwrap(),
         None,
@@ -1351,11 +1388,11 @@ fn leaving_the_workspace_removes_its_metadata() {
         "the workspace was left for the remaining stack"
     );
     let workspace_ref = FullName::try_from(but_core::WORKSPACE_REF_NAME).unwrap();
-    let workspace = ctx
-        .meta()
-        .unwrap()
-        .workspace(workspace_ref.as_ref())
+    let guard = ctx.shared_worktree_access();
+    let (_repo, _ws, db) = ctx
+        .workspace_and_db_with_perm(guard.read_permission())
         .unwrap();
+    let workspace = db.meta().workspace(workspace_ref.as_ref()).unwrap();
     assert!(
         workspace.stacks.is_empty(),
         "workspace metadata goes with the reference"

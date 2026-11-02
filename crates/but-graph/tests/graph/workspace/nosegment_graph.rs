@@ -1,18 +1,15 @@
-use but_core::RefMetadata;
 use but_testsupport::{id_by_rev, invoke_bash, visualize_commit_graph_all};
 use snapbox::prelude::*;
 
 use super::target_meta;
 use crate::{
     support::graph_dag,
-    utils::{
-        StackState, add_stack, in_memory_meta, read_only_in_memory_scenario, standard_options,
-    },
+    utils::{StackState, add_stack, read_only_in_memory_scenario, standard_options},
 };
 
 #[test]
 fn walk_stops_below_the_target_commit() -> anyhow::Result<()> {
-    let (repo, meta, mut db) = read_only_in_memory_scenario("history-below-target")?;
+    let (repo, mut db) = read_only_in_memory_scenario("history-below-target")?;
     snapbox::assert_data_eq!(
         visualize_commit_graph_all(&repo)?,
         snapbox::str![[r#"
@@ -23,20 +20,15 @@ fn walk_stops_below_the_target_commit() -> anyhow::Result<()> {
 
 "#]]
     );
-    let ws = but_testsupport::graph_from_head(
-        &repo,
-        &*meta,
-        target_meta(&repo),
-        &mut db,
-        standard_options(),
-    )?
-    .validated()?
-    .into_workspace()?;
+    let ws =
+        but_testsupport::graph_from_head(&repo, target_meta(&repo), &mut db, standard_options())?
+            .validated()?
+            .into_workspace()?;
 
     let graph = but_graph::nosegment::workspace_segment_graph(
         &ws,
         &repo,
-        &*meta,
+        &db.meta(),
         vec![repo.head_id()?.detach()],
     )?;
     let mut subjects = Vec::new();
@@ -61,7 +53,7 @@ fn walk_stops_below_the_target_commit() -> anyhow::Result<()> {
 
 #[test]
 fn commits_limit_bounds_only_a_walk_without_target_commit() -> anyhow::Result<()> {
-    let (repo, meta, _db) = read_only_in_memory_scenario("history-below-target")?;
+    let (repo, db) = read_only_in_memory_scenario("history-below-target")?;
     let head_ref = repo.head_name()?;
     let head_id = repo.head_id()?.detach();
     // The first commit, so the walk down to it takes longer than the limit.
@@ -70,7 +62,7 @@ fn commits_limit_bounds_only_a_walk_without_target_commit() -> anyhow::Result<()
     let subjects = |target_commit_id| -> anyhow::Result<Vec<String>> {
         let graph = but_graph::nosegment::segment_graph(
             &repo,
-            &*meta,
+            &db.meta(),
             but_graph::init::Overlay::default(),
             Default::default(),
             head_ref.as_ref().map(|name| name.as_ref()),
@@ -112,8 +104,7 @@ fn commits_limit_bounds_only_a_walk_without_target_commit() -> anyhow::Result<()
 #[test]
 fn worktree_lane_lands_on_the_target_commit_beside_another_worktree() -> anyhow::Result<()> {
     use but_graph::petgraph::{Direction, visit::EdgeRef};
-    let (repo, meta, mut db) =
-        read_only_in_memory_scenario("worktree-merged-beside-worktree-on-target")?;
+    let (repo, mut db) = read_only_in_memory_scenario("worktree-merged-beside-worktree-on-target")?;
     snapbox::assert_data_eq!(
         visualize_commit_graph_all(&repo)?,
         snapbox::str![[r#"
@@ -139,7 +130,6 @@ fn worktree_lane_lands_on_the_target_commit_beside_another_worktree() -> anyhow:
     };
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         project_meta,
         &mut db,
         but_graph::init::Options {
@@ -199,15 +189,10 @@ fn damaged_references_are_skipped() -> anyhow::Result<()> {
     std::fs::write(repo.git_dir().join("refs/heads/damaged"), "")?;
     std::fs::write(repo.git_dir().join("refs/remotes/origin/damaged"), "")?;
 
-    let meta = in_memory_meta(repo.git_dir())?;
-    let graph = but_testsupport::graph_from_head(
-        &repo,
-        &*meta,
-        target_meta(&repo),
-        &mut but_testsupport::in_memory_db(),
-        standard_options(),
-    )?
-    .validated()?;
+    let mut db = but_testsupport::in_memory_db();
+    let graph =
+        but_testsupport::graph_from_head(&repo, target_meta(&repo), &mut db, standard_options())?
+            .validated()?;
     // Neither damaged branch shows, nor what was packed for `damaged` before.
     snapbox::assert_data_eq!(
         graph_dag(&graph),
@@ -224,16 +209,10 @@ fn damaged_references_are_skipped() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn open(repo: &gix::Repository, meta: &impl RefMetadata) -> Result<(), String> {
-    but_testsupport::graph_from_head(
-        repo,
-        meta,
-        target_meta(repo),
-        &mut but_testsupport::in_memory_db(),
-        standard_options(),
-    )
-    .map(drop)
-    .map_err(|err| err.to_string())
+fn open(repo: &gix::Repository, db: &mut but_db::DbHandle) -> Result<(), String> {
+    but_testsupport::graph_from_head(repo, target_meta(repo), db, standard_options())
+        .map(drop)
+        .map_err(|err| err.to_string())
 }
 
 #[test]
@@ -245,13 +224,13 @@ fn a_damaged_target_or_branch_of_a_worktree_is_an_error() -> anyhow::Result<()> 
         "git branch linked main; git branch below main; git branch other main; git worktree add ../linked linked",
         &repo,
     );
-    let mut meta = but_meta::BranchOrderMetadata::from_path(repo.git_dir())?;
-    meta.set_branch_stack_order(&[
+    let mut db = but_testsupport::in_memory_db();
+    db.meta_mut()?.set_branch_stack_order(&[
         "refs/heads/linked".try_into()?,
         "refs/heads/below".try_into()?,
     ])?;
     std::fs::write(repo.git_dir().join("refs/heads/other"), "")?;
-    open(&repo, &meta).expect("it's checked out nowhere");
+    open(&repo, &mut db).expect("it's checked out nowhere");
     for name in [
         "refs/heads/linked",
         "refs/heads/below",
@@ -261,14 +240,14 @@ fn a_damaged_target_or_branch_of_a_worktree_is_an_error() -> anyhow::Result<()> 
         let path = repo.git_dir().join(name);
         let content = std::fs::read(&path)?;
         std::fs::write(&path, "")?;
-        let err = open(&repo, &meta).expect_err("commands that need it would stop halfway");
+        let err = open(&repo, &mut db).expect_err("commands that need it would stop halfway");
         assert!(
             err.contains(&format!("\"{name}\" could not be")),
             "the error names the damaged file: {err}"
         );
         std::fs::write(&path, content)?;
     }
-    open(&repo, &meta).expect("all are repaired");
+    open(&repo, &mut db).expect("all are repaired");
     Ok(())
 }
 
@@ -281,30 +260,31 @@ fn a_damaged_reference_of_the_workspace_or_checked_out_stack_is_an_error() -> an
     let repo = but_testsupport::open_repo(&tmp.path().join("ws/reproduce-11483"))?;
     std::fs::write(repo.git_dir().join("refs/heads/A"), "")?;
 
-    let mut meta = in_memory_meta(repo.git_dir())?;
-    open(&repo, &*meta).expect("A isn't applied");
-    add_stack(&mut meta, 0, "A", StackState::InWorkspace);
-    let err = open(&repo, &*meta).expect_err("a commit on B would take A out of the workspace");
+    let mut db = but_testsupport::in_memory_db();
+    open(&repo, &mut db).expect("A isn't applied");
+    add_stack(&mut db, 0, "A", StackState::InWorkspace);
+    let err = open(&repo, &mut db).expect_err("a commit on B would take A out of the workspace");
     // The error names the applied branch's file.
     snapbox::assert_data_eq!(err, refused.clone());
 
     // Its file can have a decomposed name on macOS.
     std::fs::write(repo.git_dir().join("refs/heads/a\u{308}"), "")?;
-    let mut meta = in_memory_meta(repo.git_dir())?;
-    add_stack(&mut meta, 0, "\u{e4}", StackState::InWorkspace);
-    open(&repo, &*meta).expect_err("that's the same branch");
+    let mut db = but_testsupport::in_memory_db();
+    add_stack(&mut db, 0, "\u{e4}", StackState::InWorkspace);
+    open(&repo, &mut db).expect_err("that's the same branch");
 
     std::fs::write(repo.git_dir().join("HEAD"), "ref: refs/heads/B")?;
-    let mut meta = but_meta::BranchOrderMetadata::from_path(repo.git_dir())?;
-    open(&repo, &meta).expect("A isn't stacked with B");
-    meta.set_branch_stack_order(&["refs/heads/B".try_into()?, "refs/heads/A".try_into()?])?;
-    let err = open(&repo, &meta).expect_err("amending below A would leave it on its old commits");
+    let mut db = but_testsupport::in_memory_db();
+    open(&repo, &mut db).expect("A isn't stacked with B");
+    db.meta_mut()?
+        .set_branch_stack_order(&["refs/heads/B".try_into()?, "refs/heads/A".try_into()?])?;
+    let err = open(&repo, &mut db).expect_err("amending below A would leave it on its old commits");
     // The same for a branch stacked with the checked-out one.
     snapbox::assert_data_eq!(err, refused);
 
     invoke_bash("git worktree add -f ../linked B", &repo);
     let linked = but_testsupport::open_repo(&tmp.path().join("ws/linked"))?;
-    let err = open(&linked, &meta).expect_err("it's the same from a linked worktree");
+    let err = open(&linked, &mut db).expect_err("it's the same from a linked worktree");
     // There, the path starts from the worktree's own Git folder.
     snapbox::assert_data_eq!(
         err,
@@ -319,16 +299,11 @@ fn a_branch_renamed_in_case_is_there_once() -> anyhow::Result<()> {
         .map_err(anyhow::Error::from_boxed)?;
     let repo = but_testsupport::open_repo(&tmp.path().join("ws/reproduce-11483"))?;
     std::fs::write(repo.git_dir().join("refs/heads/damaged"), "")?;
-    let mut meta = in_memory_meta(repo.git_dir())?;
+    let mut db = but_testsupport::in_memory_db();
     // Where the file system ignores case, looking this up still finds the file of `A`.
-    add_stack(&mut meta, 0, "a", StackState::InWorkspace);
-    let graph = but_testsupport::graph_from_head(
-        &repo,
-        &*meta,
-        target_meta(&repo),
-        &mut but_testsupport::in_memory_db(),
-        standard_options(),
-    )?;
+    add_stack(&mut db, 0, "a", StackState::InWorkspace);
+    let graph =
+        but_testsupport::graph_from_head(&repo, target_meta(&repo), &mut db, standard_options())?;
     assert!(
         graph
             .segment_by_ref_name("refs/heads/A".try_into()?)
@@ -344,7 +319,7 @@ fn a_branch_renamed_in_case_is_there_once() -> anyhow::Result<()> {
 
     if repo.filesystem_options()?.ignore_case {
         std::fs::write(repo.git_dir().join("refs/heads/A"), "")?;
-        open(&repo, &*meta).expect_err("it's the applied branch that's damaged");
+        open(&repo, &mut db).expect_err("it's the applied branch that's damaged");
     }
     Ok(())
 }

@@ -7,7 +7,6 @@ use but_core::{
     tree::create_tree::RejectionReason,
 };
 use but_ctx::Context;
-use but_meta::BranchOrderMetadata;
 use but_oplog::legacy::SnapshotDetails;
 use but_rebase::graph_rebase::{
     CommitMappings, Editor, GraphEditorOptions, Step, SuccessfulRebase,
@@ -167,9 +166,6 @@ pub struct TransactionOptions<'a> {
 ///
 /// Operations only see the workspace and what `options` add to it. See
 /// [`but_graph::init::Options::extra_refs`] for how those references join it.
-///
-/// It opens [`Context::meta()`] itself. A caller must not hold its own open across it: that
-/// writes back what it read when dropped, over what the transaction saved.
 pub fn with_transaction_options<F, T>(
     ctx: &mut Context,
     perm: &mut RepoExclusive,
@@ -187,9 +183,6 @@ where
         extra_mutable_refs,
         extra_immutable_refs,
     } = options;
-    // Opening reads the metadata, so it must happen before the snapshot is prepared, and
-    // dropping writes it back, so it must happen after the snapshot is committed.
-    let mut meta = ctx.meta()?;
     let maybe_oplog_entry = snapshot_details.and_then(|snapshot_details| {
         but_oplog::UnmaterializedOplogSnapshot::from_details_with_refs_and_perm(
             ctx,
@@ -202,7 +195,6 @@ where
 
     let (should_rollback, outcome) = run_transaction(
         ctx,
-        &mut meta,
         perm,
         dry_run,
         extra_mutable_refs,
@@ -216,14 +208,12 @@ where
     {
         tracing::warn!(?err, "couldn't record the transaction in the oplog");
     }
-    drop(meta);
 
     Ok(outcome)
 }
 
 fn run_transaction<F, T>(
     ctx: &mut Context,
-    meta: &mut BranchOrderMetadata,
     perm: &mut RepoExclusive,
     dry_run: DryRun,
     extra_mutable_refs: Vec<FullName>,
@@ -244,11 +234,10 @@ where
                 .cloned()
                 .collect();
             let project_meta = ws.graph.project_meta.clone();
-            ws.refresh_from_head(&repo, &*meta, project_meta, &mut db)?;
+            ws.refresh_from_head(&repo, project_meta, &mut db)?;
         }
         let editor = Editor::create_with_opts(
             &mut ws,
-            meta,
             &repo,
             &mut db,
             &GraphEditorOptions {
@@ -298,7 +287,7 @@ pub struct Transaction<'inner, 'rebase> {
 struct Inner<'rebase> {
     // an Option so we can "take" the rebase, convert it into an editor, perform another rebase,
     // and put the result back.
-    rebase: Option<SuccessfulRebase<'rebase, 'rebase, BranchOrderMetadata>>,
+    rebase: Option<SuccessfulRebase<'rebase, 'rebase>>,
     // Commits given to `squash_commits`, `reword_commit`, etc are allowed to be the original
     // commits from live repo. This is used to map those to the rebased in-memory commits.
     //
@@ -930,10 +919,9 @@ impl<'rebase> Transaction<'_, 'rebase> {
     fn rebase<F, T>(&mut self, f: F) -> anyhow::Result<T>
     where
         F: FnOnce(
-            Editor<'rebase, 'rebase, BranchOrderMetadata>,
+            Editor<'rebase, 'rebase>,
             &CommitMappings,
-        )
-            -> anyhow::Result<(T, SuccessfulRebase<'rebase, 'rebase, BranchOrderMetadata>)>,
+        ) -> anyhow::Result<(T, SuccessfulRebase<'rebase, 'rebase>)>,
     {
         let editor = self
             .inner

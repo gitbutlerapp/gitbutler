@@ -7,9 +7,7 @@ use but_core::{ChangeId, Commit, commit::Headers};
 use but_error::{AnyhowContextExt, Code};
 use but_graph::init::Options;
 use but_testsupport::gix_testtools::tempfile::TempDir;
-use but_testsupport::{
-    CommandExt, InMemoryRefMetadata, git, visualize_commit_graph_all, visualize_tree,
-};
+use but_testsupport::{CommandExt, git, visualize_commit_graph_all, visualize_tree};
 use but_workspace::branch::integrate_branch_upstream::{
     BranchIntegrationStrategy, InitialBranchIntegration, IntegrationDivergenceCommit,
     IntegrationDivergenceTargetRelation, InteractiveIntegration, InteractiveIntegrationStep,
@@ -174,28 +172,18 @@ fn initial_integration_for_branch_with_strategy(
     target_ref_name: Option<&gix::refs::FullNameRef>,
     strategy: BranchIntegrationStrategy,
 ) -> Result<InitialBranchIntegration> {
-    let mut meta = InMemoryRefMetadata::default();
-    let graph = integration_graph_for_branch(ref_name, repo, target_ref_name, &meta)?;
-    let mut workspace = graph.into_workspace()?;
     let mut db = but_testsupport::in_memory_db();
-    get_initial_integration_steps_for_branch(
-        ref_name,
-        strategy,
-        &mut workspace,
-        &mut meta,
-        repo,
-        &mut db,
-    )
+    let graph = integration_graph_for_branch(ref_name, repo, target_ref_name, &mut db)?;
+    let mut workspace = graph.into_workspace()?;
+    get_initial_integration_steps_for_branch(ref_name, strategy, &mut workspace, repo, &mut db)
 }
 
 fn integration_graph_for_branch(
     ref_name: &gix::refs::FullNameRef,
     repo: &gix::Repository,
     target_ref_name: Option<&gix::refs::FullNameRef>,
-    meta: &InMemoryRefMetadata,
+    db: &mut but_db::DbHandle,
 ) -> Result<but_graph::Graph> {
-    // These tests never exercise worktree discovery, so the database stands alone.
-    let mut db = but_testsupport::in_memory_db();
     if let Some(target_ref_name) = target_ref_name {
         let head = repo.head()?;
         let (head_id, head_ref_name) = match head.detach_repo() {
@@ -216,7 +204,7 @@ fn integration_graph_for_branch(
         let options = Options::limited();
         Ok(but_graph::nosegment::workspace(
             repo,
-            meta,
+            &db.meta(),
             but_graph::init::Overlay::default(),
             but_core::ref_metadata::ProjectMeta {
                 target_ref: Some(but_core::ref_metadata::resolve_local_target(
@@ -252,7 +240,7 @@ fn integration_graph_for_branch(
         let options = Options::limited();
         Ok(but_graph::nosegment::workspace(
             repo,
-            meta,
+            &db.meta(),
             but_graph::init::Overlay::default(),
             Default::default(),
             head_ref_name.as_ref().map(|name| name.as_ref()),
@@ -264,13 +252,7 @@ fn integration_graph_for_branch(
         )?
         .graph)
     } else {
-        but_testsupport::graph_from_head(
-            repo,
-            meta,
-            Default::default(),
-            &mut db,
-            Options::limited(),
-        )
+        but_testsupport::graph_from_head(repo, Default::default(), db, Options::limited())
     }
 }
 
@@ -278,10 +260,10 @@ fn integration_workspace_for_branch(
     ref_name: &gix::refs::FullNameRef,
     repo: &gix::Repository,
     target_ref_name: Option<&gix::refs::FullNameRef>,
-) -> Result<(but_graph::Workspace, InMemoryRefMetadata)> {
-    let meta = InMemoryRefMetadata::default();
-    let graph = integration_graph_for_branch(ref_name, repo, target_ref_name, &meta)?;
-    Ok((graph.into_workspace()?, meta))
+) -> Result<(but_graph::Workspace, but_db::DbHandle)> {
+    let mut db = but_testsupport::in_memory_db();
+    let graph = integration_graph_for_branch(ref_name, repo, target_ref_name, &mut db)?;
+    Ok((graph.into_workspace()?, db))
 }
 
 #[test]
@@ -1028,7 +1010,7 @@ pick remote-tip
 
 #[test]
 fn integrate_branch_with_steps_empty_errors_early() -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "ws-ref-ws-commit-single-stack-double-stack",
             |meta| {
@@ -1060,15 +1042,8 @@ fn integrate_branch_with_steps_empty_errors_early() -> Result<()> {
     };
 
     configure_tracking_for_branch_a(&mut repo)?;
-    let err = integrate_branch_with_steps(
-        r("refs/heads/B"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )
-    .expect_err("expected early validation error for empty integration steps");
+    let err = integrate_branch_with_steps(r("refs/heads/B"), integration, &mut ws, &repo, &mut db)
+        .expect_err("expected early validation error for empty integration steps");
     assert!(
         err.to_string()
             .contains("Integration steps cannot be empty"),
@@ -1080,7 +1055,7 @@ fn integrate_branch_with_steps_empty_errors_early() -> Result<()> {
 
 #[test]
 fn integrate_branch_with_steps_rejects_duplicate_prepared_commit() -> Result<()> {
-    let (_tmp, graph, repo, mut meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace",
             |meta| {
@@ -1102,15 +1077,8 @@ fn integrate_branch_with_steps_rejects_duplicate_prepared_commit() -> Result<()>
             },
         ],
     };
-    let err = integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )
-    .expect_err("a repeated commit would alias one editor node and create a self-cycle");
+    let err = integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)
+        .expect_err("a repeated commit would alias one editor node and create a self-cycle");
     assert_eq!(
         err.custom_context().map(|context| context.code),
         Some(Code::PreconditionFailed),
@@ -1127,7 +1095,7 @@ fn integrate_branch_with_steps_rejects_duplicate_prepared_commit() -> Result<()>
 
 #[test]
 fn integrate_branch_with_steps_classifies_a_stale_first_local_commit() -> Result<()> {
-    let (_tmp, graph, repo, mut meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace",
             |meta| {
@@ -1148,15 +1116,8 @@ fn integrate_branch_with_steps_classifies_a_stale_first_local_commit() -> Result
             commit_id: remote_commit,
         }],
     };
-    let err = integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )
-    .expect_err("an integration plan must be refreshed after its boundary commit changes");
+    let err = integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)
+        .expect_err("an integration plan must be refreshed after its boundary commit changes");
     assert_eq!(
         err.custom_context().map(|context| context.code),
         Some(Code::PreconditionFailed),
@@ -1173,7 +1134,7 @@ fn integrate_branch_with_steps_classifies_a_stale_first_local_commit() -> Result
 
 #[test]
 fn integrate_branch_with_steps_accepts_a_duplicate_merge_base_pick_off_path() -> Result<()> {
-    let (_tmp, graph, repo, mut meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace",
             |meta| {
@@ -1204,21 +1165,14 @@ fn integrate_branch_with_steps_accepts_a_duplicate_merge_base_pick_off_path() ->
             commit_id: remote_commit,
         }],
     };
-    integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )?;
+    integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)?;
 
     Ok(())
 }
 
 #[test]
 fn integrate_branch_with_steps_rejects_a_boundary_from_another_branch() -> Result<()> {
-    let (_tmp, graph, repo, mut meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "ws-ref-ws-commit-single-stack-double-stack",
             |meta| {
@@ -1235,15 +1189,8 @@ fn integrate_branch_with_steps_rejects_a_boundary_from_another_branch() -> Resul
             commit_id: repo.rev_parse_single("C")?.detach(),
         }],
     };
-    let err = integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )
-    .expect_err("a boundary on another branch must not delimit the selected branch");
+    let err = integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)
+        .expect_err("a boundary on another branch must not delimit the selected branch");
     assert_eq!(
         err.custom_context().map(|context| context.code),
         Some(Code::PreconditionFailed),
@@ -1262,7 +1209,7 @@ fn integrate_branch_with_steps_rejects_a_boundary_from_another_branch() -> Resul
 
 #[test]
 fn integrate_branch_with_merge_step_does_not_require_preceding_commit() -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace",
             |meta| {
@@ -1299,14 +1246,8 @@ fn integrate_branch_with_merge_step_does_not_require_preceding_commit() -> Resul
     };
 
     configure_tracking_for_branch_a(&mut repo)?;
-    let rebase = integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )?;
+    let rebase =
+        integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)?;
     rebase.materialize(Default::default())?;
 
     snapbox::assert_data_eq!(
@@ -1332,7 +1273,7 @@ fn integrate_branch_with_merge_step_does_not_require_preceding_commit() -> Resul
 
 #[test]
 fn integrate_upstream_commits_into_local() -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace",
             |meta| {
@@ -1384,14 +1325,8 @@ fn integrate_upstream_commits_into_local() -> Result<()> {
     };
 
     configure_tracking_for_branch_a(&mut repo)?;
-    let rebase = integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )?;
+    let rebase =
+        integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)?;
     rebase.materialize(Default::default())?;
 
     snapbox::assert_data_eq!(
@@ -1415,7 +1350,7 @@ fn integrate_upstream_commits_into_local() -> Result<()> {
 
 #[test]
 fn integrate_upstream_commits_into_local_with_merge_step() -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace",
             |meta| {
@@ -1460,14 +1395,8 @@ fn integrate_upstream_commits_into_local_with_merge_step() -> Result<()> {
     };
 
     configure_tracking_for_branch_a(&mut repo)?;
-    let rebase = integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )?;
+    let rebase =
+        integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)?;
     rebase.materialize(Default::default())?;
 
     snapbox::assert_data_eq!(
@@ -1531,7 +1460,7 @@ fn integrate_upstream_commits_into_local_with_merge_step() -> Result<()> {
 
 #[test]
 fn integrate_upstream_commits_into_local_with_all_locals_then_merge_second_remote() -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace",
             |meta| {
@@ -1562,14 +1491,8 @@ fn integrate_upstream_commits_into_local_with_all_locals_then_merge_second_remot
     };
 
     configure_tracking_for_branch_a(&mut repo)?;
-    let rebase = integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )?;
+    let rebase =
+        integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)?;
     rebase.materialize(Default::default())?;
 
     snapbox::assert_data_eq!(
@@ -1607,7 +1530,7 @@ fn integrate_upstream_commits_into_local_with_all_locals_then_merge_second_remot
 
 #[test]
 fn integrate_upstream_commits_into_local_with_two_merges_in_sequence() -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace",
             |meta| {
@@ -1642,14 +1565,8 @@ fn integrate_upstream_commits_into_local_with_two_merges_in_sequence() -> Result
     };
 
     configure_tracking_for_branch_a(&mut repo)?;
-    let rebase = integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )?;
+    let rebase =
+        integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)?;
     rebase.materialize(Default::default())?;
 
     snapbox::assert_data_eq!(
@@ -1704,7 +1621,7 @@ fn integrate_upstream_commits_into_local_with_two_merges_in_sequence() -> Result
 
 #[test]
 fn integrate_upstream_commits_into_local_with_remote_on_top() -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace",
             |meta| {
@@ -1755,14 +1672,8 @@ fn integrate_upstream_commits_into_local_with_remote_on_top() -> Result<()> {
     };
 
     configure_tracking_for_branch_a(&mut repo)?;
-    let rebase = integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )?;
+    let rebase =
+        integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)?;
     rebase.materialize(Default::default())?;
 
     snapbox::assert_data_eq!(
@@ -1786,7 +1697,7 @@ fn integrate_upstream_commits_into_local_with_remote_on_top() -> Result<()> {
 
 #[test]
 fn integrate_upstream_commits_into_local_with_remote_interlaced() -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace",
             |meta| {
@@ -1837,14 +1748,8 @@ fn integrate_upstream_commits_into_local_with_remote_interlaced() -> Result<()> 
     };
 
     configure_tracking_for_branch_a(&mut repo)?;
-    let rebase = integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )?;
+    let rebase =
+        integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)?;
     rebase.materialize(Default::default())?;
 
     snapbox::assert_data_eq!(
@@ -1867,7 +1772,7 @@ fn integrate_upstream_commits_into_local_with_remote_interlaced() -> Result<()> 
 
 #[test]
 fn integrate_upstream_commits_into_local_with_remote_one_local_one_remote() -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace",
             |meta| {
@@ -1910,14 +1815,8 @@ fn integrate_upstream_commits_into_local_with_remote_one_local_one_remote() -> R
     };
 
     configure_tracking_for_branch_a(&mut repo)?;
-    let rebase = integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )?;
+    let rebase =
+        integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)?;
     rebase.materialize(Default::default())?;
 
     snapbox::assert_data_eq!(
@@ -1940,7 +1839,7 @@ fn integrate_upstream_commits_into_local_with_remote_one_local_one_remote() -> R
 #[test]
 fn integrate_upstream_commits_into_local_with_remote_one_local_one_remote_and_extra_local_ref()
 -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace",
             |meta| {
@@ -1985,14 +1884,8 @@ fn integrate_upstream_commits_into_local_with_remote_one_local_one_remote_and_ex
     };
 
     configure_tracking_for_branch_a(&mut repo)?;
-    let rebase = integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )?;
+    let rebase =
+        integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)?;
     rebase.materialize(Default::default())?;
 
     snapbox::assert_data_eq!(
@@ -2016,7 +1909,7 @@ fn integrate_upstream_commits_into_local_with_remote_one_local_one_remote_and_ex
 
 #[test]
 fn integrate_upstream_commits_into_local_with_only_remote_commits() -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace",
             |meta| {
@@ -2060,14 +1953,8 @@ fn integrate_upstream_commits_into_local_with_only_remote_commits() -> Result<()
     };
 
     configure_tracking_for_branch_a(&mut repo)?;
-    let rebase = integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )?;
+    let rebase =
+        integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)?;
     rebase.materialize(Default::default())?;
 
     snapbox::assert_data_eq!(
@@ -2086,7 +1973,7 @@ fn integrate_upstream_commits_into_local_with_only_remote_commits() -> Result<()
 
 #[test]
 fn integrate_upstream_commits_when_remote_is_ahead_of_local() -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-advanced-with-workspace",
             |meta| {
@@ -2112,7 +1999,6 @@ fn integrate_upstream_commits_when_remote_is_ahead_of_local() -> Result<()> {
         r("refs/heads/A"),
         BranchIntegrationStrategy::PullRebase,
         &mut ws,
-        &mut meta,
         &repo,
         &mut db,
     )?;
@@ -2147,7 +2033,6 @@ pick remote-commit
         r("refs/heads/A"),
         initial.integration,
         &mut ws,
-        &mut meta,
         &repo,
         &mut db,
     )?;
@@ -2170,7 +2055,6 @@ pick remote-commit
 struct IntegratedBranchA {
     _tmp: TempDir,
     repo: gix::Repository,
-    meta: but_meta::VirtualBranchesMetadata,
     db: but_db::DbHandle,
     labels: Vec<(gix::ObjectId, &'static str)>,
     plan: String,
@@ -2206,7 +2090,6 @@ impl IntegratedBranchA {
     fn next_plan_step_count(&mut self) -> Result<usize> {
         let mut workspace = but_testsupport::graph_from_head(
             &self.repo,
-            &self.meta,
             Default::default(),
             &mut self.db,
             Options::limited(),
@@ -2216,7 +2099,6 @@ impl IntegratedBranchA {
             r("refs/heads/A"),
             BranchIntegrationStrategy::PullRebase,
             &mut workspace,
-            &mut self.meta,
             &self.repo,
             &mut self.db,
         )?
@@ -2244,7 +2126,7 @@ fn integrate_branch_a(
     other_stacks: &[&str],
     labels: &[(&str, &'static str)],
 ) -> Result<IntegratedBranchA> {
-    let (tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(scenario, |meta| {
             add_stack_with_segments(meta, 1, "A", StackState::InWorkspace, &[]);
             for (stack_id, name) in (2..).zip(other_stacks) {
@@ -2262,7 +2144,6 @@ fn integrate_branch_a(
         r("refs/heads/A"),
         strategy,
         &mut ws,
-        &mut meta,
         &repo,
         &mut db,
     )?;
@@ -2271,7 +2152,6 @@ fn integrate_branch_a(
         r("refs/heads/A"),
         initial.integration,
         &mut ws,
-        &mut meta,
         &repo,
         &mut db,
     )?
@@ -2280,7 +2160,6 @@ fn integrate_branch_a(
     Ok(IntegratedBranchA {
         _tmp: tmp,
         repo,
-        meta,
         db,
         labels,
         plan,
@@ -2467,7 +2346,7 @@ d43de54
 /// second one directly.
 #[test]
 fn integrate_upstream_commit_below_local_merge_stacked_on_a_branch() -> Result<()> {
-    let (_tmp, _graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, _graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "local-merge-with-remote-advanced-with-workspace",
             |meta| {
@@ -2476,20 +2355,14 @@ fn integrate_upstream_commit_below_local_merge_stacked_on_a_branch() -> Result<(
         )?;
     add_local_ref_at_ref(&repo, "low", "A~1")?;
     configure_tracking_for_branch_a(&mut repo)?;
-    let mut ws = but_testsupport::graph_from_head(
-        &repo,
-        &meta,
-        Default::default(),
-        &mut db,
-        Options::limited(),
-    )?
-    .into_workspace()?;
+    let mut ws =
+        but_testsupport::graph_from_head(&repo, Default::default(), &mut db, Options::limited())?
+            .into_workspace()?;
 
     let initial = get_initial_integration_steps_for_branch(
         r("refs/heads/A"),
         BranchIntegrationStrategy::PullRebase,
         &mut ws,
-        &mut meta,
         &repo,
         &mut db,
     )?;
@@ -2497,7 +2370,6 @@ fn integrate_upstream_commit_below_local_merge_stacked_on_a_branch() -> Result<(
         r("refs/heads/A"),
         initial.integration,
         &mut ws,
-        &mut meta,
         &repo,
         &mut db,
     )?
@@ -2527,7 +2399,7 @@ fn integrate_into_merge_stacked_on_a_branch(
     commit: &str,
     plan: impl FnOnce(&gix::Repository) -> Result<Vec<InteractiveIntegrationStep>>,
 ) -> Result<(String, String)> {
-    let (_tmp, _graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, _graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "local-merge-with-remote-advanced-with-workspace",
             |meta| {
@@ -2541,23 +2413,11 @@ fn integrate_into_merge_stacked_on_a_branch(
         first_local_not_integrated: Some(repo.rev_parse_single("A")?.detach()),
         steps: plan(&repo)?,
     };
-    let mut ws = but_testsupport::graph_from_head(
-        &repo,
-        &meta,
-        Default::default(),
-        &mut db,
-        Options::limited(),
-    )?
-    .into_workspace()?;
-    integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )?
-    .materialize(Default::default())?;
+    let mut ws =
+        but_testsupport::graph_from_head(&repo, Default::default(), &mut db, Options::limited())?
+            .into_workspace()?;
+    integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)?
+        .materialize(Default::default())?;
     let tree = repo
         .find_commit(repo.rev_parse_single(commit)?)?
         .tree_id()?;
@@ -2668,7 +2528,7 @@ d43de54
 fn integrate_into_diverged_branch_stacked_on_low(
     plan: impl FnOnce(&gix::Repository) -> Result<Vec<InteractiveIntegrationStep>>,
 ) -> Result<String> {
-    let (_tmp, _graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, _graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace",
             |meta| {
@@ -2685,7 +2545,6 @@ fn integrate_into_diverged_branch_stacked_on_low(
     db.worktree_meta_mut().mark_adopted()?;
     let mut ws = but_testsupport::graph_from_head(
         &repo,
-        &meta,
         Default::default(),
         &mut db,
         Options {
@@ -2694,15 +2553,8 @@ fn integrate_into_diverged_branch_stacked_on_low(
         },
     )?
     .into_workspace()?;
-    integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )?
-    .materialize(Default::default())?;
+    integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)?
+        .materialize(Default::default())?;
     normalized_graph_snapshot(&repo)
 }
 
@@ -2829,17 +2681,15 @@ fn leaving_out_a_merge_of_commits_that_conflict_with_upstream_succeeds() -> Resu
             },
         ],
     };
-    let (mut workspace, mut meta) = integration_workspace_for_branch(
+    let (mut workspace, mut db) = integration_workspace_for_branch(
         r("refs/heads/A"),
         &repo,
         Some(r("refs/remotes/origin/main")),
     )?;
-    let mut db = but_testsupport::in_memory_db();
     integrate_branch_with_steps(
         r("refs/heads/A"),
         integration,
         &mut workspace,
-        &mut meta,
         &repo,
         &mut db,
     )?
@@ -3054,7 +2904,6 @@ fn integrate_upstream_merge_of_another_stack_that_is_behind_locally() -> Result<
     configure_tracking_for_branch(&mut out.repo, "C")?;
     let mut workspace = but_testsupport::graph_from_head(
         &out.repo,
-        &out.meta,
         Default::default(),
         &mut out.db,
         Options::limited(),
@@ -3064,7 +2913,6 @@ fn integrate_upstream_merge_of_another_stack_that_is_behind_locally() -> Result<
         r("refs/heads/C"),
         BranchIntegrationStrategy::PullRebase,
         &mut workspace,
-        &mut out.meta,
         &out.repo,
         &mut out.db,
     )?;
@@ -3072,7 +2920,6 @@ fn integrate_upstream_merge_of_another_stack_that_is_behind_locally() -> Result<
         r("refs/heads/C"),
         initial.integration,
         &mut workspace,
-        &mut out.meta,
         &out.repo,
         &mut out.db,
     )?
@@ -3179,7 +3026,7 @@ d43de54
 
 #[test]
 fn integrate_remote_advanced_branch_with_parallel_empty_branch() -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-advanced-with-empty-top-branch",
             |meta| {
@@ -3205,7 +3052,6 @@ fn integrate_remote_advanced_branch_with_parallel_empty_branch() -> Result<()> {
         r("refs/heads/feature-foo"),
         BranchIntegrationStrategy::PullRebase,
         &mut ws,
-        &mut meta,
         &repo,
         &mut db,
     )?;
@@ -3228,7 +3074,6 @@ pick remote-commit
         r("refs/heads/feature-foo"),
         initial.integration,
         &mut ws,
-        &mut meta,
         &repo,
         &mut db,
     )?;
@@ -3252,7 +3097,7 @@ pick remote-commit
 
 #[test]
 fn initial_pull_rebase_plan_includes_workspace_local_commits_above_branch_ref() -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-advanced-with-local-workspace-commit",
             |meta| {
@@ -3279,7 +3124,6 @@ fn initial_pull_rebase_plan_includes_workspace_local_commits_above_branch_ref() 
         r("refs/heads/A"),
         BranchIntegrationStrategy::PullRebase,
         &mut ws,
-        &mut meta,
         &repo,
         &mut db,
     )?;
@@ -3319,7 +3163,6 @@ pick local-commit-3
         r("refs/heads/A"),
         initial.integration,
         &mut ws,
-        &mut meta,
         &repo,
         &mut db,
     )?;
@@ -3342,7 +3185,7 @@ pick local-commit-3
 
 #[test]
 fn integrate_initial_pull_rebase_plan_for_one_local_and_one_remote_commit() -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace",
             |meta| {
@@ -3356,7 +3199,6 @@ fn integrate_initial_pull_rebase_plan_for_one_local_and_one_remote_commit() -> R
         r("refs/heads/A"),
         BranchIntegrationStrategy::PullRebase,
         &mut ws,
-        &mut meta,
         &repo,
         &mut db,
     )?;
@@ -3388,7 +3230,6 @@ pick local-tip
         r("refs/heads/A"),
         initial.integration,
         &mut ws,
-        &mut meta,
         &repo,
         &mut db,
     )?;
@@ -3412,7 +3253,7 @@ pick local-tip
 
 #[test]
 fn integrate_upstream_commits_into_local_with_squashed_local_commits() -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace",
             |meta| {
@@ -3447,14 +3288,8 @@ fn integrate_upstream_commits_into_local_with_squashed_local_commits() -> Result
     };
 
     configure_tracking_for_branch_a(&mut repo)?;
-    let rebase = integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )?;
+    let rebase =
+        integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)?;
     rebase.materialize(Default::default())?;
 
     snapbox::assert_data_eq!(
@@ -3477,7 +3312,7 @@ fn integrate_upstream_commits_into_local_with_squashed_local_commits() -> Result
 
 #[test]
 fn integrate_upstream_commits_into_local_with_squashed_remote_commits() -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace",
             |meta| {
@@ -3512,14 +3347,8 @@ fn integrate_upstream_commits_into_local_with_squashed_remote_commits() -> Resul
     };
 
     configure_tracking_for_branch_a(&mut repo)?;
-    let rebase = integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )?;
+    let rebase =
+        integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)?;
     rebase.materialize(Default::default())?;
 
     snapbox::assert_data_eq!(
@@ -3545,7 +3374,7 @@ fn integrate_upstream_commits_into_local_with_squashed_remote_commits() -> Resul
 
 #[test]
 fn integrate_upstream_commits_into_local_with_squashed_remote_into_local_commits() -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace",
             |meta| {
@@ -3578,14 +3407,8 @@ fn integrate_upstream_commits_into_local_with_squashed_remote_into_local_commits
     };
 
     configure_tracking_for_branch_a(&mut repo)?;
-    let rebase = integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )?;
+    let rebase =
+        integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)?;
     rebase.materialize(Default::default())?;
 
     snapbox::assert_data_eq!(
@@ -3607,7 +3430,7 @@ fn integrate_upstream_commits_into_local_with_squashed_remote_into_local_commits
 
 #[test]
 fn integrate_upstream_commits_into_local_with_squashed_remote_into_local_conflicts() -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace-conflicting",
             |meta| {
@@ -3643,14 +3466,8 @@ fn integrate_upstream_commits_into_local_with_squashed_remote_into_local_conflic
     };
 
     configure_tracking_for_branch_a(&mut repo)?;
-    let rebase = integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )?;
+    let rebase =
+        integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)?;
     rebase.materialize(Default::default())?;
 
     snapbox::assert_data_eq!(
@@ -3702,7 +3519,7 @@ GitButler-Conflict: This is a GitButler-managed conflicted commit. Files are aut
 
 #[test]
 fn integrate_upstream_commits_into_local_with_merge_remote_into_local_conflicts() -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace-conflicting",
             |meta| {
@@ -3740,14 +3557,8 @@ fn integrate_upstream_commits_into_local_with_merge_remote_into_local_conflicts(
     };
 
     configure_tracking_for_branch_a(&mut repo)?;
-    let rebase = integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )?;
+    let rebase =
+        integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)?;
     rebase.materialize(Default::default())?;
 
     snapbox::assert_data_eq!(
@@ -3815,7 +3626,7 @@ fn integrate_upstream_commits_into_local_with_merge_remote_into_local_conflicts(
 #[test]
 fn integrate_upstream_commits_into_local_with_merge_remote_into_local_conflicts_preview()
 -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace-conflicting",
             |meta| {
@@ -3842,14 +3653,8 @@ fn integrate_upstream_commits_into_local_with_merge_remote_into_local_conflicts_
     };
 
     configure_tracking_for_branch_a(&mut repo)?;
-    let rebase = integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )?;
+    let rebase =
+        integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)?;
     let preview_graph = rebase.overlayed_graph()?;
     let preview_workspace = preview_graph.into_workspace()?;
     let ref_info = but_workspace::graph_to_ref_info(
@@ -3872,7 +3677,7 @@ fn integrate_upstream_commits_into_local_with_merge_remote_into_local_conflicts_
 
 #[test]
 fn integrate_upstream_precomputes_squash_before_later_step_graph_rewiring() -> Result<()> {
-    let (_tmp, graph, mut repo, mut meta, _description, mut db) =
+    let (_tmp, graph, mut repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace",
             |meta| {
@@ -3903,14 +3708,8 @@ fn integrate_upstream_precomputes_squash_before_later_step_graph_rewiring() -> R
     };
 
     configure_tracking_for_branch_a(&mut repo)?;
-    let rebase = integrate_branch_with_steps(
-        r("refs/heads/A"),
-        integration,
-        &mut ws,
-        &mut meta,
-        &repo,
-        &mut db,
-    )?;
+    let rebase =
+        integrate_branch_with_steps(r("refs/heads/A"), integration, &mut ws, &repo, &mut db)?;
     rebase.materialize(Default::default())?;
 
     let mut current_commit_id = repo.rev_parse_single("A")?.detach();
@@ -3936,7 +3735,7 @@ fn integrate_upstream_precomputes_squash_before_later_step_graph_rewiring() -> R
 
 #[test]
 fn initial_steps_remote_diverged_with_workspace_are_in_application_order() -> Result<()> {
-    let (_tmp, _graph, mut repo, mut _meta, _description, _db) =
+    let (_tmp, _graph, mut repo, _description, _db) =
         named_writable_scenario_with_description_and_graph(
             "remote-diverged-with-workspace",
             |meta| {
@@ -4186,17 +3985,15 @@ fn apply_initial_steps_example_2_also_applies_integrated_local_commits() -> Resu
         "example 2 should still omit integrated local commits from the editable plan"
     );
 
-    let (mut workspace, mut meta) = integration_workspace_for_branch(
+    let (mut workspace, mut db) = integration_workspace_for_branch(
         r("refs/heads/A"),
         &repo,
         Some(r("refs/remotes/origin/main")),
     )?;
-    let mut db = but_testsupport::in_memory_db();
     let rebase = integrate_branch_with_steps(
         r("refs/heads/A"),
         initial.integration,
         &mut workspace,
-        &mut meta,
         &repo,
         &mut db,
     )?;
@@ -4250,17 +4047,15 @@ fn apply_initial_steps_does_not_replay_an_upstream_commit_already_merged_locally
         vec![upstream_tip, local_tip],
         "the plan should omit the upstream commit already reachable through the local merge",
     );
-    let (mut workspace, mut meta) = integration_workspace_for_branch(
+    let (mut workspace, mut db) = integration_workspace_for_branch(
         r("refs/heads/A"),
         &repo,
         Some(r("refs/remotes/origin/main")),
     )?;
-    let mut db = but_testsupport::in_memory_db();
     let rebase = integrate_branch_with_steps(
         r("refs/heads/A"),
         initial.integration,
         &mut workspace,
-        &mut meta,
         &repo,
         &mut db,
     )?;
@@ -4320,17 +4115,15 @@ fn pick_remote_replays_upstream_commit_only_reachable_through_discarded_local_me
         "pick-remote should keep upstream commits whose containing local merge is discarded",
     );
 
-    let (mut workspace, mut meta) = integration_workspace_for_branch(
+    let (mut workspace, mut db) = integration_workspace_for_branch(
         r("refs/heads/A"),
         &repo,
         Some(r("refs/remotes/origin/main")),
     )?;
-    let mut db = but_testsupport::in_memory_db();
     integrate_branch_with_steps(
         r("refs/heads/A"),
         initial.integration,
         &mut workspace,
-        &mut meta,
         &repo,
         &mut db,
     )?
@@ -4365,17 +4158,15 @@ fn pick_remote_does_not_replay_upstream_commit_reachable_below_rebuild_boundary(
         vec![upstream_tip],
         "pick-remote should omit upstream commits retained below the rebuild boundary",
     );
-    let (mut workspace, mut meta) = integration_workspace_for_branch(
+    let (mut workspace, mut db) = integration_workspace_for_branch(
         r("refs/heads/A"),
         &repo,
         Some(r("refs/remotes/origin/main")),
     )?;
-    let mut db = but_testsupport::in_memory_db();
     integrate_branch_with_steps(
         r("refs/heads/A"),
         initial.integration,
         &mut workspace,
-        &mut meta,
         &repo,
         &mut db,
     )?

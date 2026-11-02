@@ -247,7 +247,6 @@ fn restore_snapshot_replaces_branch_order() -> anyhow::Result<()> {
 
 #[test]
 fn undo_restores_branch_metadata() -> anyhow::Result<()> {
-    use but_core::RefMetadata as _;
     use but_meta::virtual_branches_legacy_types::VirtualBranches;
 
     let Test { repo, ctx } = &mut Test::from_scenario("one-stack-two-commits", &["A"]);
@@ -263,9 +262,18 @@ fn undo_restores_branch_metadata() -> anyhow::Result<()> {
     )?)?;
     assert_eq!(expected.branches.len(), 1, "the snapshot holds stack A");
 
-    ctx.legacy_meta()?.remove("refs/heads/A".try_into()?)?;
+    ctx.db
+        .get_cache_mut()?
+        .meta_mut()?
+        .remove("refs/heads/A".try_into()?)?;
     assert!(
-        ctx.legacy_meta()?.data().branches.is_empty(),
+        ctx.db
+            .get_cache()?
+            .virtual_branches()
+            .get_snapshot()?
+            .unwrap_or_default()
+            .stacks
+            .is_empty(),
         "stack A is gone before the restore"
     );
 
@@ -276,8 +284,14 @@ fn undo_restores_branch_metadata() -> anyhow::Result<()> {
     )?;
 
     assert_eq!(
-        ctx.legacy_meta()?.data(),
-        &expected,
+        but_db::legacy::snapshot_to_legacy(
+            &ctx.db
+                .get_cache()?
+                .virtual_branches()
+                .get_snapshot()?
+                .unwrap_or_default()
+        )?,
+        expected,
         "the database holds the snapshot's branches"
     );
     Ok(())
@@ -286,6 +300,12 @@ fn undo_restores_branch_metadata() -> anyhow::Result<()> {
 #[test]
 fn restore_snapshot_restores_explicitly_empty_branch_order() -> anyhow::Result<()> {
     let Test { ctx, .. } = &mut Test::from_scenario("one-stack-two-commits", &["A"]);
+    ctx.db
+        .get_cache_mut()?
+        .branch_order_mut()?
+        .replace_snapshot(&but_db::BranchOrderSnapshot {
+            entries: Vec::new(),
+        })?;
     let mut guard = ctx.exclusive_worktree_access();
     let snapshot_id = ctx.create_snapshot(
         SnapshotDetails::new(OperationKind::OnDemandSnapshot),
@@ -816,6 +836,90 @@ fn restore_reverts_a_target_commit_only_change() -> anyhow::Result<()> {
 }
 
 #[test]
+fn snapshots_and_restore_leave_live_toml_alone() -> anyhow::Result<()> {
+    let Test { ctx, .. } = &mut Test::default();
+    configure_default_target(ctx)?;
+    let legacy_path = ctx.project_data_dir().join("virtual_branches.toml");
+    let mut metadata = ctx
+        .db
+        .get_cache()?
+        .virtual_branches()
+        .get_snapshot()?
+        .unwrap_or_default();
+    let saved_base = ctx
+        .project_meta()?
+        .resolve_target_commit(&*ctx.repo.get()?)?
+        .to_string();
+    metadata.state.last_pushed_base_sha = Some(saved_base.clone());
+    ctx.db
+        .get_cache_mut()?
+        .virtual_branches_mut()?
+        .replace_snapshot(&metadata)?;
+    if legacy_path.exists() {
+        fs::remove_file(&legacy_path)?;
+    }
+
+    let mut workspace_meta = ctx
+        .db
+        .get_cache()?
+        .meta()
+        .workspace(but_core::WORKSPACE_REF_NAME.try_into()?)?;
+    workspace_meta.ref_info.updated_at = Some(gix::date::Time::new(12345, 3600));
+    ctx.db
+        .get_cache_mut()?
+        .meta_mut()?
+        .set_workspace(&workspace_meta)?;
+    let saved_ref_info = ctx.db.get_cache()?.meta().ref_info_snapshot()?;
+    let mut guard = ctx.exclusive_worktree_access();
+    let snapshot = ctx.create_snapshot(
+        SnapshotDetails::new(OperationKind::OnDemandSnapshot),
+        guard.write_permission(),
+    )?;
+    assert!(
+        !legacy_path.exists(),
+        "taking a snapshot does not create legacy TOML"
+    );
+    metadata.state.last_pushed_base_sha = None;
+    ctx.db
+        .get_cache_mut()?
+        .virtual_branches_mut()?
+        .replace_snapshot(&metadata)?;
+    ctx.db
+        .get_cache_mut()?
+        .meta_mut()?
+        .restore_ref_info(&but_db::RefInfoSnapshot::default())?;
+    let stale = "retired branch metadata";
+    fs::write(&legacy_path, stale)?;
+    ctx.restore_snapshot(
+        snapshot,
+        RestoreKind::RestoreFromSnapshotViaUndo,
+        guard.write_permission(),
+    )?;
+    assert_eq!(
+        fs::read_to_string(&legacy_path)?,
+        stale,
+        "restoring a snapshot leaves the old TOML file alone"
+    );
+    assert_eq!(
+        ctx.db
+            .get_cache()?
+            .virtual_branches()
+            .get_snapshot()?
+            .unwrap_or_default()
+            .state
+            .last_pushed_base_sha,
+        Some(saved_base),
+        "the snapshot restores metadata directly to the database"
+    );
+    assert_eq!(
+        ctx.db.get_cache()?.meta().ref_info_snapshot()?,
+        saved_ref_info,
+        "snapshot restore preserves workspace existence and reference timestamps"
+    );
+    Ok(())
+}
+
+#[test]
 fn malformed_project_meta_fails_before_restore_mutates_state() -> anyhow::Result<()> {
     let Test { repo, ctx, .. } = &mut Test::default();
     configure_default_target(ctx)?;
@@ -832,6 +936,9 @@ fn malformed_project_meta_fails_before_restore_mutates_state() -> anyhow::Result
     )?;
     let before_meta = ctx.project_meta()?;
     let before_oplog_head = ctx.oplog_head()?;
+    let live_path = ctx.project_data_dir().join("virtual_branches.toml");
+    let before_toml = fs::read(&live_path).ok();
+    let before_workspace_meta = ctx.db.get_cache()?.virtual_branches().get_snapshot()?;
 
     let error = ctx
         .restore_snapshot(
@@ -853,6 +960,16 @@ fn malformed_project_meta_fails_before_restore_mutates_state() -> anyhow::Result
         ctx.oplog_head()?,
         before_oplog_head,
         "a failed restore does not advance the oplog head"
+    );
+    assert_eq!(
+        fs::read(live_path).ok(),
+        before_toml,
+        "a failed restore does not rewrite virtual_branches.toml"
+    );
+    assert_eq!(
+        ctx.db.get_cache()?.virtual_branches().get_snapshot()?,
+        before_workspace_meta,
+        "a failed restore does not change workspace metadata"
     );
     Ok(())
 }
