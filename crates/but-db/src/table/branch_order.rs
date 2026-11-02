@@ -17,11 +17,11 @@ CREATE INDEX IF NOT EXISTS `idx_branch_order_parent_ref_name` ON `branch_order`(
 )];
 
 pub struct BranchOrderHandle<'conn> {
-    conn: &'conn rusqlite::Connection,
+    pub(crate) conn: &'conn rusqlite::Connection,
 }
 
 pub struct BranchOrderHandleMut<'conn> {
-    sp: rusqlite::Savepoint<'conn>,
+    pub(crate) sp: rusqlite::Savepoint<'conn>,
 }
 
 /// Complete persisted branch-order state, suitable for snapshots and restoration.
@@ -262,6 +262,35 @@ impl BranchOrderHandleMut<'_> {
     pub fn remove_reference(self, ref_name: &str) -> rusqlite::Result<()> {
         let sp = self.sp;
         remove_reference_in_savepoint(&sp, ref_name)?;
+        sp.commit()
+    }
+
+    pub fn rename_reference(self, old_ref_name: &str, new_ref_name: &str) -> rusqlite::Result<()> {
+        let sp = self.sp;
+        if old_ref_name == new_ref_name {
+            sp.commit()?;
+            return Ok(());
+        }
+
+        let order = BranchOrderHandle { conn: &sp };
+        let has_old = order.has_reference(old_ref_name)? || order.child_of(old_ref_name)?.is_some();
+        if !has_old {
+            sp.commit()?;
+            return Ok(());
+        }
+        if order.has_reference(new_ref_name)? || order.child_of(new_ref_name)?.is_some() {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+
+        sp.execute(
+            "UPDATE branch_order SET parent_ref_name = ?1 WHERE parent_ref_name = ?2",
+            [new_ref_name, old_ref_name],
+        )?;
+        sp.execute(
+            "UPDATE branch_order SET branch_ref_name = ?1 WHERE branch_ref_name = ?2",
+            [new_ref_name, old_ref_name],
+        )?;
+
         sp.commit()
     }
 

@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use but_core::{
-    ObjectStorageExt as _, RefMetadata,
+    ObjectStorageExt as _,
     worktree::{checkout::Options, safe_checkout_from_head},
 };
 use gix::{
@@ -299,7 +299,7 @@ fn head_checkout(checkouts: &[PaddedCheckout<'_>]) -> Result<Option<HeadCheckout
     }))
 }
 
-impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
+impl<'ws, 'graph> SuccessfulRebase<'ws, 'graph> {
     /// Materializes a history rewrite, and records how its branches stack in the metadata.
     ///
     /// The editor's own checkout and the visible linked worktrees move off a branch the rewrite
@@ -310,21 +310,20 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
     pub fn materialize(
         mut self,
         materialize_options: MaterializeOptions,
-    ) -> Result<MaterializeOutcome<'ws, 'graph, M>> {
+    ) -> Result<MaterializeOutcome<'ws, 'graph>> {
         let branch_stacks = self.branch_stacks()?;
         let mut repo = self.repo.clone();
         let checkouts = self.padded_checkouts()?;
         let mut ref_edits = self.padded_ref_edits(&checkouts)?;
         if !self.updates_references(&checkouts, &ref_edits) {
             let extra_refs_to_refresh = branch_stacks
-                .persist(self.meta)?
+                .persist(self.db)?
                 .then(|| self.extra_refs_after_rebase())
                 .transpose()?;
             return Ok(MaterializeOutcome {
                 graph: self.graph,
                 history: self.history,
                 workspace: self.workspace,
-                meta: self.meta,
                 db: self.db,
                 conflicted_checkouts: Vec::new(),
                 extra_refs_to_refresh,
@@ -414,28 +413,27 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
         if let Err(err) = repo.delete_local_branches(deleted_branches) {
             tracing::warn!(?err, "deleted branches kept their local configuration");
         }
-        branch_stacks.persist(self.meta)?;
+        branch_stacks.persist(self.db)?;
         let extra_refs_to_refresh = Some(self.extra_refs_after_rebase()?);
 
         Ok(MaterializeOutcome {
             graph: self.graph,
             history: self.history,
             workspace: self.workspace,
-            meta: self.meta,
             db: self.db,
             conflicted_checkouts,
             extra_refs_to_refresh,
         })
     }
 
-    pub fn materialize_without_checkout(self) -> Result<MaterializeOutcome<'ws, 'graph, M>> {
+    pub fn materialize_without_checkout(self) -> Result<MaterializeOutcome<'ws, 'graph>> {
         self.materialize(MaterializeOptions {
             without_checkout: true,
         })
     }
 }
 
-impl<M: RefMetadata> MaterializeOutcome<'_, '_, M> {
+impl MaterializeOutcome<'_, '_> {
     /// Refreshes [`Self::workspace`] from `HEAD` in `repo`, so it shows what was materialized.
     ///
     /// Does nothing if materializing changed nothing the workspace shows. Only call this if
@@ -448,6 +446,6 @@ impl<M: RefMetadata> MaterializeOutcome<'_, '_, M> {
         self.workspace.graph.options.extra_refs = extra_refs;
         let project_meta = self.workspace.graph.project_meta.clone();
         self.workspace
-            .refresh_from_head(repo, &*self.meta, project_meta, &mut *self.db)
+            .refresh_from_head(repo, project_meta, self.db)
     }
 }

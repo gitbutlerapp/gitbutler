@@ -1,7 +1,7 @@
 use anyhow::Context;
 use bstr::BStr;
 use but_core::{
-    RefMetadata, extract_remote_name_and_short_name,
+    extract_remote_name_and_short_name,
     ref_metadata::{ProjectedWorkspaceStack, StackId},
 };
 use petgraph::Direction;
@@ -42,7 +42,6 @@ impl Workspace {
     pub fn refresh_from_head(
         &mut self,
         repo: &gix::Repository,
-        meta: &impl RefMetadata,
         project_meta: but_core::ref_metadata::ProjectMeta,
         db: &mut but_db::DbHandle,
     ) -> anyhow::Result<()> {
@@ -55,15 +54,16 @@ impl Workspace {
                 extra_heads.push(reference.peel_to_commit()?.id);
             }
         }
+        let worktree_tips = crate::init::discover_worktree_tips(repo, db, options.worktrees)?;
         let mut workspace = crate::nosegment::workspace(
             repo,
-            meta,
+            &db.meta(),
             crate::init::Overlay::default(),
             project_meta,
             head.referent_name(),
             head.id().map(|id| id.detach()),
             extra_heads,
-            crate::init::discover_worktree_tips(repo, db, options.worktrees)?,
+            worktree_tips,
             options.collect_tags,
             options.commits_limit_hint,
         )?;

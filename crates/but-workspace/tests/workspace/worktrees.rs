@@ -2,7 +2,6 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 use bstr::{BStr, ByteSlice};
-use but_core::RefMetadata as _;
 use but_workspace::branch::create_reference::{Anchor, Position::*};
 use but_workspace::ref_info::LocalCommitRelation;
 use but_workspace::ui::PushStatus;
@@ -15,10 +14,10 @@ use crate::utils::writable_scenario_slow;
 /// does, and project the result.
 fn ref_info_with_worktree_tips(
     repo: &gix::Repository,
-    meta: &impl but_core::RefMetadata,
+    db: &mut but_db::DbHandle,
 ) -> Result<but_workspace::RefInfo> {
     but_workspace::graph_to_ref_info(
-        &workspace_with_worktree_tips(repo, meta)?,
+        &workspace_with_worktree_tips(repo, db)?,
         repo,
         but_workspace::ref_info::Options {
             expensive_commit_info: true,
@@ -29,7 +28,7 @@ fn ref_info_with_worktree_tips(
 
 fn workspace_with_worktree_tips(
     repo: &gix::Repository,
-    meta: &impl but_core::RefMetadata,
+    db: &mut but_db::DbHandle,
 ) -> Result<but_graph::Workspace> {
     let project_meta = but_core::ref_metadata::ProjectMeta {
         target_ref: Some(but_core::ref_metadata::LocalRefName::new(
@@ -38,14 +37,12 @@ fn workspace_with_worktree_tips(
         target_commit_id: Some(repo.rev_parse_single("main")?.detach()),
         push_remote: None,
     };
-    let mut db = but_testsupport::in_memory_db();
     // Adoption already ran, so the fixture worktrees count as active.
     db.worktree_meta_mut().mark_adopted()?;
     let graph = but_testsupport::graph_from_head(
         repo,
-        meta,
         project_meta,
-        &mut db,
+        db,
         but_graph::init::Options {
             worktrees: true,
             ..but_graph::init::Options::limited()
@@ -62,15 +59,15 @@ fn worktree_orders_skip_deleted_branches() -> Result<()> {
         "git branch wt-lower A~1",
         repo.workdir().expect("fixture has a working directory"),
     );
-    let mut meta = but_meta::BranchOrderMetadata::from_path(repo.path())?;
+    let mut db = but_testsupport::in_memory_db();
     let r = |name: &str| crate::utils::r(name).to_owned();
-    meta.set_branch_stack_order(&[
+    db.meta_mut()?.set_branch_stack_order(&[
         r("refs/heads/wt-inside"),
         r("refs/heads/deleted"),
         r("refs/heads/wt-lower"),
     ])?;
 
-    let ws = workspace_with_worktree_tips(&repo, &meta)?;
+    let ws = workspace_with_worktree_tips(&repo, &mut db)?;
     let lane: Vec<_> = ws
         .worktrees
         .iter()
@@ -90,13 +87,13 @@ fn worktree_orders_skip_deleted_branches() -> Result<()> {
 
 #[test]
 fn worktrees_are_projected_onto_the_workspace() -> Result<()> {
+    let mut db = but_testsupport::in_memory_db();
     let (repo, _tmp) = writable_scenario_slow("worktree-workspace");
-    let mut meta = but_meta::VirtualBranchesMetadata::from_path(repo.path())?;
-    add_workspace(&mut meta);
-    add_stack(&mut meta, 1, "A", StackState::InWorkspace);
-    add_stack(&mut meta, 2, "B", StackState::InWorkspace);
+    add_workspace(&mut db);
+    add_stack(&mut db, 1, "A", StackState::InWorkspace);
+    add_stack(&mut db, 2, "B", StackState::InWorkspace);
 
-    let mut info = ref_info_with_worktree_tips(&repo, &meta)?;
+    let mut info = ref_info_with_worktree_tips(&repo, &mut db)?;
     let summary: Vec<_> = info
         .worktrees
         .iter()
@@ -275,11 +272,11 @@ fn worktrees_are_projected_onto_the_workspace() -> Result<()> {
 
 #[test]
 fn a_worktree_branch_the_target_moved_past_keeps_the_review_merged_at_its_tip() -> Result<()> {
+    let mut db = but_testsupport::in_memory_db();
     let (repo, _tmp) = writable_scenario_slow("worktree-workspace");
-    let mut meta = but_meta::VirtualBranchesMetadata::from_path(repo.path())?;
-    add_workspace(&mut meta);
-    add_stack(&mut meta, 1, "A", StackState::InWorkspace);
-    add_stack(&mut meta, 2, "B", StackState::InWorkspace);
+    add_workspace(&mut db);
+    add_stack(&mut db, 1, "A", StackState::InWorkspace);
+    add_stack(&mut db, 2, "B", StackState::InWorkspace);
     // `wt-pushed` merged into the target, which the workspace was updated to, while its
     // worktree still has the merged branch checked out.
     but_testsupport::invoke_bash(
@@ -287,7 +284,7 @@ fn a_worktree_branch_the_target_moved_past_keeps_the_review_merged_at_its_tip() 
         &repo,
     );
 
-    let mut info = ref_info_with_worktree_tips(&repo, &meta)?;
+    let mut info = ref_info_with_worktree_tips(&repo, &mut db)?;
     let merged_head = repo.rev_parse_single("wt-pushed")?.to_string();
     info.apply_forge_review_associations(&HashMap::from([(
         "origin/wt-pushed".to_string(),
@@ -316,12 +313,12 @@ fn a_worktree_branch_the_target_moved_past_keeps_the_review_merged_at_its_tip() 
 
 #[test]
 fn lane_chains_follow_what_worktrees_rest_on() -> Result<()> {
+    let mut db = but_testsupport::in_memory_db();
     let (repo, _tmp) = writable_scenario_slow("worktree-workspace");
-    let mut meta = but_meta::VirtualBranchesMetadata::from_path(repo.path())?;
-    add_workspace(&mut meta);
-    add_stack(&mut meta, 1, "A", StackState::InWorkspace);
-    add_stack(&mut meta, 2, "B", StackState::InWorkspace);
-    let info = ref_info_with_worktree_tips(&repo, &meta)?;
+    add_workspace(&mut db);
+    add_stack(&mut db, 1, "A", StackState::InWorkspace);
+    add_stack(&mut db, 2, "B", StackState::InWorkspace);
+    let info = ref_info_with_worktree_tips(&repo, &mut db)?;
 
     let chain = |branch: &str| -> Vec<Vec<String>> {
         let branch = gix::refs::Category::LocalBranch
@@ -383,6 +380,7 @@ fn lane_chains_follow_what_worktrees_rest_on() -> Result<()> {
 
 #[test]
 fn a_worktree_on_a_padding_commit_rests_on_the_lane_owning_it() -> Result<()> {
+    let mut db = but_testsupport::in_memory_db();
     let (repo, _tmp) = writable_scenario_slow("worktree-workspace");
     but_testsupport::invoke_bash_at_dir(
         &format!(
@@ -393,10 +391,9 @@ fn a_worktree_on_a_padding_commit_rests_on_the_lane_owning_it() -> Result<()> {
         ),
         repo.workdir().expect("fixture has a working directory"),
     );
-    let mut meta = but_meta::VirtualBranchesMetadata::from_path(repo.path())?;
-    add_workspace(&mut meta);
-    add_stack(&mut meta, 1, "A", StackState::InWorkspace);
-    let info = ref_info_with_worktree_tips(&repo, &meta)?;
+    add_workspace(&mut db);
+    add_stack(&mut db, 1, "A", StackState::InWorkspace);
+    let info = ref_info_with_worktree_tips(&repo, &mut db)?;
 
     let chain: Vec<_> = info
         .lane_chain("refs/heads/on-padding".try_into()?)
@@ -423,10 +420,8 @@ fn a_worktree_on_a_padding_commit_rests_on_the_lane_owning_it() -> Result<()> {
 fn worktrees_are_empty_without_seeded_tips() -> Result<()> {
     let mut db = but_testsupport::in_memory_db();
     let (repo, _tmp) = writable_scenario_slow("worktree-workspace");
-    let meta = but_meta::VirtualBranchesMetadata::from_path(repo.path())?;
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &meta,
         Default::default(),
         &mut db,
         but_graph::init::Options::limited(),
@@ -442,12 +437,12 @@ fn worktrees_are_empty_without_seeded_tips() -> Result<()> {
 
 #[test]
 fn deep_disjoint_history_is_never_mistaken_for_being_below_the_target() -> Result<()> {
+    let mut db = but_testsupport::in_memory_db();
     let (repo, _tmp) = writable_scenario_slow("worktree-disjoint-deep");
-    let mut meta = but_meta::VirtualBranchesMetadata::from_path(repo.path())?;
-    add_workspace(&mut meta);
-    add_stack(&mut meta, 1, "A", StackState::InWorkspace);
+    add_workspace(&mut db);
+    add_stack(&mut db, 1, "A", StackState::InWorkspace);
 
-    let info = ref_info_with_worktree_tips(&repo, &meta)?;
+    let info = ref_info_with_worktree_tips(&repo, &mut db)?;
     let wt = &info.worktrees[0];
     assert_eq!(wt.name.to_string(), "wt-deep");
     assert_eq!(
@@ -1145,11 +1140,11 @@ fn add_worktreeinclude_copies_only_destination_ignored_files_untracked_in_both_i
 #[test]
 fn references_can_be_created_at_commits_of_worktree_lanes() -> Result<()> {
     let (repo, _tmp) = writable_scenario_slow("worktree-workspace");
-    let mut meta = but_meta::VirtualBranchesMetadata::from_path(repo.path())?;
-    add_workspace(&mut meta);
-    add_stack(&mut meta, 1, "A", StackState::InWorkspace);
-    add_stack(&mut meta, 2, "B", StackState::InWorkspace);
-    let ws = workspace_with_worktree_tips(&repo, &meta)?;
+    let mut db = but_testsupport::in_memory_db();
+    add_workspace(&mut db);
+    add_stack(&mut db, 1, "A", StackState::InWorkspace);
+    add_stack(&mut db, 2, "B", StackState::InWorkspace);
+    let ws = workspace_with_worktree_tips(&repo, &mut db)?;
     snapbox::assert_data_eq!(
         but_testsupport::graph_workspace(&ws).to_string(),
         snapbox::str![[r#"
@@ -1201,7 +1196,6 @@ fn references_can_be_created_at_commits_of_worktree_lanes() -> Result<()> {
     let ws = crate::utils::create_reference(
         &repo,
         &mut ws,
-        &mut meta,
         &mut db,
         crate::utils::r("refs/heads/below-pushed"),
         Anchor::AtCommit {
@@ -1255,7 +1249,7 @@ fn references_can_be_created_at_commits_of_worktree_lanes() -> Result<()> {
 "#]]
     );
     assert!(
-        !meta
+        !db.meta()
             .workspace(ws.ref_name().expect("managed"))?
             .contains_ref(
                 crate::utils::r("refs/heads/below-pushed"),
@@ -1269,22 +1263,14 @@ fn references_can_be_created_at_commits_of_worktree_lanes() -> Result<()> {
 #[test]
 fn branches_can_be_ordered_in_worktree_lanes() -> Result<()> {
     let (repo, _tmp) = writable_scenario_slow("worktree-workspace");
-    let mut meta = but_meta::BranchOrderMetadata::from_path(repo.path())?;
     let mut db = but_testsupport::in_memory_db();
     db.worktree_meta_mut().mark_adopted()?;
     let r = crate::utils::r;
     let mut create = |new_ref: &str, anchor: Anchor<'_>, worktree: &str| -> Result<String> {
-        let mut ws = workspace_with_worktree_tips(&repo, &meta)?;
-        let preview = crate::utils::create_reference(
-            &repo,
-            &mut ws,
-            &mut meta,
-            &mut db,
-            r(new_ref),
-            anchor,
-            None,
-        )?;
-        let lane = worktree_lane(&workspace_with_worktree_tips(&repo, &meta)?, worktree);
+        let mut ws = workspace_with_worktree_tips(&repo, &mut db)?;
+        let preview =
+            crate::utils::create_reference(&repo, &mut ws, &mut db, r(new_ref), anchor, None)?;
+        let lane = worktree_lane(&workspace_with_worktree_tips(&repo, &mut db)?, worktree);
         assert_eq!(
             worktree_lane(&preview, worktree),
             lane,
@@ -1297,7 +1283,8 @@ fn branches_can_be_ordered_in_worktree_lanes() -> Result<()> {
                 .join("HEAD"),
         )?;
         let head = head.trim().trim_start_matches("ref: ");
-        let order = meta
+        let order = db
+            .meta()
             .branch_stack_order(r(head))?
             .unwrap_or_default()
             .iter()
@@ -1394,7 +1381,7 @@ refs/heads/wt-inside: wt-inside > below-inside
     );
     // Ordering branches in worktree lanes leaves the workspace stacks as they were.
     snapbox::assert_data_eq!(
-        stacks(&workspace_with_worktree_tips(&repo, &meta)?),
+        stacks(&workspace_with_worktree_tips(&repo, &mut db)?),
         snapbox::str![[r#"
 📕🏘️:gitbutler/workspace[🌳@repo] <> ✓refs/heads/main on cad9051
 ├── ≡📙:B on cad9051 {[..]}
@@ -1412,21 +1399,21 @@ refs/heads/wt-inside: wt-inside > below-inside
 
 #[test]
 fn worktree_orders_leave_branches_claimed_elsewhere_alone() -> Result<()> {
+    let mut db = but_testsupport::in_memory_db();
     let (repo, _tmp) = writable_scenario_slow("worktree-workspace");
     but_testsupport::invoke_bash_at_dir(
         "git worktree add -q -b on-a wt-on-a A && git -C wt-on-a commit -q --allow-empty -m on-A",
         repo.workdir().expect("fixture has a working directory"),
     );
-    let mut stacks_meta = but_meta::VirtualBranchesMetadata::from_path(repo.path())?;
-    add_stack(&mut stacks_meta, 1, "A", StackState::InWorkspace);
-    add_stack(&mut stacks_meta, 2, "B", StackState::InWorkspace);
-    stacks_meta.write_unreconciled()?;
-    let mut meta = but_meta::BranchOrderMetadata::from_path(repo.path())?;
+    add_stack(&mut db, 1, "A", StackState::InWorkspace);
+    add_stack(&mut db, 2, "B", StackState::InWorkspace);
     let r = |name: &str| crate::utils::r(name).to_owned();
     // Stale orders reaching into the stack `A` and into the branch `wt-inside` has checked out.
-    meta.set_branch_stack_order(&[r("refs/heads/on-a"), r("refs/heads/A")])?;
-    meta.set_branch_stack_order(&[r("refs/heads/wt-stacked"), r("refs/heads/wt-inside")])?;
-    let ws = workspace_with_worktree_tips(&repo, &meta)?;
+    db.meta_mut()?
+        .set_branch_stack_order(&[r("refs/heads/on-a"), r("refs/heads/A")])?;
+    db.meta_mut()?
+        .set_branch_stack_order(&[r("refs/heads/wt-stacked"), r("refs/heads/wt-inside")])?;
+    let ws = workspace_with_worktree_tips(&repo, &mut db)?;
 
     // `A` stays the workspace stack it is listed as.
     snapbox::assert_data_eq!(

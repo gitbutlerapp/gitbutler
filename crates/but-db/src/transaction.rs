@@ -7,6 +7,7 @@ impl<'conn> From<rusqlite::Transaction<'conn>> for Transaction<'conn> {
         Transaction {
             inner: Some(trans),
             reset_to_blocking_on_drop: false,
+            metadata_changed: Default::default(),
         }
     }
 }
@@ -209,12 +210,17 @@ impl Transaction<'_> {
     }
 
     pub fn commit(mut self) -> Result<(), rusqlite::Error> {
+        let directory = self
+            .metadata_changed
+            .get()
+            .then(|| metadata_directory(self.inner()))
+            .flatten();
         let res = self.reset_connection_to_blocking_if_needed();
-        self.inner
-            .take()
-            .expect("BUG: always set")
-            .commit()
-            .and(res)
+        self.inner.take().expect("BUG: always set").commit()?;
+        if let Some(directory) = directory {
+            but_project_handle::write_refresh_sentinel(&directory);
+        }
+        res
     }
 
     pub fn rollback(mut self) -> Result<(), rusqlite::Error> {
@@ -251,4 +257,27 @@ impl Drop for Transaction<'_> {
     fn drop(&mut self) {
         self.reset_connection_to_blocking_if_needed().ok();
     }
+}
+
+fn metadata_directory(conn: &rusqlite::Connection) -> Option<std::path::PathBuf> {
+    conn.path()
+        .filter(|path| !path.is_empty() && *path != ":memory:")
+        .and_then(|path| std::path::Path::new(path).parent())
+        .map(ToOwned::to_owned)
+}
+
+pub(crate) fn commit_workspace_metadata(
+    sp: rusqlite::Savepoint<'_>,
+    refresh_on_commit: bool,
+    metadata_changed: Option<&std::cell::Cell<bool>>,
+) -> rusqlite::Result<()> {
+    let directory = refresh_on_commit.then(|| metadata_directory(&sp)).flatten();
+    sp.commit()?;
+    if let Some(changed) = metadata_changed {
+        changed.set(true);
+    }
+    if let Some(directory) = directory {
+        but_project_handle::write_refresh_sentinel(&directory);
+    }
+    Ok(())
 }
