@@ -631,11 +631,29 @@ AA collision
         "unapply preserves the branch and its commits"
     );
     env.but("switch --workspace").assert().success();
+    assert_eq!(
+        env.invoke_git("rev-parse a-branch-1"),
+        env.invoke_git("rev-parse main"),
+        "the generated workspace branch starts at the local target"
+    );
+    let workspace = env.db().meta().workspace().unwrap();
+    assert_eq!(
+        workspace
+            .stacks(but_core::ref_metadata::StackKind::Applied)
+            .flat_map(|stack| &stack.branches)
+            .map(|branch| branch.ref_name.shorten().to_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["a-branch-1"],
+        "showing the local target's commit neither applies main nor restores one or two"
+    );
+    // Main is ahead of origin/main; the generated branch has no commits of its own.
     env.but("status").assert().success().stdout_eq(str![[r#"
 ╭┄ @ [uncommitted]
 ┊   qx M collision
 ┊
-┊╭┄ br [a-branch-1]
+┊╭┄ br [a-branch-1] (no commits)
+┊│
+┊├┄ ma [main]
 ┊●   tkp target
 ├╯
 ┊
@@ -680,8 +698,6 @@ fn unapply_last_branch_with_existing_workspace_can_be_undone() {
 
 #[test]
 fn unapply_last_branch_with_existing_workspace_keeps_conflicting_uncommitted_changes() {
-    use but_core::RefMetadata as _;
-
     let env = Sandbox::open_with_default_settings("single-branch-mode");
     env.file("one.txt", "work on one\n");
     env.but("commit -b one -m one").assert().success();
@@ -708,13 +724,7 @@ fn unapply_last_branch_with_existing_workspace_keeps_conflicting_uncommitted_cha
     );
     // The saved workspace no longer remembers one as applied, so switching back won't restore it.
     snapbox::assert_data_eq!(
-        format!(
-            "{:#?}",
-            env.meta()
-                .workspace(but_core::WORKSPACE_REF_NAME.try_into().unwrap())
-                .unwrap()
-                .stacks
-        ),
+        format!("{:#?}", env.db().meta().workspace().unwrap().stacks),
         str!["[]"]
     );
     assert_eq!(

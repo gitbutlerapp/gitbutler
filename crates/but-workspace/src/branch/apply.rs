@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
-use anyhow::{Context as _, bail};
+use anyhow::{Context as _, bail, ensure};
 use but_core::{
-    ObjectStorageExt, RefMetadata, RepositoryExt, ref_metadata,
+    ObjectStorageExt, RepositoryExt, ref_metadata,
     ref_metadata::{
         Workspace,
         WorkspaceCommitRelation::{Merged, Outside},
@@ -184,9 +184,9 @@ pub struct Options {
 }
 
 /// Returned by [apply_stack()].
-pub struct ApplyStackOutcome<'ws, 'meta, M: RefMetadata> {
+pub struct ApplyStackOutcome<'ws, 'db> {
     /// The rebase that applies the stack once materialized.
-    pub rebase: SuccessfulRebase<'ws, 'meta, M>,
+    pub rebase: SuccessfulRebase<'ws, 'db>,
     /// Whether materializing `rebase` changes the workspace.
     pub status: OutcomeStatus,
     /// The branch(es) that become lanes once `rebase` is materialized.
@@ -222,12 +222,31 @@ impl LocalTracking {
 /// If `branch` is a remote-tracking branch, its local tracking branch is applied instead. If that
 /// doesn't exist, it's created at the remote-tracking commit, and its tracking configuration is
 /// returned to be written after materializing.
-#[instrument(skip(editor, order), err(Debug))]
-pub fn apply_stack<'ws, 'meta, M: RefMetadata>(
-    editor: Editor<'ws, 'meta, M>,
+pub fn apply_stack<'ws, 'meta>(
+    editor: Editor<'ws, 'meta>,
     branch: &FullNameRef,
     order: impl Into<Option<usize>>,
-) -> anyhow::Result<ApplyStackOutcome<'ws, 'meta, M>> {
+) -> anyhow::Result<ApplyStackOutcome<'ws, 'meta>> {
+    apply_stack_inner(editor, branch, order.into(), false)
+}
+
+/// Restore a saved stack unless its tip is already reachable in a workspace lane.
+/// Unlike an explicit apply, shared history alone doesn't prevent restoring a distinct tip.
+pub fn apply_saved_stack<'ws, 'meta>(
+    editor: Editor<'ws, 'meta>,
+    branch: &FullNameRef,
+    order: impl Into<Option<usize>>,
+) -> anyhow::Result<ApplyStackOutcome<'ws, 'meta>> {
+    apply_stack_inner(editor, branch, order.into(), true)
+}
+
+#[instrument(skip(editor, order), err(Debug))]
+fn apply_stack_inner<'ws, 'meta>(
+    editor: Editor<'ws, 'meta>,
+    branch: &FullNameRef,
+    order: Option<usize>,
+    restoring: bool,
+) -> anyhow::Result<ApplyStackOutcome<'ws, 'meta>> {
     let (branch, remote_tracking_branch) = if branch.category() == Some(Category::RemoteBranch) {
         // Symbolic ones, `origin/HEAD` say, would make a local branch of the name they point through.
         if try_find_validated_ref(editor.repo(), branch, "apply")?.is_none() {
@@ -328,7 +347,6 @@ pub fn apply_stack<'ws, 'meta, M: RefMetadata>(
                 (None, branch_commit_selector, branch_commit_id)
             }
         };
-    let commits_in_branch = commits_in(editor.repo(), branch_commit_id, target)?;
     let already_applied = Some(branch) == editor.target_ref()
         || 'already_applied: {
             for (parent_selector, _order) in editor.direct_parents(workspace_commit)? {
@@ -353,7 +371,13 @@ pub fn apply_stack<'ws, 'meta, M: RefMetadata>(
         });
     }
 
-    // Check for empty branches and overlaps
+    // Explicit apply rejects any overlap. Restoration only skips a stack if a lane
+    // already contains its tip. The cutoff itself doesn't count: empty lanes can share it.
+    let commits_to_check = if restoring {
+        BTreeSet::from([branch_commit_id])
+    } else {
+        commits_in(editor.repo(), branch_commit_id, target)?
+    };
     let mut empty_parents = Vec::new();
     for (parent_selector, _order) in editor.direct_parents(workspace_commit)? {
         // The target commit, or the target branch pointing at it, only stands in for the target
@@ -368,11 +392,20 @@ pub fn apply_stack<'ws, 'meta, M: RefMetadata>(
             continue;
         }
         let parent_commit_id = editor.find_commit_target(parent_selector)?.1.id;
-        let overlap: Vec<gix::ObjectId> = commits_in_branch
-            .intersection(&commits_in(editor.repo(), parent_commit_id, target)?)
-            .copied()
-            .collect();
-        if !overlap.is_empty() {
+        let parent_commits = commits_in(editor.repo(), parent_commit_id, target)?;
+        if !commits_to_check.is_disjoint(&parent_commits) {
+            if restoring {
+                return Ok(ApplyStackOutcome {
+                    rebase: editor.rebase()?,
+                    status: if workspace_commit_created {
+                        OutcomeStatus::Applied
+                    } else {
+                        OutcomeStatus::AlreadyApplied
+                    },
+                    applied_branches,
+                    tracking: None,
+                });
+            }
             let parent_label = match editor.lookup_step(parent_selector)? {
                 Step::Reference { refname, .. } => format!("'{}'", refname.shorten()),
                 Step::Pick(_) | Step::None => {
@@ -401,7 +434,7 @@ pub fn apply_stack<'ws, 'meta, M: RefMetadata>(
             branch_selector
         }
     };
-    editor.insert_parent(workspace_commit, branch_selector, order.into())?;
+    editor.insert_parent(workspace_commit, branch_selector, order)?;
     for empty_parent in empty_parents {
         editor.remove_edges(workspace_commit, empty_parent)?;
     }
@@ -429,9 +462,9 @@ fn commits_in(
 }
 
 /// Apply `branch` to the given `workspace`, and possibly create the workspace reference in `repo`
-/// along with its `meta`-data if it doesn't exist yet.
+/// along with its metadata in `db` if it doesn't exist yet.
 /// The changed workspace will be checked out.
-/// If `branch` is a remote tracking branch, we will instead apply the local tracking branch if it exists or fail otherwise.
+/// For a remote-tracking branch, apply the corresponding local branch, creating it only if absent.
 /// Otherwise, add it to the existing `workspace`, and update its metadata accordingly.
 /// **This means that the contents of `branch` is observable from the new state of `repo`**.
 ///
@@ -441,20 +474,21 @@ fn commits_in(
 /// Also note that we will create a managed workspace reference as needed if necessary, and a workspace commit if there is more than
 /// one reference in the workspace afterward.
 ///
-/// On `error`, neither `repo` nor `meta` will have been changed, but `repo` may contain in-memory objects.
-/// Otherwise, objects will have been persisted, and references and metadata will have been updated.
+/// Metadata is staged and all affected refs are locked before checkout. A preparation failure can
+/// leave unreachable Git objects, but doesn't change the checkout, refs, tracking config or metadata.
+/// Once checkout starts, I/O failures can leave partial changes: Git and the database commit separately.
 ///
 /// Note that when we exit early as the branch is already present, we ignore the `integration_mode` which controls how the workspace
 /// merge commit is treated.
 ///
 /// Note that options have no effect if `branch` is already in the workspace, so `apply` is *not* a way
 /// to alter certain aspects of the workspace by applying the same branch again.
-#[instrument(skip(workspace, repo, meta), err(Debug))]
+#[instrument(skip(workspace, repo, db), err(Debug))]
 pub fn apply(
     branch: &FullNameRef,
     workspace: but_graph::Workspace,
     repo: &gix::Repository,
-    meta: &mut impl RefMetadata,
+    db: &mut but_db::DbHandle,
     Options {
         new_stack_id,
         allow_applying_already_applied_branch_when_outside_workspace,
@@ -482,9 +516,9 @@ pub fn apply(
             bail!("Couldn't find remote refspecs that would match {branch}");
         };
         // Pretend the upstream branch is also the local tracking name.
-        incoming_branch_is_remote_tracking_without_local_tracking = true;
         branch = upstream_branch_name;
         branch_ref = try_find_validated_ref(repo, branch.as_ref(), "apply")?;
+        incoming_branch_is_remote_tracking_without_local_tracking = branch_ref.is_none();
     }
     let head_ref_name = repo.head_name()?;
     let head_on_managed_workspace_ref = match &ws.kind {
@@ -495,7 +529,7 @@ pub fn apply(
         WorkspaceKind::AdHoc => false,
     };
     let branch_has_applied_metadata =
-        branch_has_applied_workspace_metadata(branch.as_ref(), &ws, meta)?;
+        branch_has_applied_workspace_metadata(branch.as_ref(), &ws, db)?;
     let branch_in_stack = ws
         .find_segment_and_stack_by_refname(branch.as_ref())
         .is_some();
@@ -514,52 +548,46 @@ pub fn apply(
             conflicting_stacks: Vec::new(),
             applied_branches: Vec::new(),
         });
-    } else if !branch_has_applied_metadata && branch_in_stack {
+    } else if !branch_has_applied_metadata
+        && branch_in_stack
+        && !matches!(ws.kind, WorkspaceKind::AdHoc)
+    {
         // This means our workspace encloses the desired branch, but it's not checked out yet.
         let commit_to_checkout = ws
             .tip_commit()
             .map(|commit| commit.id)
             .context("Workspace must point to a commit to check out")?;
-        let ws_ref_name = ws.ref_name().map(|rn| rn.to_owned());
-        but_core::worktree::safe_checkout_from_head(
-            commit_to_checkout,
-            repo,
-            but_core::worktree::checkout::Options {
-                skip_head_update: true,
-                ..Default::default()
-            },
-        )?;
-        let applied_branches = vec![branch.to_owned()];
-        if !branch_has_applied_metadata {
-            let ws_ref_name = ws_ref_name
-                .as_ref()
-                .context("Workspace metadata must be available to repair stale applied state")?;
-            let mut ws_md = meta.workspace(ws_ref_name.as_ref())?;
-            add_branch_as_stack_forcefully(&mut ws_md, branch.as_ref(), new_stack_id);
-            persist_metadata_and_gitconfig(meta, &applied_branches, &ws_md, None)?;
-        }
+        let ws_ref_name = ws
+            .ref_name()
+            .context("Workspace metadata must be available to repair stale applied state")?;
+        ensure!(
+            but_core::is_workspace_ref_name(ws_ref_name),
+            "Workspace metadata requires a workspace reference"
+        );
+        let mut ws_md = db.meta().workspace()?;
+        add_branch_as_stack_forcefully(&mut ws_md, branch.as_ref(), new_stack_id);
+        let tx = stage_workspace_metadata(db, &ws_md)?;
         let ws = super::reprojected(
             &ws,
             repo,
-            meta,
+            &tx.meta(),
             Overlay::default(),
-            Some((
-                ws_ref_name.as_ref().map(|name| name.as_ref()),
-                commit_to_checkout,
-            )),
+            Some((Some(ws_ref_name), commit_to_checkout)),
         )?;
-        set_head_to_reference(
-            repo,
-            commit_to_checkout,
-            ws_ref_name.as_ref().map(|rn| rn.as_ref()),
-        )?;
+        WorkspaceUpdate {
+            new_head: commit_to_checkout,
+            switch_to: Some(ws_ref_name),
+            tracking: None,
+            checkout: true,
+        }
+        .commit(repo, tx)?;
 
         // When exiting early, don't try to adjust the ws commit.
         return Ok(Outcome {
             workspace: ws,
             status: OutcomeStatus::Applied,
             conflicting_stacks: Vec::new(),
-            applied_branches,
+            applied_branches: vec![branch],
         });
     };
 
@@ -577,7 +605,7 @@ pub fn apply(
         bail!("Refusing to work on workspace whose workspace commit isn't at the top");
     }
 
-    if meta.workspace_opt(branch.as_ref())?.is_some() {
+    if but_core::is_workspace_ref_name(branch.as_ref()) && db.meta().workspace_opt()?.is_some() {
         bail!(
             "Refusing to apply a reference that already is a workspace: '{}'",
             branch.shorten()
@@ -653,7 +681,11 @@ pub fn apply(
         },
     };
 
-    let mut ws_md = meta.workspace(workspace_ref_name_to_update.as_ref())?;
+    ensure!(
+        but_core::is_workspace_ref_name(workspace_ref_name_to_update.as_ref()),
+        "Workspace metadata requires a workspace reference"
+    );
+    let mut ws_md = db.meta().workspace()?;
     // When HEAD is on a branch that's already in the workspace, applying another branch re-roots
     // the workspace around just that branch plus the ones we apply.
     let head_branch_in_workspace = head_ref_name.as_ref().is_some_and(|head| {
@@ -662,7 +694,6 @@ pub fn apply(
             .is_some()
     });
     {
-        let ws_mut: &mut Workspace = &mut ws_md;
         // Demote previously-applied stacks before re-applying, in two situations:
         //  - stale metadata whose stack no longer appears in the projection, and
         //  - re-rooting around a branch we have checked out that's already in the workspace: keep
@@ -673,7 +704,7 @@ pub fn apply(
             .flat_map(|s| s.segments.iter())
             .filter_map(|seg| seg.ref_name().map(|rn| rn.as_bstr()))
             .collect::<std::collections::HashSet<_>>();
-        for stack in &mut ws_mut.stacks {
+        for stack in &mut ws_md.stacks {
             let dropped_from_projection = !stack
                 .branches
                 .iter()
@@ -689,43 +720,35 @@ pub fn apply(
             }
         }
         for rn in &branches_to_apply {
-            add_branch_as_stack_forcefully(ws_mut, rn.as_ref(), new_stack_id);
+            add_branch_as_stack_forcefully(&mut ws_md, rn.as_ref(), new_stack_id);
         }
     }
-    let ws_md_retry_base = ws_md.clone();
 
-    let (local_tracking_config_and_ref_info, commit_to_create_branch_at) =
-        if incoming_branch_is_remote_tracking_without_local_tracking {
-            let (config, commit) =
-                setup_local_tracking_configuration(repo, branch.as_ref(), branch_orig)?;
-            (Some(config), Some(commit))
-        } else {
-            (None, None)
-        };
-    let ws_md_override = Some((workspace_ref_name_to_update.clone(), (*ws_md).clone()));
+    let tracking = incoming_branch_is_remote_tracking_without_local_tracking
+        .then(|| setup_local_tracking_configuration(repo, branch.as_ref(), branch_orig))
+        .transpose()?;
     let branch_mds = branches_to_apply
         .iter()
         .map(|rn| {
-            meta.branch(rn.as_ref())
-                .map(|md| (rn.to_owned(), (*md).clone()))
+            db.meta()
+                .branch(rn.as_ref())
+                .map(|md| (rn.to_owned(), md.branch))
         })
         .collect::<Result<Vec<_>, _>>()?;
 
     let overlay = Overlay::default()
         .with_entrypoint(ws_ref_id, Some(workspace_ref_name_to_update.clone()))
-        .with_references_if_new(commit_to_create_branch_at.map(|tracking_commit_id| {
-            gix::refs::Reference {
-                name: branch.to_owned(),
-                target: Target::Object(tracking_commit_id),
-                peeled: Some(tracking_commit_id),
-            }
+        .with_references_if_new(tracking.as_ref().map(|(_, id)| gix::refs::Reference {
+            name: branch.to_owned(),
+            target: Target::Object(*id),
+            peeled: Some(*id),
         }))
         .with_branch_metadata_override(branch_mds)
-        .with_workspace_metadata_override(ws_md_override);
+        .with_workspace_metadata_override(Some(ws_md.clone()));
     let ws = super::reprojected(
         &ws,
         repo,
-        meta,
+        &db.meta(),
         overlay.clone(),
         Some((Some(workspace_ref_name_to_update.as_ref()), ws_ref_id)),
     )?;
@@ -733,11 +756,17 @@ pub fn apply(
     let all_applied_branches_are_already_visible = branches_to_apply
         .iter()
         .all(|rn| ws.find_segment_and_stack_by_refname(rn.as_ref()).is_some());
-    let local_tracking_config_and_ref_info =
-        local_tracking_config_and_ref_info.zip(commit_to_create_branch_at.map({
-            let branch = branch.clone();
-            |commit| (branch, branch_orig, commit.attach(repo))
-        }));
+    let tracking = tracking.map(|(config, id)| {
+        let edit = RefEdit::update(
+            branch.clone(),
+            id,
+            PreviousValue::MustNotExist,
+            format!("GitButler creates local tracking for {branch_orig}"),
+        );
+        (config, edit)
+    });
+    // Switch HEAD when creating the workspace ref or leaving a directly checked-out branch.
+    let switch_to = (!head_on_workspace_ref).then_some(workspace_ref_name_to_update.as_ref());
     let applied_branches = branches_to_apply
         .iter()
         .filter(|rn| {
@@ -755,12 +784,7 @@ pub fn apply(
     // workspace commit.
     let head_id = repo.head_id().context("BUG: we assume HEAD is born here")?;
     if all_applied_branches_are_already_visible && head_id == ws_ref_id {
-        persist_metadata_and_gitconfig(
-            meta,
-            &branches_to_apply,
-            &ws_md,
-            local_tracking_config_and_ref_info,
-        )?;
+        let tx = stage_workspace_metadata(db, &ws_md)?;
         let ws_commit_with_new_message = WorkspaceCommit::from_graph_workspace_and_tree(
             &ws,
             repo,
@@ -774,7 +798,7 @@ pub fn apply(
             let workspace = super::reprojected(
                 &ws,
                 repo,
-                meta,
+                &tx.meta(),
                 overlay.with_entrypoint(
                     ws_commit_with_new_message,
                     Some(workspace_ref_name_to_update.clone()),
@@ -789,13 +813,13 @@ pub fn apply(
             (ws, ws_ref_id)
         };
 
-        set_head_to_reference(
-            repo,
-            new_head_id,
-            // Point HEAD at the workspace ref whenever it isn't already there (covers creating the
-            // ref and switching off a directly-checked-out branch).
-            (!head_on_workspace_ref).then_some(workspace_ref_name_to_update.as_ref()),
-        )?;
+        WorkspaceUpdate {
+            new_head: new_head_id,
+            switch_to,
+            tracking,
+            checkout: false,
+        }
+        .commit(repo, tx)?;
         return Ok(Outcome {
             workspace,
             status: OutcomeStatus::Applied,
@@ -811,6 +835,7 @@ pub fn apply(
         );
     }
 
+    let ws_md_retry_base = ws_md.clone();
     let existing_stacks_superseded_by_branch =
         find_superseded_stacks(branch.as_ref(), &ws, &mut ws_md);
     // At this point, the workspace-metadata already knows the new branch(es), but the workspace itself
@@ -849,14 +874,13 @@ pub fn apply(
     let mut conflicting_stacks =
         correlate_conflicting_stacks(&ws_md, &merge_result.conflicting_stacks);
     remove_conflicting_stacks_from_workspace(&mut ws_md, &conflicting_stacks);
-    let ws_md_override = Some((workspace_ref_name_to_update.clone(), (*ws_md).clone()));
     let overlay = overlay
         .with_entrypoint(new_head_id, Some(workspace_ref_name_to_update.clone()))
-        .with_workspace_metadata_override(ws_md_override);
+        .with_workspace_metadata_override(Some(ws_md.clone()));
     let mut ws = super::reprojected(
         &ws,
         &in_memory_repo,
-        meta,
+        &db.meta(),
         overlay.clone(),
         Some((Some(workspace_ref_name_to_update.as_ref()), new_head_id)),
     )?;
@@ -870,13 +894,12 @@ pub fn apply(
     if !unapplied_branches.is_empty() {
         // Now that the merge is done, try to redo the operation one last time with dependent branches instead.
         // Only do that for the still unapplied branches, which should always find some sort of anchor.
-        let ws_mut: &mut Workspace = &mut ws_md;
-        *ws_mut = ws_md_retry_base;
+        ws_md = ws_md_retry_base;
         for branch_to_add in branches_to_apply
             .iter()
             .filter(|rn| !unapplied_branches.contains(rn))
         {
-            add_branch_as_stack_forcefully(ws_mut, branch_to_add.as_ref(), new_stack_id);
+            add_branch_as_stack_forcefully(&mut ws_md, branch_to_add.as_ref(), new_stack_id);
         }
         for rn in &unapplied_branches {
             // Here we have to check if the new ref would be able to become its own stack,
@@ -899,7 +922,7 @@ pub fn apply(
                         })
                 })
             {
-                match ws_mut.insert_new_segment_above_anchor_if_not_present(
+                match ws_md.insert_new_segment_above_anchor_if_not_present(
                     rn.as_ref(),
                     segment_to_insert_above,
                 ) {
@@ -911,8 +934,8 @@ pub fn apply(
                     }
                     Some(false) => {
                         // The branch already existed, probably as stack, but it didn't come through. Remove it and use the anchor.
-                        ws_mut.remove_segment(rn.as_ref());
-                        if ws_mut.insert_new_segment_above_anchor_if_not_present(
+                        ws_md.remove_segment(rn.as_ref());
+                        if ws_md.insert_new_segment_above_anchor_if_not_present(
                             rn.as_ref(),
                             segment_to_insert_above,
                         ) != Some(true)
@@ -961,14 +984,13 @@ pub fn apply(
         new_head_id = merge_result.workspace_commit_id;
         conflicting_stacks = correlate_conflicting_stacks(&ws_md, &merge_result.conflicting_stacks);
         remove_conflicting_stacks_from_workspace(&mut ws_md, &conflicting_stacks);
-        let ws_md_override = Some((workspace_ref_name_to_update.clone(), (*ws_md).clone()));
         ws = super::reprojected(
             &ws,
             &in_memory_repo,
-            meta,
+            &db.meta(),
             overlay
                 .with_entrypoint(new_head_id, Some(workspace_ref_name_to_update.clone()))
-                .with_workspace_metadata_override(ws_md_override),
+                .with_workspace_metadata_override(Some(ws_md.clone())),
             Some((Some(workspace_ref_name_to_update.as_ref()), new_head_id)),
         )?;
         let unapplied_branches = collect_unapplied_branches(&ws);
@@ -993,29 +1015,15 @@ pub fn apply(
         storage.persist(repo)?;
         drop(in_memory_repo);
     }
-    but_core::worktree::safe_checkout_from_head(
-        new_head_id,
-        repo,
-        but_core::worktree::checkout::Options {
-            skip_head_update: true,
-            ..Default::default()
-        },
-    )?;
     ws.reconcile_metadata(&mut ws_md)?;
-    persist_metadata_and_gitconfig(
-        meta,
-        &branches_to_apply,
-        &ws_md,
-        local_tracking_config_and_ref_info,
-    )?;
-
-    set_head_to_reference(
-        repo,
-        new_head_id,
-        // Point HEAD at the workspace ref whenever it isn't already there (covers creating the ref
-        // and switching off a directly-checked-out branch).
-        (!head_on_workspace_ref).then_some(workspace_ref_name_to_update.as_ref()),
-    )?;
+    let tx = stage_workspace_metadata(db, &ws_md)?;
+    WorkspaceUpdate {
+        new_head: new_head_id,
+        switch_to,
+        tracking,
+        checkout: true,
+    }
+    .commit(repo, tx)?;
     Ok(Outcome {
         workspace: ws,
         status: OutcomeStatus::Applied,
@@ -1078,15 +1086,28 @@ fn remove_conflicting_stacks_from_workspace(
 fn branch_has_applied_workspace_metadata(
     branch: &FullNameRef,
     ws: &but_graph::Workspace,
-    meta: &impl RefMetadata,
+    db: &but_db::DbHandle,
 ) -> anyhow::Result<bool> {
     let Some(ws_ref_name) = ws.ref_name() else {
         return Ok(true);
     };
-    let Some(ws_md) = meta.workspace_opt(ws_ref_name)? else {
+    if ws_ref_name == branch {
+        return Ok(true);
+    }
+    let ad_hoc = matches!(ws.kind, WorkspaceKind::AdHoc);
+    if !ad_hoc && !but_core::is_workspace_ref_name(ws_ref_name) {
+        return Ok(true);
+    }
+    let Some(workspace) = db.meta().workspace_opt()? else {
         return Ok(true);
     };
-    Ok(ws_md.find_branch(branch, StackKind::Applied).is_some() || ws_ref_name == branch)
+    // An ad-hoc checkout can contain a branch explicitly unapplied in the managed workspace.
+    // A stale inactive copy must not override a stack that still applies the branch.
+    Ok(workspace.find_branch(branch, StackKind::Applied).is_some()
+        || (ad_hoc
+            && workspace
+                .find_branch(branch, StackKind::AppliedAndUnapplied)
+                .is_none()))
 }
 
 fn filter_superseded_metadata_stacks<'a>(
@@ -1203,8 +1224,11 @@ fn add_branch_as_stack_forcefully(
     rn: &FullNameRef,
     new_stack_id: impl FnOnce(&gix::refs::FullNameRef) -> StackId,
 ) {
-    let (stack_idx, branch_idx) =
-        ws_md.add_or_insert_new_stack_if_not_present(rn, None, Merged, new_stack_id);
+    let (stack_idx, branch_idx) = ws_md
+        .find_owner_indexes_by_name(rn, StackKind::Applied)
+        .unwrap_or_else(|| {
+            ws_md.add_or_insert_new_stack_if_not_present(rn, None, Merged, new_stack_id)
+        });
 
     let stack = &mut ws_md.stacks[stack_idx];
     if branch_idx != 0 && !stack.is_in_workspace() {
@@ -1222,46 +1246,91 @@ fn add_branch_as_stack_forcefully(
     stack.workspacecommit_relation = Merged;
 }
 
-fn persist_metadata_and_gitconfig<T: RefMetadata>(
-    meta: &mut T,
-    branches_to_apply: &[gix::refs::FullName],
-    ws_md: &T::Handle<Workspace>,
-    config_and_ref: Option<(
-        gix::config::FileTransaction,
-        (gix::refs::FullName, &gix::refs::FullNameRef, gix::Id),
-    )>,
-) -> anyhow::Result<()> {
-    meta.set_workspace(ws_md)?;
-    // Always re-obtain the branch information after it was set
-    // or stuff will go wrong right now.
-    // TODO: remove this note and keep using existing handles once vb.toml is gone.
-    for rn in branches_to_apply {
-        let mut md = meta.branch(rn.as_ref())?;
-        md.update_times(false /* is new ref */);
-        meta.set_branch(&md)?;
-    }
-
-    if let Some((config, (ref_to_create, remote_tracking_ref, ref_target_id))) = config_and_ref {
-        let repo = ref_target_id.repo();
-        // The reference first, as git does: should it fail, the config transaction drops unwritten.
-        repo.reference(
-            ref_to_create,
-            ref_target_id,
-            PreviousValue::MustNotExist,
-            format!("GitButler creates local tracking for {remote_tracking_ref}"),
-        )?;
-        but_core::git_config::commit_and_flush(config)?;
-    }
-    Ok(())
+/// Keep the metadata provisional until the tracking ref, its config and HEAD are written.
+fn stage_workspace_metadata<'db>(
+    db: &'db mut but_db::DbHandle,
+    ws_md: &Workspace,
+) -> anyhow::Result<but_db::Transaction<'db>> {
+    let mut tx = db.immediate_transaction()?;
+    tx.meta_mut()?.set_workspace(ws_md)?;
+    Ok(tx)
 }
 
-/// Set `HEAD` to point to `new_ref` if not `None`, but in any case, set what `HEAD` points to to be `new_ref_target`.
-fn set_head_to_reference(
-    repo: &gix::Repository,
-    new_ref_target: gix::ObjectId,
-    new_ref: Option<&gix::refs::FullNameRef>,
-) -> anyhow::Result<()> {
-    let edits = match new_ref {
+struct WorkspaceUpdate<'a> {
+    new_head: gix::ObjectId,
+    switch_to: Option<&'a FullNameRef>,
+    tracking: Option<(gix::config::FileTransaction, RefEdit)>,
+    checkout: bool,
+}
+
+impl WorkspaceUpdate<'_> {
+    fn commit(self, repo: &gix::Repository, tx: but_db::Transaction<'_>) -> anyhow::Result<()> {
+        use gix::config::tree::{Core, keys::LockTimeout};
+        use gix::lock::acquire::Fail;
+
+        let mut edits = head_edits(self.new_head, self.switch_to);
+        let config = self.tracking.map(|(config, edit)| {
+            edits.push(edit);
+            config
+        });
+
+        // Mirror gix's `edit_references` defaults: its lock timeout helper is private, and we need
+        // to hold the prepared transaction across checkout instead of committing it immediately.
+        let snapshot = repo.config_snapshot();
+        let timeout = |key: &'static LockTimeout, default_ms| {
+            key.try_into_lock_timeout(
+                snapshot
+                    .plumbing()
+                    .integer_filter(key, gix::config::section::is_trusted),
+            )
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| {
+                Fail::AfterDurationWithBackoff(std::time::Duration::from_millis(default_ms))
+            })
+        };
+        let committer = repo.committer().transpose()?;
+        let refs = repo.refs.transaction().prepare(
+            edits,
+            timeout(&Core::FILES_REF_LOCK_TIMEOUT, 100),
+            timeout(&Core::PACKED_REFS_TIMEOUT, 1000),
+        )?;
+        // gix otherwise only detects a missing identity when it writes the reflog at commit time.
+        if committer.is_none() && repo.refs.write_reflog != gix::refs::store::WriteReflog::Disable {
+            let old_target = match self.switch_to {
+                Some(name) => repo
+                    .try_find_reference(name)?
+                    .and_then(|r| r.try_id().map(|id| id.detach())),
+                None => repo.head()?.id().map(|id| id.detach()),
+            };
+            if config.is_some() || old_target != Some(self.new_head) {
+                return Err(gix::refs::file::log::create_or_update::MissingCommitter.into());
+            }
+        }
+
+        if self.checkout {
+            but_core::worktree::safe_checkout_from_head(
+                self.new_head,
+                repo,
+                but_core::worktree::checkout::Options {
+                    skip_head_update: true,
+                    ..Default::default()
+                },
+            )?;
+        }
+        refs.commit(committer)?;
+        // Only configure tracking once the local branch exists.
+        if let Some(config) = config {
+            but_core::git_config::commit_and_flush(config)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+/// Move the current referent, or switch `HEAD` to `new_ref` and move that ref instead.
+fn head_edits(new_ref_target: gix::ObjectId, new_ref: Option<&FullNameRef>) -> Vec<RefEdit> {
+    match new_ref {
         None => vec![
             RefEdit::update(
                 "HEAD".try_into().expect("well-formed root ref"),
@@ -1288,9 +1357,7 @@ fn set_head_to_reference(
                 ),
             ]
         }
-    };
-    repo.edit_references(edits)?;
-    Ok(())
+    }
 }
 
 fn needs_workspace_commit_without_remerge(ws: &but_graph::Workspace) -> bool {

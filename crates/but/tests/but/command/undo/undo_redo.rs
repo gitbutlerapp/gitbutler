@@ -96,7 +96,7 @@ fn undo_and_redo_have_structured_json_output() {
 {
   "action": "undo",
   "changed": true,
-  "snapshotId": "42e9c3889ac975f8b433460c8cdbd9938b2c1bb4"
+  "snapshotId": "5420f43bc9fc4d5163de57520aaafce371b997d3"
 }
 
 "#]]);
@@ -109,7 +109,7 @@ fn undo_and_redo_have_structured_json_output() {
 {
   "action": "redo",
   "changed": true,
-  "snapshotId": "42e9c3889ac975f8b433460c8cdbd9938b2c1bb4"
+  "snapshotId": "5420f43bc9fc4d5163de57520aaafce371b997d3"
 }
 
 "#]]);
@@ -144,17 +144,17 @@ fn can_undo_repeatedly() {
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
     undo(
         &env,
         OperationKind::UpdateCommitMessage,
-        "4022979",
+        "d8c67fd",
         &status_three,
     );
 
@@ -165,18 +165,18 @@ fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-158ca23 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (4022979)
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+b9a9735 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (d8c67fd)
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
     undo(
         &env,
         OperationKind::UpdateCommitMessage,
-        "0403bda",
+        "7dddd75",
         &status_two,
     );
 
@@ -187,19 +187,19 @@ fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-bcade72 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (0403bda)
-158ca23 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (4022979)
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+ad26533 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (7dddd75)
+b9a9735 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (d8c67fd)
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
     undo(
         &env,
         OperationKind::UpdateCommitMessage,
-        "fc943cb",
+        "9b6ecf9",
         &status_one,
     );
 
@@ -210,13 +210,13 @@ fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-3dca99a 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (fc943cb)
-bcade72 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (0403bda)
-158ca23 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (4022979)
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+2c264b1 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (9b6ecf9)
+ad26533 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (7dddd75)
+b9a9735 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (d8c67fd)
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 }
@@ -238,14 +238,14 @@ fn can_undo_explicit_restore() {
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
-    restore(&env, "0403bda", &status_two);
+    restore(&env, "7dddd75", &status_two);
 
     env.but("oplog")
         .args(["list"])
@@ -254,18 +254,18 @@ fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-bd8aab7 2000-01-02 00:00:00 [RESTORE] Restored from snapshot: Updated commit message (0403bda)
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+4a45b06 2000-01-02 00:00:00 [RESTORE] Restored from snapshot: Updated commit message (7dddd75)
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
     undo(
         &env,
         OperationKind::UpdateCommitMessage,
-        "0403bda",
+        "7dddd75",
         &status_four,
     );
 
@@ -276,12 +276,12 @@ fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-f9af46c 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (0403bda)
-bd8aab7 2000-01-02 00:00:00 [RESTORE] Restored from snapshot: Updated commit message (0403bda)
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+09f7528 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (7dddd75)
+4a45b06 2000-01-02 00:00:00 [RESTORE] Restored from snapshot: Updated commit message (7dddd75)
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 }
@@ -303,17 +303,17 @@ fn can_undo_perform_operation_then_undo_again() {
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
     undo(
         &env,
         OperationKind::UpdateCommitMessage,
-        "4022979",
+        "d8c67fd",
         &status_three,
     );
 
@@ -326,19 +326,19 @@ fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-d0770e3 2000-01-02 00:00:00 [REWORD] Updated commit message
-158ca23 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (4022979)
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+829fba6 2000-01-02 00:00:00 [REWORD] Updated commit message
+b9a9735 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (d8c67fd)
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
     undo(
         &env,
         OperationKind::UpdateCommitMessage,
-        "d0770e3",
+        "829fba6",
         &status_three,
     );
 
@@ -349,20 +349,20 @@ fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-fe163e5 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (d0770e3)
-d0770e3 2000-01-02 00:00:00 [REWORD] Updated commit message
-158ca23 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (4022979)
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dfe365 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (829fba6)
+829fba6 2000-01-02 00:00:00 [REWORD] Updated commit message
+b9a9735 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (d8c67fd)
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
     undo(
         &env,
         OperationKind::UpdateCommitMessage,
-        "0403bda",
+        "7dddd75",
         &status_two,
     );
 }
@@ -383,15 +383,15 @@ fn undoing_past_end_of_oplog() {
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
     undo(
         &env,
         OperationKind::UpdateCommitMessage,
-        "fc943cb",
+        "9b6ecf9",
         &status_one,
     );
 
@@ -402,16 +402,16 @@ fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-ad0fbf1 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (fc943cb)
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+065b021 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (9b6ecf9)
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
     undo(
         &env,
         OperationKind::UpdateCommitMessage,
-        "42e9c38",
+        "5420f43",
         &status_zero,
     );
 
@@ -422,10 +422,10 @@ fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-752db9d 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (42e9c38)
-ad0fbf1 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (fc943cb)
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+e880c05 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (5420f43)
+065b021 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (9b6ecf9)
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
@@ -452,17 +452,17 @@ fn can_redo() {
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
     undo(
         &env,
         OperationKind::UpdateCommitMessage,
-        "4022979",
+        "d8c67fd",
         &status_three,
     );
 
@@ -473,18 +473,18 @@ fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-158ca23 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (4022979)
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+b9a9735 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (d8c67fd)
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
     redo(
         &env,
         OperationKind::UpdateCommitMessage,
-        "4022979",
+        "d8c67fd",
         &status_four,
     );
 
@@ -495,12 +495,12 @@ fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-2fe3b33 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (4022979)
-158ca23 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (4022979)
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+8d63306 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (d8c67fd)
+b9a9735 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (d8c67fd)
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
@@ -527,23 +527,23 @@ fn can_mix_undo_and_redo() {
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
     undo(
         &env,
         OperationKind::UpdateCommitMessage,
-        "4022979",
+        "d8c67fd",
         &status_three,
     );
     undo(
         &env,
         OperationKind::UpdateCommitMessage,
-        "0403bda",
+        "7dddd75",
         &status_two,
     );
 
@@ -554,19 +554,19 @@ fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-bcade72 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (0403bda)
-158ca23 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (4022979)
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+ad26533 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (7dddd75)
+b9a9735 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (d8c67fd)
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
     redo(
         &env,
         OperationKind::UpdateCommitMessage,
-        "0403bda",
+        "7dddd75",
         &status_three,
     );
 
@@ -577,20 +577,20 @@ fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-8256304 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (0403bda)
-bcade72 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (0403bda)
-158ca23 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (4022979)
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+d396ebc 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (7dddd75)
+ad26533 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (7dddd75)
+b9a9735 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (d8c67fd)
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
     undo(
         &env,
         OperationKind::UpdateCommitMessage,
-        "0403bda",
+        "7dddd75",
         &status_two,
     );
 
@@ -601,21 +601,21 @@ fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-290b945 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (0403bda)
-8256304 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (0403bda)
-bcade72 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (0403bda)
-158ca23 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (4022979)
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b2bfaf 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (7dddd75)
+d396ebc 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (7dddd75)
+ad26533 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (7dddd75)
+b9a9735 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (d8c67fd)
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
     undo(
         &env,
         OperationKind::UpdateCommitMessage,
-        "fc943cb",
+        "9b6ecf9",
         &status_one,
     );
 
@@ -626,22 +626,22 @@ fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-e2b2088 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (fc943cb)
-290b945 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (0403bda)
-8256304 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (0403bda)
-bcade72 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (0403bda)
-158ca23 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (4022979)
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+363f66e 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (9b6ecf9)
+9b2bfaf 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (7dddd75)
+d396ebc 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (7dddd75)
+ad26533 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (7dddd75)
+b9a9735 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (d8c67fd)
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
     redo(
         &env,
         OperationKind::UpdateCommitMessage,
-        "fc943cb",
+        "9b6ecf9",
         &status_two,
     );
 
@@ -652,23 +652,23 @@ fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-e86a47a 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (fc943cb)
-e2b2088 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (fc943cb)
-290b945 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (0403bda)
-8256304 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (0403bda)
-bcade72 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (0403bda)
-158ca23 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (4022979)
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+b8ab0bd 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (9b6ecf9)
+363f66e 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (9b6ecf9)
+9b2bfaf 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (7dddd75)
+d396ebc 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (7dddd75)
+ad26533 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (7dddd75)
+b9a9735 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (d8c67fd)
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
     redo(
         &env,
         OperationKind::UpdateCommitMessage,
-        "0403bda",
+        "7dddd75",
         &status_three,
     );
 
@@ -679,24 +679,24 @@ fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-f4afe0d 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (0403bda)
-e86a47a 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (fc943cb)
-e2b2088 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (fc943cb)
-290b945 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (0403bda)
-8256304 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (0403bda)
-bcade72 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (0403bda)
-158ca23 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (4022979)
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+06abaf8 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (7dddd75)
+b8ab0bd 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (9b6ecf9)
+363f66e 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (9b6ecf9)
+9b2bfaf 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (7dddd75)
+d396ebc 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (7dddd75)
+ad26533 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (7dddd75)
+b9a9735 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (d8c67fd)
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 
     redo(
         &env,
         OperationKind::UpdateCommitMessage,
-        "4022979",
+        "d8c67fd",
         &status_four,
     );
 
@@ -707,18 +707,18 @@ fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-612d67a 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (4022979)
-f4afe0d 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (0403bda)
-e86a47a 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (fc943cb)
-e2b2088 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (fc943cb)
-290b945 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (0403bda)
-8256304 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (0403bda)
-bcade72 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (0403bda)
-158ca23 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (4022979)
-4022979 2000-01-02 00:00:00 [REWORD] Updated commit message
-0403bda 2000-01-02 00:00:00 [REWORD] Updated commit message
-fc943cb 2000-01-02 00:00:00 [REWORD] Updated commit message
-42e9c38 2000-01-02 00:00:00 [REWORD] Updated commit message
+d954cca 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (d8c67fd)
+06abaf8 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (7dddd75)
+b8ab0bd 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (9b6ecf9)
+363f66e 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (9b6ecf9)
+9b2bfaf 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (7dddd75)
+d396ebc 2000-01-02 00:00:00 [REDO] Restored from snapshot: Updated commit message (7dddd75)
+ad26533 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (7dddd75)
+b9a9735 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Updated commit message (d8c67fd)
+d8c67fd 2000-01-02 00:00:00 [REWORD] Updated commit message
+7dddd75 2000-01-02 00:00:00 [REWORD] Updated commit message
+9b6ecf9 2000-01-02 00:00:00 [REWORD] Updated commit message
+5420f43 2000-01-02 00:00:00 [REWORD] Updated commit message
 
 "#]]);
 }

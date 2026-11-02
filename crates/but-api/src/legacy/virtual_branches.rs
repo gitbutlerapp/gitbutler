@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use anyhow::{Context as _, Result, anyhow, bail};
 use but_api_macros::but_api;
 use but_core::{
-    DiffSpec, RefMetadata,
+    DiffSpec,
     ref_metadata::{StackId, UnresolvedLegacyTargetRefError, WorkspaceStack},
     sync::{RepoExclusive, RepoShared},
 };
@@ -92,8 +92,7 @@ pub fn update_stack_order(
     update_stack_order_with_perm(ctx, stacks, guard.write_permission())
 }
 
-/// This writes through workspace metadata directly instead of using the legacy
-/// `VirtualBranchesHandle` path in `gitbutler-branch-actions`.
+/// Reorder workspace stacks without changing the branch order saved for ad-hoc checkouts.
 pub fn update_stack_order_with_perm(
     ctx: &mut but_ctx::Context,
     stacks: Vec<BranchUpdateRequest>,
@@ -101,21 +100,18 @@ pub fn update_stack_order_with_perm(
 ) -> Result<()> {
     ensure_open_workspace_mode(ctx, perm.read_permission())
         .context("Updating branch order requires open workspace mode")?;
-
-    let mut meta = ctx.legacy_meta_mut(perm)?;
-    let (_repo, mut ws, _db) = ctx.workspace_mut_and_db_mut_with_perm(perm)?;
-    let workspace_ref = ws
-        .ref_name()
-        .context("Updating stack order requires a managed workspace")?;
-    let mut workspace_metadata = meta.workspace(workspace_ref)?;
+    let (_repo, mut ws, mut db) = ctx.workspace_mut_and_db_mut_with_perm(perm)?;
+    if !ws.ref_name().is_some_and(but_core::is_workspace_ref_name) {
+        bail!("Updating stack order requires a managed workspace");
+    }
+    let mut workspace_metadata = db.meta().workspace()?;
     let changed = apply_stack_order_updates(&mut workspace_metadata, stacks)?;
 
     if changed {
-        let updated_metadata = (*workspace_metadata).clone();
-        meta.set_workspace(&workspace_metadata)?;
-        meta.set_changed_to_necessitate_write();
-        ws.metadata = Some(updated_metadata);
+        db.meta_mut()?
+            .set_workspace_stack_order(workspace_metadata.stacks.iter().map(|stack| stack.id))?;
         sort_projected_stacks_like_metadata(&mut ws.stacks, &workspace_metadata.stacks);
+        ws.metadata = Some(workspace_metadata);
     }
 
     Ok(())
@@ -259,7 +255,6 @@ mod tests {
     fn workspace_with_stacks<const N: usize>(stacks: [WorkspaceStack; N]) -> Workspace {
         Workspace {
             stacks: stacks.into(),
-            ..Default::default()
         }
     }
 
@@ -373,7 +368,7 @@ fn unapply_stack_v3_with_perm(
 
     let assigned_diffspec = assigned_diffspec_for_stack(ctx, stack_id, perm.read_permission())?;
     let stack_branches = stack_branch_names(ctx, stack_id, perm.read_permission())?;
-    let Some(branch_to_unapply) = stack_branches.first().cloned() else {
+    let Some(branch_to_unapply) = stack_branches.first() else {
         return Ok(());
     };
 
@@ -385,10 +380,8 @@ fn unapply_stack_v3_with_perm(
 
     commit_assigned_diffspec(ctx, branch_to_unapply.as_ref(), assigned_diffspec, perm)?;
 
-    let mut meta = ctx.legacy_meta_mut(perm)?;
     let (repo, mut ws, mut db) = ctx.workspace_mut_and_db_mut_with_perm(perm)?;
-    let was_ad_hoc = matches!(ws.kind, but_graph::workspace::WorkspaceKind::AdHoc);
-    let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut ws, &repo, &mut db)?;
     but_workspace::branch::unapply_stack(
         editor,
         branch_to_unapply.as_ref(),
@@ -398,17 +391,6 @@ fn unapply_stack_v3_with_perm(
         },
     )?
     .materialize(Default::default())?;
-    if was_ad_hoc {
-        // Collapsing a managed workspace retains its metadata after deleting its ref.
-        // Don't resurrect the last unapplied branch when switching back to that workspace.
-        let mut remembered = meta.workspace(but_core::WORKSPACE_REF_NAME.try_into()?)?;
-        if remembered.unapply_branch(branch_to_unapply.as_ref()) {
-            meta.set_workspace(&remembered)?;
-        }
-    }
-    // Keeping the workspace merge commit can make legacy reconciliation infer the
-    // removed stack as applied again, so persist the explicit workspace metadata.
-    meta.write_unreconciled()?;
     Ok(())
 }
 
@@ -479,9 +461,8 @@ fn commit_assigned_diffspec(
     }
 
     let context_lines = ctx.settings.context_lines;
-    let mut meta = ctx.meta()?;
     let (repo, mut ws, mut db) = ctx.workspace_mut_and_db_mut_with_perm(perm)?;
-    let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut ws, &repo, &mut db)?;
     let outcome = but_workspace::commit::commit_create(
         editor,
         assigned_diffspec,
@@ -572,11 +553,14 @@ pub fn fetch_from_remotes(ctx: &Context, action: Option<String>) -> Result<BaseB
     };
     crate::workspace::move_unrelated_cutoff_to_upstream(ctx);
     let project_meta = ctx.project_meta()?;
-    let mut meta = ctx.legacy_meta()?;
-    meta.garbage_collect(&*ctx.repo.get()?, &project_meta)?;
+    but_meta::garbage_collect(
+        &*ctx.repo.get()?,
+        &project_meta,
+        &mut *ctx.db.get_cache_mut()?,
+    )?;
 
     // Fetch is our out-of-band pruning point for ad-hoc branch-order metadata: reads are
-    // best-effort and never prune (see `Context::meta`), so we reconcile the DB against the
+    // best-effort and never prune, so we reconcile the DB against the
     // current set of local refs here, alongside the legacy metadata garbage collection.
     crate::workspace::prune_missing_branch_stack_order(ctx)?;
 

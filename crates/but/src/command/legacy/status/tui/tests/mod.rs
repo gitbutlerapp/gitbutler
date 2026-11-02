@@ -300,24 +300,29 @@ fn help_popup_scrolls() {
 
 #[test]
 fn undo_opens_confirm_for_latest_snapshot() {
-    // The undo toast names the oplog entry, whose ID depends on the agent it records.
-    temp_env::with_vars_unset(crate::utils::detect_agent::ENVIRONMENT_VARIABLES, || {
-        let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
-        env.setup_metadata(&["A"]);
-        let mut tui = test_status_tui(env);
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+    let mut tui = test_status_tui(env);
 
-        tui.env().file("test.txt", "content");
-        tui.input('c');
-        tui.input(KeyCode::Down);
-        tui.input('i');
-        tui.input(KeyCode::Enter);
-        tui.input("commit for undo prompt test");
-        tui.input(KeyCode::Enter);
+    tui.env().file("test.txt", "content");
+    tui.input('c');
+    tui.input(KeyCode::Down);
+    tui.input('i');
+    tui.input(KeyCode::Enter);
+    tui.input("commit for undo prompt test");
+    tui.input(KeyCode::Enter);
 
-        tui.input('u').assert_rendered_term_svg_eq(file![
+    let snapshot =
+        but_api::legacy::oplog::list_snapshots(&tui.env().context(), 1, None, None, None)
+            .unwrap()
+            .pop()
+            .expect("the commit edit recorded a snapshot");
+    // The SVG checks the layout. The toast's ID comes from this run's oplog.
+    tui.input('u')
+        .assert_rendered_contains(&format!("Undid {} ", snapshot.commit_id.to_hex_with_len(7)))
+        .assert_rendered_term_svg_eq(file![
             "snapshots/undo_opens_confirm_for_latest_snapshot_001.svg"
         ]);
-    });
 }
 
 #[test]

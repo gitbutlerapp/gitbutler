@@ -11,7 +11,7 @@ use crate::ref_info::with_workspace_commit::utils::{
 
 #[test]
 fn discard_middle_commit_in_non_managed_workspace() -> Result<()> {
-    let (_tmp, graph, repo, mut meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph("reword-three-commits", |_| {})?;
 
     snapbox::assert_data_eq!(
@@ -29,7 +29,7 @@ fn discard_middle_commit_in_non_managed_workspace() -> Result<()> {
     let three = repo.rev_parse_single("three")?;
 
     let mut ws = graph.into_workspace()?;
-    let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut ws, &repo, &mut db)?;
     let outcome = discard_commits(editor, [two.detach()])?;
 
     outcome.materialize(Default::default())?;
@@ -74,7 +74,7 @@ fn discard_middle_commit_in_non_managed_workspace() -> Result<()> {
 
 #[test]
 fn discard_tip_commit_in_workspace_stack() -> Result<()> {
-    let (_tmp, graph, repo, mut meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "ws-ref-ws-commit-single-stack-double-stack",
             |meta| {
@@ -117,7 +117,7 @@ fn discard_tip_commit_in_workspace_stack() -> Result<()> {
 
 "#]]
     );
-    let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut ws, &repo, &mut db)?;
     let outcome = discard_commits(editor, [c.detach()])?;
 
     let mut outcome = outcome.materialize(Default::default())?;
@@ -160,7 +160,7 @@ fn discard_tip_commit_in_workspace_stack() -> Result<()> {
 
 #[test]
 fn discard_bottom_commit_in_workspace_stack() -> Result<()> {
-    let (_tmp, graph, repo, mut meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "ws-ref-ws-commit-single-stack-double-stack",
             |meta| {
@@ -204,7 +204,7 @@ fn discard_bottom_commit_in_workspace_stack() -> Result<()> {
 
 "#]]
     );
-    let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut ws, &repo, &mut db)?;
     let outcome = discard_commits(editor, [b.detach()])?;
 
     let mut outcome = outcome.materialize(Default::default())?;
@@ -259,7 +259,7 @@ fn discard_bottom_commit_in_workspace_stack() -> Result<()> {
 
 #[test]
 fn can_discard_conflicted_commit() -> Result<()> {
-    let (_tmp, repo, mut meta, _description, mut db) =
+    let (_tmp, repo, _description, mut db) =
         named_writable_scenario_with_description("with-conflict")?;
 
     snapbox::assert_data_eq!(
@@ -274,7 +274,6 @@ fn can_discard_conflicted_commit() -> Result<()> {
     // A plain single-branch repository without a target.
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         but_graph::init::Options::limited(),
@@ -282,7 +281,7 @@ fn can_discard_conflicted_commit() -> Result<()> {
     let conflicted = repo.rev_parse_single("conflicted")?;
 
     let mut ws = graph.into_workspace()?;
-    let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut ws, &repo, &mut db)?;
     let outcome = discard_commits(editor, [conflicted.detach()])?;
 
     outcome.materialize(Default::default())?;
@@ -301,7 +300,7 @@ fn can_discard_conflicted_commit() -> Result<()> {
 
 #[test]
 fn discard_multiple_commits_in_single_rebase() -> Result<()> {
-    let (_tmp, graph, repo, mut meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph("reword-three-commits", |_| {})?;
 
     snapbox::assert_data_eq!(
@@ -319,7 +318,7 @@ fn discard_multiple_commits_in_single_rebase() -> Result<()> {
     let three = repo.rev_parse_single("three")?;
 
     let mut ws = graph.into_workspace()?;
-    let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut ws, &repo, &mut db)?;
     // Discard both two and three in a single operation.
     let outcome = discard_commits(editor, [two.into(), three.into()])?;
 
@@ -362,7 +361,7 @@ fn discard_multiple_commits_in_single_rebase() -> Result<()> {
 
 #[test]
 fn discard_both_commits_in_workspace_stack() -> Result<()> {
-    let (_tmp, graph, repo, mut meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph(
             "ws-ref-ws-commit-single-stack-double-stack",
             |meta| {
@@ -391,7 +390,7 @@ fn discard_both_commits_in_workspace_stack() -> Result<()> {
     let main = repo.rev_parse_single("main")?;
 
     let mut ws = graph.into_workspace()?;
-    let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut ws, &repo, &mut db)?;
     // Discard both B and C in one rebase.
     let outcome = discard_commits(editor, [b.into(), c.into()])?;
 
@@ -408,10 +407,10 @@ fn discard_both_commits_in_workspace_stack() -> Result<()> {
 
 #[test]
 fn discarding_the_last_commit_of_an_unnamed_lane_leaves_the_workspace() -> Result<()> {
-    let (_tmp, graph, repo, mut meta, mut db, unnamed) = super::workspace_with_an_unnamed_lane()?;
+    let (_tmp, graph, repo, mut db, unnamed) = super::workspace_with_an_unnamed_lane()?;
 
     let mut ws = graph.into_workspace()?;
-    let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut ws, &repo, &mut db)?;
     discard_commits(editor, [unnamed])?.materialize(Default::default())?;
 
     // One stack is left, so `HEAD` is on its branch and the workspace commit is gone.

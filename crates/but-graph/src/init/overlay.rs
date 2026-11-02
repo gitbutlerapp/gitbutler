@@ -4,7 +4,7 @@ use std::{
 };
 
 use anyhow::bail;
-use but_core::{RefMetadata, ref_metadata};
+use but_core::ref_metadata;
 use gix::{prelude::ReferenceExt, refs::Target, utils::str::precompose_path};
 
 use crate::{
@@ -79,11 +79,10 @@ impl Overlay {
         self
     }
 
-    /// Serve the given workspace `metadata` from memory, as if they would exist,
-    /// possibly overriding metadata of a workspace at that place
+    /// Use `metadata` instead of the saved workspace when previewing an edit.
     pub fn with_workspace_metadata_override(
         mut self,
-        metadata: Option<(gix::refs::FullName, ref_metadata::Workspace)>,
+        metadata: Option<ref_metadata::Workspace>,
     ) -> Self {
         self.workspace = metadata;
         self
@@ -101,14 +100,11 @@ impl Overlay {
 }
 
 impl Overlay {
-    pub(crate) fn into_parts<'repo, 'meta, T>(
+    pub(crate) fn into_parts<'repo, 'meta, 'db>(
         self,
         repo: &'repo gix::Repository,
-        meta: &'meta T,
-    ) -> (OverlayRepo<'repo>, OverlayMetadata<'meta, T>, Entrypoint)
-    where
-        T: RefMetadata,
-    {
+        meta: &'meta but_db::Meta<'db>,
+    ) -> (OverlayRepo<'repo>, OverlayMetadata<'meta, 'db>, Entrypoint) {
         let Overlay {
             nonoverriding_references,
             overriding_references,
@@ -447,54 +443,19 @@ impl<'repo> OverlayRepo<'repo> {
     }
 }
 
-pub(crate) struct OverlayMetadata<'meta, T> {
-    inner: &'meta T,
+pub(crate) struct OverlayMetadata<'meta, 'db> {
+    inner: &'meta but_db::Meta<'db>,
     meta_branches: Vec<(gix::refs::FullName, ref_metadata::Branch)>,
     branch_stack_orders: Vec<Vec<gix::refs::FullName>>,
-    workspace: Option<(gix::refs::FullName, ref_metadata::Workspace)>,
+    workspace: Option<ref_metadata::Workspace>,
 }
 
-impl<T> OverlayMetadata<'_, T>
-where
-    T: RefMetadata,
-{
-    pub fn iter_workspaces(
-        &self,
-    ) -> impl Iterator<Item = (gix::refs::FullName, ref_metadata::Workspace)> {
-        self.inner
-            .iter()
-            .filter_map(Result::ok)
-            .filter_map(|(ref_name, item)| {
-                item.downcast::<ref_metadata::Workspace>()
-                    .ok()
-                    .map(|ws| (ref_name, ws))
-            })
-            .map(|(ref_name, ws)| {
-                if let Some((_ws_ref, ws_override)) = self
-                    .workspace
-                    .as_ref()
-                    .filter(|(ws_ref, _ws_data)| *ws_ref == ref_name)
-                {
-                    (ref_name, ws_override.clone())
-                } else {
-                    (ref_name, (*ws).clone())
-                }
-            })
-    }
-
-    pub fn workspace_opt(
-        &self,
-        ref_name: &gix::refs::FullNameRef,
-    ) -> anyhow::Result<Option<ref_metadata::Workspace>> {
-        if let Some((_ws_ref, ws_meta)) = self
-            .workspace
-            .as_ref()
-            .filter(|(ws_ref, _ws_meta)| ws_ref.as_ref() == ref_name)
-        {
-            return Ok(Some(ws_meta.clone()));
+impl OverlayMetadata<'_, '_> {
+    pub fn workspace_opt(&self) -> anyhow::Result<Option<ref_metadata::Workspace>> {
+        match &self.workspace {
+            Some(workspace) => Ok(Some(workspace.clone())),
+            None => self.inner.workspace_opt(),
         }
-        let opt = self.inner.workspace_opt(ref_name)?;
-        Ok(opt.map(|ws_data| ws_data.clone()))
     }
 
     pub fn branch_opt(
@@ -508,8 +469,7 @@ where
         {
             return Ok(Some(overlay_branch));
         }
-        let opt = self.inner.branch_opt(ref_name)?;
-        Ok(opt.map(|data| data.clone()))
+        Ok(self.inner.branch_opt(ref_name)?.map(|data| data.branch))
     }
 
     pub fn branch_stack_order(

@@ -50,10 +50,6 @@ function segment(overrides: Partial<Segment> = {}): Segment {
 		commits: [localCommit],
 		commitsOnRemote: [upstreamCommit],
 		metadata: {
-			refInfo: {
-				createdAt: null,
-				updatedAt: { seconds: 123, offset: 0 },
-			},
 			review: {
 				pullRequest: 7,
 				reviewId: "review-7",

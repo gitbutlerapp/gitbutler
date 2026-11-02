@@ -1,9 +1,10 @@
 use crate::{DbHandle, M, SchemaVersion, Transaction};
 
-pub(crate) const M: &[M<'static>] = &[M::up(
-    20260219130000,
-    SchemaVersion::Zero,
-    "CREATE TABLE `vb_state`(
+pub(crate) const M: &[M<'static>] = &[
+    M::up(
+        20260219130000,
+        SchemaVersion::Zero,
+        "CREATE TABLE `vb_state`(
 	`id` INTEGER PRIMARY KEY CHECK (`id` = 1),
 	`initialized` INTEGER NOT NULL DEFAULT 0,
 	`default_target_remote_name` TEXT,
@@ -60,7 +61,18 @@ CREATE INDEX `idx_vb_stacks_sort_order` ON `vb_stacks`(`sort_order`);
 CREATE INDEX `idx_vb_stacks_in_workspace` ON `vb_stacks`(`in_workspace`);
 CREATE INDEX `idx_vb_stack_heads_stack_id` ON `vb_stack_heads`(`stack_id`);
 ",
-)];
+    ),
+    M::up(
+        20261106120000,
+        SchemaVersion::Zero,
+        "CREATE INDEX idx_vb_stack_heads_name ON vb_stack_heads(name);",
+    ),
+    M::up(
+        20261227120000,
+        SchemaVersion::Zero,
+        "ALTER TABLE vb_state ADD COLUMN workspace_saved INTEGER NOT NULL DEFAULT 0;",
+    ),
+];
 
 /// One-row state table for virtual branches metadata (`vb_state`).
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
@@ -70,6 +82,8 @@ pub struct VbState {
 
     /// `true` once VB storage has been bootstrapped and synchronized at least once.
     pub initialized: bool,
+    /// An explicit workspace write keeps the workspace present even without any stacks.
+    pub workspace_saved: bool,
     /// Last observed mtime (ns since unix epoch) for `virtual_branches.toml`.
     pub toml_last_seen_mtime_ns: Option<i64>,
     pub toml_last_seen_sha256: Option<String>,
@@ -142,8 +156,11 @@ impl DbHandle {
 
     /// Mutating methods on [`VirtualBranchesHandleMut`] consume the handle and commit automatically.
     pub fn virtual_branches_mut(&mut self) -> rusqlite::Result<VirtualBranchesHandleMut<'_>> {
+        let refresh_on_commit = self.conn.is_autocommit();
         Ok(VirtualBranchesHandleMut {
             sp: self.conn.savepoint()?,
+            refresh_on_commit,
+            metadata_changed: None,
         })
     }
 }
@@ -156,14 +173,20 @@ impl<'conn> Transaction<'conn> {
     /// Mutating methods on [`VirtualBranchesHandleMut`] consume the handle and commit automatically.
     pub fn virtual_branches_mut(&mut self) -> rusqlite::Result<VirtualBranchesHandleMut<'_>> {
         Ok(VirtualBranchesHandleMut {
-            sp: self.inner_mut().savepoint()?,
+            sp: self
+                .inner
+                .as_mut()
+                .expect("BUG: transaction is always set")
+                .savepoint()?,
+            refresh_on_commit: false,
+            metadata_changed: Some(&self.metadata_changed),
         })
     }
 }
 
 /// Created from [`DbHandle::virtual_branches`] or [`Transaction::virtual_branches`].
 pub struct VirtualBranchesHandle<'conn> {
-    conn: &'conn rusqlite::Connection,
+    pub(crate) conn: &'conn rusqlite::Connection,
 }
 
 /// Mutating accessor for virtual-branches tables, scoped to a savepoint.
@@ -171,127 +194,114 @@ pub struct VirtualBranchesHandle<'conn> {
 /// Created from [`DbHandle::virtual_branches_mut`] or [`Transaction::virtual_branches_mut`].
 /// Methods on this type consume the handle and commit on success.
 pub struct VirtualBranchesHandleMut<'conn> {
-    sp: rusqlite::Savepoint<'conn>,
+    pub(crate) sp: rusqlite::Savepoint<'conn>,
+    pub(crate) refresh_on_commit: bool,
+    pub(crate) metadata_changed: Option<&'conn std::cell::Cell<bool>>,
 }
 
 impl VirtualBranchesHandle<'_> {
+    /// Read only the singleton state row, without loading stacks or branches.
+    pub fn state(&self) -> rusqlite::Result<Option<VbState>> {
+        // Read-only observers can open databases predating `workspace_saved` without migrating.
+        let mut stmt = self.conn.prepare("SELECT * FROM vb_state WHERE id = 1")?;
+        let mut rows = stmt.query([])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        Ok(Some(VbState {
+            initialized: row.get("initialized")?,
+            workspace_saved: match row.get("workspace_saved") {
+                Err(rusqlite::Error::InvalidColumnName(_)) => false,
+                value => value?,
+            },
+            last_pushed_base_sha: row.get("last_pushed_base_sha")?,
+            toml_last_seen_mtime_ns: row.get("toml_last_seen_mtime_ns")?,
+            toml_last_seen_sha256: row.get("toml_last_seen_sha256")?,
+        }))
+    }
+
+    pub(crate) fn heads(&self) -> rusqlite::Result<Vec<VbStackHead>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT stack_id, position, name, head_sha, pr_number, archived, review_id
+             FROM vb_stack_heads
+             ORDER BY stack_id, position",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(VbStackHead {
+                stack_id: row.get(0)?,
+                position: row.get(1)?,
+                name: row.get(2)?,
+                head_sha: row.get(3)?,
+                pr_number: row.get(4)?,
+                archived: row.get(5)?,
+                review_id: row.get(6)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// Keep multiple SELECTs consistent unless the caller already holds a transaction.
+    pub(crate) fn read_transaction(&self) -> rusqlite::Result<Option<rusqlite::Transaction<'_>>> {
+        self.conn
+            .is_autocommit()
+            .then(|| self.conn.unchecked_transaction())
+            .transpose()
+    }
+
     /// Returns `Ok(None)` if the singleton `vb_state` row does not exist yet.
     pub fn get_snapshot(&self) -> rusqlite::Result<Option<VirtualBranchesSnapshot>> {
-        // In autocommit mode, each SELECT would otherwise get its own snapshot.
-        // We open one deferred read transaction so all reads in this method are consistent.
-        // When already inside an outer transaction/savepoint (autocommit = false), we must not
-        // issue BEGIN/COMMIT here and instead compose with the caller's transaction scope.
-        let started_read_tx = if self.conn.is_autocommit() {
-            self.conn.execute_batch("BEGIN DEFERRED TRANSACTION;")?;
-            true
-        } else {
-            false
+        let tx = self.read_transaction()?;
+        let Some(state) = self.state()? else {
+            return Ok(None);
         };
 
-        let out = (|| {
-            let state = {
-                let mut stmt = self.conn.prepare(
-                    "SELECT initialized,
-                            last_pushed_base_sha,
-                            toml_last_seen_mtime_ns,
-                            toml_last_seen_sha256
-                     FROM vb_state
-                     WHERE id = 1",
-                )?;
-                let mut rows = stmt.query([])?;
-                let Some(row) = rows.next()? else {
-                    return Ok(None);
-                };
-                VbState {
-                    initialized: row.get(0)?,
-                    last_pushed_base_sha: row.get(1)?,
-                    toml_last_seen_mtime_ns: row.get(2)?,
-                    toml_last_seen_sha256: row.get(3)?,
-                }
-            };
+        let stacks = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT * FROM vb_stacks ORDER BY sort_order, id")?;
+            let rows = stmt.query_map([], |row| {
+                Ok(VbStack {
+                    id: row.get("id")?,
+                    source_refname: row.get("source_refname")?,
+                    upstream_remote_name: row.get("upstream_remote_name")?,
+                    upstream_branch_name: row.get("upstream_branch_name")?,
+                    sort_order: row.get("sort_order")?,
+                    in_workspace: row.get("in_workspace")?,
+                    legacy_name: row.get("legacy_name")?,
+                    legacy_notes: row.get("legacy_notes")?,
+                    legacy_ownership: row.get("legacy_ownership")?,
+                    legacy_allow_rebasing: row.get("legacy_allow_rebasing")?,
+                    legacy_post_commits: row.get("legacy_post_commits")?,
+                    legacy_tree_sha: row.get("legacy_tree_sha")?,
+                    legacy_head_sha: row.get("legacy_head_sha")?,
+                    legacy_created_timestamp_ms: row.get("legacy_created_timestamp_ms")?,
+                    legacy_updated_timestamp_ms: row.get("legacy_updated_timestamp_ms")?,
+                })
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
 
-            let stacks = {
-                let mut stmt = self.conn.prepare(
-                    "SELECT id,
-                            source_refname,
-                            upstream_remote_name,
-                            upstream_branch_name,
-                            sort_order,
-                            in_workspace,
-                            legacy_name,
-                            legacy_notes,
-                            legacy_ownership,
-                            legacy_allow_rebasing,
-                            legacy_post_commits,
-                            legacy_tree_sha,
-                            legacy_head_sha,
-                            legacy_created_timestamp_ms,
-                            legacy_updated_timestamp_ms
-                     FROM vb_stacks
-                     ORDER BY sort_order, id",
-                )?;
-                let rows = stmt.query_map([], |row| {
-                    Ok(VbStack {
-                        id: row.get(0)?,
-                        source_refname: row.get(1)?,
-                        upstream_remote_name: row.get(2)?,
-                        upstream_branch_name: row.get(3)?,
-                        sort_order: row.get(4)?,
-                        in_workspace: row.get(5)?,
-                        legacy_name: row.get(6)?,
-                        legacy_notes: row.get(7)?,
-                        legacy_ownership: row.get(8)?,
-                        legacy_allow_rebasing: row.get(9)?,
-                        legacy_post_commits: row.get(10)?,
-                        legacy_tree_sha: row.get(11)?,
-                        legacy_head_sha: row.get(12)?,
-                        legacy_created_timestamp_ms: row.get(13)?,
-                        legacy_updated_timestamp_ms: row.get(14)?,
-                    })
-                })?;
-                rows.collect::<Result<Vec<_>, _>>()?
-            };
-
-            let heads = {
-                let mut stmt = self.conn.prepare(
-                    "SELECT stack_id, position, name, head_sha, pr_number, archived, review_id
-                     FROM vb_stack_heads
-                     ORDER BY stack_id, position",
-                )?;
-                let rows = stmt.query_map([], |row| {
-                    Ok(VbStackHead {
-                        stack_id: row.get(0)?,
-                        position: row.get(1)?,
-                        name: row.get(2)?,
-                        head_sha: row.get(3)?,
-                        pr_number: row.get(4)?,
-                        archived: row.get(5)?,
-                        review_id: row.get(6)?,
-                    })
-                })?;
-                rows.collect::<Result<Vec<_>, _>>()?
-            };
-
-            Ok(Some(VirtualBranchesSnapshot {
-                state,
-                stacks,
-                heads,
-            }))
-        })();
-
-        if started_read_tx {
-            if out.is_ok() {
-                self.conn.execute_batch("COMMIT;")?;
-            } else {
-                self.conn.execute_batch("ROLLBACK;").ok();
-            }
+        let heads = self.heads()?;
+        if let Some(tx) = tx {
+            tx.commit()?;
         }
-
-        out
+        Ok(Some(VirtualBranchesSnapshot {
+            state,
+            stacks,
+            heads,
+        }))
     }
 }
 
 impl VirtualBranchesHandleMut<'_> {
+    fn commit(self) -> rusqlite::Result<()> {
+        crate::transaction::commit_workspace_metadata(
+            self.sp,
+            self.refresh_on_commit,
+            self.metadata_changed,
+        )
+    }
+
     pub fn to_ref(&self) -> VirtualBranchesHandle<'_> {
         VirtualBranchesHandle { conn: &self.sp }
     }
@@ -302,19 +312,22 @@ impl VirtualBranchesHandleMut<'_> {
             "INSERT INTO vb_state (
                 id,
                 initialized,
+                workspace_saved,
                 last_pushed_base_sha,
                 toml_last_seen_mtime_ns,
                 toml_last_seen_sha256
              ) VALUES (
-                1, ?1, ?2, ?3, ?4
+                1, ?1, ?2, ?3, ?4, ?5
              )
              ON CONFLICT(id) DO UPDATE SET
                 initialized = excluded.initialized,
+                workspace_saved = excluded.workspace_saved,
                 last_pushed_base_sha = excluded.last_pushed_base_sha,
                 toml_last_seen_mtime_ns = excluded.toml_last_seen_mtime_ns,
                 toml_last_seen_sha256 = excluded.toml_last_seen_sha256",
             rusqlite::params![
                 state.initialized,
+                state.workspace_saved,
                 state.last_pushed_base_sha,
                 state.toml_last_seen_mtime_ns,
                 state.toml_last_seen_sha256,
@@ -326,7 +339,17 @@ impl VirtualBranchesHandleMut<'_> {
     /// Insert or update the singleton `vb_state` row (`id = 1`) and commit the savepoint.
     pub fn set_state(mut self, state: &VbState) -> rusqlite::Result<()> {
         self.set_state_in_place(state)?;
-        self.sp.commit()
+        self.commit()
+    }
+
+    /// Save live workspace metadata, including when restoring an oplog snapshot.
+    pub fn save_workspace(self, mut snapshot: VirtualBranchesSnapshot) -> rusqlite::Result<()> {
+        // GitButler 0.19.4 through 0.23.4 import TOML over the database if the stamp is
+        // missing or older than the file. Keep the DB authoritative without touching TOML.
+        snapshot.state.initialized = true;
+        snapshot.state.toml_last_seen_mtime_ns = Some(i64::MAX);
+        snapshot.state.toml_last_seen_sha256 = None;
+        self.replace_snapshot(&snapshot)
     }
 
     /// Replace all VB tables with the provided normalized snapshot.
@@ -378,31 +401,29 @@ impl VirtualBranchesHandleMut<'_> {
             }
         }
 
-        {
-            let mut insert_head = self.sp.prepare(
-                "INSERT INTO vb_stack_heads (
-                    stack_id,
-                    position,
-                    name,
-                    head_sha,
-                    pr_number,
-                    archived,
-                    review_id
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            )?;
-            for head in &snapshot.heads {
-                insert_head.execute(rusqlite::params![
-                    head.stack_id,
-                    head.position,
-                    head.name,
-                    head.head_sha,
-                    head.pr_number,
-                    head.archived,
-                    head.review_id,
-                ])?;
-            }
-        }
-
-        self.sp.commit()
+        insert_heads(&self.sp, &snapshot.heads)?;
+        self.commit()
     }
+}
+
+pub(crate) fn insert_heads(
+    conn: &rusqlite::Connection,
+    heads: &[VbStackHead],
+) -> rusqlite::Result<()> {
+    let mut insert_head = conn.prepare(
+        "INSERT INTO vb_stack_heads (stack_id, position, name, head_sha, pr_number, archived, review_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    )?;
+    for head in heads {
+        insert_head.execute(rusqlite::params![
+            head.stack_id,
+            head.position,
+            head.name,
+            head.head_sha,
+            head.pr_number,
+            head.archived,
+            head.review_id,
+        ])?;
+    }
+    Ok(())
 }

@@ -1,10 +1,6 @@
-use std::{io::Write, ops::DerefMut, path::Path};
+use std::{io::Write, path::Path};
 
-use but_core::{
-    RefMetadata, RepositoryExt, WORKSPACE_REF_NAME,
-    ref_metadata::{ProjectMeta, StackId, WorkspaceCommitRelation},
-};
-use but_meta::VirtualBranchesMetadata;
+use but_core::ref_metadata::{ProjectMeta, StackId, WorkspaceCommitRelation};
 #[cfg(feature = "sandbox-but-api")]
 use but_settings::AppSettings;
 use gix::bstr::ByteVec;
@@ -212,9 +208,8 @@ impl Sandbox {
         gix::open_opts(self.projects_root(), gix::open::Options::isolated()).unwrap()
     }
 
-    pub fn meta(&self) -> impl but_core::RefMetadata {
-        VirtualBranchesMetadata::from_path(self.open_repo().gitbutler_storage_path().unwrap())
-            .unwrap()
+    pub fn db(&self) -> but_db::DbHandle {
+        crate::project_db(&self.open_repo()).expect("sandbox project database always opens")
     }
 
     pub fn project_meta(&self) -> ProjectMeta {
@@ -233,17 +228,11 @@ impl Sandbox {
             .unwrap()
     }
 
-    /// Return the graph of the workspace seen from `HEAD`, along with the `(graph, repo, meta)`
-    /// repository and metadata used to create it.
-    pub fn graph_at_head(
-        &self,
-    ) -> (
-        but_graph::Graph,
-        gix::Repository,
-        impl but_core::RefMetadata,
-    ) {
+    /// Return the graph of the workspace seen from `HEAD`, along with the repository and database used
+    /// to create it.
+    pub fn graph_at_head(&self) -> (but_graph::Graph, gix::Repository, but_db::DbHandle) {
         let repo = self.open_repo();
-        let meta = self.meta();
+        let db = self.db();
         let (head_ref, head_id) = {
             let head = repo.head().expect("sandbox HEAD can be read");
             (
@@ -253,7 +242,7 @@ impl Sandbox {
         };
         let graph = but_graph::nosegment::workspace(
             &repo,
-            &meta,
+            &db.meta(),
             but_graph::init::Overlay::default(),
             self.project_meta(),
             head_ref.as_ref().map(|name| name.as_ref()),
@@ -265,7 +254,7 @@ impl Sandbox {
         )
         .unwrap()
         .graph;
-        (graph, repo, meta)
+        (graph, repo, db)
     }
 
     /// Return a worktree visualisation, freshly read from [Self::graph_at_head()].
@@ -434,21 +423,18 @@ impl Sandbox {
     //       Review each usage, try without.
     /// Create stack metadata for `branch_names` and return its StackIds, one per item in the input slice, in order.
     pub fn setup_metadata(&self, branch_names: &[&str]) -> Vec<StackId> {
-        let mut meta = self.meta();
-        let mut ws = meta.workspace(r(WORKSPACE_REF_NAME)).unwrap();
-        let ws_data: &mut but_core::ref_metadata::Workspace = ws.deref_mut();
+        let mut db = self.db();
+        let mut ws = db.meta().workspace().unwrap();
         for (stable_id, branch_name) in (0_u128..).zip(branch_names.iter()) {
-            ws_data.add_or_insert_new_stack_if_not_present(
+            ws.add_or_insert_new_stack_if_not_present(
                 r(&format!("refs/heads/{branch_name}")),
                 None,
                 WorkspaceCommitRelation::Merged,
                 |_| StackId::from_number_for_testing(stable_id),
             );
         }
-        let out = ws_data.stacks.iter().map(|s| s.id).collect();
-        meta.set_workspace(&ws).unwrap();
-
-        out
+        db.meta_mut().unwrap().set_workspace(&ws).unwrap();
+        ws.stacks.into_iter().map(|s| s.id).collect()
     }
 
     pub fn set_target_sha(&self, spec: &str) -> gix::ObjectId {

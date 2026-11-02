@@ -14,10 +14,9 @@
 //!     - **Implicit Workspace**
 //!          - a commit (zero, one or more parents) created by the user, possibly pointed to by a branch.
 //!     - **Implicit Workspace with Metadata**
-//!          - like above, but has a `gitbutler/workspace/name` ref pointing to it which typically carries *ref-metadata*
+//!          - like above, but with `gitbutler/workspace` pointing to it and workspace metadata in the project database.
 //!     - **Workspace with Metadata**
-//!          - a *workspace commit* with `gitbutler/workspace/name` reference pointing to it.
-//!          - always has two or more parents, otherwise it has no reason to exist.
+//!          - a *workspace commit* with `gitbutler/workspace` pointing to it.
 //! * _Optional_ *Target branches* are implied, globally explicit or don't exist at all
 //!     - If they exist, allow computing the highest/most-recent *target merge-base* that *stacks* in the
 //!       *workspace* are forked-off from.
@@ -101,17 +100,15 @@
 //!
 //! ## Workspace Commits
 //!
-//! Whenever there are more than one branch to show, a *workspace commit* is created to keep track of the branches
-//! that are contained in it, making it *always a merge commit*.
+//! A *workspace commit* records the applied tips as parents. It is a merge commit when there are
+//! multiple tips, but explicitly applying a single stack can also create a workspace commit.
 //!
-//! ### Workspace References
+//! ### Workspace Reference
 //!
-//! Whenever a workspace is officially created by means of a *workspace commit*, a `refs/heads/gitbutler/workspace/<name>`
-//! is also created to point to it.
-//! These are removed once the corresponding *workspace commit* is going out of scope and if they don't contain any
-//! ref-metadata worth holding on to.
-//!
-//! *This also makes workspaces enumerable*.
+//! A project has one managed workspace reference, `refs/heads/gitbutler/workspace`. Its metadata
+//! lives in the project database and can survive removal of the ref, so entering the workspace
+//! again can restore previously applied branches. An ordinary branch checkout does not make that
+//! branch the owner of the saved workspace metadata.
 //!
 //! ## Worktree Stashes via Stash Commits
 //!
@@ -127,8 +124,8 @@
 //! fully isolate them from the original reference name. This also means that we should disallow renaming branches with
 //! an associated *stash reference* and make it possible to list orphaned stashes as well, along with recovery options.
 //!
-//! For instance, if a references is `refs/heads/gitbutler/workspace/one`, then the stash reference is in
-//! `<namespace: gitbutler-stashes>/refs/heads/gitbutler/workspace/one`. The reason for this is that they will not
+//! For instance, if a reference is `refs/heads/topic`, then the stash reference is in
+//! `<namespace: gitbutler-stashes>/refs/heads/topic`. The reason for this is that they will not
 //! be garbage-collected that way.
 //! Note that any ref, like `refs/heads/gitbutler/workspace` can carry one or more stashes, so *workspace references* aren't special.
 //!
@@ -539,7 +536,7 @@ pub(crate) fn try_find_validated_ref<'repo>(
 pub(crate) fn reprojected(
     workspace: &but_graph::Workspace,
     repo: &gix::Repository,
-    meta: &impl but_core::RefMetadata,
+    meta: &but_db::Meta<'_>,
     overlay: but_graph::init::Overlay,
     seen_from: Option<(Option<&gix::refs::FullNameRef>, gix::ObjectId)>,
 ) -> anyhow::Result<but_graph::Workspace> {

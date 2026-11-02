@@ -25,7 +25,6 @@ but-core.workspace = true
 but-workspace.workspace = true
 but-rebase.workspace = true
 but-graph.workspace = true
-but-meta.workspace = true
 
 gix.workspace = true
 anyhow.workspace = true

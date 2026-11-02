@@ -122,7 +122,7 @@ pub(crate) mod function {
     use anyhow::{Context as _, bail, ensure};
     use std::borrow::Cow;
 
-    use but_core::{ObjectStorageExt as _, RefMetadata, RepositoryExt as _};
+    use but_core::{ObjectStorageExt as _, RepositoryExt as _};
     use but_error::{AnyhowContextExt as _, Code};
     use but_graph::init::Overlay;
     use gix::{
@@ -146,13 +146,13 @@ pub(crate) mod function {
     ///
     /// Nothing changes if `branch` isn't a lane, which [SuccessfulRebase::references_updated()]
     /// tells once nothing else was edited.
-    pub fn unapply_stack<'ws, 'meta, M: RefMetadata>(
-        mut editor: Editor<'ws, 'meta, M>,
+    pub fn unapply_stack<'ws, 'db>(
+        mut editor: Editor<'ws, 'db>,
         branch: &FullNameRef,
         Options {
             workspace_disposition,
         }: Options,
-    ) -> anyhow::Result<SuccessfulRebase<'ws, 'meta, M>> {
+    ) -> anyhow::Result<SuccessfulRebase<'ws, 'db>> {
         let Some(branch_selector) = editor.try_select_reference(branch) else {
             if editor.repo().try_find_reference(branch)?.is_none() {
                 bail!("Cannot unapply non-existing branch '{}'", branch.shorten());
@@ -174,6 +174,8 @@ pub(crate) mod function {
                 "Cannot unapply the last branch because no local target branch is available",
             )?;
             editor.set_head_checkout(local_target)?;
+            // Unlike a switch, unapplying must not bring this branch back on workspace re-entry.
+            editor.unapply_from_saved_workspace(branch);
             return editor.rebase();
         };
 
@@ -245,7 +247,7 @@ pub(crate) mod function {
         editor.rebase()
     }
 
-    /// Remove `branch` from `workspace`, updating `repo` and `meta` so the resulting workspace is the inverse of applying that branch.
+    /// Remove `branch` from `workspace`, updating `repo` and `db` so the resulting workspace is the inverse of applying that branch.
     ///
     /// Think of it as "remove `branch` from the workspace", somehow, and metadata may be a way to do. This also means
     /// this function can be applied indiscriminately, and in the worst case, it will do nothing.
@@ -257,7 +259,7 @@ pub(crate) mod function {
     /// `workspace` is the current projected workspace and is used as the source of truth for which stacks are applied,
     /// which stack should be removed, and whether the workspace is in a state that can be modified. `repo` supplies the
     /// Git object database, references, and the *worktree* (which is assumed to belong to the workspace reference that governs `workspace`).
-    /// `meta` is updated to remove the branch from the workspace metadata, persist the resulting stack/workspace metadata,
+    /// `db` is updated to remove the branch from the workspace metadata, persist the resulting stack/workspace metadata,
     /// and optionally delete workspace metadata when `opts` requests deleting the workspace reference.
     ///
     /// `opts` is best looked up via [`Options`].
@@ -292,12 +294,12 @@ pub(crate) mod function {
     /// - If the branch to unapply is the managed workspace ref itself, and the disposition allows switching,
     ///   the workspace ref is replaced by its target's local branch, or by the named stack with the lowest
     ///   generation (i.e. the topologically 'newest') if there is no target.
-    #[tracing::instrument(skip(workspace, repo, meta), err(Debug))]
+    #[tracing::instrument(skip(workspace, repo, db), err(Debug))]
     pub fn unapply<'ws>(
         branch: &FullNameRef,
         workspace: &'ws but_graph::Workspace,
         repo: &gix::Repository,
-        meta: &mut impl RefMetadata,
+        db: &mut but_db::DbHandle,
         Options {
             workspace_disposition,
         }: Options,
@@ -352,7 +354,7 @@ pub(crate) mod function {
             let workspace = reprojected(
                 ws,
                 repo,
-                meta,
+                &db.meta(),
                 Overlay::default(),
                 Some((Some(destination.ref_name.as_ref()), destination.commit_id)),
             )?;
@@ -368,7 +370,7 @@ pub(crate) mod function {
             return unapply_workspace_reference(
                 ws,
                 repo,
-                meta,
+                db,
                 workspace_ref_name.as_ref(),
                 workspace_disposition,
             );
@@ -389,26 +391,36 @@ pub(crate) mod function {
             // This is an ad-hoc workspace by merit of being unnamed.
             bail!("Cannot unapply a branch from an ad-hoc detached workspace");
         };
-        let mut ws_md = meta.workspace(workspace_ref_name.as_ref())?;
+        let is_workspace_ref = but_core::is_workspace_ref_name(workspace_ref_name.as_ref());
+        let mut ws_md = if is_workspace_ref {
+            db.meta().workspace()?
+        } else {
+            // An ad-hoc checkout may still have branch metadata to remove below.
+            Default::default()
+        };
         if ws.kind.has_managed_ref() || ws.has_metadata() {
             ws.reconcile_metadata(&mut ws_md)?;
         }
         let branch_removed_from_ws_meta = ws_md.unapply_branch(branch);
         if !branch_removed_from_ws_meta {
-            // The branch wasn't in workspace metadata, yet it was present, so also delete its branch metadata
-            // as it could be used to disambiguate the segment.
-            // TODO: this will actually be observable even if it doens't work, unless it's run in a transaction, which right now it's not!
-            //       Should be able to redo the traversal with an overlay that hides branch metadata, but I'd say it's not important enough.
-            meta.remove(branch)?;
-            let workspace = reprojected(ws, repo, meta, Overlay::default(), None)?;
+            // Only remove the metadata if it was what made this branch a distinct segment.
+            let mut tx = db.immediate_transaction()?;
+            tx.meta_mut()?.remove(branch)?;
+            let workspace = reprojected(ws, repo, &tx.meta(), Overlay::default(), None)?;
             if workspace.refname_is_segment(branch) {
                 bail!(
                     "Cannot unapply branch '{branch}' from an ad-hoc workspace because non-tip branches can only disappear if their now removed metadata disambiguated them",
                     branch = branch.shorten()
                 );
             }
+            tx.commit()?;
             return Ok(Outcome::new(Cow::Owned(workspace)));
         }
+
+        ensure!(
+            is_workspace_ref,
+            "Workspace metadata requires a workspace reference"
+        );
 
         // Everything past this point is stricly in non-dry-run mode and we may totally end up in intermediate states
         // if something fails.
@@ -416,13 +428,10 @@ pub(crate) mod function {
         let ws = reprojected(
             ws,
             repo,
-            meta,
+            &db.meta(),
             Overlay::default()
                 .with_dropped_references([branch.to_owned()])
-                .with_workspace_metadata_override(Some((
-                    workspace_ref_name.to_owned(),
-                    ws_md.clone(),
-                ))),
+                .with_workspace_metadata_override(Some(ws_md.clone())),
             None,
         )?;
         // Normal unapply first:
@@ -437,12 +446,12 @@ pub(crate) mod function {
             workspace_disposition,
             branch_commit_id,
         )?;
-        meta.set_workspace(&ws_md)?;
+        db.meta_mut()?.set_workspace(&ws_md)?;
         // Update the workspace *only* after a successful workspace commit merge.
         let overlay = Overlay::default()
             .with_dropped_references([branch.to_owned()])
-            .with_workspace_metadata_override(Some((workspace_ref_name, ws_md.clone())));
-        let ws = reprojected(&ws, repo, meta, overlay, None)?;
+            .with_workspace_metadata_override(Some(ws_md.clone()));
+        let ws = reprojected(&ws, repo, &db.meta(), overlay, None)?;
         if ws_md.stacks.iter().any(|stack| {
             stack.workspacecommit_relation.is_in_workspace()
                 && stack
@@ -459,7 +468,7 @@ pub(crate) mod function {
             && let Some((ws, checked_out)) = dissolve_unnecessary_workspace(
                 &ws,
                 repo,
-                meta,
+                db,
                 Overlay::default().with_dropped_references([branch.to_owned()]),
             )?
         {
@@ -559,7 +568,7 @@ pub(crate) mod function {
     fn unapply_workspace_reference(
         ws: &but_graph::Workspace,
         repo: &gix::Repository,
-        meta: &mut impl RefMetadata,
+        db: &mut but_db::DbHandle,
         workspace_ref_name: &FullNameRef,
         disposition: WorkspaceDisposition,
     ) -> anyhow::Result<Outcome<'static>> {
@@ -591,12 +600,12 @@ pub(crate) mod function {
             workspace_ref_expected,
         )?;
         // Fully remove the workspace metadata. Project metadata remains independent in Git config.
-        meta.remove(workspace_ref_name)?;
+        db.meta_mut()?.remove(workspace_ref_name)?;
 
         let ws = reprojected(
             ws,
             repo,
-            meta,
+            &db.meta(),
             Overlay::default(),
             Some((
                 Some(ref_to_checkout.ref_name.as_ref()),
@@ -824,7 +833,7 @@ pub(crate) mod function {
     pub fn dissolve_unnecessary_workspace(
         ws: &but_graph::Workspace,
         repo: &gix::Repository,
-        meta: &mut impl RefMetadata,
+        db: &mut but_db::DbHandle,
         overlay: Overlay,
     ) -> anyhow::Result<Option<(but_graph::Workspace, FullName)>> {
         let Some(workspace_ref_name) = ws.ref_name().filter(|_| ws.kind.has_managed_ref()) else {
@@ -856,12 +865,12 @@ pub(crate) mod function {
                 .context("BUG: unborn should be impossible here")?
                 .id,
         )?;
-        meta.remove(workspace_ref_name)?;
+        db.meta_mut()?.remove(workspace_ref_name)?;
 
         let ws = reprojected(
             ws,
             repo,
-            meta,
+            &db.meta(),
             overlay,
             Some((
                 Some(ref_to_switch_to.ref_name.as_ref()),

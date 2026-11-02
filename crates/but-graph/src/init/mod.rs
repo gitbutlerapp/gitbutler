@@ -33,7 +33,7 @@ pub struct Overlay {
     dropped_references: Vec<gix::refs::FullName>,
     meta_branches: Vec<(gix::refs::FullName, ref_metadata::Branch)>,
     branch_stack_orders: Vec<Vec<gix::refs::FullName>>,
-    workspace: Option<(gix::refs::FullName, ref_metadata::Workspace)>,
+    workspace: Option<ref_metadata::Workspace>,
 }
 
 pub(super) type PetGraph = petgraph::stable_graph::StableGraph<Segment, Edge>;

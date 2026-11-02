@@ -11,11 +11,14 @@ description = "A place for defining metadata stored in a sqlite file"
 doctest = false
 
 [dependencies]
+but-core.workspace = true
+bstr.workspace = true
 rusqlite = { workspace = true, features = ["chrono"] }
 serde.workspace = true
 anyhow.workspace = true
 chrono = { workspace = true, features = ["serde"] }
 but-utils.workspace = true
+but-project-handle.workspace = true
 gix.workspace = true
 # other things
 tracing.workspace = true

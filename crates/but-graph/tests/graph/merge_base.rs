@@ -8,10 +8,9 @@ use crate::utils::{read_only_in_memory_scenario, standard_options};
 
 #[test]
 fn find_git_merge_base_handles_duplicate_queue_entries_and_redundant_bases() -> anyhow::Result<()> {
-    let (repo, meta, mut db) = read_only_in_memory_scenario("four-diamond")?;
+    let (repo, mut db) = read_only_in_memory_scenario("four-diamond")?;
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
@@ -65,10 +64,9 @@ fn find_git_merge_base_handles_duplicate_queue_entries_and_redundant_bases() -> 
 
 #[test]
 fn relation_between_matches_merge_base_in_redundant_ancestor_case() -> anyhow::Result<()> {
-    let (repo, meta, mut db) = read_only_in_memory_scenario("four-diamond")?;
+    let (repo, mut db) = read_only_in_memory_scenario("four-diamond")?;
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
@@ -116,7 +114,7 @@ fn relation_between_matches_merge_base_in_redundant_ancestor_case() -> anyhow::R
 
 #[test]
 fn reachable_difference_returns_commits_in_traversal_order() -> anyhow::Result<()> {
-    let (repo, meta, mut db) = read_only_in_memory_scenario("four-diamond")?;
+    let (repo, mut db) = read_only_in_memory_scenario("four-diamond")?;
     snapbox::assert_data_eq!(
         visualize_commit_graph_all(&repo)?,
         snapbox::str![[r#"
@@ -141,7 +139,6 @@ fn reachable_difference_returns_commits_in_traversal_order() -> anyhow::Result<(
 
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
@@ -186,7 +183,7 @@ fn reachable_difference_returns_commits_in_traversal_order() -> anyhow::Result<(
 
 #[test]
 fn extra_tips_include_unnamed_revisions() -> anyhow::Result<()> {
-    let (repo, meta, _db) = read_only_in_memory_scenario("four-diamond")?;
+    let (repo, db) = read_only_in_memory_scenario("four-diamond")?;
     let merged_id = repo.rev_parse_single("merged")?.detach();
     let a_id = repo.rev_parse_single("A")?.detach();
     let c_id = repo.rev_parse_single("C")?.detach();
@@ -195,7 +192,7 @@ fn extra_tips_include_unnamed_revisions() -> anyhow::Result<()> {
     let options = standard_options();
     let graph = but_graph::nosegment::workspace(
         &repo,
-        &*meta,
+        &db.meta(),
         but_graph::init::Overlay::default(),
         but_core::ref_metadata::ProjectMeta::default(),
         None,
@@ -250,10 +247,9 @@ fn extra_tips_include_unnamed_revisions() -> anyhow::Result<()> {
 
 #[test]
 fn relation_between_handles_identity_and_disjoint_segments() -> anyhow::Result<()> {
-    let (repo, meta, mut db) = read_only_in_memory_scenario("four-diamond")?;
+    let (repo, mut db) = read_only_in_memory_scenario("four-diamond")?;
     let mut graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
@@ -283,10 +279,9 @@ fn relation_between_handles_identity_and_disjoint_segments() -> anyhow::Result<(
 
 #[test]
 fn merge_base_apis_can_resolve_segments_by_first_commit_id() -> anyhow::Result<()> {
-    let (repo, meta, mut db) = read_only_in_memory_scenario("four-diamond")?;
+    let (repo, mut db) = read_only_in_memory_scenario("four-diamond")?;
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),

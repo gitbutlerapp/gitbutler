@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use anyhow::Result;
 use but_core::{
-    RefMetadata, WORKSPACE_REF_NAME,
+    WORKSPACE_REF_NAME,
     ref_metadata::{
         StackId, StackKind, Workspace, WorkspaceCommitRelation, WorkspaceStack,
         WorkspaceStackBranch,
@@ -35,22 +35,42 @@ pub struct BranchStacks {
     /// stack per linked worktree.
     pub ad_hoc: Vec<Vec<FullName>>,
     pub removed_references: Vec<FullName>,
+    /// Pending branch renames `(old, new)` in edit order. Previews follow them backwards to
+    /// find metadata under the original name; materialization applies them in order to the database.
+    renamed_references: Vec<(FullName, FullName)>,
+    unapplied_branches: Vec<FullName>,
 }
 
 impl BranchStacks {
-    /// The workspace metadata once it describes these stacks, if `HEAD` is in a workspace.
+    pub(crate) fn previous_ref_name<'a>(
+        &'a self,
+        mut name: &'a gix::refs::FullNameRef,
+    ) -> &'a gix::refs::FullNameRef {
+        for (old, new) in self.renamed_references.iter().rev() {
+            if new.as_ref() == name {
+                name = old.as_ref();
+            }
+        }
+        name
+    }
+
+    /// The workspace metadata rebuilt from the graph, or the saved workspace after an ad-hoc unapply.
     ///
     /// A stack keeps the id and the position of the stack that held its lowest known branch
     /// before, and stacks that are new to the metadata follow in parent order.
-    pub(crate) fn workspace_metadata<M: RefMetadata>(
-        &self,
-        meta: &M,
-    ) -> Result<Option<M::Handle<Workspace>>> {
+    pub(crate) fn workspace_metadata(&self, meta: &but_db::Meta<'_>) -> Result<Option<Workspace>> {
         let Some(stacks) = &self.workspace else {
-            return Ok(None);
+            if self.unapplied_branches.is_empty() {
+                return Ok(None);
+            }
+            let mut saved = meta.workspace()?;
+            let mut changed = false;
+            for branch in &self.unapplied_branches {
+                changed |= saved.unapply_branch(branch.as_ref());
+            }
+            return Ok(changed.then_some(saved));
         };
-        let workspace_ref: FullName = WORKSPACE_REF_NAME.try_into()?;
-        let mut workspace = meta.workspace(workspace_ref.as_ref())?;
+        let mut workspace = meta.workspace()?;
         let mut kept_ids = HashSet::new();
         workspace.stacks = stacks
             .iter()
@@ -59,10 +79,17 @@ impl BranchStacks {
                     .iter()
                     .rev()
                     .find_map(|branch| {
-                        let (stack, _) = workspace.find_owner_indexes_by_name(
-                            branch.as_ref(),
-                            StackKind::AppliedAndUnapplied,
-                        )?;
+                        let (stack, _) = workspace
+                            .find_owner_indexes_by_name(
+                                branch.as_ref(),
+                                StackKind::AppliedAndUnapplied,
+                            )
+                            .or_else(|| {
+                                workspace.find_owner_indexes_by_name(
+                                    self.previous_ref_name(branch.as_ref()),
+                                    StackKind::AppliedAndUnapplied,
+                                )
+                            })?;
                         Some(workspace.stacks.get(stack)?.id)
                     })
                     .filter(|id| kept_ids.insert(*id))
@@ -80,27 +107,30 @@ impl BranchStacks {
         Ok(Some(workspace))
     }
 
-    /// Make `meta` describe these stacks, returning whether that changed anything.
-    pub(crate) fn persist<M: RefMetadata>(&self, meta: &mut M) -> Result<bool> {
-        let mut changed = false;
-        if let Some(workspace) = self.workspace_metadata(meta)?
-            && *meta.workspace(workspace.as_ref())? != *workspace
+    /// Atomically make the database describe these stacks, returning whether that changed anything.
+    pub(crate) fn persist(&self, db: &mut but_db::DbHandle) -> Result<bool> {
+        let mut tx = db.immediate_transaction()?;
+        let mut changed = !self.renamed_references.is_empty();
+        for (old, new) in &self.renamed_references {
+            tx.meta_mut()?.rename(old.as_ref(), new.as_ref())?;
+        }
+        if let Some(workspace) = self.workspace_metadata(&tx.meta())?
+            && tx.meta().workspace()? != workspace
         {
-            meta.set_workspace(&workspace)?;
+            tx.meta_mut()?.set_workspace(&workspace)?;
             changed = true;
         }
-        if meta.can_persist_branch_stack_order() {
-            for stack in &self.ad_hoc {
-                let Some(tip) = stack.first() else { continue };
-                if meta.branch_stack_order(tip.as_ref())?.as_ref() != Some(stack) {
-                    meta.set_branch_stack_order(stack)?;
-                    changed = true;
-                }
+        for stack in &self.ad_hoc {
+            let Some(tip) = stack.first() else { continue };
+            if tx.meta().branch_stack_order(tip.as_ref())?.as_ref() != Some(stack) {
+                tx.meta_mut()?.set_branch_stack_order(stack)?;
+                changed = true;
             }
         }
         for branch in &self.removed_references {
-            meta.remove(branch.as_ref())?;
+            tx.meta_mut()?.remove(branch.as_ref())?;
         }
+        tx.commit()?;
         Ok(changed)
     }
 }
@@ -133,7 +163,7 @@ fn find_reference(graph: &StepGraph, name: &gix::refs::FullNameRef) -> Option<St
     )
 }
 
-impl<M: RefMetadata> SuccessfulRebase<'_, '_, M> {
+impl SuccessfulRebase<'_, '_> {
     pub fn branch_stacks(&self) -> Result<BranchStacks> {
         let graph = &self.graph;
         let project_meta = &self.workspace.graph.project_meta;
@@ -195,8 +225,7 @@ impl<M: RefMetadata> SuccessfulRebase<'_, '_, M> {
         });
 
         let checked_out_in_worktrees: HashSet<_> = worktrees.iter().copied().collect();
-        let workspace_ref: FullName = WORKSPACE_REF_NAME.try_into()?;
-        let workspace_metadata = self.meta.workspace(workspace_ref.as_ref())?;
+        let workspace_metadata = self.db.meta().workspace()?;
         let upstream: HashSet<_> = project_meta
             .remote_target_ref(&self.repo)?
             .as_ref()
@@ -265,6 +294,8 @@ impl<M: RefMetadata> SuccessfulRebase<'_, '_, M> {
             workspace,
             ad_hoc,
             removed_references,
+            renamed_references: self.history.branch_renames.clone(),
+            unapplied_branches: self.history.unapplied_branches.clone(),
         })
     }
 
@@ -294,5 +325,36 @@ impl<M: RefMetadata> SuccessfulRebase<'_, '_, M> {
             return false;
         };
         name == target_ref.as_local_full_name_ref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_stack_order_rolls_back_all_metadata() -> Result<()> {
+        let mut db = but_testsupport::in_memory_db();
+        let branch: FullName = "refs/heads/branch".try_into()?;
+        let invalid_utf8: FullName = b"refs/heads/\xff".as_bstr().try_into()?;
+        let stacks = BranchStacks {
+            workspace: Some(vec![vec![branch.clone()]]),
+            ad_hoc: vec![vec![branch.clone()], vec![invalid_utf8]],
+            ..Default::default()
+        };
+
+        stacks
+            .persist(&mut db)
+            .expect_err("branch-order storage requires UTF-8 refnames");
+
+        assert!(
+            db.meta().workspace_opt()?.is_none(),
+            "a later failure must roll back workspace metadata"
+        );
+        assert!(
+            db.meta().branch_stack_order(branch.as_ref())?.is_none(),
+            "a later failure must roll back earlier branch orders"
+        );
+        Ok(())
     }
 }

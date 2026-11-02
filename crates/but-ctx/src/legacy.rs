@@ -1,4 +1,4 @@
-use but_core::{RepositoryExt, sync::RepoExclusive};
+use but_core::RepositoryExt;
 use but_settings::AppSettings;
 
 use crate::{
@@ -94,21 +94,5 @@ impl TryFrom<LegacyProjectId> for ThreadSafeContext {
     fn try_from(value: LegacyProjectId) -> Result<Self, Self::Error> {
         let ctx: Context = value.try_into()?;
         Ok(ctx.into_sync())
-    }
-}
-
-impl Context {
-    pub fn legacy_meta(&self) -> anyhow::Result<but_meta::VirtualBranchesMetadata> {
-        but_meta::VirtualBranchesMetadata::from_path(self.project_data_dir())
-    }
-
-    // TODO: remove _exclusive as we don't need it anymore with a DB based implementation as long as the instances
-    //       starts a transaction to isolate reads.
-    //       For a correct implementation, this would also have to hold on to `_exclusive`.
-    pub fn legacy_meta_mut(
-        &mut self,
-        _exclusive: &RepoExclusive,
-    ) -> anyhow::Result<but_meta::VirtualBranchesMetadata> {
-        but_meta::VirtualBranchesMetadata::from_path(self.project_data_dir())
     }
 }

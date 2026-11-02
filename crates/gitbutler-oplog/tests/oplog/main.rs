@@ -196,7 +196,6 @@ mod snapshot_details {
 }
 
 mod prepare_snapshot {
-    use but_meta::virtual_branches_legacy_types::VirtualBranches;
     use but_testsupport::Sandbox;
     use gitbutler_oplog::OplogExt;
 
@@ -219,16 +218,103 @@ mod prepare_snapshot {
             .expect("snapshot contains legacy metadata")
             .object()?
             .into_blob();
-        let metadata: VirtualBranches = toml::from_str(std::str::from_utf8(&metadata_blob.data)?)?;
+        let metadata: toml::Table = toml::from_str(std::str::from_utf8(&metadata_blob.data)?)?;
 
-        assert!(
-            !metadata
-                .branches
-                .get(&stack_id)
-                .expect("legacy stack is retained")
-                .in_workspace,
+        assert_eq!(
+            metadata["branches"][stack_id.to_string()]["in_workspace"].as_bool(),
+            Some(false),
             "metadata-free projections must mark legacy stacks outside the workspace"
         );
+        let workspace = env.db().meta().workspace()?;
+        assert!(
+            workspace.stacks[0].is_in_workspace(),
+            "preparing the snapshot must not reconcile the live database"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn snapshot_restores_missing_and_surviving_refs_in_the_same_stack() -> anyhow::Result<()> {
+        for missing in ["tip", "lower"] {
+            let env =
+                Sandbox::init_scenario_with_target_and_default_settings("metadata-free-workspace");
+            let lower = env.invoke_git("commit-tree main^{tree} -p main -m lower");
+            let tip = env.invoke_git(&format!("commit-tree main^{{tree}} -p {lower} -m tip"));
+            env.invoke_git(&format!("branch lower {lower}"));
+            env.invoke_git(&format!("branch tip {tip}"));
+            let workspace = env.invoke_git(&format!(
+                "commit-tree main^{{tree}} -p {tip} -m 'GitButler Workspace Commit'"
+            ));
+            env.invoke_git(&format!(
+                "update-ref refs/heads/gitbutler/workspace {workspace}"
+            ));
+            env.setup_metadata(&["tip"]);
+            let mut expected_workspace = {
+                let mut db = env.db();
+                let mut workspace = db.meta().workspace()?;
+                workspace.stacks[0]
+                    .branches
+                    .push(but_core::ref_metadata::WorkspaceStackBranch {
+                        ref_name: "refs/heads/lower".try_into()?,
+                        archived: false,
+                    });
+                db.meta_mut()?.set_workspace(&workspace)?;
+
+                workspace
+            };
+            let missing_name = format!("refs/heads/{missing}");
+            env.invoke_git(&format!("branch -D {missing}"));
+            env.invoke_git(&format!("tag {missing} main"));
+            let surviving = if missing == "tip" { "lower" } else { "tip" };
+            let surviving_commit = if missing == "tip" { &lower } else { &tip };
+
+            let mut ctx = but_ctx::Context::from_repo_for_testing(env.open_repo())?;
+            let mut guard = ctx.exclusive_worktree_access();
+            let snapshot_tree_id = ctx.prepare_snapshot(guard.read_permission())?;
+            env.invoke_git(&format!("branch {missing} main"));
+            env.invoke_git(&format!("branch -f {surviving} main"));
+            let loose_commit = env
+                .open_repo()
+                .git_dir()
+                .join("objects")
+                .join(&surviving_commit[..2])
+                .join(&surviving_commit[2..]);
+            assert!(loose_commit.is_file(), "fixture commit is stored loose");
+            std::fs::remove_file(loose_commit)?;
+
+            gitbutler_oplog::restore_checkpoint(
+                &mut ctx,
+                snapshot_tree_id,
+                guard.write_permission(),
+            )?;
+            let repo = ctx.repo.get()?;
+            assert!(
+                repo.try_find_reference(&format!("refs/heads/{missing}"))?
+                    .is_none(),
+                "a ref absent at snapshot time stays absent after restore"
+            );
+            assert_eq!(
+                repo.find_reference(&format!("refs/heads/{surviving}"))?
+                    .peel_to_id()?
+                    .to_string(),
+                *surviving_commit,
+                "restore recovers the surviving branch and its archived commit"
+            );
+            assert!(
+                ctx.db
+                    .get_cache()?
+                    .meta()
+                    .branch_opt(missing_name.as_str().try_into()?)?
+                    .is_none(),
+                "undo must not resurrect metadata for the deleted branch"
+            );
+            expected_workspace.remove_segment(missing_name.as_str().try_into()?);
+            assert_eq!(
+                ctx.db.get_cache()?.meta().workspace()?,
+                expected_workspace,
+                "undo restores the projected stack without the branch Git had deleted"
+            );
+        }
         Ok(())
     }
 }

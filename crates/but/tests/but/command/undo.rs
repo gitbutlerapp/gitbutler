@@ -335,6 +335,87 @@ fn can_undo_rewording_commit() {
 }
 
 #[test]
+fn undo_reword_restores_a_branch_created_with_git() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack-two-commits");
+    env.setup_metadata(&["A"]);
+    env.invoke_git("branch lower A~1");
+    let before = env.invoke_git("rev-parse A lower");
+    let lower = env.invoke_git("rev-parse lower");
+    env.but(format!("reword {lower} -m rewritten"))
+        .assert()
+        .success();
+    let rewritten = env.invoke_git("rev-parse A lower");
+    assert_ne!(
+        env.invoke_git("rev-parse lower"),
+        lower,
+        "the edit moved lower"
+    );
+    env.but("undo").assert().success();
+    assert_eq!(
+        env.invoke_git("rev-parse A lower"),
+        before,
+        "undo restores both branches"
+    );
+    env.but("redo").assert().success();
+    assert_eq!(
+        env.invoke_git("rev-parse A lower"),
+        rewritten,
+        "redo restores both rewritten tips"
+    );
+}
+
+#[test]
+fn undo_reword_leaves_a_diverged_branch_in_another_worktree_alone() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack-two-commits");
+    env.invoke_git("branch lower A~1");
+    env.setup_single_stack_metadata_at_target(&["A", "lower"], "origin/main");
+    let diverged = env.invoke_git("commit-tree lower^{tree} -p lower -m diverged");
+    env.invoke_git(&format!("branch -f lower {diverged}"));
+    let tip = env.invoke_git("rev-parse A");
+    env.but(format!("reword {tip} -m rewritten"))
+        .assert()
+        .success();
+    let path = env.app_data_dir().join("linked");
+    env.invoke_git(&format!("worktree add '{}' lower", path.display()));
+    env.invoke_git(&format!(
+        "-C '{}' commit --allow-empty -m independent",
+        path.display()
+    ));
+    let independent = env.invoke_git("rev-parse lower");
+    env.but("undo").assert().success();
+    assert_eq!(
+        env.invoke_git("rev-parse A"),
+        tip,
+        "undo restores the edited branch"
+    );
+    assert_eq!(
+        env.invoke_git("rev-parse lower"),
+        independent,
+        "a stale stack entry cannot rewind an unrelated worktree"
+    );
+}
+
+#[test]
+fn undo_reword_distinguishes_a_local_branch_from_an_annotated_tag() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack-two-commits");
+    env.invoke_git("branch refs/tags/release A~1");
+    env.invoke_git("tag -a release -m annotated origin/main");
+    env.setup_single_stack_metadata_at_target(&["A", "refs/tags/release"], "origin/main");
+    let refs = "rev-parse A refs/heads/refs/tags/release refs/tags/release";
+    let before = env.invoke_git(refs);
+    let lower = env.invoke_git("rev-parse A~1");
+    env.but(format!("reword {lower} -m rewritten"))
+        .assert()
+        .success();
+    env.but("undo").assert().success();
+    assert_eq!(
+        env.invoke_git(refs),
+        before,
+        "undo restores local branches without peeling or moving the tag"
+    );
+}
+
+#[test]
 fn can_undo_rewording_branch() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack-two-commits");
     env.setup_metadata(&["A"]);
@@ -528,10 +609,10 @@ fn can_undo_but_squash_with_two_commits() {
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-03164ab 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Squashed commit (cab95b3)
-cab95b3 2000-01-02 00:00:00 [SQUASH] Squashed commit
-6880743 2000-01-02 00:00:00 [COMMIT] Created commit
-e17143f 2000-01-02 00:00:00 [COMMIT] Created commit
+287ea8e 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Squashed commit (8193480)
+8193480 2000-01-02 00:00:00 [SQUASH] Squashed commit
+8b8e806 2000-01-02 00:00:00 [COMMIT] Created commit
+bb796cc 2000-01-02 00:00:00 [COMMIT] Created commit
 
 "#]]);
 }
@@ -561,11 +642,11 @@ fn can_undo_but_squash_with_three_commits() {
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-7ee7a5d 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Squashed commit (27edee8)
-27edee8 2000-01-02 00:00:00 [SQUASH] Squashed commit
-b685fa3 2000-01-02 00:00:00 [COMMIT] Created commit
-6880743 2000-01-02 00:00:00 [COMMIT] Created commit
-e17143f 2000-01-02 00:00:00 [COMMIT] Created commit
+8b8700d 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Squashed commit (abb1372)
+abb1372 2000-01-02 00:00:00 [SQUASH] Squashed commit
+36d1dd1 2000-01-02 00:00:00 [COMMIT] Created commit
+8b8e806 2000-01-02 00:00:00 [COMMIT] Created commit
+bb796cc 2000-01-02 00:00:00 [COMMIT] Created commit
 
 "#]]);
 }
@@ -594,10 +675,10 @@ fn can_undo_but_squash_with_two_commits_with_message() {
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-3a72c3e 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Squashed commit (cab95b3)
-cab95b3 2000-01-02 00:00:00 [SQUASH] Squashed commit
-6880743 2000-01-02 00:00:00 [COMMIT] Created commit
-e17143f 2000-01-02 00:00:00 [COMMIT] Created commit
+0356c35 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Squashed commit (8193480)
+8193480 2000-01-02 00:00:00 [SQUASH] Squashed commit
+8b8e806 2000-01-02 00:00:00 [COMMIT] Created commit
+bb796cc 2000-01-02 00:00:00 [COMMIT] Created commit
 
 "#]]);
 }
@@ -622,10 +703,10 @@ fn can_undo_but_squash_with_branch() {
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-1e5d3c0 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Squashed commit (cab95b3)
-cab95b3 2000-01-02 00:00:00 [SQUASH] Squashed commit
-6880743 2000-01-02 00:00:00 [COMMIT] Created commit
-e17143f 2000-01-02 00:00:00 [COMMIT] Created commit
+b27fb48 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Squashed commit (8193480)
+8193480 2000-01-02 00:00:00 [SQUASH] Squashed commit
+8b8e806 2000-01-02 00:00:00 [COMMIT] Created commit
+bb796cc 2000-01-02 00:00:00 [COMMIT] Created commit
 
 "#]]);
 }
@@ -650,10 +731,10 @@ fn can_undo_but_squash_with_branch_and_drop_message() {
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-784a57e 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Squashed commit (cab95b3)
-cab95b3 2000-01-02 00:00:00 [SQUASH] Squashed commit
-6880743 2000-01-02 00:00:00 [COMMIT] Created commit
-e17143f 2000-01-02 00:00:00 [COMMIT] Created commit
+1f2b818 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Squashed commit (8193480)
+8193480 2000-01-02 00:00:00 [SQUASH] Squashed commit
+8b8e806 2000-01-02 00:00:00 [COMMIT] Created commit
+bb796cc 2000-01-02 00:00:00 [COMMIT] Created commit
 
 "#]]);
 }

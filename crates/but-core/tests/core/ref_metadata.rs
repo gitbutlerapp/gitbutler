@@ -56,7 +56,6 @@ mod workspace {
             ws.to_debug(),
             snapbox::str![[r#"
 Workspace {
-    ref_info: RefInfo { created_at: None, updated_at: None },
     stacks: [],
 }
 
@@ -84,7 +83,6 @@ Workspace {
             but_testsupport::sanitize_uuids_and_timestamps(format!("{ws:#?}")),
             snapbox::str![[r#"
 Workspace {
-    ref_info: RefInfo { created_at: None, updated_at: None },
     stacks: [
         WorkspaceStack {
             id: 1,
@@ -128,7 +126,6 @@ Workspace {
             but_testsupport::sanitize_uuids_and_timestamps(format!("{ws:#?}")),
             snapbox::str![[r#"
 Workspace {
-    ref_info: RefInfo { created_at: None, updated_at: None },
     stacks: [
         WorkspaceStack {
             id: 1,
@@ -163,7 +160,6 @@ Workspace {
             but_testsupport::sanitize_uuids_and_timestamps(format!("{ws:#?}")),
             snapbox::str![[r#"
 Workspace {
-    ref_info: RefInfo { created_at: None, updated_at: None },
     stacks: [
         WorkspaceStack {
             id: 1,
@@ -206,7 +202,6 @@ Workspace {
             but_testsupport::sanitize_uuids_and_timestamps(format!("{ws:#?}")),
             snapbox::str![[r#"
 Workspace {
-    ref_info: RefInfo { created_at: None, updated_at: None },
     stacks: [
         WorkspaceStack {
             id: 1,
@@ -271,7 +266,6 @@ Workspace {
             but_testsupport::sanitize_uuids_and_timestamps(format!("{ws:#?}")),
             snapbox::str![[r#"
 Workspace {
-    ref_info: RefInfo { created_at: None, updated_at: None },
     stacks: [
         WorkspaceStack {
             id: 1,
@@ -305,7 +299,6 @@ Workspace {
             ws.to_debug(),
             snapbox::str![[r#"
 Workspace {
-    ref_info: RefInfo { created_at: None, updated_at: None },
     stacks: [],
 }
 
@@ -369,7 +362,6 @@ Workspace {
             but_testsupport::sanitize_uuids_and_timestamps(format!("{ws:#?}")),
             snapbox::str![[r#"
 Workspace {
-    ref_info: RefInfo { created_at: None, updated_at: None },
     stacks: [
         WorkspaceStack {
             id: 1,
@@ -440,7 +432,6 @@ Workspace {
             ws.to_debug(),
             snapbox::str![[r#"
 Workspace {
-    ref_info: RefInfo { created_at: None, updated_at: None },
     stacks: [
         WorkspaceStack {
             id: 00000000-0000-0000-0000-000000000001,
@@ -519,7 +510,6 @@ Workspace {
             ws.to_debug(),
             snapbox::str![[r#"
 Workspace {
-    ref_info: RefInfo { created_at: None, updated_at: None },
     stacks: [
         WorkspaceStack {
             id: 00000000-0000-0000-0000-000000000001,
@@ -617,7 +607,6 @@ Workspace {
             ws.to_debug(),
             snapbox::str![[r#"
 Workspace {
-    ref_info: RefInfo { created_at: None, updated_at: None },
     stacks: [
         WorkspaceStack {
             id: 00000000-0000-0000-0000-000000000001,
@@ -704,10 +693,7 @@ Workspace {
     }
 
     fn workspace(stacks: Vec<WorkspaceStack>) -> Workspace {
-        Workspace {
-            stacks,
-            ..Default::default()
-        }
+        Workspace { stacks }
     }
 
     fn r(name: &str) -> &gix::refs::FullNameRef {

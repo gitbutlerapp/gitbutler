@@ -617,7 +617,7 @@ CREATE TABLE `vb_state`(
 	`last_pushed_base_sha` TEXT,
 	`toml_last_seen_mtime_ns` INTEGER,
 	`toml_last_seen_sha256` TEXT
-);
+, workspace_saved INTEGER NOT NULL DEFAULT 0);
 
 -- table workflows
 CREATE TABLE `workflows`(
@@ -657,6 +657,9 @@ CREATE INDEX `idx_obs_marker_succs_succ` ON `obs_marker_succs`(`succ`);
 
 -- index idx_obs_markers_prec
 CREATE INDEX `idx_obs_markers_prec` ON `obs_markers`(`prec`);
+
+-- index idx_vb_stack_heads_name
+CREATE INDEX idx_vb_stack_heads_name ON vb_stack_heads(name);
 
 -- index idx_vb_stack_heads_stack_id
 CREATE INDEX `idx_vb_stack_heads_stack_id` ON `vb_stack_heads`(`stack_id`);
@@ -722,6 +725,8 @@ Text("20260715161258")
 Text("20260716175500")
 Text("20260805120000")
 Text("20261102120000")
+Text("20261106120000")
+Text("20261227120000")
 
 Table: hunk_assignments
 hunk_header | path | path_bytes | stack_id | id | branch_ref
@@ -754,7 +759,7 @@ Table: ci_checks
 id | name | output_summary | output_text | output_title | started_at | status_type | status_conclusion | status_completed_at | head_sha | url | html_url | details_url | pull_requests | reference | last_sync_at | struct_version
 
 Table: vb_state
-id | initialized | default_target_remote_name | default_target_branch_name | default_target_remote_url | default_target_sha | default_target_push_remote_name | last_pushed_base_sha | toml_last_seen_mtime_ns | toml_last_seen_sha256
+id | initialized | default_target_remote_name | default_target_branch_name | default_target_remote_url | default_target_sha | default_target_push_remote_name | last_pushed_base_sha | toml_last_seen_mtime_ns | toml_last_seen_sha256 | workspace_saved
 
 Table: vb_stacks
 id | source_refname | upstream_remote_name | upstream_branch_name | sort_order | in_workspace | legacy_name | legacy_notes | legacy_ownership | legacy_allow_rebasing | legacy_post_commits | legacy_tree_sha | legacy_head_sha | legacy_created_timestamp_ms | legacy_updated_timestamp_ms
