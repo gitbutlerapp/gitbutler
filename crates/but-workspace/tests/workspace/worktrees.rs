@@ -419,6 +419,43 @@ fn a_worktree_on_a_padding_commit_rests_on_the_lane_owning_it() -> Result<()> {
     Ok(())
 }
 
+/// The target moved past the workspace base: it fast-forwarded over stack `A` and gained a
+/// commit on top. Publishing a worktree made on history the target has leaves out the lane that
+/// holds it too, but that lane still moves the worktree.
+#[test]
+fn worktrees_on_history_the_target_has_publish_without_the_lane_holding_it() -> Result<()> {
+    let (repo, _tmp) = writable_scenario_slow("worktree-workspace");
+    but_testsupport::invoke_bash_at_dir(
+        r#"git update-ref refs/remotes/origin/main "$(git commit-tree -p A -m upstream 'A^{tree}')" &&
+           git worktree add -q -b one wt-one origin/main &&
+           git worktree add -q -b two wt-two origin/main &&
+           git -C wt-two commit -q --allow-empty -m two &&
+           git worktree add -q -b on-landed wt-on-landed A"#,
+        repo.workdir().expect("fixture has a working directory"),
+    );
+    let mut meta = but_meta::VirtualBranchesMetadata::from_path(repo.path())?;
+    add_workspace(&mut meta);
+    add_stack(&mut meta, 1, "A", StackState::InWorkspace);
+    add_stack(&mut meta, 2, "B", StackState::InWorkspace);
+    let info = ref_info_with_worktree_tips(&repo, &meta)?;
+
+    for (branch, holders) in [("two", vec!["one", "A"]), ("on-landed", vec!["A"])] {
+        let branch = gix::refs::Category::LocalBranch.to_full_name(branch)?;
+        let chain = info.lane_chain(branch.as_ref());
+        assert_eq!(
+            chain.len(),
+            1,
+            "the target has the commit {branch} was made on, so nothing else is published with it"
+        );
+        let beneath: Vec<_> = (info.lanes_beneath(chain[0].0).into_iter())
+            .filter_map(|(lane, index)| lane.segments_from(index)[0].ref_name())
+            .map(|name| name.shorten().to_string())
+            .collect();
+        assert_eq!(beneath, holders, "rewriting these still moves {branch}");
+    }
+    Ok(())
+}
+
 #[test]
 fn worktrees_are_empty_without_seeded_tips() -> Result<()> {
     let mut db = but_testsupport::in_memory_db();

@@ -2531,7 +2531,7 @@ fn update_conflicts_detail(
     let moves_worktrees = workspace.is_some_and(|ws| {
         (ws.lanes.iter()).any(|lane| {
             let on_target = lane.checkout.is_linked() && lane.rests_on.is_none();
-            let on_stack = || ws.beneath(lane).any(|link| !link.lane.checkout.is_linked());
+            let on_stack = || ws.moving(lane).any(|link| !link.lane.checkout.is_linked());
             (scope.worktrees() && on_target) || (scope.workspace() && on_stack())
         })
     });

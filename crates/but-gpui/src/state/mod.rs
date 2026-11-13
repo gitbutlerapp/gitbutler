@@ -1788,6 +1788,7 @@ mod tests {
                 }],
                 checkout: Checkout::Main,
                 rests_on: None,
+                publishes_onto: None,
             }],
             worktrees: vec![Worktree {
                 name: "agent".into(),

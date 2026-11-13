@@ -2142,7 +2142,7 @@ fn review_update_groups_for_lane(
 ) -> Vec<Vec<(gix::refs::FullName, but_forge::ForgeReviewTargetUpdate)>> {
     let bottom = (lane, lane.segments.len() - 1);
     let nearest_reviewed_beneath =
-        reviewed_ancestors(bottom, &info.lanes_beneath(lane), open_reviews)
+        reviewed_ancestors(bottom, &info.lanes_to_publish_beneath(lane), open_reviews)
             .into_iter()
             .find_map(|ancestor| {
                 ancestor
@@ -2175,7 +2175,7 @@ fn review_update_groups_for_lane(
         .map(|(ref_name, _, _)| ref_name)
         .zip(updates)
         .collect::<Vec<_>>();
-    if lane.rests_on.is_some() {
+    if info.publishes_onto(lane).is_some() {
         updates.into_iter().map(|update| vec![update]).collect()
     } else {
         vec![updates]
