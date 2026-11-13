@@ -16,9 +16,12 @@ pub struct Lane {
     /// one checked out down to the workspace's target commit or another lane's commit.
     pub branches: Vec<Branch>,
     pub checkout: Checkout,
-    /// The commit in another lane its bottom branch starts from: `None` for a stack, and for a
-    /// linked worktree started outside the workspace.
+    /// The commit in another lane its bottom branch starts from, whose rewrite moves it: `None`
+    /// for a stack, and for a linked worktree started outside the workspace.
     pub rests_on: Option<CommitId>,
+    /// What it rests on, unless the target has that commit too: then the lane holding it is
+    /// neither shown beneath this one nor pushed with it.
+    pub publishes_onto: Option<CommitId>,
 }
 
 /// A lane from its branch `at` down, entered at `from` when what rests on it starts below that
@@ -124,19 +127,30 @@ impl Workspace {
         })
     }
 
-    /// The lanes `lane` rests on, nearest first. A commit no lane holds ends it, and so does
-    /// going down more lanes than there are.
+    /// The lanes `lane` publishes onto, nearest first. A commit no lane holds ends it, and so
+    /// does going down more lanes than there are.
     pub fn beneath<'a>(&'a self, lane: &'a Lane) -> impl Iterator<Item = Link<'a>> {
-        let entered = move |rests_on: Option<CommitId>| {
-            let id = rests_on?;
+        self.down(lane, |lane| lane.publishes_onto)
+    }
+
+    /// As [`Self::beneath`], the lanes `lane` rests on and moves with.
+    pub fn moving<'a>(&'a self, lane: &'a Lane) -> impl Iterator<Item = Link<'a>> {
+        self.down(lane, |lane| lane.rests_on)
+    }
+
+    fn down<'a>(
+        &'a self,
+        lane: &'a Lane,
+        next: fn(&Lane) -> Option<CommitId>,
+    ) -> impl Iterator<Item = Link<'a>> {
+        let entered = move |lane: &Lane| {
+            let id = next(lane)?;
             let (lane, at) = self.lane_holding(id)?;
             let tip = lane.branches.get(at)?.commits.first()?.id;
             let from = (tip != id).then_some(id);
             Some(Link { lane, at, from })
         };
-        let links = std::iter::successors(entered(lane.rests_on), move |link| {
-            entered(link.lane.rests_on)
-        });
+        let links = std::iter::successors(entered(lane), move |link| entered(link.lane));
         links.take(self.lanes.len())
     }
 
@@ -174,7 +188,8 @@ impl Workspace {
     pub fn moved_by(&self, id: CommitId) -> HashSet<Checkout> {
         (self.lanes.iter())
             .filter(|lane| {
-                (self.chain_from(lane, 0).flat_map(Link::commits)).any(|commit| commit.id == id)
+                let own = lane.branches.iter().flat_map(|branch| &branch.commits);
+                (own.chain(self.moving(lane).flat_map(Link::commits))).any(|c| c.id == id)
             })
             .map(|lane| lane.checkout.clone())
             .collect()

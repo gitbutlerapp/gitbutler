@@ -1809,6 +1809,7 @@ mod tests {
                 branches: vec![main],
                 checkout: super::Checkout::Main,
                 rests_on: None,
+                publishes_onto: None,
             }],
             target_branch: Some(full("refs/heads/main")),
             target: Some(super::Target {

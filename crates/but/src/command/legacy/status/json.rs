@@ -66,8 +66,8 @@ pub struct Worktree {
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeBase {
     pub commit_id: String,
-    /// Whether that commit belongs to one of the workspace stacks, as opposed to being at or
-    /// below the target
+    /// Whether that commit belongs to one of the workspace stacks and not to the target yet, as
+    /// opposed to being at or below the target
     pub in_workspace: bool,
     /// How many commits of the target tip that commit lacks, omitted when it is inside the
     /// workspace

@@ -20,7 +20,7 @@ impl Workspace {
     /// on the main checkout's `HEAD` does.
     fn pushes_workspace(&self, ref_name: &super::FullName) -> bool {
         (self.chain(ref_name).last())
-            .and_then(|link| link.lane.rests_on)
+            .and_then(|link| link.lane.publishes_onto)
             .is_some_and(|id| self.lane_holding(id).is_none())
     }
 
