@@ -77,12 +77,12 @@ impl AppView {
         {
             let swapping =
                 StatusOperation::verb("Swapping tiles", None).at("press a tile's letter");
-            (op(swapping), vec![("esc".into(), "cancel")], false)
+            (op(swapping), vec![("Esc".into(), "cancel")], false)
         } else if self.arranging() {
             let keys = [("hjkl".into(), "move tile")]
                 .into_iter()
                 .chain(shortcut(&FinishArranging, cx).map(|keys| (keys, "done")))
-                .chain([("esc".into(), "cancel")])
+                .chain([("Esc".into(), "cancel")])
                 .collect();
             (
                 op(StatusOperation::verb("Arranging tiles", None)),
@@ -170,7 +170,7 @@ impl AppView {
                 .chain(messages.filter(|_| !dragged))
                 .chain(instead.filter(|_| !writing && !dragged))
                 .chain([(
-                    "esc".into(),
+                    "Esc".into(),
                     match writing {
                         true => "back",
                         false => "cancel",
@@ -208,7 +208,7 @@ impl AppView {
                 // What to do with them gives way first, as an operation's subject does.
                 selected = selected.subject(None, how);
             }
-            (op(selected), vec![("esc".into(), "cancel")], false)
+            (op(selected), vec![("Esc".into(), "cancel")], false)
         } else if let Some(place) = (detail.is_focused(window, cx)
             && (detail.showing_brief() || !detail.diff_hidden(cx)))
         .then(|| match detail.showing_brief() {

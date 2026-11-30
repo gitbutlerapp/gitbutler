@@ -290,7 +290,7 @@ pub(super) const EXAMPLES: [Example; 20] = [
                     theme,
                 )
                 .into_any_element()],
-                [hint("↩", "Drop here", theme), hint("esc", "Cancel", theme)],
+                [hint("↩", "Drop here", theme), hint("Esc", "Cancel", theme)],
                 theme,
             )
         },
@@ -345,7 +345,7 @@ pub(super) const EXAMPLES: [Example; 20] = [
                 [
                     hint("hjkl", "Move tile", theme),
                     hint("↩", "Done", theme),
-                    hint("esc", "Cancel", theme),
+                    hint("Esc", "Cancel", theme),
                     commands("arranging-commands", theme),
                 ],
                 theme,
@@ -364,7 +364,7 @@ pub(super) const EXAMPLES: [Example; 20] = [
                 )
                 .into_any_element()],
                 [
-                    hint("esc", "Cancel", theme),
+                    hint("Esc", "Cancel", theme),
                     commands("swapping-commands", theme),
                 ],
                 theme,
@@ -386,7 +386,7 @@ pub(super) const EXAMPLES: [Example; 20] = [
                 )
                 .into_any_element()],
                 [
-                    hint("esc", "Cancel", theme),
+                    hint("Esc", "Cancel", theme),
                     hint("F2", "Reword", theme),
                     hint("⌥⌘⌫", "Uncommit", theme),
                     commands("selected-commands", theme),

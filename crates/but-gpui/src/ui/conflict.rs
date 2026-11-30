@@ -561,7 +561,7 @@ fn editor(input: Entity<TextInput>, row: &Row, theme: &Theme) -> AnyElement {
                     button("conflict-cancel", "Cancel")
                         .small()
                         .style(ButtonStyle::Ghost)
-                        .tooltip_with_key("Drop the edit", Some("esc".into()))
+                        .tooltip_with_key("Drop the edit", Some("Esc".into()))
                         .on_click(move |_, window, cx| cancel(window, cx)),
                 )
                 .child(

@@ -76,7 +76,7 @@ fn key_text(m: &gpui::Modifiers, key: &str) -> String {
         "enter" => "↩",
         "backspace" => "⌫",
         "delete" => "⌦",
-        "escape" => "esc",
+        "escape" => "Esc",
         "space" => "space",
         "tab" => "⇥",
         "up" => "↑",

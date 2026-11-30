@@ -390,7 +390,7 @@ impl Detail {
                         .child(
                             icon_button("find-close", Icon::Cross)
                                 .small()
-                                .tooltip_with_key("Close", Some("esc".into()))
+                                .tooltip_with_key("Close", Some("Esc".into()))
                                 .on_click(
                                     cx.listener(|this, _, window, cx| this.close_find(window, cx)),
                                 ),
