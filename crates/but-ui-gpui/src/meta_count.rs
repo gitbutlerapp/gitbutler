@@ -189,7 +189,7 @@ fn counted(
 /// Where the thing a [`meta_status`] names has got to, as React's `MetaStatusVariant`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MetaStatusVariant {
-    /// Under way, as checks that are running: the spinner, in amber.
+    /// Under way, as checks that are running: the clock, still, in amber.
     Working,
     /// Done and fine: a tick, in green.
     Passed,
@@ -212,9 +212,7 @@ pub fn meta_status(variant: MetaStatusVariant, label: Option<SharedString>, them
         MetaStatusVariant::Neutral => theme.muted_foreground,
     };
     let glyph = match variant {
-        MetaStatusVariant::Working => glyph_box(spinning(color, true))
-            .opacity(0.7)
-            .into_any_element(),
+        MetaStatusVariant::Working => status_icon(Icon::Clock, color),
         MetaStatusVariant::Passed => status_icon(Icon::Tick, color),
         MetaStatusVariant::Failed => status_icon(Icon::Cross, color),
         MetaStatusVariant::Warning => status_icon(Icon::Warning, color),
@@ -243,47 +241,6 @@ fn status_icon(icon: Icon, color: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-/// How many dots [`spinning`]'s ring has, one lit a step from the top, clockwise.
-const SPIN_DOTS: usize = 6;
-/// A dot of [`spinning`], and the radius its centres sit on, in a `small_icon`'s box.
-const SPIN_DOT: f32 = 2.7;
-const SPIN_RADIUS: f32 = 4.2;
-/// How strong a dot is by how many steps it is behind the lit one: the head, its tail, then
-/// the faint track the rest keep, so the ring stays whole.
-const SPIN_TAIL: [f32; 3] = [1., 0.65, 0.4];
-const SPIN_TRACK: f32 = 0.25;
-
-/// A ring of dots with a lit head going round while what it stands for is under way,
-/// `turning` only while it shows. It steps a [`Looping`] motion, 10 times a second, each step
-/// drawing the view it's in, and with it the whole window, again: an agent's spinner turns for
-/// minutes, and CI for longer.
-pub fn spinning(color: Hsla, turning: bool) -> impl IntoElement {
-    let at = Looping::now(SPIN_DOTS);
-    let dots = (0..SPIN_DOTS).map(move |dot| {
-        let behind = (at.step + SPIN_DOTS - dot) % SPIN_DOTS;
-        let strength = SPIN_TAIL.get(behind).copied().unwrap_or(SPIN_TRACK);
-        let angle = std::f32::consts::TAU * dot as f32 / SPIN_DOTS as f32;
-        let (x, y) = (
-            6. + SPIN_RADIUS * angle.sin(),
-            6. - SPIN_RADIUS * angle.cos(),
-        );
-        div()
-            .absolute()
-            .left(dp(x - SPIN_DOT / 2.))
-            .top(dp(y - SPIN_DOT / 2.))
-            .size(dp(SPIN_DOT))
-            .rounded_full()
-            .bg(color)
-            .opacity(strength)
-    });
-    div()
-        .relative()
-        .flex_none()
-        .size(dp(12.))
-        .children(dots)
-        .when(turning, |el| el.child(at.next()))
-}
-
 /// The dots each step of [`running_dots`] shows, as braille's: the low three bits are the left
 /// column's, top down, the next three the right's. The terminal's dots spinner, ⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏.
 const BRAILLE_FRAMES: [u8; 10] = [0x0b, 0x19, 0x39, 0x38, 0x3c, 0x34, 0x26, 0x27, 0x07, 0x0f];
@@ -292,7 +249,7 @@ const BRAILLE_DOT: f32 = 2.;
 const BRAILLE_PITCH: f32 = 3.5;
 
 /// A program at work in a terminal, as the terminal's own spinner draws it: braille's dots
-/// stepping round, `turning` only while it shows, on the same [`Looping`] timer as [`spinning`].
+/// stepping round, `turning` only while it shows, on a [`Looping`] timer.
 pub fn running_dots(color: Hsla, turning: bool) -> impl IntoElement {
     let at = Looping::now(BRAILLE_FRAMES.len());
     let frame = BRAILLE_FRAMES.get(at.step).copied().unwrap_or(0);

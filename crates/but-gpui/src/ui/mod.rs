@@ -589,14 +589,6 @@ pub fn loading_state(title: &'static str, theme: &Theme, cx: &App) -> AnyElement
         .into_any_element()
 }
 
-/// `el` pulsing, fading in and out every 1.6s a [`Looping`] step at a time, while what it stands
-/// for is under way, where it is, rather than a word beside it that would move what's around it.
-/// The status bar names what's under way.
-pub fn pulsing(el: Div) -> Div {
-    let at = Looping::now(16);
-    (el.opacity(gpui::pulsating_between(0.35, 1.)(at.progress()))).child(at.next())
-}
-
 /// A faint pop wash over a `list_row`'s ground that fades out once, as for a commit that just
 /// showed up (`Store::glows`), so an agent's commit is noticed where it lands rather than in a
 /// card. Make it the row's first child, of a `relative` row, so the row's text draws over it.

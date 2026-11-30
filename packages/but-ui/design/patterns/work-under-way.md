@@ -42,16 +42,16 @@ draws them, because that shape is what says a terminal's program is at work.
 
 ## In the GPUI client
 
-**Your action's and a check's spinner is a ring of dots.** GPUI is weak at
-motion that never stops, so the rule adapts to it. It draws the whole window
-again for every frame a motion asks for, so a smoothly turning arc would
-redraw it up to 120 times a second for as long as a check runs. Its loops step
-on a timer instead, ten times a second, and an arc that steps that slowly
-reads as stuck. A ring of six dots reads well in steps: a lit head and a
-fading tail go round a faint track, so the circle stays whole. The GPUI
-client draws it in the row's glyph for your own action and in amber on the
-meta line for a check. A terminal keeps braille's dots, as in React, so the
-two still read apart.
+**Work under way holds still, as the clock.** GPUI is weak at motion that
+never stops, so the rule adapts to it. It draws the whole window again for
+every frame a motion asks for, and even a spinner that steps ten times a
+second redraws it that often for as long as a check runs. So wherever the GPUI
+client says something is under way, it shows the clock, still: in a row's
+glyph for your own action, in amber on the meta line for a check, in a push or
+update button's arrow's place while it runs, under the graph's oldest commits
+while it reads further back, and beside the status bar's note of what's
+running. A terminal keeps braille's dots stepping round, as in React, the one
+mark that moves, so a running program still reads apart from the rest.
 
 ## Never together
 

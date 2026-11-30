@@ -81,7 +81,7 @@ type Press = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
 /// What a row on a chain draws on the line it sits on, as but-ui-react's rows do while their
 /// guide is a node: a stack's branch a `Dot`, a commit its own mark in its glyph's place, and a
-/// row whose action runs (`Busy`) the spinner.
+/// row whose action runs (`Busy`) the clock, still.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeMark {
     Dot,
@@ -243,7 +243,7 @@ impl SidebarRow {
         self
     }
 
-    /// An action on the row is running: the spinner stands in for its glyph, in `color` where the
+    /// An action on the row is running: the clock stands in for its glyph, in `color` where the
     /// row colours its own.
     pub fn busy(mut self, busy: bool, color: Option<Hsla>) -> Self {
         self.busy = busy;
@@ -291,7 +291,7 @@ impl SidebarRow {
 
     /// A small ghost icon button that stands in for the glyph only while the pointer is on the
     /// glyph, as React's `glyphAction`: passing over the row shows nothing, and
-    /// nothing on the row moves when it comes. A spinner while `busy` keeps its place.
+    /// nothing on the row moves when it comes. The clock while `busy` keeps its place.
     pub fn glyph_action(mut self, action: impl IntoElement) -> Self {
         self.glyph_action = Some(action.into_any_element());
         self
@@ -482,7 +482,11 @@ impl SidebarRow {
         let unstepped = steps.is_none();
         let glyph_action = self.glyph_action.filter(|_| !self.busy);
         let glyph = match (self.busy && !marked, glyph) {
-            (true, _) => Some(spinning(self.busy_color.unwrap_or(muted), true).into_any_element()),
+            (true, _) => Some(
+                icon_at(Icon::Clock, 14.)
+                    .text_color(self.busy_color.unwrap_or(muted))
+                    .into_any_element(),
+            ),
             (false, glyph) => glyph,
         }
         .map(|glyph| match glyph_action {
@@ -783,7 +787,13 @@ fn node_mark(mark: NodeMark, busy: Hsla, solid: bool, inks: &Theme) -> (AnyEleme
                 (ring.into_any_element(), 7., 5.5)
             }
         },
-        NodeMark::Busy => (spinning(busy, true).into_any_element(), 12., 8.),
+        NodeMark::Busy => (
+            icon_at(Icon::Clock, 14.)
+                .text_color(busy)
+                .into_any_element(),
+            14.,
+            7.5,
+        ),
     }
 }
 
