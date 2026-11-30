@@ -33,6 +33,11 @@ agent or program is at, never both. When the work ends, the mark makes way for
 its outcome (✓, ✕, or nothing), and a terminal's outcome stays until you open
 it ([What a sidebar row shows](../components/sidebar-rows.md)).
 
+**A spinner is square and round.** It's as wide as it is tall, and its shape
+is a circle, so it fits every place a spinner goes: a row's glyph, a badge, a
+button, a snackbar, the meta line. A tall or wide one leaves empty space beside
+it in those square spots and sits further from its label.
+
 ## In the GPUI client
 
 **Every spinner is one ring of dots.** GPUI is weak at motion that never
