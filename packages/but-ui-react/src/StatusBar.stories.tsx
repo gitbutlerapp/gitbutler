@@ -268,6 +268,71 @@ export const Running = meta.story({
 	),
 });
 
+/** Other work under way, in another project or beside this one's: its own verb, what else runs, and the time taken. */
+export const RunningElsewhere = meta.story({
+	render: () => (
+		<StatusBar
+			start={<StatusOperation running verb="Pushing main…" where="· 2 more" elapsed="3s" />}
+			end={<Commands />}
+		/>
+	),
+});
+
+/** Arranging tiles with the keys: a mode with its own verb and no glyph, and its keys in the end. */
+export const Arranging = meta.story({
+	render: () => (
+		<StatusBar
+			start={<StatusOperation verb="Arranging tiles" />}
+			end={
+				<>
+					<StatusHint hotkey="hjkl">Move tile</StatusHint>
+					<StatusHint hotkey="Enter">Done</StatusHint>
+					<StatusHint hotkey="Escape">Cancel</StatusHint>
+					<Commands />
+				</>
+			}
+		/>
+	),
+});
+
+/** Swapping a tile: the mode says what to press where an operation says where it lands. */
+export const Swapping = meta.story({
+	render: () => (
+		<StatusBar
+			start={<StatusOperation verb="Swapping tiles" where="press a tile’s letter" />}
+			end={
+				<>
+					<StatusHint hotkey="Escape">Cancel</StatusHint>
+					<Commands />
+				</>
+			}
+		/>
+	),
+});
+
+/** Commits picked together: how many, behind the commit glyph, then what to do with them, which gives way first. */
+export const Selected = meta.story({
+	render: () => (
+		<StatusBar
+			start={
+				<StatusOperation
+					verb="2 commits selected"
+					icon="commit"
+					subject="drag them together, or right-click to squash, uncommit or discard them"
+				/>
+			}
+			end={
+				<>
+					<StatusHint hotkey="Escape">Cancel</StatusHint>
+					<StatusHint hotkey="F2">Reword</StatusHint>
+					<StatusHint hotkey="Alt+Mod+Backspace">Uncommit</StatusHint>
+					<Commands />
+				</>
+			}
+		/>
+	),
+});
+
 /** Each operation as the bar says it. Commit and amend have no subject: the composer shows it. */
 export const Operations = meta.story({
 	parameters: { ...core("4863-2883"), layout: undefined },

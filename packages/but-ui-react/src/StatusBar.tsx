@@ -173,6 +173,10 @@ const operations: Record<StatusOperationKind, { icon: IconName; verb: string }> 
 type StatusOperationProps = {
 	/** @default "move" */
 	op?: StatusOperationKind;
+	/** The app's own words in place of the op's verb, for what no kind names: a mode, as "Arranging tiles", a selection, as "2 commits selected", or other work under way, as "Pushing main…". The op's glyph goes with it; give `icon` for one, or none. */
+	verb?: ReactNode;
+	/** The glyph before `verb`. */
+	icon?: IconName;
 	/** What the operation takes: one commit by its title, several as "3 commits", a branch, file or worktree by its name. Commit and amend have none, as the composer shows what they take. */
 	subject?: ReactNode;
 	/** The glyph before the subject, as `commit` or `branch`. */
@@ -198,10 +202,16 @@ type StatusOperationProps = {
  *
  * The subject and the place give way first when the bar runs out of room, each ellipsed on its own.
  *
+ * A mode, a selection or other work under way that no `op` names says it in its own `verb`, as
+ * "Arranging tiles", "⟜ 2 commits selected" with what to do with them as the subject, or a running
+ * "Pushing main…" with "· 2 more" where the place would go.
+ *
  * @import import { StatusOperation } from "@gitbutler/but-ui-react/StatusBar.tsx";
  */
 export const StatusOperation: FC<StatusOperationProps> = ({
 	op = "move",
+	verb: ownVerb,
+	icon: ownIcon,
 	subject,
 	subjectIcon,
 	where,
@@ -211,13 +221,19 @@ export const StatusOperation: FC<StatusOperationProps> = ({
 	elapsed,
 	...props
 }) => {
-	const { icon, verb } = operations[op];
+	const kind = operations[op];
+	const icon = ownVerb === undefined ? kind.icon : ownIcon;
+	const verb = ownVerb ?? kind.verb;
 	return (
 		<span
 			{...props}
 			className={classes(props.className, "text-12", styles.operation, running && styles.running)}
 		>
-			<Icon name={running ? "clock" : icon} size={14} className={styles.op} />
+			{running ? (
+				<Icon name="clock" size={14} className={styles.op} />
+			) : (
+				icon !== undefined && <Icon name={icon} size={14} className={styles.op} />
+			)}
 			<span className={styles.op}>{verb}</span>
 			{subjectIcon !== undefined && <Icon name={subjectIcon} size={14} />}
 			{subject !== undefined && <span className={styles.name}>{subject}</span>}

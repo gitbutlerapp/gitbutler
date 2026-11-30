@@ -86,7 +86,7 @@ fn column(items: impl IntoIterator<Item = AnyElement>) -> AnyElement {
 }
 
 /// The stories of `StatusBar.stories.tsx`, each under its docs site id.
-pub(super) const EXAMPLES: [Example; 16] = [
+pub(super) const EXAMPLES: [Example; 20] = [
     Example {
         id: "components-statusbar--default",
         name: "Default",
@@ -310,6 +310,87 @@ pub(super) const EXAMPLES: [Example; 16] = [
                 )
                 .into_any_element()],
                 [commands("running-commands", theme)],
+                theme,
+            )
+        },
+    },
+    Example {
+        id: "components-statusbar--running-elsewhere",
+        name: "Running Elsewhere",
+        draw: |theme| {
+            bar(
+                WIDE,
+                [status_operation(
+                    StatusOperation::verb("Pushing main…", None)
+                        .at("· 2 more")
+                        .running(Some("3s".into())),
+                    theme,
+                )
+                .into_any_element()],
+                [commands("elsewhere-commands", theme)],
+                theme,
+            )
+        },
+    },
+    Example {
+        id: "components-statusbar--arranging",
+        name: "Arranging",
+        draw: |theme| {
+            bar(
+                WIDE,
+                [
+                    status_operation(StatusOperation::verb("Arranging tiles", None), theme)
+                        .into_any_element(),
+                ],
+                [
+                    hint("hjkl", "Move tile", theme),
+                    hint("↩", "Done", theme),
+                    hint("esc", "Cancel", theme),
+                    commands("arranging-commands", theme),
+                ],
+                theme,
+            )
+        },
+    },
+    Example {
+        id: "components-statusbar--swapping",
+        name: "Swapping",
+        draw: |theme| {
+            bar(
+                WIDE,
+                [status_operation(
+                    StatusOperation::verb("Swapping tiles", None).at("press a tile’s letter"),
+                    theme,
+                )
+                .into_any_element()],
+                [
+                    hint("esc", "Cancel", theme),
+                    commands("swapping-commands", theme),
+                ],
+                theme,
+            )
+        },
+    },
+    Example {
+        id: "components-statusbar--selected",
+        name: "Selected",
+        draw: |theme| {
+            bar(
+                WIDE,
+                [status_operation(
+                    StatusOperation::verb("2 commits selected", Some(Icon::Commit)).subject(
+                        None,
+                        "drag them together, or right-click to squash, uncommit or discard them",
+                    ),
+                    theme,
+                )
+                .into_any_element()],
+                [
+                    hint("esc", "Cancel", theme),
+                    hint("F2", "Reword", theme),
+                    hint("⌥⌘⌫", "Uncommit", theme),
+                    commands("selected-commands", theme),
+                ],
                 theme,
             )
         },
