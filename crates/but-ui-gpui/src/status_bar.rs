@@ -205,7 +205,7 @@ pub fn status_hint(keys: &str, label: impl Into<SharedString>, theme: &Theme) ->
     h_flex()
         .flex_none()
         .gap(dp(8.))
-        .text_13()
+        .text_12()
         .text_color(theme.muted_foreground)
         .whitespace_nowrap()
         .child(kbd(keys, theme))

@@ -152,7 +152,7 @@ type StatusHintProps = {
  * @import import { StatusHint } from "@gitbutler/but-ui-react/StatusBar.tsx";
  */
 export const StatusHint: FC<StatusHintProps> = ({ hotkey, children, ...props }) => (
-	<span {...props} className={classes(props.className, "text-13", styles.hint)}>
+	<span {...props} className={classes(props.className, "text-12", styles.hint)}>
 		<Kbd hotkey={hotkey} />
 		{children}
 	</span>
