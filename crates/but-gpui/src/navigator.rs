@@ -4604,7 +4604,7 @@ pub(crate) fn status_mark(status: &Status, seen: bool, style: RowStyle) -> Optio
         }
     };
     let theme = style.kind_theme();
-    // As but-ui's components say it: a program at work as a MetaCount's running dots, turning
+    // As but-ui's components say it: a program at work as a MetaCount's running spinner, turning
     // only while the window shows, and how it stopped as a MetaStatus.
     let (drawn, tip): (Div, SharedString) = match status {
         Status::Idle => return None,

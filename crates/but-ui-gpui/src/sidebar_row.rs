@@ -243,7 +243,7 @@ impl SidebarRow {
         self
     }
 
-    /// An action on the row is running: the terminal's dots stand in for its glyph, in `color` where the
+    /// An action on the row is running: the spinner stands in for its glyph, in `color` where the
     /// row colours its own.
     pub fn busy(mut self, busy: bool, color: Option<Hsla>) -> Self {
         self.busy = busy;

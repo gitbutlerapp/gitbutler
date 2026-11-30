@@ -33,7 +33,7 @@ pub enum MetaCountType {
     AgentWorking,
     /// An agent waiting for you, in amber.
     AgentWaiting,
-    /// Any other program at work in a terminal, as the terminal's dots spinner.
+    /// Any other program at work in a terminal, as the spinner.
     Running,
     /// Where a branch sits in its stack, "1/3 in stack".
     Stack,
@@ -189,7 +189,7 @@ fn counted(
 /// Where the thing a [`meta_status`] names has got to, as React's `MetaStatusVariant`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MetaStatusVariant {
-    /// Under way, as checks that are running: the terminal's dots, in amber.
+    /// Under way, as checks that are running: the spinner, in amber.
     Working,
     /// Done and fine: a tick, in green.
     Passed,
@@ -221,7 +221,7 @@ pub fn meta_status(variant: MetaStatusVariant, label: Option<SharedString>, them
     count_box(color, glyph, label)
 }
 
-/// The terminal's dots, [`spinning`] in a glyph's 14px box.
+/// The spinner, [`spinning`] in a glyph's 14px box.
 fn dots_glyph(color: Hsla, turning: bool) -> Div {
     div()
         .flex_none()
@@ -241,38 +241,39 @@ fn status_icon(icon: Icon, color: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-/// The dots each step of [`spinning`] shows, as braille's: the low three bits are the left
-/// column's, top down, the next three the right's. The terminal's dots spinner, ⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏.
-const SPIN_FRAMES: [u8; 10] = [0x0b, 0x19, 0x39, 0x38, 0x3c, 0x34, 0x26, 0x27, 0x07, 0x0f];
-/// A dot of [`spinning`], and how far apart their centres are, in a `small_icon`'s box.
-const SPIN_DOT: f32 = 2.;
-const SPIN_PITCH: f32 = 3.5;
+/// How many dots [`spinning`]'s ring has, one lit a step from the top, clockwise.
+const SPIN_DOTS: usize = 6;
+/// A dot of [`spinning`], and the radius its centres sit on, in a `small_icon`'s box.
+const SPIN_DOT: f32 = 2.7;
+const SPIN_RADIUS: f32 = 4.2;
+/// How strong a dot is by how many steps it is behind the lit one: the head, its tail, then
+/// the faint track the rest keep, so the ring stays whole.
+const SPIN_TAIL: [f32; 3] = [1., 0.65, 0.4];
+const SPIN_TRACK: f32 = 0.25;
 
-/// Dots running round, as a terminal's spinner does, while what it stands for is under way,
+/// A ring of dots with a lit head going round while what it stands for is under way,
 /// `turning` only while it shows. It steps a [`Looping`] motion, 10 times a second, each step
 /// drawing the view it's in, and with it the whole window, again: an agent's spinner turns for
 /// minutes, and CI for longer.
 pub fn spinning(color: Hsla, turning: bool) -> impl IntoElement {
-    let at = Looping::now(SPIN_FRAMES.len());
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "a step is below the number of steps"
-    )]
-    let frame = SPIN_FRAMES[at.step];
-    let left = (12. - SPIN_PITCH - SPIN_DOT) / 2.;
-    let top = (12. - 2. * SPIN_PITCH - SPIN_DOT) / 2.;
-    let dots = (0..6)
-        .filter(|bit| frame & (1 << bit) != 0)
-        .map(move |bit| {
-            let (column, row) = ((bit / 3) as f32, (bit % 3) as f32);
-            div()
-                .absolute()
-                .left(dp(left + column * SPIN_PITCH))
-                .top(dp(top + row * SPIN_PITCH))
-                .size(dp(SPIN_DOT))
-                .rounded_full()
-                .bg(color)
-        });
+    let at = Looping::now(SPIN_DOTS);
+    let dots = (0..SPIN_DOTS).map(move |dot| {
+        let behind = (at.step + SPIN_DOTS - dot) % SPIN_DOTS;
+        let strength = SPIN_TAIL.get(behind).copied().unwrap_or(SPIN_TRACK);
+        let angle = std::f32::consts::TAU * dot as f32 / SPIN_DOTS as f32;
+        let (x, y) = (
+            6. + SPIN_RADIUS * angle.sin(),
+            6. - SPIN_RADIUS * angle.cos(),
+        );
+        div()
+            .absolute()
+            .left(dp(x - SPIN_DOT / 2.))
+            .top(dp(y - SPIN_DOT / 2.))
+            .size(dp(SPIN_DOT))
+            .rounded_full()
+            .bg(color)
+            .opacity(strength)
+    });
     div()
         .relative()
         .flex_none()

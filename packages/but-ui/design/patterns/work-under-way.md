@@ -19,9 +19,9 @@ are `MetaCount`'s Work under way story.
 
 **Pick by who is at work.** You: the spinner in the row's glyph, where your
 action runs. An agent: the robot. Any other program in a terminal: the dots,
-the terminal's own spinner, braille's dots stepping round, as the GPUI client
-draws it. A check or a deploy: the amber spinner, the one mark that waits for a
-verdict.
+the terminal's own spinner, braille's dots stepping round (the GPUI client
+draws its ring instead, below). A check or a deploy: the amber spinner, the
+one mark that waits for a verdict.
 
 **Colour says what it asks of you, as in [Meta lines](../components/meta-lines.md).** Work
 that needs nothing from you is grey, so a list of busy agents and builds stays
@@ -32,6 +32,20 @@ a result you'll act on, as a failing check is.
 agent or program is at, never both. When the work ends, the mark makes way for
 its outcome (✓, ✕, or nothing), and a terminal's outcome stays until you open
 it ([What a sidebar row shows](../components/sidebar-rows.md)).
+
+## In the GPUI client
+
+**Every spinner is one ring of dots.** GPUI is weak at motion that never
+stops, so the rule adapts to it. It draws the whole window again for every
+frame a motion asks for, so a smoothly turning arc would redraw it up to 120
+times a second for as long as a check runs. Its loops step on a timer
+instead, ten times a second (`Looping`), and an arc that steps that slowly
+reads as stuck. A ring of six dots reads well in steps: a lit head and a
+fading tail go round a faint track, so the circle stays whole. The GPUI
+client draws it for all three spinners, the glyph's, the amber one and a
+terminal's, so place and colour tell them apart: in the row's glyph for your
+own action, amber on the meta line for a check, on a terminal's row for a
+program.
 
 ## Never together
 
