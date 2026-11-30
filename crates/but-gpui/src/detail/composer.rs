@@ -1530,7 +1530,7 @@ impl Detail {
     pub(super) fn set_all_checked(&mut self, check: bool, cx: &mut Context<Self>) {
         let paths = match check {
             true => self.checkable_paths(cx),
-            false => self.listed_paths(cx),
+            false => self.held_paths(cx),
         };
         self.set_checked(paths, check, cx);
     }
@@ -1539,7 +1539,7 @@ impl Detail {
     pub(super) fn set_folder_checked(&mut self, dir: &str, check: bool, cx: &mut Context<Self>) {
         let mut paths = match check {
             true => self.checkable_paths(cx),
-            false => self.listed_paths(cx),
+            false => self.held_paths(cx),
         };
         let prefix = format!("{dir}/");
         paths.retain(|path| path.starts_with(&prefix));
@@ -1564,7 +1564,7 @@ impl Detail {
             .filter(|file| file.conflicted || file.nested_repository())
             .map(|file| file.path.as_str())
             .collect();
-        let mut paths = self.listed_paths(cx);
+        let mut paths = self.held_paths(cx);
         paths.retain(|path| !left_out.contains(path.as_str()));
         paths
     }
