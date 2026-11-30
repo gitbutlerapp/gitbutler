@@ -113,8 +113,8 @@ impl AppView {
                     .to_owned(),
                 false => what,
             };
-            // In the colour each marks rows in, as the TUI's modes have their own.
-            let (doing, color) = (moving.doing(), moving.op.colour(&theme));
+            // In the colour every move marks rows in, as but-ui-react's StatusOperation.
+            let (doing, color) = (moving.doing(), theme.primary_text);
             // Said from the start, before a message is written, not only as Return's verb.
             let conflicts = lands && moving.conflicts(store);
             let state = h_flex()

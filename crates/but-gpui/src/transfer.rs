@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gpui::{
-    App, Context, Div, Entity, Hsla, Pixels, Point, SharedString, Window, anchored, div, prelude::*,
+    App, Context, Div, Entity, Pixels, Point, SharedString, Window, anchored, div, prelude::*,
 };
 
 use crate::backend::{
@@ -16,7 +16,7 @@ use crate::state::{
     Label, NewAt, Overlay, ProjectCheckout, ProjectId, Selection, Side, Store, branch_moved,
 };
 use crate::terminal::TerminalId;
-use crate::theme::{Hue, Theme};
+use crate::theme::Theme;
 use crate::ui::Text;
 use crate::ui::diff::split_path;
 use crate::ui::file_icons::{file_icon, folder_icon};
@@ -102,9 +102,10 @@ pub struct Move {
     pub op: Op,
 }
 
-/// What landing a [`Move`] does with what it moves, as the TUI's modes do, each in a colour of
-/// its own. Each lands at stops of its own: between rows, where copies of what's moving show
-/// it, or on a row, which an outline goes over.
+/// What landing a [`Move`] does with what it moves, as the TUI's modes do. Each lands at stops
+/// of its own: between rows, where copies of what's moving show it, or on a row, which an
+/// outline goes over. All mark rows in `primary_text`, as the label by the pointer says which
+/// it is, so none takes the colour of a commit's or a pull request's state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op {
     Move,
@@ -125,21 +126,6 @@ impl Op {
             Op::Squash(_) => "Squashing",
             Op::Commit => "Committing",
             Op::CherryPick => "Cherry-picking",
-        }
-    }
-
-    /// The colour it marks rows in: what it's of, and where it goes.
-    pub fn colour(self, theme: &Theme) -> Hsla {
-        theme.hue(self.hue())
-    }
-
-    /// The hue it marks rows in, as [`Op::colour`] and the washes over them.
-    pub fn hue(self) -> Hue {
-        match self {
-            Op::Move => Hue::Pop,
-            Op::Squash(_) => Hue::Blue,
-            Op::Commit => Hue::Purple,
-            Op::CherryPick => Hue::Safe,
         }
     }
 }

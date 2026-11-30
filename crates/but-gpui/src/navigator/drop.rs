@@ -244,7 +244,7 @@ impl Navigator {
                 )
             }
         };
-        let line = divider(moving.op.colour(theme))
+        let line = divider(theme.primary_text)
             .left(dp(left + inset + 10.))
             .right(dp(right + 10.))
             .top(edge - theme.scaled(1.));

@@ -75,7 +75,7 @@ fn shows_copy(moving: &Move, store: &Store) -> bool {
     !moving.dragged(store) && copied_at(&moving.at)
 }
 
-/// How the move shown marks a row, in the colour of its op.
+/// How the move shown marks a row.
 #[derive(Clone, Copy)]
 pub(super) enum Mark {
     /// What it's of, dimmed and dashed: the commits, a branch with its
@@ -83,24 +83,24 @@ pub(super) enum Mark {
     /// where it started too, so nothing under what shows where it goes changes as that slides
     /// from row to row, and back over it: a copy of it, or the outline of what a squash goes
     /// into ([`squash_outline`]).
-    Taken(Op),
+    Taken,
     /// As [`Mark::Taken`], while the move is at where it is: its copy is drawn over it there,
     /// which slides out to where it'd land and back over it.
-    Copied(Op),
+    Copied,
     /// A linked worktree's heading or a terminal being moved, which goes where it'd land
     /// itself: held rather than selected.
-    Held(Op),
+    Held,
 }
 
 /// How the move shown in `item`'s project marks its row, if it does, as [`Mark`] says.
 pub(super) fn mark(store: &Store, item: &Selection) -> Option<Mark> {
-    if let Some(moving) = (store.moving.as_ref()).filter(|moving| {
+    if (store.moving.as_ref()).is_some_and(|moving| {
         matches!(
             moving.what,
             Moving::Worktree { .. } | Moving::Terminal { .. }
         ) && moving.holds(item)
     }) {
-        return Some(Mark::Held(moving.op));
+        return Some(Mark::Held);
     }
     let moving = shown(store, item.project())?;
     let holds = moving.holds(item);
@@ -108,26 +108,21 @@ pub(super) fn mark(store: &Store, item: &Selection) -> Option<Mark> {
         return None;
     }
     let home = shows_copy(moving, store) && !moving.lands(store);
-    // A drag's op follows the pointer: what it holds stays as it is meanwhile.
-    let op = match moving.dragged(store) {
-        true => Op::Move,
-        false => moving.op,
-    };
     Some(match holds && home {
-        true => Mark::Copied(op),
-        false => Mark::Taken(op),
+        true => Mark::Copied,
+        false => Mark::Taken,
     })
 }
 
-/// The hue of the outline over what the squash shown in `project` goes into: a squash's, or
-/// a conflict's where it leaves that conflicted.
+/// The hue of the outline over what the squash shown in `project` goes into: a move's, or a
+/// conflict's where it leaves that conflicted.
 pub(super) fn outline_hue(store: &Store, project: &ProjectId) -> Hue {
     let conflicts = shown(store, project)
         .and_then(|moving| moving.squashed(store))
         .is_some_and(|transfer| !transfer.lands_cleanly());
     match conflicts {
         true => Hue::Warn,
-        false => mark_of(store, project),
+        false => Hue::Pop,
     }
 }
 
@@ -137,11 +132,6 @@ pub(super) fn left_conflicted(store: &Store, item: &Selection) -> bool {
     matches!(item, Selection::Commit(..))
         && lands_on(store, item)
         && shown(store, item.project()).is_some_and(|moving| moving.conflicts(store))
-}
-
-/// The hue the move shown in `project` marks rows in, as [`Op::hue`] says.
-pub(super) fn mark_of(store: &Store, project: &ProjectId) -> Hue {
-    shown(store, project).map_or(Hue::Pop, |moving| moving.op.hue())
 }
 
 /// Whether `item` is a commit of the branch `moving` moves or squashes.
@@ -187,7 +177,7 @@ impl SquashOutline {
     /// back where it started, around the selection's row and those squashed with it, as their
     /// dashed outline goes around them. An item's row is `row` tall.
     pub(super) fn of(rows: &[Row], store: &Store, home: bool, row: f32) -> Option<SquashOutline> {
-        let squashed = |ix: &usize| matches!(rows.get(*ix), Some(Row::Item(item)) if matches!(mark(store, item), Some(Mark::Taken(_))));
+        let squashed = |ix: &usize| matches!(rows.get(*ix), Some(Row::Item(item)) if matches!(mark(store, item), Some(Mark::Taken)));
         let (ix, first, last) = (rows.iter().enumerate()).find_map(|(ix, row)| match row {
             // A branch a branch is stacked with, around all of its stack.
             Row::Item(item)
@@ -332,8 +322,6 @@ pub(super) struct StandIn {
     since: Instant,
     /// How much of it shows in the frame being drawn.
     shown: f32,
-    /// What took it away, which marks it in its colour.
-    op: Op,
     /// The stand-ins above and below it, taken away with it, are outlined as it is.
     outlined_with: (bool, bool),
 }
@@ -703,9 +691,9 @@ impl Navigator {
         now: Instant,
         store: &Store,
     ) -> Vec<StandIn> {
-        let Some(op) = was else {
+        if was.is_none() {
             return Vec::new();
-        };
+        }
         let taken = taken_away(&self.built.row_keys, keys, ended, landing);
         // Those taken away together, next to each other, stay outlined as one.
         let together: HashSet<usize> = (taken.iter())
@@ -757,7 +745,6 @@ impl Navigator {
                     tip: self.built.tips.get(ix).copied().unwrap_or_default(),
                     since: now,
                     shown: 1.,
-                    op,
                 })
             })
             .collect()
@@ -1543,7 +1530,7 @@ impl Navigator {
             return;
         };
         let clicked = self.move_stops(cx).and_then(|(stops, at, start)| {
-            let own = matches!(mark(store, item), Some(Mark::Taken(_) | Mark::Copied(_)));
+            let own = matches!(mark(store, item), Some(Mark::Taken | Mark::Copied));
             // The project's row lands as the main checkout's heading it stands in for.
             let item = match item {
                 Selection::Project(p) if !store.main_headed(p) => {
@@ -1907,10 +1894,8 @@ pub(super) fn ghost_row(
     store: &Store,
     theme: &Theme,
 ) -> AnyElement {
-    // In the colour of what's being done with it, as what it's of is marked.
     let style = RowStyle {
         held: true,
-        mark: mark_of(store, item.project()),
         outlined_with,
         blink,
         on_line,
@@ -1955,7 +1940,7 @@ pub(super) fn new_commit_row(
         held: true,
         mark: match conflicts {
             true => Hue::Warn,
-            false => Op::Commit.hue(),
+            false => Hue::Pop,
         },
         blink,
         ..RowStyle::plain(theme, inset)
@@ -2042,13 +2027,11 @@ pub(super) fn stand_in(
         guides,
         tip,
         shown,
-        op,
         outlined_with,
         ..
     } = stand_in;
     let style = RowStyle {
         taken: true,
-        mark: op.hue(),
         outlined_with: *outlined_with,
         on_line: tip.node.is_some(),
         ..RowStyle::plain(theme, *inset)
@@ -2061,8 +2044,8 @@ pub(super) fn stand_in(
                 .into_any_element()
         }
         Gone::Branch { id, name } => branch_copy(id.clone(), name.clone(), style),
-        Gone::NewBranch(at) => ghost_branch_row(at, *inset, op.colour(theme), None, theme),
-        Gone::NewStack => ghost_stack_row(*inset, op.colour(theme), None, theme),
+        Gone::NewBranch(at) => ghost_branch_row(at, *inset, theme.primary_text, None, theme),
+        Gone::NewStack => ghost_stack_row(*inset, theme.primary_text, None, theme),
     };
     let guides = (guides.iter().enumerate()).map(|(level, at)| {
         match (level + 1 == guides.len(), tip.node) {
@@ -2093,9 +2076,9 @@ pub(super) fn stand_in(
 }
 
 /// The new branch commits being moved or made would land in at stop `at`, over their copies,
-/// set in by `inset` as an item row is, marked in `mark`, the colour of what's doing it, and
-/// blinking as they do. In a stack, where it sits among the stack's rows says what it builds on,
-/// so it names no branch; in a stack of its own, it says it's independent.
+/// set in by `inset` as an item row is, marked in `mark` and blinking as they do. In a stack,
+/// where it sits among the stack's rows says what it builds on, so it names no branch; in a
+/// stack of its own, it says it's independent.
 pub(super) fn ghost_branch_row(
     at: &Stop,
     inset: f32,

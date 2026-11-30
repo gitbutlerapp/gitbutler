@@ -1923,12 +1923,12 @@ impl Navigator {
             }
             // No line between stacks: levels group the rows, never lines between them.
             Some(Row::Between(_)) => div().into_any_element(),
-            Some(Row::GhostBranch(project, at)) => {
-                let mark = theme.hue(moving::mark_of(self.store.read(cx), project));
+            Some(Row::GhostBranch(_, at)) => {
+                let mark = theme.primary_text;
                 moving::ghost_branch_row(at, inset, mark, self.blinking(Blink::Move), theme)
             }
-            Some(Row::GhostStack(project)) => {
-                let mark = theme.hue(moving::mark_of(self.store.read(cx), project));
+            Some(Row::GhostStack(_)) => {
+                let mark = theme.primary_text;
                 moving::ghost_stack_row(inset, mark, self.blinking(Blink::Move), theme)
             }
             Some(Row::NewCommit(project)) => {
@@ -2089,7 +2089,7 @@ impl Navigator {
         let selection = store.selection.as_ref();
         let over_rank = match self.built.rows.get(ix) {
             _ if held || held_worktree || crossing => 3,
-            Some(Row::Item(item)) if matches!(moving::mark(store, item), Some(Mark::Held(_))) => 3,
+            Some(Row::Item(item)) if matches!(moving::mark(store, item), Some(Mark::Held)) => 3,
             Some(Row::Ghost(..) | Row::NewCommit(_)) => 2,
             Some(Row::Item(item)) if selection == Some(item) => 1,
             _ => 0,
@@ -2113,7 +2113,7 @@ impl Navigator {
             (Some(Row::Item(item)), Some(RowKey::Left(own))) => {
                 let store = self.store.read(cx);
                 let copied =
-                    |item: &Selection| matches!(moving::mark(store, item), Some(Mark::Copied(_)));
+                    |item: &Selection| matches!(moving::mark(store, item), Some(Mark::Copied));
                 let copied_at = |ix: usize| matches!(self.built.rows.get(ix), Some(Row::Item(other)) if copied(other));
                 copied(item).then(|| {
                     let with = (ix > 0 && copied_at(ix - 1), copied_at(ix + 1));
@@ -2269,7 +2269,7 @@ impl Navigator {
         // where it isn't moving.
         let dragged = matches!(item, Selection::Checkout(project, Checkout::Linked(name))
             if (self.dragged_worktree.as_ref()).is_some_and(|(p, n)| p == project && n == name));
-        let marked = moving::mark(store, item).or_else(|| dragged.then_some(Mark::Held(Op::Move)));
+        let marked = moving::mark(store, item).or_else(|| dragged.then_some(Mark::Held));
         let selected = lit(item) && marked.is_none();
         // Picked commits next to each other join up.
         let lit_at = |ix: usize| matches!(rows.get(ix), Some(Row::Item(other)) if lit(other));
@@ -2278,26 +2278,23 @@ impl Navigator {
             false => (false, false),
         };
         let taken_by = |item: &Selection| {
-            matches!(
-                moving::mark(store, item),
-                Some(Mark::Taken(_) | Mark::Copied(_))
-            )
+            matches!(moving::mark(store, item), Some(Mark::Taken | Mark::Copied))
         };
         let taken = taken_by(item);
         // What a squash goes into, or the branch dragged files start a commit in, is outlined
-        // over it in the colour of what's done, or where it started around the rows held there,
-        // the outline sliding in from where it was before, its edges apart.
+        // over it, or where it started around the rows held there, the outline sliding in from
+        // where it was before, its edges apart.
         let slid = (
             self.reorder.offset(&RowKey::SquashTop),
             self.reorder.offset(&RowKey::SquashBottom),
         );
         let outlined = (self.squash_outline.as_ref()).filter(|outline| outline.row == *item);
-        let held = matches!(marked, Some(Mark::Held(_)));
+        let held = matches!(marked, Some(Mark::Held));
         // Moving together, next to each other, they're outlined as one.
         let outlined_at = |ix: usize| match rows.get(ix) {
             Some(Row::Item(other)) if taken => taken_by(other),
             Some(Row::Item(other)) if held => {
-                matches!(moving::mark(store, other), Some(Mark::Held(_)))
+                matches!(moving::mark(store, other), Some(Mark::Held))
             }
             _ => false,
         };
@@ -2311,11 +2308,7 @@ impl Navigator {
             solid,
             taken,
             held,
-            // In the colour of what's being done with it, as the TUI's modes have their own.
-            mark: match marked {
-                Some(Mark::Taken(op) | Mark::Copied(op) | Mark::Held(op)) => op.hue(),
-                None => Hue::Pop,
-            },
+            mark: Hue::Pop,
             inset,
             joined,
             outlined_with,
