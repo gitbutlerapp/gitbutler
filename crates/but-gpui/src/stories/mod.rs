@@ -25,7 +25,7 @@ mod empty_state;
 mod file_list;
 mod file_status_badge;
 mod icons;
-mod keycap;
+mod kbd;
 mod machine_status;
 mod meta_count;
 mod popover;
@@ -147,6 +147,7 @@ fn examples() -> impl Iterator<Item = Example> {
         .chain(drawer::EXAMPLES)
         .chain(file_list::EXAMPLES)
         .chain(file_status_badge::EXAMPLES)
+        .chain(kbd::EXAMPLES)
         .chain(machine_status::EXAMPLES)
         .chain(meta_count::COUNT_EXAMPLES)
         .chain(meta_count::STATUS_EXAMPLES)
@@ -220,7 +221,7 @@ impl Gallery {
             story("File list", file_list::FileListStory::default(), cx),
             story("File status", file_status_badge::FileStatusBadgeStory, cx),
             story("Icons", icons::IconsStory::default(), cx),
-            story("Keycap", keycap::KeycapStory, cx),
+            story("Kbd", kbd::KbdStory, cx),
             story("List rows", rows::RowsStory::default(), cx),
             story("MachineStatus", machine_status::MachineStatusStory, cx),
             story("MetaCount", meta_count::MetaCountStory, cx),

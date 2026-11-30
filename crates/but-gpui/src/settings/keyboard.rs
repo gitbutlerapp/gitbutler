@@ -211,7 +211,7 @@ fn shortcut_row(shortcut: Shortcut, theme: &crate::theme::Theme) -> Row {
         .text_12()
         .children(keys.iter().enumerate().map(|(ix, key)| {
             h_flex()
-                .child(ui::keycap(key, theme))
+                .child(ui::kbd(key, theme))
                 .when(ix + 1 < keys.len(), |el| el.child(ui::muted(",", theme)))
         }));
     Row::new(shortcut.title, shortcut.description, control).with_keywords(shortcut.keywords)

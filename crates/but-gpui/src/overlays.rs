@@ -25,7 +25,7 @@ use crate::ui::Text;
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{
     ButtonStyle, FocusedAt, Icon, ShowFocused, SnackbarVariant, button, dp, error_summary, field,
-    fixed, h_flex, icon, icon_at, keycap, keycap_width, list_row, muted, popover, shortcut,
+    fixed, h_flex, icon, icon_at, kbd, kbd_width, list_row, muted, popover, shortcut,
     snackbar_undo, v_flex,
 };
 
@@ -794,7 +794,7 @@ impl AppView {
         let end_width = (menu.items.iter())
             .map(|item| {
                 let detail = (item.detail.as_ref()).map(|detail| text_width(detail, window, theme));
-                let key = (item.key.as_ref()).map(|key| keycap_width(key, window, theme));
+                let key = (item.key.as_ref()).map(|key| kbd_width(key, window, theme));
                 match (detail, key) {
                     (Some(detail), Some(key)) => detail + 16. + key,
                     (detail, key) => detail.or(key).unwrap_or(0.),
@@ -860,7 +860,7 @@ impl AppView {
                             .when_some(item.detail.clone(), |el, detail| {
                                 el.child(div().text_color(theme.subtle_foreground).child(detail))
                             })
-                            .when_some(item.key.clone(), |el, key| el.child(keycap(&key, theme))),
+                            .when_some(item.key.clone(), |el, key| el.child(kbd(&key, theme))),
                     )
                 })
                 // The pointer moves the highlight too, so only one item is lit.
