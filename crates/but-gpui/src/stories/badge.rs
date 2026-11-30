@@ -2,13 +2,11 @@ use gpui::{AnyElement, Context, Div, Window, div, prelude::*};
 
 use super::{Example, example, page};
 use crate::theme::Theme;
-use crate::ui::{
-    BadgeSize, BadgeVariant, Icon, Text, badge, dp, h_flex, small_icon, spinning, v_flex,
-};
+use crate::ui::{BadgeSize, BadgeVariant, Icon, Text, badge, dp, h_flex, small_icon, v_flex};
 
 /// The stories of `Badge.stories.tsx` this client can draw. Its badges don't turn to the other
 /// scheme's colours on a selected row, so `Inverted` isn't here. An icon takes the badge's text
-/// colour, which `svg` doesn't inherit, and the spinner is the client's own ring of dots.
+/// colour, which `svg` doesn't inherit, and work under way is its still clock.
 pub(super) const EXAMPLES: [Example; 5] = [
     Example {
         id: "components-badge--default",
@@ -56,7 +54,8 @@ pub(super) const EXAMPLES: [Example; 5] = [
                     .child(small_icon(Icon::Tick).text_color(theme.success_text)),
                 regular(BadgeVariant::Danger, theme)
                     .child(small_icon(Icon::Cross).text_color(theme.danger_text)),
-                regular(BadgeVariant::LightGray, theme).child(spinning(theme.foreground, true)),
+                regular(BadgeVariant::LightGray, theme)
+                    .child(small_icon(Icon::Clock).text_color(theme.foreground)),
                 regular(BadgeVariant::Warn, theme)
                     .child(small_icon(Icon::Warning).text_color(theme.warning_text)),
                 (regular(BadgeVariant::Safe, theme))
@@ -76,20 +75,21 @@ pub(super) const EXAMPLES: [Example; 5] = [
                 .gap(dp(12.))
                 .children(
                     [
-                        ("success", BadgeVariant::Safe, Some(Icon::Tick)),
-                        ("failure", BadgeVariant::Danger, Some(Icon::Cross)),
-                        ("in progress", BadgeVariant::LightGray, None),
-                        ("in progress (some failed)", BadgeVariant::Danger, None),
-                        ("cancelled", BadgeVariant::LightGray, Some(Icon::Cross)),
-                        ("action required", BadgeVariant::Warn, Some(Icon::Warning)),
-                        ("unknown", BadgeVariant::LightGray, Some(Icon::Question)),
+                        ("success", BadgeVariant::Safe, Icon::Tick),
+                        ("failure", BadgeVariant::Danger, Icon::Cross),
+                        ("in progress", BadgeVariant::LightGray, Icon::Clock),
+                        (
+                            "in progress (some failed)",
+                            BadgeVariant::Danger,
+                            Icon::Clock,
+                        ),
+                        ("cancelled", BadgeVariant::LightGray, Icon::Cross),
+                        ("action required", BadgeVariant::Warn, Icon::Warning),
+                        ("unknown", BadgeVariant::LightGray, Icon::Question),
                     ]
                     .map(|(label, variant, icon)| {
                         let color = variant.colors(theme).1;
-                        let mark = match icon {
-                            Some(icon) => small_icon(icon).text_color(color).into_any_element(),
-                            None => spinning(color, true).into_any_element(),
-                        };
+                        let mark = small_icon(icon).text_color(color);
                         h_flex()
                             .gap(dp(8.))
                             .items_center()

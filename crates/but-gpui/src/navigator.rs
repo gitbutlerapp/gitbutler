@@ -42,7 +42,7 @@ use crate::ui::{
     BLINK, Button, ButtonStyle, HEADER_HEIGHT, Icon, MetaCountType, Tooltip, WINDOW_CONTROLS_WIDTH,
     above_drag, blink_once, button, commit_title, count_badge, dp, empty_state_tidy, faint, field,
     field_leading, fixed, focus_ring, glow_once, guide_end_in, guide_in, h_flex, icon_at,
-    icon_button, meta_count_on, plural, pulsing, review, section_label, small_icon, v_flex,
+    icon_button, meta_count_on, plural, review, section_label, small_icon, v_flex,
 };
 use crate::ui::{
     CommitPlace, Fold as RowFold, MetaStatusVariant, PullRequestState, SidebarRow, SplitCell,
@@ -3700,7 +3700,7 @@ impl Navigator {
         let name = store.name_of(id, branch);
         let unpushed_n = unpushed(std::iter::once(branch));
         let conflicted = branch.commits.iter().filter(|c| c.conflicted).count();
-        // Its pull request shows as it's asked for, pulsing until the forge has it.
+        // Its pull request shows as it's asked for, the clock on its row until the forge has it.
         let publishing =
             branch.review.is_none() && ref_name.is_some_and(|r| store.publishing(id, r));
         let state = match (&branch.review, branch.push) {
@@ -3736,7 +3736,7 @@ impl Navigator {
         let unread = !open && store.branch_unread(id, branch);
         let rename = self.rename_field(item, theme, cx);
         // As but-ui's branch_item: its pull request's glyph and number before its title, the
-        // request's when the forge has one, or that it merged without one; a spinner for its
+        // request's when the forge has one, or that it merged without one; the clock for its
         // glyph while its request is being opened.
         let pr = (branch.review.as_ref()).map(|review| {
             let state = match store.review_state(id, review) {
@@ -3882,7 +3882,11 @@ impl Navigator {
             ElementId::Name(format!("push-{project}-{}", ref_name.as_bstr()).into()),
             n.to_string(),
         )
-        .icon(Icon::ArrowUp)
+        // The clock while it pushes, in the arrow's place, so nothing beside it moves.
+        .icon(match pushing {
+            true => Icon::Clock,
+            false => Icon::ArrowUp,
+        })
         .style(ButtonStyle::Info)
         .small()
         .inverted(style.solid)
@@ -3895,10 +3899,7 @@ impl Navigator {
                 app.push_branch(project, Some(ref_name), window, cx)
             });
         });
-        Some(Step::Button(match pushing {
-            true => pulsing(step).into_any_element(),
-            false => step.into_any_element(),
-        }))
+        Some(Step::Button(step.into_any_element()))
     }
 
     /// Update, in place of the ↓ count of the `n` commits only `ref_name`'s remote has: the
@@ -4295,13 +4296,17 @@ impl Navigator {
         // Only its worktrees behind, the workspace has no count to show.
         let update = match target.filter(|t| t.behind > 0) {
             Some(t) => button(id, t.behind.to_string())
-                .icon(Icon::ArrowDown)
+                .icon(match updating {
+                    true => Icon::Clock,
+                    false => Icon::ArrowDown,
+                })
                 .style(ButtonStyle::Warning)
                 .tooltip_for(
                     format!("Update with {} from {}", plural(t.behind, "commit"), t.name),
                     &UpdateFromTarget,
                 ),
             None => button(id, "Update")
+                .when(updating, |button| button.icon(Icon::Clock))
                 .style(ButtonStyle::Outline)
                 .tooltip_for(
                     "Rebase your worktrees onto the target's new commits",
@@ -4317,11 +4322,8 @@ impl Navigator {
                 app.update_from_target(project, UpdateScope::All, cx)
             });
         });
-        // Pulsing while it updates, rather than a longer label moving what's beside it.
-        div().child(match updating {
-            true => pulsing(step).into_any_element(),
-            false => step.into_any_element(),
-        })
+        // The clock while it updates, in its arrow's place or before its label.
+        div().child(step)
     }
 
     /// Over the commits only branch `ref_name`'s remote has, as but-ui-react's UpstreamItem:

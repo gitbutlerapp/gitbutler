@@ -88,8 +88,6 @@ const FOLLOW_TIP: &str = "Keep your lanes in view until you pan";
 const MOVE: Duration = Duration::from_millis(380);
 const GLIDE: Duration = Duration::from_millis(260);
 const RIPPLE: Duration = Duration::from_millis(1600);
-/// How long the spinner takes to go round while it reads further back.
-const SPIN: Duration = Duration::from_millis(900);
 
 /// A commit as the page draws it.
 struct Node {
@@ -474,8 +472,8 @@ pub struct GraphView {
     /// still in view it reads on only once the camera moves, so zoomed far out it doesn't
     /// read on and on by itself.
     deepened: Option<Camera>,
-    /// When it started reading further back, which a spinner under the oldest commits turns
-    /// from until what it read lands.
+    /// When it started reading further back: the clock under the oldest commits shows until
+    /// what it read lands.
     deepening: Option<Instant>,
     camera: Camera,
     /// Whether the camera has been put where the graph opens, which waits for the canvas's
@@ -2015,9 +2013,8 @@ struct Paint {
     swaps: Rc<HashSet<usize>>,
     /// How far the dots sit from the layout's, as [`GraphView::grid`].
     grid: Point<f32>,
-    /// How far round the spinner under the oldest commits is, from 0 to 1, while it reads
-    /// further back.
-    spinner: Option<f32>,
+    /// Whether it's reading further back, which the clock under the oldest commits says.
+    deepening: bool,
     /// How far the ripples are through, from 0 to 1.
     ripple: f32,
     bends: Rc<HashMap<usize, Bend>>,
@@ -2107,7 +2104,7 @@ impl Paint {
             self.paint_edges(bounds, window);
             self.paint_nodes(bounds, window, cx);
             self.paint_labels(bounds, window, cx);
-            self.paint_spinner(bounds, window);
+            self.paint_deepening(bounds, window, cx);
         });
     }
 
@@ -2558,46 +2555,24 @@ impl Paint {
         cut
     }
 
-    /// A short arc going round a faint ring under the oldest commits, while it reads further
-    /// back, below them however far it's zoomed out.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "paints Theme colours at the strength their motion has reached"
-    )]
-    fn paint_spinner(&self, bounds: Bounds<Pixels>, window: &mut Window) {
-        let Some(turn) = self.spinner else {
+    /// The clock under the oldest commits, still, while it reads further back, below them
+    /// however far it's zoomed out.
+    fn paint_deepening(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        if !self.deepening {
             return;
-        };
+        }
         let oldest = self.scene.extent.origin.y + self.scene.extent.size.height;
         let below = self.screen(bounds.origin, point(0., oldest));
-        let (radius, width) = (7. * self.scale, 1.5 * self.scale);
+        let side = (14. * self.scale).round();
         let centre = point(below.x, below.y + (ROW / 2. * self.k).max(24. * self.scale));
-        window.paint_quad(quad(
-            Bounds::new(
-                pixels(point(centre.x - radius, centre.y - radius)),
-                size(fixed(2. * radius), fixed(2. * radius)),
-            ),
-            Corners::all(fixed(radius)),
-            gpui::transparent_black(),
-            fixed(width),
-            self.theme.subtle_foreground.opacity(0.25),
-            gpui::BorderStyle::Solid,
-        ));
-        let on = |angle: f32| {
-            let inner = radius - width / 2.;
-            pixels(point(
-                centre.x + inner * angle.cos(),
-                centre.y + inner * angle.sin(),
-            ))
-        };
-        let start = turn * std::f32::consts::TAU;
-        let mut arc = PathBuilder::stroke(fixed(width));
-        arc.move_to(on(start));
-        let inner = fixed(radius - width / 2.);
-        arc.arc_to(point(inner, inner), fixed(0.), false, true, on(start + 1.6));
-        if let Ok(path) = arc.build() {
-            window.paint_path(path, self.theme.muted_foreground);
-        }
+        let at = Bounds::new(
+            pixels(point(centre.x - side / 2., centre.y - side / 2.)),
+            size(fixed(side), fixed(side)),
+        );
+        let path = SharedString::from(Icon::Clock.path());
+        let unit = TransformationMatrix::unit();
+        let color = self.theme.muted_foreground;
+        window.paint_svg(at, path, None, unit, color, cx).ok();
     }
 
     /// The commits drawn raised: the pinned and hovered ones, and the hovered edge's ends.
@@ -3153,8 +3128,7 @@ impl Render for GraphView {
         }
         let (positions, grown, moving) = self.frame(&scene, now);
         let hover_fade = smooth(now.duration_since(self.hovered_at).as_secs_f32(), 0.08, 0.2);
-        let spinning = self.deepening.is_some();
-        if moving || spinning || !self.placed || (self.hovered.is_some() && hover_fade < 1.) {
+        if moving || !self.placed || (self.hovered.is_some() && hover_fade < 1.) {
             window.request_animation_frame();
         }
         self.drawn = Rc::new(positions);
@@ -3173,8 +3147,7 @@ impl Render for GraphView {
             ripples: self.ripples.0.clone(),
             swaps: self.swaps.clone(),
             grid: self.grid,
-            spinner: (self.deepening)
-                .map(|at| (now.duration_since(at).as_secs_f32() / SPIN.as_secs_f32()).fract()),
+            deepening: self.deepening.is_some(),
             ripple: self.ripple_age(now).min(1.),
             bends: self.bends.clone(),
             tag_slides: self.tag_slides.clone(),

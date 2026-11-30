@@ -37,8 +37,9 @@ slow wants `ease-out`, not the fast tier.
 with its own timing; the pause before a "Copied" label reverts is a delay in
 code. Neither takes a token. GPUI is weak at loops: each frame redraws the
 whole window, so it steps them on a timer, ten times a second, never every
-frame, and we adapt the design to that: a loop in the GPUI client is one that
-reads well in steps, as its ring of dots ([Work under way](../patterns/work-under-way.md)).
+frame, and we adapt the design to that: the GPUI client keeps its loops to a
+terminal's dots, and the rest of its work under way holds still, as the clock
+([Work under way](../patterns/work-under-way.md)).
 
 **Anything that moves respects reduced motion.** A fold that changes height
 turns its transition off under `prefers-reduced-motion: reduce`. A hover color
