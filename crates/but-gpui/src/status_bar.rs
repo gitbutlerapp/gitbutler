@@ -178,11 +178,12 @@ impl AppView {
                 )])
                 .collect();
             (state, keys, false)
-        } else if let Some((n, what, how)) = [
+        } else if let Some((n, what, glyph, how)) = [
             // Only the navigator's highlight shows them otherwise.
             (
                 store.picked.len(),
                 "commit",
+                Icon::Commit,
                 Some(match picks_conflicted {
                     true => "drag them together, or right-click to squash or discard them",
                     false => {
@@ -193,14 +194,16 @@ impl AppView {
             (
                 detail.picked_line_count(),
                 "line",
+                Icon::Diff,
                 Some("drag a grip or right-click to move the selection"),
             ),
-            (detail.picked_files(), "file", None),
+            (detail.picked_files(), "file", Icon::Diff, None),
         ]
         .into_iter()
         .find(|(n, ..)| *n > 0)
         {
-            let mut selected = StatusOperation::verb(format!("{} selected", plural(n, what)), None);
+            let mut selected =
+                StatusOperation::verb(format!("{} selected", plural(n, what)), Some(glyph));
             if let Some(how) = how {
                 // What to do with them gives way first, as an operation's subject does.
                 selected = selected.subject(None, how);
