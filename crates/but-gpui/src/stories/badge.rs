@@ -8,7 +8,7 @@ use crate::ui::{
 
 /// The stories of `Badge.stories.tsx` this client can draw. Its badges don't turn to the other
 /// scheme's colours on a selected row, so `Inverted` isn't here. An icon takes the badge's text
-/// colour, which `svg` doesn't inherit, and the spinner is the client's own running dots.
+/// colour, which `svg` doesn't inherit, and the spinner is the client's own ring of dots.
 pub(super) const EXAMPLES: [Example; 5] = [
     Example {
         id: "components-badge--default",

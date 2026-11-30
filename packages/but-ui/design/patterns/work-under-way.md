@@ -19,8 +19,8 @@ are `MetaCount`'s Work under way story.
 
 **Pick by who is at work.** You: the spinner in the row's glyph, where your
 action runs. An agent: the robot. Any other program in a terminal: the dots,
-the terminal's own spinner, braille's dots stepping round, as the GPUI client
-draws it. A check or a deploy: the amber spinner, the one mark that waits for a
+the terminal's own spinner, braille's dots stepping round, on both clients.
+A check or a deploy: the amber spinner, the one mark that waits for a
 verdict.
 
 **Colour says what it asks of you, as in [Meta lines](../components/meta-lines.md).** Work
@@ -32,6 +32,26 @@ a result you'll act on, as a failing check is.
 agent or program is at, never both. When the work ends, the mark makes way for
 its outcome (✓, ✕, or nothing), and a terminal's outcome stays until you open
 it ([What a sidebar row shows](../components/sidebar-rows.md)).
+
+**A spinner is square and round.** It's as wide as it is tall, and its shape
+is a circle, so it fits every place a spinner goes: a row's glyph, a badge, a
+button, a snackbar, the meta line. A tall or wide one leaves empty space beside
+it in those square spots and sits further from its label. A terminal's dots
+are the one exception: they're braille's two columns of three, as a terminal
+draws them, because that shape is what says a terminal's program is at work.
+
+## In the GPUI client
+
+**Your action's and a check's spinner is a ring of dots.** GPUI is weak at
+motion that never stops, so the rule adapts to it. It draws the whole window
+again for every frame a motion asks for, so a smoothly turning arc would
+redraw it up to 120 times a second for as long as a check runs. Its loops step
+on a timer instead, ten times a second, and an arc that steps that slowly
+reads as stuck. A ring of six dots reads well in steps: a lit head and a
+fading tail go round a faint track, so the circle stays whole. The GPUI
+client draws it in the row's glyph for your own action and in amber on the
+meta line for a check. A terminal keeps braille's dots, as in React, so the
+two still read apart.
 
 ## Never together
 
