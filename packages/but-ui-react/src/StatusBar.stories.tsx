@@ -62,7 +62,7 @@ const branchHints = (
 
 const UndoUpdate = () => <StatusHint hotkey="Mod+Z">Undo update from upstream</StatusHint>;
 
-const FetchedJustNow = () => <StatusNote iconEnd="refresh">Fetched just now</StatusNote>;
+const FetchedJustNow = () => <StatusNote icon="refresh">Fetched just now</StatusNote>;
 
 /** A branch selected: how fresh the remote is and where edits land, then the keys for a branch. */
 export const Default = meta.story({
@@ -70,7 +70,7 @@ export const Default = meta.story({
 		<StatusBar
 			start={
 				<>
-					<StatusNote iconEnd="refresh">Fetched 2m ago</StatusNote>
+					<StatusNote icon="refresh">Fetched 2m ago</StatusNote>
 					<StatusNote icon="commit">1 unread</StatusNote>
 					<StatusLocation place="Main worktree" />
 				</>
@@ -113,7 +113,7 @@ export const FilesInLinkedWorktree = meta.story({
 		<StatusBar
 			start={
 				<>
-					<StatusNote iconEnd="refresh">Fetched 2m ago</StatusNote>
+					<StatusNote icon="refresh">Fetched 2m ago</StatusNote>
 					<StatusAlert>
 						<StatusNote tone="warning" icon="diff">
 							3 uncommitted files
@@ -136,7 +136,7 @@ export const Notes = meta.story({
 	render: () => (
 		<>
 			<span style={row}>
-				<StatusNote iconEnd="refresh">Fetched 2m ago</StatusNote>
+				<StatusNote icon="refresh">Fetched 2m ago</StatusNote>
 				<StatusNote icon="commit">1 unread</StatusNote>
 				<StatusNote icon="commit" aria-label="1 unread" />
 			</span>
@@ -145,15 +145,15 @@ export const Notes = meta.story({
 					With conflicts
 				</StatusNote>
 				<StatusNote tone="warning" icon="warning" aria-label="With conflicts" />
+				<StatusNote tone="warning" icon="refresh">
+					Couldn’t fetch
+				</StatusNote>
 			</span>
 			<span style={row}>
 				<StatusNote tone="danger" icon="cross">
 					CI failed
 				</StatusNote>
 				<StatusNote tone="danger" icon="cross" aria-label="CI failed" />
-				<StatusNote tone="danger" icon="warning">
-					Couldn’t fetch
-				</StatusNote>
 			</span>
 		</>
 	),
@@ -165,14 +165,14 @@ export const ConflictsAlert = meta.story({
 	render: () => <Conflicts />,
 });
 
-/** A failed fetch takes the place of "Fetched 2m ago", in the danger tone; a click tries again. */
+/** A failed fetch takes the place of "Fetched 2m ago", in the warning tone, as it waits on a retry; a click tries again. */
 export const FetchFailed = meta.story({
 	parameters: core("4859-3298"),
 	render: () => (
 		<StatusBar
 			start={
 				<>
-					<StatusNote tone="danger" iconEnd="refresh">
+					<StatusNote tone="warning" icon="refresh">
 						Couldn’t fetch
 					</StatusNote>
 					<StatusLocation place="Main worktree" />
@@ -268,6 +268,71 @@ export const Running = meta.story({
 	),
 });
 
+/** Other work under way, in another project or beside this one's: its own verb, what else runs, and the time taken. */
+export const RunningElsewhere = meta.story({
+	render: () => (
+		<StatusBar
+			start={<StatusOperation running verb="Pushing main…" where="· 2 more" elapsed="3s" />}
+			end={<Commands />}
+		/>
+	),
+});
+
+/** Arranging tiles with the keys: a mode with its own verb and no glyph, and its keys in the end. */
+export const Arranging = meta.story({
+	render: () => (
+		<StatusBar
+			start={<StatusOperation verb="Arranging tiles" />}
+			end={
+				<>
+					<StatusHint hotkey="hjkl">Move tile</StatusHint>
+					<StatusHint hotkey="Enter">Done</StatusHint>
+					<StatusHint hotkey="Escape">Cancel</StatusHint>
+					<Commands />
+				</>
+			}
+		/>
+	),
+});
+
+/** Swapping a tile: the mode says what to press where an operation says where it lands. */
+export const Swapping = meta.story({
+	render: () => (
+		<StatusBar
+			start={<StatusOperation verb="Swapping tiles" where="press a tile’s letter" />}
+			end={
+				<>
+					<StatusHint hotkey="Escape">Cancel</StatusHint>
+					<Commands />
+				</>
+			}
+		/>
+	),
+});
+
+/** Commits picked together: how many, behind the commit glyph, then what to do with them, which gives way first. */
+export const Selected = meta.story({
+	render: () => (
+		<StatusBar
+			start={
+				<StatusOperation
+					verb="2 commits selected"
+					icon="commit"
+					subject="drag them together, or right-click to squash, uncommit or discard them"
+				/>
+			}
+			end={
+				<>
+					<StatusHint hotkey="Escape">Cancel</StatusHint>
+					<StatusHint hotkey="F2">Reword</StatusHint>
+					<StatusHint hotkey="Alt+Mod+Backspace">Uncommit</StatusHint>
+					<Commands />
+				</>
+			}
+		/>
+	),
+});
+
 /** Each operation as the bar says it. Commit and amend have no subject: the composer shows it. */
 export const Operations = meta.story({
 	parameters: { ...core("4863-2883"), layout: undefined },
@@ -342,7 +407,7 @@ export const Narrow = meta.story({
 		<StatusBar
 			start={
 				<>
-					<StatusNote iconEnd="refresh">Fetched 2m ago</StatusNote>
+					<StatusNote icon="refresh">Fetched 2m ago</StatusNote>
 					<Conflicts />
 					<StatusNote icon="commit">1 unread</StatusNote>
 				</>

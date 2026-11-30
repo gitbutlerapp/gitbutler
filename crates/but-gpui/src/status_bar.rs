@@ -1,10 +1,7 @@
 //! The strip along the bottom of the window: what's running, what's moving, and the keys
 //! that matter right now.
 
-use gpui::{
-    Action, AnyElement, App, Context, Div, Focusable as _, Hsla, Role, SharedString, Stateful,
-    Window, div, prelude::*,
-};
+use gpui::{Action, AnyElement, App, Context, Focusable as _, SharedString, Window, prelude::*};
 
 use crate::app::{
     AppView, CommandPalette, Fetch, FinishArranging, FocusDiff, MoveHere, MoveSelection,
@@ -18,12 +15,12 @@ use crate::edits::Discard;
 use crate::edits::{NameBranch, RenameBranch, RenameTerminal, Reword, Uncommit};
 use crate::pr::{CreatePullRequest, create_offer};
 use crate::state::{Part, ProjectId, ProjectTab, SLOW, Selection};
-use crate::theme::{Hue, Theme};
+use crate::theme::Theme;
 use crate::transfer::{Op, Transfer};
-use crate::ui::Text;
 use crate::ui::{
-    Icon, STATUS_BAR_HEIGHT, Tooltip, ago, dot, dp, duration, h_flex, icon_at, plural, shortcut,
-    shortcut_here, small_icon,
+    Icon, STATUS_BAR_HEIGHT, StatusNote, StatusOperation, StatusTone, Tooltip, ago, dp, duration,
+    keys_text, plural, shortcut, shortcut_here, status_alert, status_bar, status_hint, status_note,
+    status_operation, status_text,
 };
 
 impl AppView {
@@ -62,42 +59,38 @@ impl AppView {
         let working = store.busy().map(|(project, busy, took)| {
             // Another project's says which, as its failure card would.
             let doing = store.card_title(project, under_way(busy));
-            // How long it's taking once that's noticeable, and what else runs.
-            let elapsed = match took >= SLOW {
-                true => format!(" {}", duration(took.as_secs_f32().round() as i64)),
-                false => String::new(),
-            };
-            let others = match store.others_busy() {
-                0 => String::new(),
-                n => format!(" · {n} more"),
-            };
-            format!("{doing}…{elapsed}{others}")
+            let mut op = StatusOperation::verb(format!("{doing}…"), None);
+            // What else runs.
+            if let n @ 1.. = store.others_busy() {
+                op = op.at(format!("· {n} more"));
+            }
+            // How long it's taking once that's noticeable.
+            let elapsed =
+                (took >= SLOW).then(|| duration(took.as_secs_f32().round() as i64).into());
+            op.running(elapsed)
         });
-        // What the bar's left says, and the keys that go with it, which go on its right with the
-        // others.
-        let (state, state_keys): (AnyElement, Vec<(SharedString, &str)>) = if self.swapping() {
-            let state = h_flex()
-                .gap(dp(6.))
-                .child(div().text_color(theme.primary_text).child("Swapping tiles"))
-                .child("press a tile's letter");
-            (state.into_any_element(), vec![("esc".into(), "cancel")])
+        let op = |op: StatusOperation| vec![status_operation(op, &theme).into_any_element()];
+        // What the bar's start says, the keys that go with it, which go in its end with the
+        // others, and whether it's the notes, which how fresh the remote is leads.
+        let (start, state_keys, noted): (Vec<AnyElement>, Vec<(SharedString, &str)>, bool) = if self
+            .swapping()
+        {
+            let swapping =
+                StatusOperation::verb("Swapping tiles", None).at("press a tile's letter");
+            (op(swapping), vec![("Esc".into(), "cancel")], false)
         } else if self.arranging() {
-            let state = div()
-                .text_color(theme.primary_text)
-                .child("Arranging tiles");
             let keys = [("hjkl".into(), "move tile")]
                 .into_iter()
                 .chain(shortcut(&FinishArranging, cx).map(|keys| (keys, "done")))
-                .chain([("esc".into(), "cancel")])
+                .chain([("Esc".into(), "cancel")])
                 .collect();
-            (state.into_any_element(), keys)
+            (
+                op(StatusOperation::verb("Arranging tiles", None)),
+                keys,
+                false,
+            )
         } else if let Some(working) = working {
-            let working = h_flex()
-                .gap(dp(6.))
-                .text_color(theme.primary_text)
-                .child(small_icon(Icon::Clock).text_color(theme.primary_text))
-                .child(working);
-            (working.into_any_element(), Vec::new())
+            (op(working), Vec::new(), false)
         } else if let Some(moving) = &store.moving {
             // What's moving, and where Return lands it, unless that's where it is.
             let lands = moving.lands(store);
@@ -106,31 +99,23 @@ impl AppView {
                 true => String::new(),
                 false => moving.describe(store),
             };
+            let kind = moving.kind();
+            let mut operation = StatusOperation::new(kind);
             // A new commit has no name till its message is written.
-            let what = match lands {
-                true => format!("{what} {}", moving.place(store))
-                    .trim_start()
-                    .to_owned(),
-                false => what,
-            };
-            // In the colour each marks rows in, as the TUI's modes have their own.
-            let (doing, color) = (moving.doing(), moving.op.colour(&theme));
+            if !what.is_empty() {
+                operation = operation.subject(None, what);
+            }
+            if lands {
+                operation = operation.place(None, moving.place(store));
+            }
             // Said from the start, before a message is written, not only as Return's verb.
-            let conflicts = lands && moving.conflicts(store);
-            let state = h_flex()
-                .gap(dp(6.))
-                .min_w_0()
-                .overflow_hidden()
-                .child(div().flex_none().text_color(color).child(doing))
-                .child(div().min_w_0().truncate().child(what))
-                .when(conflicts, |el| {
-                    el.child(
-                        div()
-                            .flex_none()
-                            .text_color(theme.warning_text)
-                            .child("with conflicts"),
-                    )
-                });
+            let conflicts = (lands && moving.conflicts(store)).then(|| {
+                let note = StatusNote::new("With conflicts")
+                    .tone(StatusTone::Warning)
+                    .icon(Icon::Warning);
+                status_note("with-conflicts", "With conflicts", note, &theme).into_any_element()
+            });
+            let state: Vec<AnyElement> = op(operation).into_iter().chain(conflicts).collect();
             // Commits squashed into one keep both messages, or only the one they go into's.
             let messages = match (moving.op, moving.squashed(store)) {
                 (Op::Squash(keep), Some(Transfer::Squash { .. })) => {
@@ -185,19 +170,20 @@ impl AppView {
                 .chain(messages.filter(|_| !dragged))
                 .chain(instead.filter(|_| !writing && !dragged))
                 .chain([(
-                    "esc".into(),
+                    "Esc".into(),
                     match writing {
                         true => "back",
                         false => "cancel",
                     },
                 )])
                 .collect();
-            (state.into_any_element(), keys)
-        } else if let Some((n, what, how)) = [
+            (state, keys, false)
+        } else if let Some((n, what, glyph, how)) = [
             // Only the navigator's highlight shows them otherwise.
             (
                 store.picked.len(),
                 "commit",
+                Icon::Commit,
                 Some(match picks_conflicted {
                     true => "drag them together, or right-click to squash or discard them",
                     false => {
@@ -208,22 +194,21 @@ impl AppView {
             (
                 detail.picked_line_count(),
                 "line",
+                Icon::Diff,
                 Some("drag a grip or right-click to move the selection"),
             ),
-            (detail.picked_files(), "file", None),
+            (detail.picked_files(), "file", Icon::Diff, None),
         ]
         .into_iter()
         .find(|(n, ..)| *n > 0)
         {
-            let selected = h_flex()
-                .gap(dp(6.))
-                .child(
-                    div()
-                        .text_color(theme.primary_text)
-                        .child(format!("{} selected", crate::ui::plural(n, what))),
-                )
-                .children(how);
-            (selected.into_any_element(), vec![("esc".into(), "cancel")])
+            let mut selected =
+                StatusOperation::verb(format!("{} selected", plural(n, what)), Some(glyph));
+            if let Some(how) = how {
+                // What to do with them gives way first, as an operation's subject does.
+                selected = selected.subject(None, how);
+            }
+            (op(selected), vec![("Esc".into(), "cancel")], false)
         } else if let Some(place) = (detail.is_focused(window, cx)
             && (detail.showing_brief() || !detail.diff_hidden(cx)))
         .then(|| match detail.showing_brief() {
@@ -234,9 +219,10 @@ impl AppView {
         {
             // In the diff or the lists beside it, where the cursor is, as an editor's status
             // bar says the line.
-            (div().child(place).into_any_element(), Vec::new())
+            let place = status_text(place, &theme).into_any_element();
+            (vec![place], Vec::new(), true)
         } else {
-            (self.render_notes(&theme, cx), Vec::new())
+            (self.render_notes(&theme, cx), Vec::new(), true)
         };
         // How fresh the selected project's view of its remote is, which a click fetches again.
         // A target with no upstream stands where it is whatever a fetch brings. Not on the
@@ -375,110 +361,111 @@ impl AppView {
             hints
         };
 
-        h_flex()
-            .flex_none()
-            .h(dp(STATUS_BAR_HEIGHT))
-            // Its controls as far above the window's bottom as below the cards, as the top
-            // bars' are from the window's top.
-            .pb(dp(8.))
-            .px(dp(12.))
-            .gap(dp(10.))
-            // On the ground the cards are on, with nothing between, as the top bars are.
-            .bg(theme.canvas)
-            .text_12()
-            .text_color(theme.muted_foreground)
-            // What's going on on the left, how fresh the remote is first, as it's there whatever
-            // else is, and the keys on the right, Commands last so it stays put.
-            .when_some(fetched, |el, (failed, said)| {
-                let tip = if failed { "Fetch again" } else { "Fetch" };
-                el.child(
-                    clickable("fetched", &said, theme.hover, &theme)
-                        // Pulled left by its hover's padding, so its words start at the bar's edge.
-                        .ml(dp(-6.))
-                        .text_color(if failed {
-                            theme.warning_text
-                        } else {
-                            theme.subtle_foreground
-                        })
-                        .when(failed, |el| {
-                            el.child(small_icon(Icon::Warning).text_color(theme.warning_text))
-                        })
-                        .child(said)
-                        .tooltip(Tooltip::keyed(tip, shortcut(&Fetch, cx)))
-                        .on_click(|_, window, cx| window.dispatch_action(Box::new(Fetch), cx)),
-                )
-            })
-            .child(div().flex_1().min_w_0().truncate().child(state))
-            // What's picked first, as the hints line up from the right.
-            .children((state_keys.iter()).map(|(keys, label)| hint(keys, label, &theme)))
-            .children(hints.into_iter().filter_map(|(action, label)| {
-                // The keys that run it where the keys go now, so one a keymap binds only
-                // elsewhere, as the TUI's next file in the file list, isn't offered in the diff.
-                // While committing, ⌘↩ commits from the message box too, through its own key.
+        // How fresh the remote is leads the notes, and a failed fetch takes its place, a click
+        // trying again. An operation or a mode says only what it does.
+        let fetched = fetched.filter(|_| noted).map(|(failed, said)| {
+            let (note, tip) = match failed {
+                true => (
+                    // It waits on a retry; nothing is broken.
+                    StatusNote::new(said).tone(StatusTone::Warning),
+                    "Fetch again",
+                ),
+                false => (StatusNote::new(said), "Fetch"),
+            };
+            let name = note.label.clone().unwrap_or_default();
+            status_note("fetched", name, note.icon(Icon::Refresh), &theme)
+                .tooltip(Tooltip::keyed(tip, shortcut(&Fetch, cx)))
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(Fetch), cx))
+                .into_any_element()
+        });
+        // What's picked first, as the hints line up from the right.
+        let state_keys = (state_keys.iter()).map(|(keys, label)| hint(keys, label, &theme));
+        let hints: Vec<AnyElement> = hints
+            .into_iter()
+            .filter_map(|(action, label)| {
+                // The keys that run it where the keys go now, so one a keymap binds only elsewhere,
+                // as the TUI's next file in the file list, isn't offered in the diff. While
+                // committing, ⌘↩ commits from the message box too, through its own key.
                 let keys = match (composing, window.focused(cx)) {
                     (false, Some(_)) => shortcut_here(action, window, cx),
                     _ => shortcut(action, cx),
                 }?;
                 Some(hint(&keys, label, &theme))
-            }))
-            .child(
-                clickable("open-commands", "Commands", theme.hover, &theme)
-                    // A keymap can leave the palette without a key, as the TUI's does so far.
-                    .child(match shortcut(&CommandPalette, cx) {
-                        Some(keys) => hint(&keys, "Commands", &theme),
-                        None => div().child("Commands"),
-                    })
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(CommandPalette), cx)),
-            )
-            .children((cx.has_global::<Rebuild>()).then(|| self.build_button(cx)))
+            })
+            .collect();
+        // A keymap can leave the palette without a key, as the TUI's does so far.
+        let commands = match shortcut(&CommandPalette, cx) {
+            Some(keys) => format!("{} Commands", keys_text(&keys)),
+            None => "Commands".to_owned(),
+        };
+        let commands = status_note(
+            "open-commands",
+            "Commands",
+            StatusNote::new(commands).icon(Icon::Keyboard),
+            &theme,
+        )
+        .on_click(|_, window, cx| window.dispatch_action(Box::new(CommandPalette), cx))
+        .into_any_element();
+        let build = (cx.has_global::<Rebuild>()).then(|| self.build_button(cx).into_any_element());
+
+        status_bar(
+            fetched.into_iter().chain(start),
+            (state_keys.chain(hints)).chain([commands]).chain(build),
+            &theme,
+        )
+        .flex_none()
+        .h(dp(STATUS_BAR_HEIGHT))
+        // Its controls as far above the window's bottom as below the cards, as the top bars'
+        // are from the window's top, the cards' own gap above them.
+        .pt(dp(0.))
     }
 
-    /// The bar's left while nothing is under way or picked: what in the selected project
-    /// needs the user, where something is writing, the commits not read yet and what ⌘Z takes
-    /// back, in that order, each a click from what it names. What doesn't fit goes whole,
-    /// from the end.
-    fn render_notes(&self, theme: &Theme, cx: &Context<Self>) -> AnyElement {
+    /// The bar's start while nothing is under way or picked: what in the selected project
+    /// needs the user, its conflicts behind one alert, where something is writing, the commits
+    /// not read yet and what ⌘Z takes back, in that order, each a click from what it names. What
+    /// doesn't fit goes whole, from the end.
+    fn render_notes(&self, theme: &Theme, cx: &Context<Self>) -> Vec<AnyElement> {
         let store = self.store.read(cx);
         let Some(project) = (store.selection.as_ref()).map(|s| s.project().clone()) else {
-            return div().into_any_element();
+            return Vec::new();
         };
         let shown = store.selection.as_ref();
+        let mut conflicts = Vec::new();
         let mut notes = Vec::new();
         if let Some(workspace) = store.workspace(&project) {
-            notes.extend(
-                needs(&project, workspace, shown)
-                    .into_iter()
-                    .map(|(need, text, to)| {
-                        let (id, glyph, tone, tip) = match need {
-                            Need::ConflictedCommits => (
-                                "conflicted-commits",
-                                Icon::Warning,
-                                Hue::Warn,
-                                "Show the conflict",
-                            ),
-                            Need::ConflictedFiles => (
-                                "conflicted-files",
-                                Icon::Warning,
-                                Hue::Warn,
-                                "Show the conflict",
-                            ),
-                            Need::FailedChecks => {
-                                ("failed-checks", Icon::Cross, Hue::Danger, "Show the branch")
-                            }
-                        };
-                        Note {
-                            id,
-                            mark: icon_at(glyph, 14.)
-                                .text_color(theme.on_soft(tone))
-                                .into_any_element(),
-                            tone: Some(tone),
-                            text,
-                            tip,
-                            to,
-                            tab: None,
-                        }
-                    }),
-            );
+            for (need, text, to) in needs(&project, workspace, shown) {
+                let (id, icon, tone, tip) = match need {
+                    Need::ConflictedCommits => (
+                        "conflicted-commits",
+                        Icon::Commit,
+                        StatusTone::Warning,
+                        "Show the conflict",
+                    ),
+                    Need::ConflictedFiles => (
+                        "conflicted-files",
+                        Icon::Diff,
+                        StatusTone::Warning,
+                        "Show the conflict",
+                    ),
+                    Need::FailedChecks => (
+                        "failed-checks",
+                        Icon::Cross,
+                        StatusTone::Danger,
+                        "Show the branch",
+                    ),
+                };
+                let note = Note {
+                    id,
+                    note: StatusNote::new(text).tone(tone).icon(icon),
+                    tip,
+                    to,
+                    tab: None,
+                };
+                match need {
+                    Need::ConflictedCommits | Need::ConflictedFiles => conflicts.push(note),
+                    Need::FailedChecks => notes.push(note),
+                }
+            }
             // The checkout selected says both of its own, so only the others' count.
             let here = (self.detail.read(cx).selected_checkout()).map(|(_, checkout)| checkout);
             let writing: Vec<Checkout> = (store.being_written(&project).into_iter())
@@ -498,9 +485,7 @@ impl AppView {
             if let (Some(text), Some(first)) = (text, writing.first()) {
                 notes.push(Note {
                     id: "writing",
-                    mark: dot(theme.primary_text).into_any_element(),
-                    tone: None,
-                    text,
+                    note: StatusNote::new(text).icon(Icon::Edit),
                     tip: "Show the worktree",
                     to: Selection::Checkout(project.clone(), first.clone()),
                     tab: None,
@@ -515,11 +500,7 @@ impl AppView {
             if let Some(first) = unread.first() {
                 notes.push(Note {
                     id: "unread",
-                    mark: small_icon(Icon::Commit)
-                        .text_color(theme.subtle_foreground)
-                        .into_any_element(),
-                    tone: None,
-                    text: format!("{} unread", unread.len()),
+                    note: StatusNote::new(format!("{} unread", unread.len())).icon(Icon::Commit),
                     tip: "Read the first one",
                     to: Selection::Commit(project.clone(), *first),
                     tab: None,
@@ -535,56 +516,42 @@ impl AppView {
         {
             notes.push(Note {
                 id: "last-done",
-                mark: small_icon(Icon::Undo)
-                    .text_color(theme.subtle_foreground)
-                    .into_any_element(),
-                tone: None,
-                text: format!("{said}{} · {}", store.in_project(done_in), ago(at / 1000)),
+                note: StatusNote::new(format!(
+                    "{said}{} · {}",
+                    store.in_project(done_in),
+                    ago(at / 1000)
+                ))
+                .icon(Icon::Undo),
                 tip: "Show the operations history",
                 to: Selection::Project(done_in.clone()),
                 tab: Some(ProjectTab::History),
             });
         }
-        // Each a whole line's height, so what wraps to a second line is out of sight. A plain
-        // first note is pulled left by its hover's padding, so its words start where the other
-        // states' do. A coloured one's fill is its edge, which pulled left would be clipped and
-        // crowd what's before it.
-        let plain_first = notes.first().is_some_and(|note| note.tone.is_none());
-        h_flex()
-            .w_full()
-            .h(dp(22.))
-            .gap(dp(6.))
-            .when(plain_first, |el| el.ml(dp(-6.)))
-            .flex_wrap()
-            .overflow_hidden()
-            .children(notes.into_iter().map(|note| {
-                let (to, tab) = (note.to, note.tab);
-                // A coloured note takes its colour's soft fill, as but-ui-react's StatusNote and
-                // a badge do, a step stronger under the pointer.
-                let hover = note.tone.map_or(theme.hover, |hue| theme.soft_hover(hue));
-                clickable(note.id, &note.text, hover, theme)
-                    .when_some(note.tone, |el, hue| {
-                        el.text_color(theme.on_soft(hue)).bg(theme.soft(hue))
-                    })
-                    .child(note.mark)
-                    .child(note.text)
-                    .tooltip(Tooltip::text(note.tip))
-                    .on_click(cx.listener(move |this, _, window, cx| match tab {
-                        Some(tab) => this.open_project_tab(to.project().clone(), tab, window, cx),
-                        None => this.select(to.clone(), window, cx),
-                    }))
-            }))
-            .into_any_element()
+        let note = |note: Note| {
+            let (to, tab) = (note.to, note.tab);
+            let name = note.note.label.clone().unwrap_or_default();
+            status_note(note.id, name, note.note, theme)
+                .tooltip(Tooltip::text(note.tip))
+                .on_click(cx.listener(move |this, _, window, cx| match tab {
+                    Some(tab) => this.open_project_tab(to.project().clone(), tab, window, cx),
+                    None => this.select(to.clone(), window, cx),
+                }))
+                .into_any_element()
+        };
+        let alert = (!conflicts.is_empty())
+            .then(|| status_alert(conflicts.into_iter().map(note), theme).into_any_element());
+        alert
+            .into_iter()
+            .chain(notes.into_iter().map(note))
+            .collect()
     }
 }
 
-/// Something the bar's left says while nothing else is under way, and where a click on it
-/// goes. A note with a `tone` takes that colour's soft fill and text; the rest, the bar's.
+/// Something the bar's start says while nothing else is under way, and where a click on it
+/// goes.
 struct Note {
     id: &'static str,
-    mark: AnyElement,
-    tone: Option<Hue>,
-    text: String,
+    note: StatusNote,
     tip: &'static str,
     to: Selection,
     /// Which tab of the project `to` is, on one.
@@ -617,7 +584,7 @@ fn needs(
         .filter(elsewhere)
         .collect();
     if let Some(first) = commits.first() {
-        let text = plural(commits.len(), "conflicted commit");
+        let text = plural(commits.len(), "commit");
         needs.push((Need::ConflictedCommits, text, first.clone()));
     }
     let count = |files: &[FileChange]| files.iter().filter(|file| file.conflicted).count();
@@ -632,7 +599,7 @@ fn needs(
     .filter(|(n, to)| *n > 0 && elsewhere(to))
     .collect();
     if let Some((_, first)) = files.first() {
-        let text = plural(files.iter().map(|(n, _)| n).sum(), "conflicted file");
+        let text = plural(files.iter().map(|(n, _)| n).sum(), "uncommitted file");
         needs.push((Need::ConflictedFiles, text, first.clone()));
     }
     let failed: Vec<(&Branch, Selection)> = (workspace.branches_in(&Checkout::Main))
@@ -671,21 +638,6 @@ fn written_in(names: &[String]) -> Option<String> {
     })
 }
 
-/// A part of the bar a click acts on, which a hover marks with `hover` as it does the Commands
-/// button. GPUI panics on a second `hover`, so the fill is given here.
-fn clickable(id: &'static str, label: &str, hover: Hsla, theme: &Theme) -> Stateful<Div> {
-    h_flex()
-        .id(id)
-        .role(Role::Button)
-        .aria_label(label.to_owned())
-        .flex_none()
-        .gap(dp(6.))
-        .px(dp(6.))
-        .h(dp(22.))
-        .rounded(dp(theme.shape.control))
-        .hover(move |el| el.bg(hover))
-}
-
 /// An operation's label, which names it as a command ("Push main"), as what's under way
 /// ("Pushing main"). An update rebases the stacks onto the target.
 fn under_way(label: &str) -> String {
@@ -706,18 +658,13 @@ fn under_way(label: &str) -> String {
     }
 }
 
-/// A key and what it does, as a menu's shortcuts are: the words read as the bar's other text,
-/// the key, plain rather than a keycap, a step quieter.
-fn hint(keys: &str, label: &str, theme: &Theme) -> gpui::Div {
-    h_flex()
-        .flex_none()
-        .gap(dp(4.))
-        .child(
-            div()
-                .text_color(theme.subtle_foreground)
-                .child(crate::ui::keys_text(keys)),
-        )
-        .child(label.to_owned())
+/// A key and what it does, said as a sentence starts, as React's hints are.
+fn hint(keys: &str, label: &str, theme: &Theme) -> AnyElement {
+    let mut chars = label.chars();
+    let label: String = (chars.next().map(|c| c.to_uppercase().collect::<String>()))
+        .unwrap_or_default()
+        + chars.as_str();
+    status_hint(keys, label, theme).into_any_element()
 }
 
 #[cfg(test)]
@@ -765,12 +712,12 @@ mod tests {
             [
                 (
                     Need::ConflictedCommits,
-                    "1 conflicted commit".to_owned(),
+                    "1 commit".to_owned(),
                     Selection::Commit(project.clone(), id(2))
                 ),
                 (
                     Need::ConflictedFiles,
-                    "3 conflicted files".to_owned(),
+                    "3 uncommitted files".to_owned(),
                     Selection::Uncommitted(project.clone(), Checkout::Main)
                 ),
                 (
@@ -786,7 +733,7 @@ mod tests {
             needs(&project, &ws, Some(&main))[1],
             (
                 Need::ConflictedFiles,
-                "2 conflicted files".to_owned(),
+                "2 uncommitted files".to_owned(),
                 Selection::Uncommitted(project.clone(), Checkout::Linked("agent-x".into()))
             ),
             "Main worktree's page shows its own conflicts, and the linked worktree's still count"

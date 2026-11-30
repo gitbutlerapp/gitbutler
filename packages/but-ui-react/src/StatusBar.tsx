@@ -24,9 +24,10 @@ type StatusBarProps = {
  * A note that doesn't fit drops whole from the end of the start, so put them in the order they
  * matter. An operation doesn't drop: its subject and place are ellipsed instead.
  *
- * A failed fetch replaces "Fetched" with a danger {@link StatusNote}, "Couldn't fetch".
+ * A failed fetch replaces "Fetched" with a warning {@link StatusNote}, "Couldn't fetch": it waits on
+ * a retry, nothing is broken.
  *
- * @figma The GPUI client draws its own, in `crates/but-gpui/src/status_bar.rs`.
+ * @figma The GPUI client draws it with `status_bar` in `crates/but-ui-gpui/src/status_bar.rs`.
  * @import import { StatusBar } from "@gitbutler/but-ui-react/StatusBar.tsx";
  */
 export const StatusBar: FC<StatusBarProps> = ({ start, end, ...props }) => (
@@ -38,14 +39,14 @@ export const StatusBar: FC<StatusBarProps> = ({ start, end, ...props }) => (
 
 type StatusNoteProps = {
 	/**
-	 * `warning` for conflicts: what an action would leave conflicted (With conflicts, while
-	 * committing or amending) and the counts in a {@link StatusAlert}. `danger` for something broken
-	 * (CI failed, Couldn't fetch). @default "default"
+	 * `warning` for what waits on you: what an action would leave conflicted (With conflicts, while
+	 * committing or amending), the counts in a {@link StatusAlert}, and a fetch to try again
+	 * (Couldn't fetch). `danger` for something broken (CI failed). @default "default"
 	 */
 	tone?: "default" | "warning" | "danger";
 	/** The glyph before the label. */
 	icon?: IconName;
-	/** The glyph after the label, as the refresh arrow on "Fetched 2m ago". */
+	/** The glyph after the label. */
 	iconEnd?: IconName;
 } & ComponentProps<"button">;
 
@@ -152,7 +153,7 @@ type StatusHintProps = {
  * @import import { StatusHint } from "@gitbutler/but-ui-react/StatusBar.tsx";
  */
 export const StatusHint: FC<StatusHintProps> = ({ hotkey, children, ...props }) => (
-	<span {...props} className={classes(props.className, "text-13", styles.hint)}>
+	<span {...props} className={classes(props.className, "text-12", styles.hint)}>
 		<Kbd hotkey={hotkey} />
 		{children}
 	</span>
@@ -173,6 +174,10 @@ const operations: Record<StatusOperationKind, { icon: IconName; verb: string }> 
 type StatusOperationProps = {
 	/** @default "move" */
 	op?: StatusOperationKind;
+	/** The app's own words in place of the op's verb, for what no kind names: a mode, as "Arranging tiles", a selection, as "2 commits selected", or other work under way, as "Pushing main…". The op's glyph goes with it; give `icon` for one, or none. */
+	verb?: ReactNode;
+	/** The glyph before `verb`. */
+	icon?: IconName;
 	/** What the operation takes: one commit by its title, several as "3 commits", a branch, file or worktree by its name. Commit and amend have none, as the composer shows what they take. */
 	subject?: ReactNode;
 	/** The glyph before the subject, as `commit` or `branch`. */
@@ -198,10 +203,16 @@ type StatusOperationProps = {
  *
  * The subject and the place give way first when the bar runs out of room, each ellipsed on its own.
  *
+ * A mode, a selection or other work under way that no `op` names says it in its own `verb`, as
+ * "Arranging tiles", "⟜ 2 commits selected" with what to do with them as the subject, or a running
+ * "Pushing main…" with "· 2 more" where the place would go.
+ *
  * @import import { StatusOperation } from "@gitbutler/but-ui-react/StatusBar.tsx";
  */
 export const StatusOperation: FC<StatusOperationProps> = ({
 	op = "move",
+	verb: ownVerb,
+	icon: ownIcon,
 	subject,
 	subjectIcon,
 	where,
@@ -211,13 +222,19 @@ export const StatusOperation: FC<StatusOperationProps> = ({
 	elapsed,
 	...props
 }) => {
-	const { icon, verb } = operations[op];
+	const kind = operations[op];
+	const icon = ownVerb === undefined ? kind.icon : ownIcon;
+	const verb = ownVerb ?? kind.verb;
 	return (
 		<span
 			{...props}
 			className={classes(props.className, "text-12", styles.operation, running && styles.running)}
 		>
-			<Icon name={running ? "clock" : icon} size={14} className={styles.op} />
+			{running ? (
+				<Icon name="clock" size={14} className={styles.op} />
+			) : (
+				icon !== undefined && <Icon name={icon} size={14} className={styles.op} />
+			)}
 			<span className={styles.op}>{verb}</span>
 			{subjectIcon !== undefined && <Icon name={subjectIcon} size={14} />}
 			{subject !== undefined && <span className={styles.name}>{subject}</span>}

@@ -167,6 +167,20 @@ const PARITY = [
 		},
 	},
 	{
+		component: "StatusOperation",
+		react: "StatusBar.tsx",
+		type: "StatusOperationKind",
+		gpui: "status_bar.rs",
+		values: {
+			move: ["StatusOperationKind::Move"],
+			squash: ["StatusOperationKind::Squash"],
+			amend: ["StatusOperationKind::Amend"],
+			commit: ["StatusOperationKind::Commit"],
+			"cherry-pick": ["StatusOperationKind::CherryPick"],
+			cut: ["StatusOperationKind::Cut"],
+		},
+	},
+	{
 		component: "SegmentedControl",
 		react: "SegmentedControl.tsx",
 		type: "SegmentedControlSize",

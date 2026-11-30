@@ -1712,7 +1712,7 @@ impl Detail {
                                     Some(_) => "Close without amending",
                                     None => "Close without committing",
                                 },
-                                Some("esc".into()),
+                                Some("Esc".into()),
                             )
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.leave_composer(window, cx)),

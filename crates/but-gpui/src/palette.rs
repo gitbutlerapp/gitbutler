@@ -2002,7 +2002,7 @@ impl AppView {
                             Some(("↑ ↓", "Move")),
                             tab_hint,
                             Some(("↩", palette.verb)),
-                            Some(("esc", "Close")),
+                            Some(("Esc", "Close")),
                         ]
                         .into_iter()
                         .flatten()
