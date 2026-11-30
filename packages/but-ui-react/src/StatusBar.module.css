@@ -89,14 +89,16 @@
 	align-items: center;
 }
 
+/* Drawn as an icon-only warning note, but it names the alert rather than opening anything, so it
+   has no hover. */
 .badge {
 	display: inline-flex;
 	align-items: center;
 	height: var(--but-size-control-sm);
 	padding-inline: 4px;
 	border-radius: var(--but-radius-control);
-	background-color: var(--but-warning);
-	color: var(--but-warning-foreground);
+	background-color: var(--but-warning-soft);
+	color: var(--but-warning-soft-foreground);
 }
 
 .location {

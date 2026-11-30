@@ -86,8 +86,9 @@ export const StatusNote: FC<StatusNoteProps> = ({
 );
 
 /**
- * What needs resolving, behind one warning badge so its counts read as one thing to do: the
- * conflicts, in amber, since they wait on the user rather than having failed. Its children are
+ * What needs resolving, behind one warning glyph in the warning note's soft fill so its counts
+ * read as one thing to do: the conflicts, in amber, since they wait on the user rather than having
+ * failed. Its children are
  * warning {@link StatusNote}s, one per place, as "3 commits" and "2 uncommitted
  * files". Leave out a note whose count is 0, and the whole alert when both are.
  *

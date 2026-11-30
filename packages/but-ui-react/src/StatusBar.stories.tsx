@@ -159,7 +159,7 @@ export const Notes = meta.story({
 	),
 });
 
-/** The conflicts behind one badge: a note per place, each opening the first conflict there. */
+/** The conflicts behind one warning glyph: a note per place, each opening the first conflict there. */
 export const ConflictsAlert = meta.story({
 	parameters: { ...core("4858-2610"), layout: undefined },
 	render: () => <Conflicts />,
