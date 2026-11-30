@@ -18,7 +18,7 @@
 	height: var(--but-size-control-sm);
 	overflow: clip;
 	overflow-clip-margin: 2px;
-	gap: 12px;
+	gap: 6px;
 
 	> * {
 		flex-shrink: 0;
@@ -59,6 +59,11 @@
 	}
 }
 
+/* The glyph alone: as tall as wide, 14px with 4px either side. */
+.iconOnly {
+	padding-inline: 4px;
+}
+
 /* The colour's soft fill, as a badge or a banner has, a step stronger under the pointer. */
 .warning {
 	background-color: var(--but-warning-soft);
@@ -84,14 +89,16 @@
 	align-items: center;
 }
 
+/* Drawn as an icon-only warning note, but it names the alert rather than opening anything, so it
+   has no hover. */
 .badge {
 	display: inline-flex;
 	align-items: center;
 	height: var(--but-size-control-sm);
 	padding-inline: 4px;
 	border-radius: var(--but-radius-control);
-	background-color: var(--but-warning);
-	color: var(--but-warning-foreground);
+	background-color: var(--but-warning-soft);
+	color: var(--but-warning-soft-foreground);
 }
 
 .location {

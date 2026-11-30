@@ -553,6 +553,7 @@ impl AppView {
         h_flex()
             .w_full()
             .h(dp(22.))
+            .gap(dp(6.))
             .when(plain_first, |el| el.ml(dp(-6.)))
             .flex_wrap()
             .overflow_hidden()
