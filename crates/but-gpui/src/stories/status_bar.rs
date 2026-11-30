@@ -178,6 +178,13 @@ pub(super) const EXAMPLES: [Example; 20] = [
                         theme,
                     ),
                     glyph("With conflicts", StatusTone::Warning, Icon::Warning),
+                    note(
+                        "notes-fetch",
+                        StatusNote::new("Couldn’t fetch")
+                            .tone(StatusTone::Warning)
+                            .icon(Icon::Refresh),
+                        theme,
+                    ),
                 ])
                 .into_any_element(),
                 row([
@@ -189,13 +196,6 @@ pub(super) const EXAMPLES: [Example; 20] = [
                         theme,
                     ),
                     glyph("CI failed", StatusTone::Danger, Icon::Cross),
-                    note(
-                        "notes-fetch",
-                        StatusNote::new("Couldn’t fetch")
-                            .tone(StatusTone::Danger)
-                            .icon(Icon::Warning),
-                        theme,
-                    ),
                 ])
                 .into_any_element(),
             ])
@@ -222,7 +222,7 @@ pub(super) const EXAMPLES: [Example; 20] = [
                     note(
                         "ff-fetch",
                         StatusNote::new("Couldn’t fetch")
-                            .tone(StatusTone::Danger)
+                            .tone(StatusTone::Warning)
                             .icon(Icon::Refresh),
                         theme,
                     ),

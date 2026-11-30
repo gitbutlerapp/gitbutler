@@ -24,7 +24,8 @@ type StatusBarProps = {
  * A note that doesn't fit drops whole from the end of the start, so put them in the order they
  * matter. An operation doesn't drop: its subject and place are ellipsed instead.
  *
- * A failed fetch replaces "Fetched" with a danger {@link StatusNote}, "Couldn't fetch".
+ * A failed fetch replaces "Fetched" with a warning {@link StatusNote}, "Couldn't fetch": it waits on
+ * a retry, nothing is broken.
  *
  * @figma The GPUI client draws it with `status_bar` in `crates/but-ui-gpui/src/status_bar.rs`.
  * @import import { StatusBar } from "@gitbutler/but-ui-react/StatusBar.tsx";
@@ -38,9 +39,9 @@ export const StatusBar: FC<StatusBarProps> = ({ start, end, ...props }) => (
 
 type StatusNoteProps = {
 	/**
-	 * `warning` for conflicts: what an action would leave conflicted (With conflicts, while
-	 * committing or amending) and the counts in a {@link StatusAlert}. `danger` for something broken
-	 * (CI failed, Couldn't fetch). @default "default"
+	 * `warning` for what waits on you: what an action would leave conflicted (With conflicts, while
+	 * committing or amending), the counts in a {@link StatusAlert}, and a fetch to try again
+	 * (Couldn't fetch). `danger` for something broken (CI failed). @default "default"
 	 */
 	tone?: "default" | "warning" | "danger";
 	/** The glyph before the label. */

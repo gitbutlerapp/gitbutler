@@ -366,7 +366,8 @@ impl AppView {
         let fetched = fetched.filter(|_| noted).map(|(failed, said)| {
             let (note, tip) = match failed {
                 true => (
-                    StatusNote::new(said).tone(StatusTone::Danger),
+                    // It waits on a retry; nothing is broken.
+                    StatusNote::new(said).tone(StatusTone::Warning),
                     "Fetch again",
                 ),
                 false => (StatusNote::new(said), "Fetch"),

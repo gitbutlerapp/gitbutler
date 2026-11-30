@@ -46,9 +46,10 @@ pub enum StatusTone {
     /// Status and the ways in: Fetched 2m ago, 1 unread, ⌘K Commands.
     #[default]
     Default,
-    /// Conflicts: what an action would leave conflicted and the counts in a [`status_alert`].
+    /// What waits on you: what an action would leave conflicted, the counts in a
+    /// [`status_alert`], and a fetch to try again (Couldn't fetch).
     Warning,
-    /// Something broken: CI failed, Couldn't fetch.
+    /// Something broken: CI failed.
     Danger,
 }
 

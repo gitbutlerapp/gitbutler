@@ -145,15 +145,15 @@ export const Notes = meta.story({
 					With conflicts
 				</StatusNote>
 				<StatusNote tone="warning" icon="warning" aria-label="With conflicts" />
+				<StatusNote tone="warning" icon="refresh">
+					Couldn’t fetch
+				</StatusNote>
 			</span>
 			<span style={row}>
 				<StatusNote tone="danger" icon="cross">
 					CI failed
 				</StatusNote>
 				<StatusNote tone="danger" icon="cross" aria-label="CI failed" />
-				<StatusNote tone="danger" icon="warning">
-					Couldn’t fetch
-				</StatusNote>
 			</span>
 		</>
 	),
@@ -165,14 +165,14 @@ export const ConflictsAlert = meta.story({
 	render: () => <Conflicts />,
 });
 
-/** A failed fetch takes the place of "Fetched 2m ago", in the danger tone; a click tries again. */
+/** A failed fetch takes the place of "Fetched 2m ago", in the warning tone, as it waits on a retry; a click tries again. */
 export const FetchFailed = meta.story({
 	parameters: core("4859-3298"),
 	render: () => (
 		<StatusBar
 			start={
 				<>
-					<StatusNote tone="danger" icon="refresh">
+					<StatusNote tone="warning" icon="refresh">
 						Couldn’t fetch
 					</StatusNote>
 					<StatusLocation place="Main worktree" />
