@@ -26,7 +26,7 @@ use crate::theme::Theme;
 use crate::ui::Text;
 use crate::ui::modal::{ModalSize, modal};
 use crate::ui::scrollbar::{Scroll, scrolled};
-use crate::ui::{ButtonStyle, button, dp, duration, fixed, h_flex, muted, v_flex};
+use crate::ui::{ButtonStyle, Icon, button, dp, duration, fixed, h_flex, muted, v_flex};
 
 /// The line height of cargo's output, which wraps a long line onto more.
 const LINE_HEIGHT: f32 = 18.;
@@ -45,6 +45,7 @@ impl AppView {
         };
         button("build-and-restart", label)
             .small()
+            .icon(Icon::Play)
             .style(ButtonStyle::Outline)
             .tooltip(tooltip)
             .on_click(cx.listener(|this, _, window, cx| {

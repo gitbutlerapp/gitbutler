@@ -20,7 +20,9 @@ use crate::theme::Theme;
 use crate::ui::Text;
 use crate::ui::diff::split_path;
 use crate::ui::file_icons::{file_icon, folder_icon};
-use crate::ui::{Icon, commit_title, count_badge, dp, h_flex, popover, small_icon};
+use crate::ui::{
+    Icon, StatusOperationKind, commit_title, count_badge, dp, h_flex, popover, small_icon,
+};
 
 /// What a drop or paste does. Commits move, squash and uncommit as many as were picked.
 pub enum Transfer {
@@ -116,18 +118,6 @@ pub enum Op {
     Commit,
     /// Puts copies of it, commits, where it's at, leaving them where they are.
     CherryPick,
-}
-
-impl Op {
-    /// What it's doing, as the status bar says it of a [`Move`].
-    fn doing(self) -> &'static str {
-        match self {
-            Op::Move => "Moving",
-            Op::Squash(_) => "Squashing",
-            Op::Commit => "Committing",
-            Op::CherryPick => "Cherry-picking",
-        }
-    }
 }
 
 /// Changes on their way elsewhere: files, or some of their hunks, of commit `from`, or with
@@ -850,10 +840,13 @@ impl Move {
     }
 
     /// What the status bar says is going on.
-    pub fn doing(&self) -> &'static str {
-        match self.amending() {
-            true => "Amending",
-            false => self.op.doing(),
+    pub fn kind(&self) -> StatusOperationKind {
+        match (self.op, self.amending()) {
+            (_, true) => StatusOperationKind::Amend,
+            (Op::Move, false) => StatusOperationKind::Move,
+            (Op::Squash(_), false) => StatusOperationKind::Squash,
+            (Op::Commit, false) => StatusOperationKind::Commit,
+            (Op::CherryPick, false) => StatusOperationKind::CherryPick,
         }
     }
 
@@ -2223,7 +2216,11 @@ mod tests {
     fn uncommitted_changes_squashed_say_they_amend() {
         let moving = squashing_files(None, Stop::Into(Target::Uncommitted(Checkout::Main)));
         assert!(moving.amending(), "they go into a commit as an amend");
-        assert_eq!(moving.doing(), "Amending", "and the status bar says so");
+        assert_eq!(
+            moving.kind(),
+            StatusOperationKind::Amend,
+            "and the status bar says so"
+        );
     }
 
     #[test]
@@ -2231,7 +2228,11 @@ mod tests {
         let id = CommitId(gix::ObjectId::from([1; 20]));
         let moving = squashing_files(Some(id), Stop::Into(Target::Uncommitted(Checkout::Main)));
         assert!(!moving.amending(), "they're committed already");
-        assert_eq!(moving.doing(), "Squashing", "as commits squashed are");
+        assert_eq!(
+            moving.kind(),
+            StatusOperationKind::Squash,
+            "as commits squashed are"
+        );
     }
 
     #[test]
@@ -2241,7 +2242,7 @@ mod tests {
             ..squashing_files(None, Stop::NewStack { before: None })
         };
         assert!(!moving.amending(), "it's a new commit");
-        assert_eq!(moving.doing(), "Committing", "and says so");
+        assert_eq!(moving.kind(), StatusOperationKind::Commit, "and says so");
     }
 
     #[test]

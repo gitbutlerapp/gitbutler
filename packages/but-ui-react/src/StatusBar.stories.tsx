@@ -62,7 +62,7 @@ const branchHints = (
 
 const UndoUpdate = () => <StatusHint hotkey="Mod+Z">Undo update from upstream</StatusHint>;
 
-const FetchedJustNow = () => <StatusNote iconEnd="refresh">Fetched just now</StatusNote>;
+const FetchedJustNow = () => <StatusNote icon="refresh">Fetched just now</StatusNote>;
 
 /** A branch selected: how fresh the remote is and where edits land, then the keys for a branch. */
 export const Default = meta.story({
@@ -70,7 +70,7 @@ export const Default = meta.story({
 		<StatusBar
 			start={
 				<>
-					<StatusNote iconEnd="refresh">Fetched 2m ago</StatusNote>
+					<StatusNote icon="refresh">Fetched 2m ago</StatusNote>
 					<StatusNote icon="commit">1 unread</StatusNote>
 					<StatusLocation place="Main worktree" />
 				</>
@@ -113,7 +113,7 @@ export const FilesInLinkedWorktree = meta.story({
 		<StatusBar
 			start={
 				<>
-					<StatusNote iconEnd="refresh">Fetched 2m ago</StatusNote>
+					<StatusNote icon="refresh">Fetched 2m ago</StatusNote>
 					<StatusAlert>
 						<StatusNote tone="warning" icon="diff">
 							3 uncommitted files
@@ -136,7 +136,7 @@ export const Notes = meta.story({
 	render: () => (
 		<>
 			<span style={row}>
-				<StatusNote iconEnd="refresh">Fetched 2m ago</StatusNote>
+				<StatusNote icon="refresh">Fetched 2m ago</StatusNote>
 				<StatusNote icon="commit">1 unread</StatusNote>
 				<StatusNote icon="commit" aria-label="1 unread" />
 			</span>
@@ -172,7 +172,7 @@ export const FetchFailed = meta.story({
 		<StatusBar
 			start={
 				<>
-					<StatusNote tone="danger" iconEnd="refresh">
+					<StatusNote tone="danger" icon="refresh">
 						Couldn’t fetch
 					</StatusNote>
 					<StatusLocation place="Main worktree" />
@@ -342,7 +342,7 @@ export const Narrow = meta.story({
 		<StatusBar
 			start={
 				<>
-					<StatusNote iconEnd="refresh">Fetched 2m ago</StatusNote>
+					<StatusNote icon="refresh">Fetched 2m ago</StatusNote>
 					<Conflicts />
 					<StatusNote icon="commit">1 unread</StatusNote>
 				</>

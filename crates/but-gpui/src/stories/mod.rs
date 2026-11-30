@@ -36,6 +36,7 @@ mod segmented;
 mod select;
 mod sidebar_rows;
 mod snackbar;
+mod status_bar;
 mod split_preview;
 mod switch;
 mod switch_button;
@@ -155,6 +156,7 @@ fn examples() -> impl Iterator<Item = Example> {
         .chain(sidebar_rows::BRANCH_EXAMPLES)
         .chain(sidebar_rows::TERMINAL_EXAMPLES)
         .chain(split_preview::EXAMPLES)
+        .chain(status_bar::EXAMPLES)
 }
 
 /// An example under its name, as the docs site titles it, at its own width at the start of the
@@ -234,6 +236,7 @@ impl Gallery {
             story("Sidebar rows", sidebar_rows::SidebarRowsStory, cx),
             story("Snackbar", snackbar::SnackbarStory, cx),
             story("Splits", split_preview::SplitPreviewStory, cx),
+            story("StatusBar", status_bar::StatusBarStory, cx),
             story("Switch", switch::SwitchStory::default(), cx),
             story(
                 "Switch button",

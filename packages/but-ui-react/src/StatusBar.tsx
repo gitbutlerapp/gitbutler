@@ -26,7 +26,7 @@ type StatusBarProps = {
  *
  * A failed fetch replaces "Fetched" with a danger {@link StatusNote}, "Couldn't fetch".
  *
- * @figma The GPUI client draws its own, in `crates/but-gpui/src/status_bar.rs`.
+ * @figma The GPUI client draws it with `status_bar` in `crates/but-ui-gpui/src/status_bar.rs`.
  * @import import { StatusBar } from "@gitbutler/but-ui-react/StatusBar.tsx";
  */
 export const StatusBar: FC<StatusBarProps> = ({ start, end, ...props }) => (
@@ -45,7 +45,7 @@ type StatusNoteProps = {
 	tone?: "default" | "warning" | "danger";
 	/** The glyph before the label. */
 	icon?: IconName;
-	/** The glyph after the label, as the refresh arrow on "Fetched 2m ago". */
+	/** The glyph after the label. */
 	iconEnd?: IconName;
 } & ComponentProps<"button">;
 
