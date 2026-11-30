@@ -246,7 +246,8 @@ impl AiConfiguration {
     }
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize)]
+/// The AI provider settings as read from Git config, each `None` when unset.
+#[derive(Debug, Clone, Default, serde::Serialize, schemars::JsonSchema)]
 pub struct AiConfigurationSnapshot {
     pub provider: Option<String>,
     pub openai_key_option: Option<String>,

@@ -117,10 +117,13 @@ fn json_pretty_to(
     Ok(())
 }
 
-#[derive(serde::Serialize)]
+/// A commit, identified by its hash and change ID.
+#[derive(serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitIdJson {
+    /// The full hash of the commit.
     pub commit_id: HexHash,
+    /// The change ID of the commit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub change_id: Option<ChangeIdString>,
 }

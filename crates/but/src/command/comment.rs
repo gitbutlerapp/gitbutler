@@ -117,30 +117,41 @@ fn write_comment(
     Ok(())
 }
 
-impl CliOutput for CommentOutcome {
-    fn on_json(self) -> impl Serialize {
-        #[derive(Serialize)]
-        #[serde(
-            tag = "type",
-            rename_all = "camelCase",
-            rename_all_fields = "camelCase"
-        )]
-        enum Output {
-            Listed { comments: Vec<DiffComment> },
-            Archived { archived: String },
-            Added { comment: DiffComment },
-        }
+/// The output of `but _comment --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum CommentJson {
+    /// The comments `but _comment list` found, empty when `--wait` timed out.
+    Listed { comments: Vec<DiffComment> },
+    /// The comment `but _comment archive` archived, or found already archived.
+    Archived {
+        /// The full ID of the archived comment.
+        archived: String,
+    },
+    /// The comment `but _comment add` added.
+    Added { comment: DiffComment },
+}
 
+impl CliOutput for CommentOutcome {
+    type Json = CommentJson;
+
+    fn on_json(self) -> CommentJson {
         match self {
-            CommentOutcome::Listed(comments) => Output::Listed { comments },
+            CommentOutcome::Listed(comments) => CommentJson::Listed { comments },
             // The timeout is an empty listing as far as consumers are concerned.
-            CommentOutcome::WaitTimedOut { .. } => Output::Listed { comments: vec![] },
+            CommentOutcome::WaitTimedOut { .. } => CommentJson::Listed {
+                comments: Vec::new(),
+            },
             // Already-archived is indistinguishable from archiving for consumers: the goal
             // state is reached either way.
             CommentOutcome::Archived { id } | CommentOutcome::AlreadyArchived { id } => {
-                Output::Archived { archived: id }
+                CommentJson::Archived { archived: id }
             }
-            CommentOutcome::Added(comment) => Output::Added { comment },
+            CommentOutcome::Added(comment) => CommentJson::Added { comment },
         }
     }
 }

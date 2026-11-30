@@ -1092,8 +1092,8 @@ mod json_flag {
     /// review. A flag on a parent command covers its subcommands, which this lists too. Commands
     /// starting with `_` are left out, as some of them only exist with the `nightly` feature.
     ///
-    /// This reads the clap tree only. `Subcommands::json_arg` must return the flag for each of
-    /// these, or the command prints human output despite `--json`.
+    /// This reads the clap tree only. `json_schema::outputs` must list each of these, or the
+    /// command prints human output despite `--json`.
     #[test]
     fn commands_that_take_json() {
         let mut cmd = crate::args::Args::command();

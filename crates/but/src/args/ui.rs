@@ -20,7 +20,12 @@ pub struct Platform {
 }
 
 /// The `but _ui` subcommands.
-#[derive(Debug, clap::Subcommand)]
+#[derive(Debug, clap::Subcommand, strum::EnumDiscriminants)]
+#[strum_discriminants(
+    name(SubcommandDiscriminant),
+    derive(strum::EnumString),
+    strum(serialize_all = "kebab-case")
+)]
 pub enum Subcommands {
     /// Print the selected row, the tiles and their panes, and where the keys are.
     State,

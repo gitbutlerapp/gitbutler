@@ -103,8 +103,10 @@ impl CliOutputHuman for ShowOutcome {
 }
 
 impl CliOutput for ShowOutcome {
-    fn on_json(self) -> impl serde::Serialize {
-        let Self {
+    type Json = BranchShowJson;
+
+    fn on_json(self) -> BranchShowJson {
+        let ShowOutcome {
             branch_name,
             commits,
             uncommitted_files,
@@ -112,69 +114,99 @@ impl CliOutput for ShowOutcome {
             ai_summary,
             merge_check,
         } = self;
-        let reviews_json: Vec<_> = reviews
-            .iter()
-            .map(|r| {
-                serde_json::json!({
-                    "number": r.number,
-                    "url": r.html_url,
-                    "unitSymbol": r.unit_symbol,
-                    "title": r.title,
-                    "body": r.body,
-                    "draft": r.draft,
-                })
+        let reviews = reviews
+            .into_iter()
+            .map(|r| ReviewJson {
+                number: r.number,
+                url: r.html_url,
+                unit_symbol: r.unit_symbol,
+                title: r.title,
+                body: r.body,
+                draft: r.draft,
             })
             .collect();
 
-        let mut output = serde_json::json!({
-            "branch": branch_name,
-            "commitsAhead": commits.len(),
-            "commits": commits,
-            "uncommittedFiles": uncommitted_files,
-            "reviews": reviews_json,
-        });
-
-        if let Some(summary) = ai_summary {
-            output["aiSummary"] = serde_json::json!(summary);
+        BranchShowJson {
+            branch: branch_name,
+            commits_ahead: commits.len(),
+            commits,
+            uncommitted_files,
+            reviews,
+            ai_summary,
+            merge_check,
         }
-
-        if let Some(check) = merge_check {
-            output["mergeCheck"] = serde_json::json!({
-                "mergesCleanly": check.merges_cleanly,
-                "conflictingFiles": check.conflicting_files,
-            });
-        }
-
-        output
     }
 }
 
-#[derive(Debug, serde::Serialize)]
+/// The output of `but branch show --json`.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchShowJson {
+    branch: String,
+    /// The number of commits on the branch that the target does not have.
+    commits_ahead: usize,
+    /// The commits on the branch that the target does not have, newest first.
+    commits: Vec<CommitInfo>,
+    /// The paths of the uncommitted files assigned to the branch.
+    uncommitted_files: Vec<String>,
+    /// The reviews of the branch, only filled in with `--review`.
+    reviews: Vec<ReviewJson>,
+    /// An AI summary of the branch, only present with `--ai`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ai_summary: Option<String>,
+    /// Whether the branch merges cleanly into the target, only present with `--check`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    merge_check: Option<MergeCheck>,
+}
+
+/// A review, such as a pull request, of a branch.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct ReviewJson {
+    number: i64,
+    url: String,
+    /// The symbol the forge puts before review numbers, such as `#` for GitHub pull requests.
+    unit_symbol: String,
+    title: String,
+    body: Option<String>,
+    draft: bool,
+}
+
+/// The result of checking whether a branch merges cleanly into the target.
+#[derive(Debug, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
 struct MergeCheck {
     merges_cleanly: bool,
     conflicting_files: Vec<ConflictingFile>,
 }
 
-#[derive(Debug, serde::Serialize)]
+/// A file that conflicts when merging the branch into the target.
+#[derive(Debug, serde::Serialize, schemars::JsonSchema)]
 struct ConflictingFile {
     path: String,
+    /// The commits on the branch that change the file.
     branch_commits: Vec<CommitRef>,
+    /// The commits on the target that change the file.
     upstream_commits: Vec<CommitRef>,
 }
 
-#[derive(Debug, serde::Serialize)]
+/// A commit that touches a conflicting file.
+#[derive(Debug, serde::Serialize, schemars::JsonSchema)]
 struct CommitRef {
     #[serde(skip)]
     #[allow(dead_code)]
     object_id: gix::ObjectId,
     #[serde(skip)]
     change_id: but_core::ChangeId,
+    /// The full commit hash.
     sha: String,
     short_sha: String,
     /// The stable change-ID ref shown by `but status`, when the commit has one.
     cli_id: Option<String>,
+    /// The first line of the commit message.
     message: String,
     author_name: String,
+    /// The commit time in seconds since the Unix epoch.
     timestamp: i64,
 }
 
@@ -444,13 +476,15 @@ fn get_uncommitted_files(ctx: &mut Context, branch_arg: &BranchArg) -> anyhow::R
     }
 }
 
-#[derive(Debug, serde::Serialize)]
+/// A commit on the branch.
+#[derive(Debug, serde::Serialize, schemars::JsonSchema)]
 struct CommitInfo {
     #[serde(skip)]
     #[allow(dead_code)]
     object_id: gix::ObjectId,
     #[serde(skip)]
     change_id: but_core::ChangeId,
+    /// The full commit hash.
     sha: String,
     short_sha: String,
     /// The stable change-ID ref shown by `but status`, when the commit has one.
@@ -462,6 +496,7 @@ struct CommitInfo {
     files_changed: usize,
     insertions: usize,
     deletions: usize,
+    /// The changed files, only filled in with `--files`.
     files: Vec<FileChange>,
 }
 

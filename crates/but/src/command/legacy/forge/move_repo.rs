@@ -308,7 +308,7 @@ fn reload(ctx: &mut Context) -> Result<()> {
 }
 
 #[must_use]
-struct MoveOutcome {
+pub(crate) struct MoveOutcome {
     canonical: String,
     canonical_url: String,
     /// Whether this run created the organization's project.
@@ -367,21 +367,33 @@ impl CliOutputHuman for MoveOutcome {
     }
 }
 
+/// The output of `but config forge _move --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MoveJson {
+    /// The organization's project on GitButler Code, as `<domain>/<name>`.
+    canonical: String,
+    /// The Git URL of the organization's project.
+    canonical_url: String,
+    /// Whether this run created the organization's project.
+    created: bool,
+    /// The user's copy of the project on GitButler Code.
+    copy: String,
+    /// The Git URL of the user's copy.
+    copy_url: String,
+    /// Whether this run created the user's copy.
+    copy_created: bool,
+    /// The target branch, as `<remote>/<branch>`.
+    target: String,
+    /// The name of the remote that branches are pushed to.
+    push_remote: String,
+}
+
 impl CliOutput for MoveOutcome {
-    fn on_json(self) -> impl Serialize {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Output {
-            canonical: String,
-            canonical_url: String,
-            created: bool,
-            copy: String,
-            copy_url: String,
-            copy_created: bool,
-            target: String,
-            push_remote: String,
-        }
-        Output {
+    type Json = MoveJson;
+
+    fn on_json(self) -> MoveJson {
+        MoveJson {
             canonical: self.canonical,
             canonical_url: self.canonical_url,
             created: self.created,

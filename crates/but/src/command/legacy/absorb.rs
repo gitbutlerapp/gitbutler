@@ -358,35 +358,56 @@ impl CliOutputHuman for AbsorbOutcome {
     }
 }
 
+/// The output of `but absorb --json`.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub(crate) enum AbsorbJson {
+    /// Every change targeted a commit that is merged upstream, so nothing was absorbed.
+    NothingLeft {
+        /// Always false.
+        ok: bool,
+        /// The full hashes of the merged-upstream commits that were skipped.
+        skipped_merged_upstream: Vec<String>,
+    },
+    /// The plan of a `--dry-run`. Nothing was absorbed.
+    DryRun(JsonAbsorbOutput),
+    /// The changes were absorbed.
+    Absorbed {
+        /// Whether every file was absorbed.
+        ok: bool,
+        /// The number of files that could not be absorbed.
+        rejected: usize,
+        plan: JsonAbsorbOutput,
+        /// The full hashes of the merged-upstream commits that were skipped, absent when none were.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        skipped_merged_upstream: Vec<String>,
+    },
+}
+
 impl CliOutput for AbsorbOutcome {
-    fn on_json(self) -> impl serde::Serialize {
-        let Self { skipped, result } = self;
-        let skipped_ids: Vec<String> = skipped
+    type Json = AbsorbJson;
+
+    fn on_json(self) -> AbsorbJson {
+        let AbsorbOutcome { skipped, result } = self;
+        let skipped_merged_upstream: Vec<String> = skipped
             .iter()
             .map(|skipped| skipped.commit_id.to_string())
             .collect();
         match result {
-            AbsorbResult::NothingLeft => serde_json::json!({
-                "ok": false,
-                "skippedMergedUpstream": skipped_ids,
-            }),
-            AbsorbResult::DryRun { plan } => {
-                serde_json::to_value(plan.json).unwrap_or(serde_json::Value::Null)
-            }
+            AbsorbResult::NothingLeft => AbsorbJson::NothingLeft {
+                ok: false,
+                skipped_merged_upstream,
+            },
+            AbsorbResult::DryRun { plan } => AbsorbJson::DryRun(plan.json),
             AbsorbResult::Absorbed {
                 plan,
                 total_rejected,
-            } => {
-                let mut combined = serde_json::json!({
-                    "ok": total_rejected == 0,
-                    "rejected": total_rejected,
-                    "plan": plan.json,
-                });
-                if !skipped_ids.is_empty() {
-                    combined["skippedMergedUpstream"] = serde_json::json!(skipped_ids);
-                }
-                combined
-            }
+            } => AbsorbJson::Absorbed {
+                ok: total_rejected == 0,
+                rejected: total_rejected,
+                plan: plan.json,
+                skipped_merged_upstream,
+            },
         }
     }
 }

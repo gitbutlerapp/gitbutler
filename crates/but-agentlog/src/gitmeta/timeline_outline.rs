@@ -14,7 +14,8 @@ use super::{
     session_storage_prefix,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// The latest turns of an agent session, printed by `but agentlog show <session>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub(crate) struct SessionTimeline {
     pub(crate) session_key: String,
     pub(crate) status: PublicationStatus,
@@ -22,21 +23,27 @@ pub(crate) struct SessionTimeline {
     pub(crate) turns: Vec<TimelineTurnOutline>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// How many of the session's turns are shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub(crate) struct TimelineCoverage {
     pub(crate) showing_turns: usize,
     pub(crate) total_turns: usize,
+    /// Whether older turns were left out.
     pub(crate) has_more_before: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// An outline of one turn of an agent session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub(crate) struct TimelineTurnOutline {
+    /// The 1-based position of the turn in the session.
     pub(crate) turn_index: usize,
     pub(crate) turn_key: String,
     pub(crate) previous_turn_key: Option<String>,
+    /// How the turn was captured, `backfill` or `incremental`.
     pub(crate) capture_kind: String,
     pub(crate) captured_at: String,
     pub(crate) record_count: usize,
+    /// The positions of the turn's records in the agent's transcript.
     pub(crate) source_record_index_range: SourceRecordIndexRange,
     pub(crate) environment_snapshot_status: String,
     pub(crate) observed_targets: ObservedTargetKeys,
@@ -47,13 +54,15 @@ pub(crate) struct TimelineTurnOutline {
     pub(crate) tool_counts: ToolCounts,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// A range of record positions in the agent's transcript.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub(crate) struct SourceRecordIndexRange {
     pub(crate) start: Option<usize>,
     pub(crate) end: Option<usize>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+/// The tool calls made in a turn.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub(crate) struct ToolCounts {
     pub(crate) tool_call_count: usize,
     pub(crate) tool_result_count: usize,

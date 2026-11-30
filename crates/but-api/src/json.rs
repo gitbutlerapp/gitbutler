@@ -61,6 +61,21 @@ mod hex_hash {
         }
     }
 
+    /// A hexadecimal string, as [`HexHash`] serializes.
+    impl schemars::JsonSchema for HexHash {
+        fn schema_name() -> std::borrow::Cow<'static, str> {
+            "HexHash".into()
+        }
+
+        fn inline_schema() -> bool {
+            true
+        }
+
+        fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+            String::json_schema(generator)
+        }
+    }
+
     mod stringy {
         use std::str::FromStr;
 
@@ -127,6 +142,21 @@ mod hex_hash {
                 S: serde::Serializer,
             {
                 self.0.as_bstr().to_str_lossy().serialize(serializer)
+            }
+        }
+
+        /// A string, as [`ChangeIdString`] serializes.
+        impl schemars::JsonSchema for ChangeIdString {
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                "ChangeId".into()
+            }
+
+            fn inline_schema() -> bool {
+                true
+            }
+
+            fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                String::json_schema(generator)
             }
         }
     }

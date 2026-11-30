@@ -6,7 +6,6 @@ use but_ctx::Context;
 use but_graph::workspace::{Lane, commit::is_managed_workspace_by_message};
 use gix::{ObjectId, prelude::ObjectIdExt as _, refs::FullName};
 use itertools::Itertools as _;
-use serde::Serialize;
 
 use crate::{
     CliResult, IdMap,
@@ -184,7 +183,9 @@ impl CliOutputHuman for NewOutcome {
 }
 
 impl CliOutput for NewOutcome {
-    fn on_json(self) -> impl Serialize {
+    type Json = NewWorktree;
+
+    fn on_json(self) -> NewWorktree {
         self.created
     }
 }

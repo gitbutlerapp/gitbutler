@@ -78,7 +78,7 @@ pub(super) fn uninstall(current_dir: &Path, out: &mut OutputChannel) -> Result<U
 }
 
 #[must_use]
-pub(super) enum UninstallOutcome {
+pub(crate) enum UninstallOutcome {
     /// The user declined the confirmation prompt.
     Cancelled,
     Removed {
@@ -109,18 +109,31 @@ impl CliOutputHuman for UninstallOutcome {
     }
 }
 
+/// What `but agent uninstall --json` removed.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UninstallJson {
+    /// The skill directories that were removed.
+    skills: Vec<PathBuf>,
+    /// The agent instruction files the GitButler section was removed from.
+    instruction_files: Vec<PathBuf>,
+}
+
 impl CliOutput for UninstallOutcome {
-    fn on_json(self) -> impl serde::Serialize {
+    /// The output of `but agent uninstall --json`, null when the user cancelled.
+    type Json = Option<UninstallJson>;
+
+    fn on_json(self) -> Option<UninstallJson> {
         match self {
             UninstallOutcome::Cancelled => None,
             UninstallOutcome::Removed {
                 skills,
                 instruction_files,
                 confirmed_in_terminal: _,
-            } => Some(serde_json::json!({
-                "skills": skills,
-                "instructionFiles": instruction_files,
-            })),
+            } => Some(UninstallJson {
+                skills,
+                instruction_files,
+            }),
         }
     }
 }

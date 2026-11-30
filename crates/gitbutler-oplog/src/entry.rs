@@ -12,12 +12,19 @@ use strum::IntoEnumIterator as _;
 /// A snapshot of the repository and virtual branches state that GitButler can restore to.
 /// It captures the state of the working directory, virtual branches and commits.
 #[derive(Debug, PartialEq, Clone, Serialize)]
+#[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    /// The hash of the snapshot commit.
     #[serde(rename = "id", with = "but_serde::object_id")]
+    #[cfg_attr(
+        feature = "export-schema",
+        schemars(schema_with = "but_schemars::object_id")
+    )]
     pub commit_id: gix::ObjectId,
     /// Snapshot creation time in milliseconds from Unix epoch, based on a commit as `commit_id`.
     #[serde(serialize_with = "but_serde::as_time_milliseconds_from_unix_epoch")]
+    #[cfg_attr(feature = "export-schema", schemars(with = "i128"))]
     pub created_at: gix::date::Time,
     /// Snapshot details as persisted in the commit message, or `None` if the details couldn't be parsed.
     pub details: Option<SnapshotDetails>,
@@ -25,8 +32,10 @@ pub struct Snapshot {
 
 /// This is persisted as a commit message in the title, body and trailers format (<https://git-scm.com/docs/git-interpret-trailers>)
 #[derive(Debug, PartialEq, Clone, Serialize)]
+#[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotDetails {
+    /// The version of the snapshot format.
     pub version: Version,
     /// The type of operation that was performed just before the snapshot was created
     pub operation: OperationKind,
@@ -361,6 +370,7 @@ impl OperationKind {
 }
 
 #[derive(Debug, PartialEq, Clone, Copy, Serialize)]
+#[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
 pub struct Version(pub u32);
 
 impl Default for Version {
@@ -648,6 +658,29 @@ impl Serialize for Trailer {
             value: self.value(),
         }
         .serialize(serializer)
+    }
+}
+
+/// The shape [`Trailer`] serializes to.
+#[cfg(feature = "export-schema")]
+#[derive(schemars::JsonSchema)]
+#[schemars(rename = "Trailer")]
+#[expect(dead_code)]
+struct TrailerSchema {
+    /// The trailer key, like `file` or `name`.
+    key: String,
+    /// The trailer value.
+    value: String,
+}
+
+#[cfg(feature = "export-schema")]
+impl schemars::JsonSchema for Trailer {
+    fn schema_name() -> Cow<'static, str> {
+        TrailerSchema::schema_name()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        TrailerSchema::json_schema(generator)
     }
 }
 

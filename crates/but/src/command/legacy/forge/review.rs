@@ -422,7 +422,10 @@ impl CliOutputHuman for CreateReviewOutcome {
 }
 
 impl CliOutput for CreateReviewOutcome {
-    fn on_json(self) -> impl Serialize {
+    /// Null when no review was published.
+    type Json = Option<PublishReviewsOutcome>;
+
+    fn on_json(self) -> Option<PublishReviewsOutcome> {
         match self {
             CreateReviewOutcome::Published { outcome, .. } => Some(outcome),
             CreateReviewOutcome::AllBranchesHaveReviews
@@ -903,11 +906,16 @@ fn print_existing_pr_info(
     Ok(())
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// The output of `but pr new --json` when it published reviews.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PublishReviewsOutcome {
+    /// The reviews this run opened.
     published: Vec<but_forge::ForgeReview>,
+    /// The reviews that were open already for the selected branches.
     already_existing: Vec<but_forge::ForgeReview>,
+    /// The result of updating the descriptions and target branches of the reviews in each
+    /// stack this run pushed.
     review_sync: Vec<but_forge::ReviewSyncOutcome>,
 }
 

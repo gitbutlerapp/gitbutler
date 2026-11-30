@@ -14,24 +14,29 @@ use crate::{
 
 const SKIM_LINE_CHARS: usize = 120;
 
-#[derive(Debug, Serialize)]
+/// The output of `but agentlog skim --json`.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 pub(crate) struct SkimReport {
+    /// The kind of target the sessions relate to: `branch`, `review` or `change`.
     target_kind: &'static str,
     target_key: String,
     coverage: SkimCoverage,
     sessions: Vec<SkimSession>,
 }
 
-#[derive(Debug, Default, Serialize)]
+/// How much of the related sessions is shown.
+#[derive(Debug, Default, Serialize, schemars::JsonSchema)]
 struct SkimCoverage {
     showing_sessions: usize,
     showing_turns: usize,
     related_turn_count: usize,
 }
 
-#[derive(Debug, Serialize)]
+/// An agent session related to the target.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 struct SkimSession {
     session_key: String,
+    /// Whether the session is `local-only` or `published`.
     status: &'static str,
     updated_at: String,
     latest_captured_at: Option<String>,
@@ -42,11 +47,13 @@ struct SkimSession {
     turns: Vec<SkimTurn>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// A turn of a related agent session.
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 struct SkimTurn {
     turn_key: String,
     turn_index: usize,
     captured_at: String,
+    /// Whether the turn relates to the target directly.
     related: bool,
     record_count: usize,
     tool_names: Vec<String>,

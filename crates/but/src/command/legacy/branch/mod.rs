@@ -15,8 +15,8 @@ use crate::{
 pub mod new;
 
 mod json;
-mod list;
-mod show;
+pub(crate) mod list;
+pub(crate) mod show;
 
 pub fn delete(
     ctx: &mut Context,

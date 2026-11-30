@@ -87,36 +87,45 @@ impl CliOutputHuman for PickOutcome {
     }
 }
 
+/// A commit that `but pick` copied.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PickedCommitJson {
+    /// The full hash of the commit that was picked.
+    source_commit_id: HexHash,
+    /// The full hash of the new commit created from the picked commit.
+    new_commit_id: HexHash,
+    /// The change ID of the new commit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    new_change_id: Option<ChangeIdString>,
+}
+
+/// The output of `but pick --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PickJson {
+    /// The picked commits, in the order they were picked.
+    commits: Vec<PickedCommitJson>,
+    /// The short name of the branch the pick created, absent when it went on an existing branch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    branch: Option<String>,
+}
+
 impl CliOutput for PickOutcome {
-    fn on_json(self) -> impl serde::Serialize {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct PickedCommit {
-            source_commit_id: HexHash,
-            new_commit_id: HexHash,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            new_change_id: Option<ChangeIdString>,
-        }
+    type Json = PickJson;
 
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Output {
-            commits: Vec<PickedCommit>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            branch: Option<String>,
-        }
-
+    fn on_json(self) -> PickJson {
         let Self {
             sources,
             new_commits,
             branch_name,
         } = self;
 
-        Output {
+        PickJson {
             commits: sources
                 .into_iter()
                 .zip(new_commits)
-                .map(|(source, new)| PickedCommit {
+                .map(|(source, new)| PickedCommitJson {
                     source_commit_id: source.into(),
                     new_commit_id: new.commit_id.into(),
                     new_change_id: new.change_id.map(Into::into),

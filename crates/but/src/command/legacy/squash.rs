@@ -136,20 +136,27 @@ impl CliOutputHuman for SquashOutcome {
     }
 }
 
-impl CliOutput for SquashOutcome {
-    fn on_json(self) -> impl Serialize {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Output {
-            new_commit_id: HexHash,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            new_commit_change_id: Option<ChangeIdString>,
-        }
+/// The output of `but squash --json`, `but amend --json` and `but uncommit --json`.
+///
+/// It is null when changes were uncommitted.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SquashJson {
+    /// The full hash of the commit the changes ended up in.
+    new_commit_id: HexHash,
+    /// The change ID of the commit the changes ended up in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    new_commit_change_id: Option<ChangeIdString>,
+}
 
+impl CliOutput for SquashOutcome {
+    type Json = Option<SquashJson>;
+
+    fn on_json(self) -> Option<SquashJson> {
         match self {
             SquashOutcome::Commits { new_commit, .. }
             | SquashOutcome::Branch { new_commit, .. }
-            | SquashOutcome::Hunks { new_commit, .. } => Some(Output {
+            | SquashOutcome::Hunks { new_commit, .. } => Some(SquashJson {
                 new_commit_id: new_commit.commit_id.into(),
                 new_commit_change_id: new_commit.change_id.map(Into::into),
             }),

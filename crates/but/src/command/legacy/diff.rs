@@ -30,11 +30,15 @@ use crate::{
 
 const CLEAR_TO_END_OF_LINE: &str = "\x1b[0K";
 
+/// What `but diff` prints. JSON output is built up front so it can fail before printing.
 #[derive(Debug)]
-pub struct DiffOutcome<'a> {
-    ctx: &'a mut Context,
-    targets: Vec<DiffOperation>,
-    stat: bool,
+pub enum DiffOutcome<'a> {
+    Human {
+        ctx: &'a mut Context,
+        targets: Vec<DiffOperation>,
+        stat: bool,
+    },
+    Json(DiffJson),
 }
 
 impl CliOutputHuman for DiffOutcome<'_> {
@@ -44,7 +48,10 @@ impl CliOutputHuman for DiffOutcome<'_> {
         _agent: bool,
         theme: &'static Theme,
     ) -> anyhow::Result<()> {
-        let Self { ctx, targets, stat } = self;
+        let (ctx, targets, stat) = match self {
+            DiffOutcome::Human { ctx, targets, stat } => (ctx, targets, stat),
+            DiffOutcome::Json(_) => unreachable!("JSON diff is only built for JSON output"),
+        };
 
         if stat {
             return write_stat(ctx, &targets, theme, &mut DiffWriter { out, theme });
@@ -146,79 +153,81 @@ impl CliOutputHuman for DiffOutcome<'_> {
 }
 
 impl CliOutput for DiffOutcome<'_> {
-    fn on_json(self) -> impl Serialize {
-        struct DeferredOutput<'a> {
-            ctx: &'a Context,
-            targets: Vec<DiffOperation>,
-            stat: bool,
+    type Json = DiffJson;
+
+    fn on_json(self) -> DiffJson {
+        match self {
+            DiffOutcome::Json(json) => json,
+            DiffOutcome::Human { .. } => unreachable!("human diff is only built for human output"),
         }
-
-        #[derive(Serialize)]
-        struct StatOutput {
-            files: Vec<FileStat>,
-        }
-
-        impl Serialize for DeferredOutput<'_> {
-            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-            where
-                S: serde::Serializer,
-            {
-                use serde::ser::Error as _;
-
-                if self.stat {
-                    let files = file_stats(self.ctx, &self.targets).map_err(S::Error::custom)?;
-                    StatOutput { files }.serialize(serializer)
-                } else {
-                    let output = build_output(self.ctx, &self.targets).map_err(S::Error::custom)?;
-                    output.serialize(serializer)
-                }
-            }
-        }
-
-        let Self { ctx, targets, stat } = self;
-        DeferredOutput { ctx, targets, stat }
     }
 }
 
-#[derive(Serialize)]
+/// The output of `but diff --json`.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum DiffJson {
+    /// The output with `--stat`.
+    Stat(DiffStatJson),
+    /// The output without `--stat`.
+    Changes(DiffChangesJson),
+}
+
+/// The line counts of each changed file, printed by `but diff --stat --json`.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct DiffStatJson {
+    files: Vec<FileStat>,
+}
+
+/// The changes and their patches, printed by `but diff --json`.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct Output {
+pub struct DiffChangesJson {
     changes: Vec<Change>,
 }
 
-#[derive(Serialize)]
+/// A change to one file, or one hunk of it.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct Change {
+    /// The CLI ID of the hunk, omitted for committed changes and branch diffs.
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<String>,
     path: String,
+    /// One of `added`, `deleted`, `modified` or `renamed`.
     status: String,
+    /// The path before a rename, omitted otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     old_path: Option<String>,
     diff: Diff,
 }
 
-#[derive(Serialize)]
+/// The patch of a change.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum Diff {
+    /// The file is binary, so there is no patch.
     Binary,
-    TooLarge {
-        size_in_bytes: u64,
-    },
+    /// The file is too large to diff.
+    TooLarge { size_in_bytes: u64 },
+    /// A text patch.
     Patch {
         hunks: Vec<Hunk>,
+        /// Whether the patch is of the text a binary file was converted to, omitted when false.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         is_binary_to_text: bool,
     },
 }
 
-#[derive(Serialize)]
+/// A hunk of a patch.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct Hunk {
     old_start: u32,
     old_lines: u32,
     new_start: u32,
     new_lines: u32,
+    /// The unified diff of the hunk.
     diff: String,
 }
 
@@ -336,12 +345,12 @@ fn commit_changes(
         .collect())
 }
 
-fn build_output(ctx: &Context, targets: &[DiffOperation]) -> anyhow::Result<Output> {
+fn build_output(ctx: &Context, targets: &[DiffOperation]) -> anyhow::Result<DiffChangesJson> {
     let mut changes = Vec::new();
     for target in targets {
         changes.extend(target_changes(ctx, target)?);
     }
-    Ok(Output { changes })
+    Ok(DiffChangesJson { changes })
 }
 
 fn target_changes(ctx: &Context, target: &DiffOperation) -> anyhow::Result<Vec<Change>> {
@@ -390,11 +399,13 @@ fn target_changes(ctx: &Context, target: &DiffOperation) -> anyhow::Result<Vec<C
 }
 
 /// A file and its line counts. Binary and too large files have no lines to count.
-#[derive(Serialize)]
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct FileStat {
     path: String,
+    /// One of `added`, `deleted`, `modified` or `renamed`.
     status: String,
+    /// The path before a rename, omitted otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     old_path: Option<String>,
     insertions: u64,
@@ -558,7 +569,7 @@ impl DiffLineWriter for DiffWriter<'_> {
 
 pub fn diff<'a>(
     ctx: &'a mut Context,
-    _out: IntermediateChannel<'_>,
+    out: IntermediateChannel<'_>,
     args: Platform,
     invoked_from: &InvokedFrom,
 ) -> CliResult<DiffOutcome<'a>> {
@@ -571,7 +582,7 @@ pub fn diff<'a>(
         json: _,
     } = args;
     let targets = resolve(ctx, &id_map, targets, invoked_from)?;
-    Ok(run(ctx, targets, stat)?)
+    Ok(run(ctx, targets, stat, out.format().is_json())?)
 }
 
 fn resolve(
@@ -722,12 +733,23 @@ fn run(
     ctx: &mut Context,
     targets: Vec<DiffOperation>,
     stat: bool,
+    json: bool,
 ) -> anyhow::Result<DiffOutcome<'_>> {
-    Ok(DiffOutcome { ctx, targets, stat })
+    if !json {
+        return Ok(DiffOutcome::Human { ctx, targets, stat });
+    }
+    let json = if stat {
+        DiffJson::Stat(DiffStatJson {
+            files: file_stats(ctx, &targets)?,
+        })
+    } else {
+        DiffJson::Changes(build_output(ctx, &targets)?)
+    };
+    Ok(DiffOutcome::Json(json))
 }
 
 #[derive(Debug)]
-enum DiffOperation {
+pub(crate) enum DiffOperation {
     Uncommitted(ChangeSourceId),
     Commit {
         commit: CommitId,

@@ -23,59 +23,90 @@ use crate::{
     utils::{CliOutput, CliOutputHuman, OutputChannel, WriteWithUtils, shorten_hex_object_id},
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// The output of `but pull --json`.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct PullResult {
+pub(crate) struct PullResult {
+    /// How the pull went: `up_to_date`, `completed`, `completed_with_conflicts` or `error`.
     status: String,
+    /// The URL of the target branch on its remote, null when it has no upstream.
     upstream_url: Option<String>,
+    /// The number of incoming commits on the target branch.
     upstream_commits_found: usize,
+    /// The first few incoming commits.
     recent_commits: Vec<CommitInfo>,
+    /// The branches the pull updated or tried to update.
     branches_to_update: Vec<BranchUpdateInfo>,
+    /// The names of the branches that were integrated into the target.
     integrated_branches: Vec<String>,
+    /// The branches that ended up conflicted.
     conflicts: Vec<ConflictInfo>,
+    /// Counts of what happened to the branches.
     summary: PullSummary,
+    /// The command that undoes the pull, null when nothing changed.
     undo_command: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// An incoming commit in the output of `but pull --json`.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct CommitInfo {
+    /// The full hash of the commit.
     id: String,
+    /// The full commit message.
     message: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// A branch the pull updated in the output of `but pull --json`.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct BranchUpdateInfo {
+    /// The name of the branch.
     name: String,
+    /// What the pull does to the branch: `updatable`, `integrated` or `conflicted_rebasable`.
     status: String,
+    /// Not filled in yet, always 0.
     commit_count: usize,
+    /// Not filled in yet, always empty.
     conflicts: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// A conflicted branch in the output of `but pull --json`.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct ConflictInfo {
+    /// The name of the branch.
     branch: String,
+    /// Not filled in yet, always empty.
     files: Vec<String>,
+    /// Not filled in yet, always null.
     upstream_commit: Option<String>,
+    /// The conflicted commits on the branch.
     #[serde(default)]
     commits: Vec<ConflictedCommitInfo>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// A conflicted commit in the output of `but pull --json`.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct ConflictedCommitInfo {
+    /// The short ID of the commit.
     id: String,
+    /// The commit message.
     message: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Counts of what `but pull` did to the branches.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct PullSummary {
+    /// The number of branches that were rebased without conflicts.
     branches_updated: usize,
+    /// The number of branches that ended up conflicted.
     branches_conflicted: usize,
+    /// The number of branches that were integrated into the target.
     branches_integrated: usize,
+    /// Not filled in yet, always 0.
     branches_unchanged: usize,
 }
 
@@ -272,7 +303,7 @@ async fn handle_check(
 }
 
 #[must_use]
-struct CheckOutcome {
+pub(crate) struct CheckOutcome {
     base_branch_name: String,
     remote_name: Option<String>,
     base_sha: String,
@@ -393,7 +424,9 @@ impl CliOutputHuman for CheckOutcome {
 }
 
 impl CliOutput for CheckOutcome {
-    fn on_json(self) -> impl Serialize {
+    type Json = PullCheckOutput;
+
+    fn on_json(self) -> PullCheckOutput {
         PullCheckOutput {
             base_branch: BaseBranchInfo {
                 name: self.base_branch_name,
@@ -752,7 +785,7 @@ async fn handle_pull(
 }
 
 #[must_use]
-struct PullOutcome {
+pub(crate) struct PullOutcome {
     result: PullResult,
     report: PullReport,
 }
@@ -944,7 +977,9 @@ impl CliOutputHuman for PullOutcome {
 }
 
 impl CliOutput for PullOutcome {
-    fn on_json(self) -> impl Serialize {
+    type Json = PullResult;
+
+    fn on_json(self) -> PullResult {
         self.result
     }
 }

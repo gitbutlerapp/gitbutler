@@ -4,7 +4,12 @@ pub struct Platform {
     pub cmd: Subcommands,
 }
 
-#[derive(Debug, clap::Subcommand)]
+#[derive(Debug, clap::Subcommand, strum::EnumDiscriminants)]
+#[strum_discriminants(
+    name(SubcommandDiscriminant),
+    derive(strum::EnumString),
+    strum(serialize_all = "kebab-case")
+)]
 pub enum Subcommands {
     /// Check if a new version of the GitButler CLI is available
     Check {

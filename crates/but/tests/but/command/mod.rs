@@ -25,6 +25,7 @@ mod format;
 mod gui;
 mod help;
 mod init;
+mod json_schema;
 mod merge;
 mod r#move;
 mod onboarding;

@@ -18,20 +18,15 @@ use crate::{
     },
 };
 
-#[derive(Debug, Copy, Clone)]
+/// Whether an operation was undone or redone.
+#[derive(Debug, Copy, Clone, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
 pub enum Direction {
     Undo,
     Redo,
 }
 
 impl Direction {
-    fn action(self) -> &'static str {
-        match self {
-            Direction::Undo => "undo",
-            Direction::Redo => "redo",
-        }
-    }
-
     fn past_tense(self) -> &'static str {
         match self {
             Direction::Undo => "Undid",
@@ -98,30 +93,36 @@ impl CliOutputHuman for UndoRedoOutcome {
     }
 }
 
-impl CliOutput for UndoRedoOutcome {
-    fn on_json(self) -> impl Serialize {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Output {
-            action: &'static str,
-            changed: bool,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            snapshot_id: Option<HexHash>,
-        }
+/// The output of `but undo --json` and `but redo --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoRedoJson {
+    /// The command that ran.
+    action: Direction,
+    /// Whether a snapshot was restored.
+    changed: bool,
+    /// The full hash of the restored oplog snapshot, absent when nothing was restored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    snapshot_id: Option<HexHash>,
+}
 
+impl CliOutput for UndoRedoOutcome {
+    type Json = UndoRedoJson;
+
+    fn on_json(self) -> UndoRedoJson {
         match self {
             UndoRedoOutcome::Restored {
                 direction,
                 snapshot_id,
                 target_operation: _,
                 target_time: _,
-            } => Output {
-                action: direction.action(),
+            } => UndoRedoJson {
+                action: direction,
                 changed: true,
                 snapshot_id: Some(snapshot_id.into()),
             },
-            UndoRedoOutcome::NothingToRestore { direction } => Output {
-                action: direction.action(),
+            UndoRedoOutcome::NothingToRestore { direction } => UndoRedoJson {
+                action: direction,
                 changed: false,
                 snapshot_id: None,
             },

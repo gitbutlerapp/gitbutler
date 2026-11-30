@@ -187,7 +187,7 @@ fn mark_worktree_conflicts_resolved(
 }
 
 #[must_use]
-struct MarkedResolvedOutcome {
+pub(crate) struct MarkedResolvedOutcome {
     paths: Vec<String>,
 }
 
@@ -205,9 +205,20 @@ impl CliOutputHuman for MarkedResolvedOutcome {
     }
 }
 
+/// The output of `but resolve <path>... --json`.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct MarkedResolvedJson {
+    /// The conflicted uncommitted files that were marked resolved.
+    resolved_files: Vec<String>,
+}
+
 impl CliOutput for MarkedResolvedOutcome {
-    fn on_json(self) -> impl serde::Serialize {
-        serde_json::json!({ "resolved_files": self.paths })
+    type Json = MarkedResolvedJson;
+
+    fn on_json(self) -> MarkedResolvedJson {
+        MarkedResolvedJson {
+            resolved_files: self.paths,
+        }
     }
 }
 
@@ -456,7 +467,7 @@ fn show_conflicted_files(ctx: &mut Context, out: &mut OutputChannel) -> CliResul
 }
 
 #[must_use]
-struct ConflictedFilesOutcome {
+pub(crate) struct ConflictedFilesOutcome {
     /// Each file still conflicted, with its content when there are conflict regions to show.
     still_conflicted: Vec<(BString, Option<String>)>,
     resolved: Vec<String>,
@@ -511,21 +522,41 @@ impl CliOutputHuman for ConflictedFilesOutcome {
     }
 }
 
+/// The conflicted and resolved files of the commit in resolution mode.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct ConflictedFilesJson {
+    /// The files that still have conflicts.
+    conflicted_files: Vec<String>,
+    /// The files that are resolved.
+    resolved_files: Vec<String>,
+    /// The number of files that still have conflicts.
+    conflicted_count: usize,
+    /// The number of resolved files.
+    resolved_count: usize,
+    /// Whether no conflicted files remain.
+    all_resolved: bool,
+}
+
 impl CliOutput for ConflictedFilesOutcome {
-    fn on_json(self) -> impl serde::Serialize {
-        let conflicted_list: Vec<String> = self
-            .still_conflicted
+    type Json = ConflictedFilesJson;
+
+    fn on_json(self) -> ConflictedFilesJson {
+        let ConflictedFilesOutcome {
+            still_conflicted,
+            resolved,
+        } = self;
+        let conflicted_files: Vec<String> = still_conflicted
             .iter()
             .map(|(path, _)| path.to_str_lossy().to_string())
             .collect();
-        let (conflicted_count, resolved_count) = (conflicted_list.len(), self.resolved.len());
-        serde_json::json!({
-            "conflicted_files": conflicted_list,
-            "resolved_files": self.resolved,
-            "conflicted_count": conflicted_count,
-            "resolved_count": resolved_count,
-            "all_resolved": conflicted_count == 0
-        })
+        let (conflicted_count, resolved_count) = (conflicted_files.len(), resolved.len());
+        ConflictedFilesJson {
+            conflicted_files,
+            resolved_files: resolved,
+            conflicted_count,
+            resolved_count,
+            all_resolved: conflicted_count == 0,
+        }
     }
 }
 
@@ -730,7 +761,7 @@ fn cancel_resolution(ctx: &mut Context, out: &mut OutputChannel, force: bool) ->
 
 /// `but resolve cancel` left resolution mode and discarded its changes.
 #[must_use]
-struct ResolutionCancelledOutcome;
+pub(crate) struct ResolutionCancelledOutcome;
 
 impl CliOutputHuman for ResolutionCancelledOutcome {
     fn on_human(self, out: &mut dyn WriteWithUtils, _agent: bool, t: &'static Theme) -> Result<()> {
@@ -747,15 +778,24 @@ impl CliOutputHuman for ResolutionCancelledOutcome {
     }
 }
 
+/// The output of `but resolve cancel --json`.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct ResolutionCancelledJson {
+    /// Always true.
+    cancelled: bool,
+}
+
 impl CliOutput for ResolutionCancelledOutcome {
-    fn on_json(self) -> impl serde::Serialize {
-        serde_json::json!({ "cancelled": true })
+    type Json = ResolutionCancelledJson;
+
+    fn on_json(self) -> ResolutionCancelledJson {
+        ResolutionCancelledJson { cancelled: true }
     }
 }
 
 /// Where a conflicted-commit target resolved to, with enough context to tell
 /// the user what scope they are working in.
-struct ConflictTarget {
+pub(crate) struct ConflictTarget {
     commit_oid: gix::ObjectId,
     /// The branch the commit sits on, if it is a known conflicted commit.
     branch: Option<String>,
@@ -870,7 +910,7 @@ fn list_conflicts(ctx: &mut Context, commit: Option<&str>) -> Result<ListConflic
 }
 
 #[must_use]
-enum ListConflictsOutcome {
+pub(crate) enum ListConflictsOutcome {
     NothingConflicted {
         message: String,
     },
@@ -996,25 +1036,69 @@ impl CliOutputHuman for ListConflictsOutcome {
     }
 }
 
+/// The output of `but resolve conflicts --json`.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub(crate) enum ListConflictsJson {
+    /// No commit in the workspace is conflicted.
+    NothingConflicted {
+        /// Always null.
+        commit_id: (),
+        /// Always empty.
+        files: Vec<but_api::resolve::ConflictedFile>,
+    },
+    /// The requested commit is not conflicted.
+    NotConflicted {
+        /// The full hash of the commit.
+        commit_id: String,
+        /// Always empty.
+        files: Vec<but_api::resolve::ConflictedFile>,
+        /// Always empty.
+        manual: Vec<but_api::resolve::ManualConflict>,
+    },
+    /// The conflicts of a conflicted commit.
+    Conflicts {
+        /// The full hash of the conflicted commit.
+        commit_id: String,
+        /// The branch the commit is on, null when it is on none.
+        branch: Option<String>,
+        /// The conflicted files that `but resolve apply` can resolve, sorted by path.
+        files: Vec<but_api::resolve::ConflictedFile>,
+        /// The conflicted files that can only be resolved in resolution mode.
+        manual: Vec<but_api::resolve::ManualConflict>,
+    },
+}
+
 impl CliOutput for ListConflictsOutcome {
-    fn on_json(self) -> impl serde::Serialize {
+    type Json = ListConflictsJson;
+
+    fn on_json(self) -> ListConflictsJson {
         match self {
-            ListConflictsOutcome::NothingConflicted { .. } => {
-                serde_json::json!({ "commit_id": null, "files": [] })
+            ListConflictsOutcome::NothingConflicted { message: _ } => {
+                ListConflictsJson::NothingConflicted {
+                    commit_id: (),
+                    files: Vec::new(),
+                }
             }
-            ListConflictsOutcome::NotConflicted { commit_id, .. } => serde_json::json!({
-                "commit_id": commit_id.to_string(),
-                "files": [],
-                "manual": [],
-            }),
+            ListConflictsOutcome::NotConflicted {
+                commit_id,
+                short_id: _,
+            } => ListConflictsJson::NotConflicted {
+                commit_id: commit_id.to_string(),
+                files: Vec::new(),
+                manual: Vec::new(),
+            },
             ListConflictsOutcome::Conflicts {
-                target, conflicts, ..
-            } => serde_json::json!({
-                "commit_id": conflicts.commit_id.to_string(),
-                "branch": target.branch,
-                "files": conflicts.files,
-                "manual": conflicts.manual,
-            }),
+                target,
+                conflicts,
+                short_id: _,
+                commit_flag: _,
+            } => ListConflictsJson::Conflicts {
+                commit_id: conflicts.commit_id.to_string(),
+                branch: target.branch,
+                files: conflicts.files,
+                manual: conflicts.manual,
+            },
         }
     }
 }
@@ -1225,7 +1309,7 @@ fn apply_resolutions(
 }
 
 #[must_use]
-struct ApplyResolutionsOutcome {
+pub(crate) struct ApplyResolutionsOutcome {
     path: String,
     result: but_api::resolve::HunkResolutionResult,
     old_short_id: String,
@@ -1320,17 +1404,36 @@ impl CliOutputHuman for ApplyResolutionsOutcome {
     }
 }
 
+/// The output of `but resolve apply --json`.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct ApplyResolutionsJson {
+    /// The full hash of the conflicted commit the resolutions were applied to.
+    commit_id: String,
+    /// The full hash of the rewritten commit. It is still conflicted when `remaining` or `manual` is not empty.
+    new_commit_id: String,
+    /// The number of conflicts resolved.
+    resolved: usize,
+    /// Whether the resolved commit ended up with the same tree as its parent.
+    commit_emptied: bool,
+    /// The conflicts that remain, per file.
+    remaining: Vec<but_api::resolve::RemainingConflicts>,
+    /// The conflicted files that can only be resolved in resolution mode.
+    manual: Vec<but_api::resolve::ManualConflict>,
+}
+
 impl CliOutput for ApplyResolutionsOutcome {
-    fn on_json(self) -> impl serde::Serialize {
+    type Json = ApplyResolutionsJson;
+
+    fn on_json(self) -> ApplyResolutionsJson {
         let result = self.result;
-        serde_json::json!({
-            "commit_id": result.commit_id.to_string(),
-            "new_commit_id": result.new_commit.to_string(),
-            "resolved": result.resolved,
-            "commit_emptied": result.commit_emptied,
-            "remaining": result.remaining,
-            "manual": result.manual,
-        })
+        ApplyResolutionsJson {
+            commit_id: result.commit_id.to_string(),
+            new_commit_id: result.new_commit.to_string(),
+            resolved: result.resolved,
+            commit_emptied: result.commit_emptied,
+            remaining: result.remaining,
+            manual: result.manual,
+        }
     }
 }
 
@@ -1384,7 +1487,7 @@ fn resolve_with_ai(
 }
 
 #[must_use]
-struct AiResolutionsOutcome {
+pub(crate) struct AiResolutionsOutcome {
     results: Vec<but_api::resolve::AiResolutionResult>,
     /// The number of commits still conflicted afterwards, counted for human output.
     remaining: usize,
@@ -1426,30 +1529,57 @@ impl CliOutputHuman for AiResolutionsOutcome {
     }
 }
 
+/// The output of `but resolve --ai --json`.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct AiResolutionsJson {
+    /// Each commit that was resolved, in the order it was resolved.
+    resolved: Vec<AiResolutionJson>,
+}
+
+/// One commit resolved with AI.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct AiResolutionJson {
+    /// The full hash of the conflicted commit.
+    commit_id: String,
+    /// The full hash of the rewritten, no longer conflicted commit.
+    new_commit_id: String,
+    /// A short markdown summary of the conflict and resolution, written by the model.
+    summary: Option<String>,
+    /// How each conflicted file was resolved.
+    files: Vec<AiResolvedFileJson>,
+}
+
+/// How one conflicted file was resolved with AI.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct AiResolvedFileJson {
+    /// The repository-relative path of the file.
+    path: String,
+    /// The model's explanation of its decision for this file.
+    reasoning: String,
+}
+
 impl CliOutput for AiResolutionsOutcome {
-    fn on_json(self) -> impl serde::Serialize {
-        let results = self
+    type Json = AiResolutionsJson;
+
+    fn on_json(self) -> AiResolutionsJson {
+        let resolved = self
             .results
-            .iter()
-            .map(|result| {
-                serde_json::json!({
-                    "commit_id": result.commit_id.to_string(),
-                    "new_commit_id": result.new_commit.to_string(),
-                    "summary": result.summary,
-                    "files": result
-                        .files
-                        .iter()
-                        .map(|file| {
-                            serde_json::json!({
-                                "path": file.path,
-                                "reasoning": file.reasoning,
-                            })
-                        })
-                        .collect::<Vec<_>>(),
-                })
+            .into_iter()
+            .map(|result| AiResolutionJson {
+                commit_id: result.commit_id.to_string(),
+                new_commit_id: result.new_commit.to_string(),
+                summary: result.summary,
+                files: result
+                    .files
+                    .into_iter()
+                    .map(|file| AiResolvedFileJson {
+                        path: file.path,
+                        reasoning: file.reasoning,
+                    })
+                    .collect(),
             })
-            .collect::<Vec<_>>();
-        serde_json::json!({ "resolved": results })
+            .collect();
+        AiResolutionsJson { resolved }
     }
 }
 
@@ -1586,7 +1716,7 @@ fn report_conflicts_after_rebase(
 }
 
 #[must_use]
-struct ConflictsAfterRebaseOutcome {
+pub(crate) struct ConflictsAfterRebaseOutcome {
     conflicts_after: BTreeMap<String, Vec<ConflictedCommit>>,
     /// The conflicted commits in the order to resolve them, oldest first.
     resolution_queue: Vec<ConflictedCommit>,
@@ -1672,59 +1802,81 @@ impl CliOutputHuman for ConflictsAfterRebaseOutcome {
     }
 }
 
+/// A conflicted commit.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct ConflictedCommitJson {
+    /// The full hash of the commit.
+    commit_id: String,
+    /// The shortened hash of the commit.
+    commit_short_id: String,
+    /// The commit message.
+    commit_message: String,
+}
+
+impl From<&ConflictedCommit> for ConflictedCommitJson {
+    fn from(commit: &ConflictedCommit) -> ConflictedCommitJson {
+        ConflictedCommitJson {
+            commit_id: commit.commit_oid.to_string(),
+            commit_short_id: commit.commit_short_id.clone(),
+            commit_message: commit.commit_message.clone(),
+        }
+    }
+}
+
+/// Converts each branch's conflicted commits to their JSON form.
+fn conflicted_commits_by_branch_json(
+    conflicts_by_branch: &BTreeMap<String, Vec<ConflictedCommit>>,
+) -> BTreeMap<String, Vec<ConflictedCommitJson>> {
+    conflicts_by_branch
+        .iter()
+        .map(|(branch_name, commits)| {
+            (
+                branch_name.clone(),
+                commits.iter().map(ConflictedCommitJson::from).collect(),
+            )
+        })
+        .collect()
+}
+
+/// The conflicted commits left after `but resolve finish` rebased the workspace.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct ConflictsAfterRebaseJson {
+    /// The conflicted commits on each branch, keyed by branch name.
+    remaining_conflicted_commits_by_branch: BTreeMap<String, Vec<ConflictedCommitJson>>,
+    /// The conflicted commits in the order to resolve them, oldest first.
+    resolution_queue: Vec<ConflictedCommitJson>,
+    /// The number of conflicted commits left, each counted once.
+    total_remaining_conflicted_commits: usize,
+    /// The conflicted commits that the rebase newly conflicted.
+    newly_conflicted_commits: Vec<ConflictedCommitJson>,
+    /// The number of newly conflicted commits.
+    count: usize,
+}
+
 impl CliOutput for ConflictsAfterRebaseOutcome {
-    fn on_json(self) -> impl serde::Serialize {
-        let Self {
+    type Json = ConflictsAfterRebaseJson;
+
+    fn on_json(self) -> ConflictsAfterRebaseJson {
+        let ConflictsAfterRebaseOutcome {
             conflicts_after,
             resolution_queue,
             newly_conflicted,
         } = self;
-        let conflicts_by_branch = conflicts_after
-            .iter()
-            .map(|(branch_name, commits)| {
-                (
-                    branch_name,
-                    commits
-                        .iter()
-                        .map(|commit| {
-                            serde_json::json!({
-                                "commit_id": commit.commit_oid.to_string(),
-                                "commit_short_id": commit.commit_short_id,
-                                "commit_message": commit.commit_message,
-                            })
-                        })
-                        .collect::<Vec<_>>(),
-                )
-            })
-            .collect::<BTreeMap<_, _>>();
-        let newly_conflicted_json = newly_conflicted
-            .iter()
-            .map(|commit| {
-                serde_json::json!({
-                    "commit_id": commit.commit_oid.to_string(),
-                    "commit_short_id": commit.commit_short_id,
-                    "commit_message": commit.commit_message,
-                })
-            })
-            .collect::<Vec<_>>();
-        let resolution_queue_json = resolution_queue
-            .iter()
-            .map(|commit| {
-                serde_json::json!({
-                    "commit_id": commit.commit_oid.to_string(),
-                    "commit_short_id": commit.commit_short_id,
-                    "commit_message": commit.commit_message,
-                })
-            })
-            .collect::<Vec<_>>();
-
-        serde_json::json!({
-            "remaining_conflicted_commits_by_branch": conflicts_by_branch,
-            "resolution_queue": resolution_queue_json,
-            "total_remaining_conflicted_commits": resolution_queue.len(),
-            "newly_conflicted_commits": newly_conflicted_json,
-            "count": newly_conflicted.len(),
-        })
+        ConflictsAfterRebaseJson {
+            remaining_conflicted_commits_by_branch: conflicted_commits_by_branch_json(
+                &conflicts_after,
+            ),
+            resolution_queue: resolution_queue
+                .iter()
+                .map(ConflictedCommitJson::from)
+                .collect(),
+            total_remaining_conflicted_commits: resolution_queue.len(),
+            newly_conflicted_commits: newly_conflicted
+                .iter()
+                .map(ConflictedCommitJson::from)
+                .collect(),
+            count: newly_conflicted.len(),
+        }
     }
 }
 
@@ -1907,7 +2059,7 @@ fn check_and_prompt_for_conflicts(ctx: &mut Context, out: &mut OutputChannel) ->
 }
 
 #[must_use]
-struct ConflictedCommitsOutcome {
+pub(crate) struct ConflictedCommitsOutcome {
     conflicts_by_branch: BTreeMap<String, Vec<ConflictedCommit>>,
 }
 
@@ -1947,35 +2099,29 @@ impl CliOutputHuman for ConflictedCommitsOutcome {
     }
 }
 
+/// The output of `but resolve --json` when not in resolution mode and commits are conflicted.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct ConflictedCommitsJson {
+    /// The conflicted commits on each branch, keyed by branch name.
+    conflicted_commits_by_branch: BTreeMap<String, Vec<ConflictedCommitJson>>,
+    /// The number of conflicted commits, summed over branches.
+    total_conflicted_commits: usize,
+}
+
 impl CliOutput for ConflictedCommitsOutcome {
-    fn on_json(self) -> impl serde::Serialize {
+    type Json = ConflictedCommitsJson;
+
+    fn on_json(self) -> ConflictedCommitsJson {
         let conflicts_by_branch = self.conflicts_by_branch;
-        let mut json_conflicts = serde_json::Map::new();
-
-        for (branch_name, commits) in &conflicts_by_branch {
-            let commits_array: Vec<serde_json::Value> = commits
-                .iter()
-                .map(|c| {
-                    serde_json::json!({
-                        "commit_id": c.commit_oid.to_string(),
-                        "commit_short_id": c.commit_short_id,
-                        "commit_message": c.commit_message,
-                    })
-                })
-                .collect();
-
-            json_conflicts.insert(branch_name.clone(), serde_json::Value::Array(commits_array));
+        ConflictedCommitsJson {
+            conflicted_commits_by_branch: conflicted_commits_by_branch_json(&conflicts_by_branch),
+            total_conflicted_commits: conflicts_by_branch.values().map(Vec::len).sum(),
         }
-
-        serde_json::json!({
-            "conflicted_commits_by_branch": json_conflicts,
-            "total_conflicted_commits": conflicts_by_branch.values().map(|v| v.len()).sum::<usize>(),
-        })
     }
 }
 
 #[must_use]
-struct WorkflowHelpOutcome;
+pub(crate) struct WorkflowHelpOutcome;
 
 impl CliOutputHuman for WorkflowHelpOutcome {
     fn on_human(self, out: &mut dyn WriteWithUtils, _agent: bool, t: &'static Theme) -> Result<()> {
@@ -2074,36 +2220,77 @@ impl CliOutputHuman for WorkflowHelpOutcome {
     }
 }
 
+/// The conflict resolution workflow, printed when there is nothing to resolve.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct WorkflowHelpJson {
+    /// The steps of the workflow, in order.
+    workflow: Vec<WorkflowStepJson>,
+    /// Other commands that help during resolution.
+    other_commands: WorkflowOtherCommandsJson,
+}
+
+/// One step of the conflict resolution workflow.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct WorkflowStepJson {
+    /// The 1-based position of the step.
+    step: usize,
+    /// What the step does.
+    description: &'static str,
+    /// The command to run for the step, absent when the step has no command.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command: Option<&'static str>,
+    /// How to do the step, absent when the step has a command.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    details: Option<&'static str>,
+}
+
+/// Other commands that help during resolution.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct WorkflowOtherCommandsJson {
+    /// The command that cancels the resolution.
+    cancel: &'static str,
+    /// The command that shows the workspace status.
+    view_status: &'static str,
+}
+
 impl CliOutput for WorkflowHelpOutcome {
-    fn on_json(self) -> impl serde::Serialize {
-        serde_json::json!({
-            "workflow": [
-                {
-                    "step": 1,
-                    "description": "Enter resolution mode for a conflicted commit",
-                    "command": "but resolve <commit>"
+    type Json = WorkflowHelpJson;
+
+    fn on_json(self) -> WorkflowHelpJson {
+        WorkflowHelpJson {
+            workflow: Vec::from([
+                WorkflowStepJson {
+                    step: 1,
+                    description: "Enter resolution mode for a conflicted commit",
+                    command: Some("but resolve <commit>"),
+                    details: None,
                 },
-                {
-                    "step": 2,
-                    "description": "Resolve conflicts in the conflicted files",
-                    "details": "Edit the files to remove conflict markers (<<<<<<<, =======, >>>>>>>)"
+                WorkflowStepJson {
+                    step: 2,
+                    description: "Resolve conflicts in the conflicted files",
+                    command: None,
+                    details: Some(
+                        "Edit the files to remove conflict markers (<<<<<<<, =======, >>>>>>>)",
+                    ),
                 },
-                {
-                    "step": 3,
-                    "description": "Check which files are still conflicted",
-                    "command": "but resolve status"
+                WorkflowStepJson {
+                    step: 3,
+                    description: "Check which files are still conflicted",
+                    command: Some("but resolve status"),
+                    details: None,
                 },
-                {
-                    "step": 4,
-                    "description": "Finalize the resolution",
-                    "command": "but resolve finish"
-                }
-            ],
-            "other_commands": {
-                "cancel": "but resolve cancel",
-                "view_status": "but status"
-            }
-        })
+                WorkflowStepJson {
+                    step: 4,
+                    description: "Finalize the resolution",
+                    command: Some("but resolve finish"),
+                    details: None,
+                },
+            ]),
+            other_commands: WorkflowOtherCommandsJson {
+                cancel: "but resolve cancel",
+                view_status: "but status",
+            },
+        }
     }
 }
 

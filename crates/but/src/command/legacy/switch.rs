@@ -198,26 +198,35 @@ impl CliOutputHuman for SwitchOutcome {
     }
 }
 
-impl CliOutput for SwitchOutcome {
-    fn on_json(self) -> impl Serialize {
-        #[derive(Serialize)]
-        #[serde(
-            tag = "type",
-            rename_all = "camelCase",
-            rename_all_fields = "camelCase"
-        )]
-        enum Output {
-            SwitchedToWorkspace { conflicting_branches: Vec<String> },
-        }
+/// The output of `but switch --json`, null when switching to a branch.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SwitchJson {
+    /// The workspace is now checked out.
+    SwitchedToWorkspace {
+        /// Short names of the branches that could not be applied because they conflict with other branches.
+        conflicting_branches: Vec<String>,
+    },
+}
 
+impl CliOutput for SwitchOutcome {
+    type Json = Option<SwitchJson>;
+
+    fn on_json(self) -> Option<SwitchJson> {
         match self {
-            SwitchOutcome::Workspace { conflicting_stacks } => Some(Output::SwitchedToWorkspace {
-                conflicting_branches: conflicting_stacks
-                    .into_iter()
-                    .map(|b| b.shorten().to_string())
-                    .collect(),
-            }),
-            SwitchOutcome::AlreadyOnWorkspace => Some(Output::SwitchedToWorkspace {
+            SwitchOutcome::Workspace { conflicting_stacks } => {
+                Some(SwitchJson::SwitchedToWorkspace {
+                    conflicting_branches: conflicting_stacks
+                        .into_iter()
+                        .map(|b| b.shorten().to_string())
+                        .collect(),
+                })
+            }
+            SwitchOutcome::AlreadyOnWorkspace => Some(SwitchJson::SwitchedToWorkspace {
                 conflicting_branches: Default::default(),
             }),
             SwitchOutcome::Branch { .. } => None,

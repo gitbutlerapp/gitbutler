@@ -7,7 +7,12 @@ pub mod pr {
         #[clap(long, short = 'd', default_value_t = false)]
         pub draft: bool,
     }
-    #[derive(Debug, clap::Subcommand)]
+    #[derive(Debug, clap::Subcommand, strum::EnumDiscriminants)]
+    #[strum_discriminants(
+        name(SubcommandDiscriminant),
+        derive(strum::EnumString),
+        strum(serialize_all = "kebab-case")
+    )]
     pub enum Subcommands {
         /// Create a new review for a branch, force-pushing it first.
         ///

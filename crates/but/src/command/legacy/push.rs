@@ -1,6 +1,7 @@
 use std::fmt::Write;
 
 use anyhow::Context as _;
+use but_api::legacy::workspace::WorkspaceBranchAndAncestorsPushOutcome;
 use but_core::{RepositoryExt, extract_remote_name_and_short_name, sync::RepoShared};
 use but_ctx::Context;
 use gitbutler_git::PushResult;
@@ -32,10 +33,13 @@ enum BranchSelection {
     None,
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// A branch that failed to push, in the output of `but push --json`.
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct FailedBranch {
+pub(crate) struct FailedBranch {
+    /// The name of the branch.
     branch_name: String,
+    /// Why the push failed, as plain text.
     error: String,
 }
 
@@ -147,14 +151,22 @@ pub async fn handle(
     Ok(())
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// A branch in the output of `but push --dry-run --json`.
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct DryRunBranchInfo {
+pub(crate) struct DryRunBranchInfo {
+    /// The name of the branch.
     branch_name: String,
+    /// The name of the stack the branch is in.
     stack_name: String,
+    /// The number of commits that would be pushed.
     unpushed_commits: usize,
+    /// The name of the remote the branch would be pushed to.
     remote: String,
+    /// The full name of the remote-tracking branch, as the bytes of the name.
+    #[schemars(schema_with = "but_schemars::fullname_bytes")]
     remote_ref: gix::refs::FullName,
+    /// The commits that would be pushed.
     commits: Vec<DryRunCommit>,
     /// Upstream commits that would be overwritten (requires force push)
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -174,10 +186,13 @@ struct DryRunBranchInfo {
     refused: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// A commit in the output of `but push --dry-run --json`.
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct DryRunCommit {
+pub(crate) struct DryRunCommit {
+    /// The shortened hash of the commit.
     sha_short: String,
+    /// The full hash of the commit.
     sha: String,
     /// Commit message (first line)
     message: String,
@@ -382,7 +397,7 @@ fn handle_dry_run(ctx: &mut Context, args: &Command, out: &mut OutputChannel) ->
 }
 
 #[must_use]
-struct DryRunOutcome {
+pub(crate) struct DryRunOutcome {
     branches: Vec<DryRunBranchInfo>,
     /// Whether some push would be refused, which leaves out the summary.
     refused: bool,
@@ -643,13 +658,18 @@ impl CliOutputHuman for DryRunOutcome {
     }
 }
 
+/// The output of `but push --dry-run --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct DryRunJson {
+    /// The branches that have commits to push.
+    branches: Vec<DryRunBranchInfo>,
+}
+
 impl CliOutput for DryRunOutcome {
-    fn on_json(self) -> impl Serialize {
-        #[derive(Serialize)]
-        struct DryRunResult {
-            branches: Vec<DryRunBranchInfo>,
-        }
-        DryRunResult {
+    type Json = DryRunJson;
+
+    fn on_json(self) -> DryRunJson {
+        DryRunJson {
             branches: self.branches,
         }
     }
@@ -758,7 +778,7 @@ fn write_pushed_ref_updates(
 }
 
 #[must_use]
-struct SinglePushOutcome {
+pub(crate) struct SinglePushOutcome {
     result: but_api::legacy::workspace::WorkspaceBranchAndAncestorsPushOutcome,
     updates: Vec<PushedRefUpdate>,
 }
@@ -779,9 +799,55 @@ impl CliOutputHuman for SinglePushOutcome {
     }
 }
 
+/// The output of `but push <branch> --json`, and a pushed branch in the output of `but push --json`.
+///
+/// This serializes like [`WorkspaceBranchAndAncestorsPushOutcome`], which has no JSON schema of
+/// its own.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PushJson {
+    /// The name of the remote the push defaulted to. A branch may track a different remote.
+    remote: String,
+    /// The pushed branches, each as `[branchName, remoteRefName, remoteBranchName]`.
+    /// `remoteBranchName` is `remoteRefName` without `refs/remotes/<remote>/`.
+    branch_to_remote: Vec<(String, String, String)>,
+    /// The pushed branches with the commits the remote had before and has now, each as
+    /// `[branchName, beforeSha, afterSha]`.
+    branch_sha_updates: Vec<(String, String, String)>,
+    /// The result of updating the descriptions and target branches of the related reviews.
+    review_sync: but_forge::ReviewSyncOutcome,
+}
+
+impl From<WorkspaceBranchAndAncestorsPushOutcome> for PushJson {
+    fn from(outcome: WorkspaceBranchAndAncestorsPushOutcome) -> PushJson {
+        let WorkspaceBranchAndAncestorsPushOutcome {
+            push:
+                PushResult {
+                    remote,
+                    branch_to_remote,
+                    branch_sha_updates,
+                },
+            review_sync,
+        } = outcome;
+        PushJson {
+            remote,
+            branch_to_remote: branch_to_remote
+                .into_iter()
+                .map(|(branch_name, remote_ref, remote_branch_name)| {
+                    (branch_name, remote_ref.to_string(), remote_branch_name)
+                })
+                .collect(),
+            branch_sha_updates,
+            review_sync,
+        }
+    }
+}
+
 impl CliOutput for SinglePushOutcome {
-    fn on_json(self) -> impl Serialize {
-        self.result
+    type Json = PushJson;
+
+    fn on_json(self) -> PushJson {
+        self.result.into()
     }
 }
 
@@ -913,7 +979,7 @@ async fn push_all_branches(
 }
 
 #[must_use]
-struct BatchPushOutcome {
+pub(crate) struct BatchPushOutcome {
     pushed: Vec<(
         but_api::legacy::workspace::WorkspaceBranchAndAncestorsPushOutcome,
         Vec<PushedRefUpdate>,
@@ -992,16 +1058,27 @@ impl CliOutputHuman for BatchPushOutcome {
     }
 }
 
+/// The output of `but push --json` without a branch, which pushes every branch with unpushed
+/// commits.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BatchPushJson {
+    /// The branches that were pushed.
+    pushed: Vec<PushJson>,
+    /// The branches that failed to push.
+    failed: Vec<FailedBranch>,
+}
+
 impl CliOutput for BatchPushOutcome {
-    fn on_json(self) -> impl Serialize {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct BatchPushResult {
-            pushed: Vec<but_api::legacy::workspace::WorkspaceBranchAndAncestorsPushOutcome>,
-            failed: Vec<FailedBranch>,
-        }
-        BatchPushResult {
-            pushed: self.pushed.into_iter().map(|(result, _)| result).collect(),
+    type Json = BatchPushJson;
+
+    fn on_json(self) -> BatchPushJson {
+        BatchPushJson {
+            pushed: self
+                .pushed
+                .into_iter()
+                .map(|(result, _)| result.into())
+                .collect(),
             failed: self.failed,
         }
     }

@@ -324,17 +324,21 @@ impl CliOutputHuman for NewOutcome {
 }
 
 impl CliOutput for NewOutcome {
-    fn on_json(self) -> impl serde::Serialize {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Output {
-            branch: String,
-        }
+    type Json = NewBranchJson;
 
-        let Self { name, target: _ } = self;
+    fn on_json(self) -> NewBranchJson {
+        let NewOutcome { name, target: _ } = self;
 
-        Output {
+        NewBranchJson {
             branch: name.shorten().to_string(),
         }
     }
+}
+
+/// The output of `but branch new --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NewBranchJson {
+    /// The short name of the new branch.
+    branch: String,
 }

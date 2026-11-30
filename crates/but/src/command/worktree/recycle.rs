@@ -53,8 +53,25 @@ impl CliOutputHuman for RecycleOutcome {
     }
 }
 
+/// The output of `but worktree recycle --json`.
+///
+/// This mirrors [`RecycledWorktree`], which has no JSON schema of its own.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum RecycleJson {
+    /// An archived worktree, shown again on its new branch.
+    Unarchived(NewWorktree),
+    /// A new worktree, made as there was none to show again.
+    Created(NewWorktree),
+}
+
 impl CliOutput for RecycleOutcome {
-    fn on_json(self) -> impl Serialize {
-        self.recycled
+    type Json = RecycleJson;
+
+    fn on_json(self) -> RecycleJson {
+        match self.recycled {
+            RecycledWorktree::Unarchived(worktree) => RecycleJson::Unarchived(worktree),
+            RecycledWorktree::Created(worktree) => RecycleJson::Created(worktree),
+        }
     }
 }

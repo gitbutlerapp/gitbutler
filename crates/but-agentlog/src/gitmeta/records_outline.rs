@@ -13,7 +13,8 @@ use super::{
     session_storage_prefix,
 };
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// The records of one turn of an agent session, printed by `but agentlog show <session> --turn <turn>`.
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 pub(crate) struct SessionRecords {
     pub(crate) session_key: String,
     pub(crate) status: PublicationStatus,
@@ -22,18 +23,23 @@ pub(crate) struct SessionRecords {
     pub(crate) records: Vec<RecordDetail>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// How many of the turn's records are shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub(crate) struct RecordCoverage {
     pub(crate) showing_records: usize,
     pub(crate) total_records: usize,
+    /// Whether older records were left out.
     pub(crate) has_more_before: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// One record of an agent transcript.
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 pub(crate) struct RecordDetail {
     #[serde(skip)]
     pub(crate) record_hash: String,
+    /// The position of the record in the turn.
     pub(crate) turn_record_index: usize,
+    /// The position of the record in the agent's transcript.
     pub(crate) source_record_index: Option<usize>,
     pub(crate) timestamp: Option<String>,
     pub(crate) kind: Option<String>,
@@ -46,6 +52,7 @@ pub(crate) struct RecordDetail {
     pub(crate) tool_input: Option<Value>,
     pub(crate) exit_code: Option<i32>,
     pub(crate) outcome: Option<String>,
+    /// The record as the agent wrote it, after redaction.
     pub(crate) source_record: Value,
 }
 

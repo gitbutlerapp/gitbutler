@@ -80,15 +80,11 @@ pub(crate) fn grouped_subcommands(cmd: &clap::Command) -> IndexMap<Group, Vec<&c
         .collect::<IndexMap<_, Vec<_>>>();
 
     for subcommand_variant in SubcommandDiscriminant::iter() {
-        if matches!(subcommand_variant, SubcommandDiscriminant::External) {
-            // There is no explicit subcommand that corresponds to External
-            continue;
-        }
-
-        if let Some(clap_subcommand) = clap_subcommands.iter().find(|clap_subcommand| {
-            clap_subcommand.get_name().to_lowercase().replace('-', "")
-                == subcommand_variant.as_ref().to_lowercase()
-        }) {
+        // No clap subcommand parses as `External`.
+        if let Some(clap_subcommand) = clap_subcommands
+            .iter()
+            .find(|clap_subcommand| clap_subcommand.get_name().parse() == Ok(subcommand_variant))
+        {
             if clap_subcommand.is_hide_set() {
                 continue;
             }

@@ -35,7 +35,14 @@ const SKIPPED: &[&str] = &[
 /// Flags stated once in the preamble, plus the ones clap adds to every command
 /// when the tree is built (rendering needs a built tree: `Arg`'s `Display`
 /// panics otherwise).
-const SHARED_FLAGS: &[&str] = &["json", "status-after", "allow-merged", "help", "version"];
+const SHARED_FLAGS: &[&str] = &[
+    "json",
+    "json-schema",
+    "status-after",
+    "allow-merged",
+    "help",
+    "version",
+];
 
 /// Flags that tune display or forge polling for a person at a terminal.
 const SKIPPED_FLAGS: &[&str] = &[

@@ -269,7 +269,9 @@ impl CliOutputHuman for ListOutcome {
 }
 
 impl CliOutput for ListOutcome {
-    fn on_json(self) -> impl serde::Serialize {
+    type Json = super::json::BranchListOutput;
+
+    fn on_json(self) -> super::json::BranchListOutput {
         output_json(
             &self.applied_stacks,
             &self.branches,

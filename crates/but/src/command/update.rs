@@ -28,7 +28,7 @@ pub fn handle(
 }
 
 #[must_use]
-enum UpdateOutcome {
+pub(crate) enum UpdateOutcome {
     /// `None` if another process is checking for updates.
     Checked(Option<CheckUpdateStatus>),
     Suppressed {
@@ -62,15 +62,33 @@ impl CliOutputHuman for UpdateOutcome {
     }
 }
 
+/// The output of `but update check --json` and `but update suppress --json`.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub(crate) enum UpdateJson {
+    /// What `but update check` found, null when another process is checking for updates.
+    Checked(Option<CheckUpdateStatus>),
+    /// How long `but update suppress` silenced update notifications for.
+    Suppressed {
+        /// Always true.
+        suppressed: bool,
+        days: u32,
+        /// The same duration in hours.
+        hours: u32,
+    },
+}
+
 impl CliOutput for UpdateOutcome {
-    fn on_json(self) -> impl serde::Serialize {
+    type Json = UpdateJson;
+
+    fn on_json(self) -> UpdateJson {
         match self {
-            UpdateOutcome::Checked(status) => serde_json::json!(status),
-            UpdateOutcome::Suppressed { days, hours } => serde_json::json!({
-                "suppressed": true,
-                "days": days,
-                "hours": hours
-            }),
+            UpdateOutcome::Checked(status) => UpdateJson::Checked(status),
+            UpdateOutcome::Suppressed { days, hours } => UpdateJson::Suppressed {
+                suppressed: true,
+                days,
+                hours,
+            },
         }
     }
 }

@@ -103,26 +103,35 @@ impl CliOutputHuman for CleanOutcome {
     }
 }
 
+/// An empty branch in the output of `but clean --json`.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct CleanedBranchJson {
+    /// The short name of the branch.
+    name: String,
+}
+
+/// The output of `but clean --json`.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub struct CleanJson {
+    /// The empty branches that were deleted, or that would be deleted in a dry run.
+    deleted: Vec<CleanedBranchJson>,
+    /// Whether this was a dry run that deleted nothing.
+    dry_run: bool,
+}
+
 impl CliOutput for CleanOutcome {
-    fn on_json(self) -> impl serde::Serialize {
-        #[derive(serde::Serialize)]
-        struct CleanedBranch {
-            name: String,
-        }
-        #[derive(serde::Serialize)]
-        struct Output {
-            deleted: Vec<CleanedBranch>,
-            dry_run: bool,
-        }
+    type Json = CleanJson;
+
+    fn on_json(self) -> CleanJson {
         let (names, dry_run) = match self {
             CleanOutcome::NoEmptyBranches { dry_run } => (Vec::new(), dry_run),
             CleanOutcome::WouldDelete(names) => (names, true),
             CleanOutcome::Deleted(names) => (names, false),
         };
-        Output {
+        CleanJson {
             deleted: names
                 .into_iter()
-                .map(|name| CleanedBranch { name })
+                .map(|name| CleanedBranchJson { name })
                 .collect(),
             dry_run,
         }
