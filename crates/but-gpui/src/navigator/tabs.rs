@@ -1617,7 +1617,7 @@ impl NavigatorTabs {
                     TabKey::Project(_) | TabKey::Checkout(..) | TabKey::More => {
                         let rows = (navigator).update(cx, |navigator, cx| {
                             navigator.scoped_selection = left_with;
-                            let rows = navigator.scoped_rows(&key, window, cx);
+                            let rows = navigator.scoped_rows(&key, cx);
                             navigator.scoped_selection = None;
                             rows
                         });
@@ -2653,10 +2653,8 @@ impl Navigator {
     pub(super) fn scoped_rows(
         &mut self,
         scope: &TabKey,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        self.scoped_keys = window.focused(cx);
         self.in_scope(scope, cx, |this, cx| {
             if *scope != TabKey::More {
                 return (0..this.built.rows.len())
@@ -2708,10 +2706,12 @@ impl Navigator {
             .collect()
     }
 
-    /// What a press on a row gives the keys: the navigator, but while the rows are in a card,
-    /// what has them already.
-    pub(super) fn pressed_keys(&self) -> &FocusHandle {
-        self.scoped_keys.as_ref().unwrap_or(&self.focus)
+    /// Give the keys to the navigator for a press on a row, where it can take them. Across the
+    /// top the rows are in a tab's card, and a press leaves the keys where they are.
+    pub(super) fn take_pressed_keys(&self, window: &mut Window, cx: &mut App) {
+        if self.takes_keys(cx) {
+            window.focus(&self.focus, cx);
+        }
     }
 
     /// Whether the navigator can take the keys: where it's drawn, which across the top it isn't,

@@ -47,9 +47,9 @@ use crate::ui::{
 use crate::ui::{
     CommitPlace, Fold as RowFold, MetaStatusVariant, PullRequestState, SidebarRow, SplitCell,
     SplitPreview, SplitTile, branch_item, chain_node, commit_item, group_label, item_name,
-    loading_item, meta_status, missing_repo_item, more_item, press_in_pane, repo_item, row_divider,
-    running_count, sidebar_row, split_preview_map, stack_caption, terminal_item, uncommitted_item,
-    upstream_item, worktree_item,
+    loading_item, meta_status, missing_repo_item, more_item, repo_item, row_divider, running_count,
+    sidebar_row, split_preview_map, stack_caption, terminal_item, uncommitted_item, upstream_item,
+    worktree_item,
 };
 
 mod account;
@@ -740,9 +740,6 @@ pub struct Navigator {
     /// them was last drawn.
     card_key: Option<tabs::TabKey>,
     card_top: Rc<Cell<Option<Pixels>>>,
-    /// What has the keys as those rows are drawn, where a press on them leaves them: the
-    /// navigator isn't drawn to take them.
-    scoped_keys: Option<FocusHandle>,
     /// Drawn out over the detail while it's closed, as a card of its own, which the app
     /// sizes, rather than beside it.
     floating: bool,
@@ -939,7 +936,6 @@ impl Navigator {
             strip_keys: None,
             card_key: None,
             card_top: Rc::default(),
-            scoped_keys: None,
             floating: false,
             detail_shown: Cell::new(1.),
             held_order: None,
@@ -997,11 +993,15 @@ impl Navigator {
             return row.fold(RowFold::Empty);
         };
         let this = cx.entity().downgrade();
+        let pressed = this.clone();
         row.fold(match open {
             true => RowFold::Open,
             false => RowFold::Folded,
         })
-        .on_fold_press(press_in_pane(self.pressed_keys()))
+        .on_fold_press(move |_, window, cx| {
+            cx.stop_propagation();
+            (pressed.update(cx, |this, cx| this.take_pressed_keys(window, cx))).ok();
+        })
         .on_toggle(move |window, cx| {
             this.update(cx, |this, cx| toggle(this, window, cx)).ok();
         })
@@ -2539,10 +2539,10 @@ impl Navigator {
                 let range = held.shift.then(|| self.commit_order(project, *id, cx));
                 self.store
                     .update(cx, |store, cx| store.pick(project, *id, range, cx));
-                window.focus(self.pressed_keys(), cx);
+                self.take_pressed_keys(window, cx);
             }
             Selection::Commit(project, id) if self.store.read(cx).among_picks(project, *id) => {
-                window.focus(self.pressed_keys(), cx)
+                self.take_pressed_keys(window, cx)
             }
             _ => self.select(item.clone(), window, cx),
         }
