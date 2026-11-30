@@ -59,6 +59,11 @@
 	}
 }
 
+/* The glyph alone: as tall as wide, 14px with 4px either side. */
+.iconOnly {
+	padding-inline: 4px;
+}
+
 /* The colour's soft fill, as a badge or a banner has, a step stronger under the pointer. */
 .warning {
 	background-color: var(--but-warning-soft);

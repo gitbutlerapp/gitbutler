@@ -127,23 +127,34 @@ export const FilesInLinkedWorktree = meta.story({
 	),
 });
 
-/** A note at rest is quiet text/2; `warning` is for conflicts, what an action would leave conflicted and the conflicts' counts, and `danger` for something broken. */
+const row = { display: "flex", alignItems: "center", gap: 12 } as const;
+
+/** A note at rest is quiet text/2; `warning` is for conflicts, what an action would leave conflicted and the conflicts' counts, and `danger` for something broken. With no label it's the glyph alone, named by its `aria-label`. */
 export const Notes = meta.story({
 	parameters: { ...core("4852-2344"), layout: undefined },
 	decorators: [pane],
 	render: () => (
 		<>
-			<StatusNote iconEnd="refresh">Fetched 2m ago</StatusNote>
-			<StatusNote icon="commit">1 unread</StatusNote>
-			<StatusNote tone="warning" icon="warning">
-				With conflicts
-			</StatusNote>
-			<StatusNote tone="danger" icon="cross">
-				CI failed
-			</StatusNote>
-			<StatusNote tone="danger" icon="warning">
-				Couldn’t fetch
-			</StatusNote>
+			<span style={row}>
+				<StatusNote iconEnd="refresh">Fetched 2m ago</StatusNote>
+				<StatusNote icon="commit">1 unread</StatusNote>
+				<StatusNote icon="commit" aria-label="1 unread" />
+			</span>
+			<span style={row}>
+				<StatusNote tone="warning" icon="warning">
+					With conflicts
+				</StatusNote>
+				<StatusNote tone="warning" icon="warning" aria-label="With conflicts" />
+			</span>
+			<span style={row}>
+				<StatusNote tone="danger" icon="cross">
+					CI failed
+				</StatusNote>
+				<StatusNote tone="danger" icon="cross" aria-label="CI failed" />
+				<StatusNote tone="danger" icon="warning">
+					Couldn’t fetch
+				</StatusNote>
+			</span>
 		</>
 	),
 });

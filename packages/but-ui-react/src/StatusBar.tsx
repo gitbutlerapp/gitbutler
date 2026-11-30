@@ -55,6 +55,9 @@ type StatusNoteProps = {
  * `warning` takes the warning colour's soft fill, as a badge does, for what an action would leave
  * conflicted, never danger; `danger` takes danger's. Its label states a count and what it is, never a verb.
  *
+ * With an `icon` and no children it's the glyph alone, square, and its `aria-label` says what the
+ * label would have.
+ *
  * @import import { StatusNote } from "@gitbutler/but-ui-react/StatusBar.tsx";
  */
 export const StatusNote: FC<StatusNoteProps> = ({
@@ -71,6 +74,7 @@ export const StatusNote: FC<StatusNoteProps> = ({
 			props.className,
 			"text-12",
 			styles.note,
+			children == null && iconEnd === undefined && styles.iconOnly,
 			tone === "warning" && styles.warning,
 			tone === "danger" && styles.danger,
 		)}
