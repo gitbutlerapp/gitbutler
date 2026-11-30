@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use but_core::RefMetadata;
 use gix::reference::Category;
 
 use crate::{Segment, SegmentIndex, SegmentMetadata, Worktree, init::overlay::OverlayMetadata};
@@ -22,9 +21,9 @@ fn local_branches_by_id(
 /// references on that object.
 /// Note that `ref_name` should only be set if you are sure that it is unambiguous, and otherwise won't interfere with
 /// the post-processing or the workspace projection later.
-pub fn branch_segment_from_name_and_meta<T: RefMetadata>(
+pub fn branch_segment_from_name_and_meta(
     ref_name: Option<(gix::refs::FullName, Option<SegmentMetadata>)>,
-    meta: &OverlayMetadata<'_, T>,
+    meta: &OverlayMetadata<'_, '_>,
     refs_by_id_lookup: Option<(&RefsById, gix::ObjectId)>,
     worktree_by_branch: &WorktreeByBranch,
 ) -> anyhow::Result<Segment> {
@@ -39,10 +38,10 @@ pub fn branch_segment_from_name_and_meta<T: RefMetadata>(
 
 /// Like `branch_segment_from_name_and_meta`, but allows to set `sibling_sidx` as well to link
 /// a new remote tracking segment to a local tracking segment.
-pub fn branch_segment_from_name_and_meta_sibling<T: RefMetadata>(
+pub fn branch_segment_from_name_and_meta_sibling(
     ref_name: Option<(gix::refs::FullName, Option<SegmentMetadata>)>,
     sibling_sidx: Option<SegmentIndex>,
-    meta: &OverlayMetadata<'_, T>,
+    meta: &OverlayMetadata<'_, '_>,
     refs_by_id_lookup: Option<(&RefsById, gix::ObjectId)>,
     worktree_by_branch: &WorktreeByBranch,
 ) -> anyhow::Result<Segment> {
@@ -57,9 +56,9 @@ pub fn branch_segment_from_name_and_meta_sibling<T: RefMetadata>(
     })
 }
 
-fn unambiguous_local_branch_and_segment_data<T: RefMetadata>(
+fn unambiguous_local_branch_and_segment_data(
     ref_name: Option<(gix::refs::FullName, Option<SegmentMetadata>)>,
-    meta: &OverlayMetadata<'_, T>,
+    meta: &OverlayMetadata<'_, '_>,
     refs_by_id_lookup: Option<(&RefsById, gix::ObjectId)>,
 ) -> anyhow::Result<(Option<gix::refs::FullName>, Option<SegmentMetadata>)> {
     Ok(match ref_name {
@@ -81,18 +80,18 @@ fn unambiguous_local_branch_and_segment_data<T: RefMetadata>(
     })
 }
 
-fn disambiguate_refs_by_branch_metadata_with_lookup<T: RefMetadata>(
+fn disambiguate_refs_by_branch_metadata_with_lookup(
     refs_by_id_lookup: (&RefsById, gix::ObjectId),
-    meta: &OverlayMetadata<'_, T>,
+    meta: &OverlayMetadata<'_, '_>,
 ) -> Option<(gix::refs::FullName, Option<SegmentMetadata>)> {
     let (refs_by_id, id) = refs_by_id_lookup;
     let branches = local_branches_by_id(refs_by_id, id)?;
     disambiguate_refs_by_branch_metadata(branches, meta)
 }
 
-pub fn disambiguate_refs_by_branch_metadata<'a, T: RefMetadata>(
+pub fn disambiguate_refs_by_branch_metadata<'a>(
     branches: impl Iterator<Item = &'a gix::refs::FullName>,
-    meta: &OverlayMetadata<'_, T>,
+    meta: &OverlayMetadata<'_, '_>,
 ) -> Option<(gix::refs::FullName, Option<SegmentMetadata>)> {
     let branches = branches
         .map(|rn| {
@@ -120,9 +119,9 @@ pub fn disambiguate_refs_by_branch_metadata<'a, T: RefMetadata>(
         .map(|(rn, md)| (rn.clone(), md.cloned()))
 }
 
-pub(crate) fn extract_local_branch_metadata<T: RefMetadata>(
+pub(crate) fn extract_local_branch_metadata(
     ref_name: &gix::refs::FullNameRef,
-    meta: &OverlayMetadata<'_, T>,
+    meta: &OverlayMetadata<'_, '_>,
 ) -> anyhow::Result<Option<SegmentMetadata>> {
     if ref_name.category() != Some(Category::LocalBranch) {
         return Ok(None);

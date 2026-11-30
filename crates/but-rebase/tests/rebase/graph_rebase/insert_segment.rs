@@ -27,7 +27,7 @@ fn parent_subjects(repo: &gix::Repository, rev: &str) -> Result<Vec<String>> {
 }
 #[test]
 fn insert_single_node_segment_above() -> Result<()> {
-    let (repo, _tmp, mut meta, mut db) = fixture_writable("three-branches-merged")?;
+    let (repo, _tmp, mut db) = fixture_writable("three-branches-merged")?;
     snapbox::assert_data_eq!(
         visualize_commit_graph(&repo, "@")?,
         snapbox::str![[r#"
@@ -50,14 +50,13 @@ fn insert_single_node_segment_above() -> Result<()> {
 
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
     )?
     .validated()?;
     let mut ws = graph.into_workspace()?;
-    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+    let mut editor = Editor::create(&mut ws, &repo, &mut db)?;
 
     let a = repo.rev_parse_single("A")?.detach();
     let a_selector = editor
@@ -127,7 +126,7 @@ fn insert_single_node_segment_above() -> Result<()> {
 }
 #[test]
 fn insert_single_node_segment_below() -> Result<()> {
-    let (repo, _tmp, mut meta, mut db) = fixture_writable("three-branches-merged")?;
+    let (repo, _tmp, mut db) = fixture_writable("three-branches-merged")?;
     snapbox::assert_data_eq!(
         visualize_commit_graph(&repo, "@")?,
         snapbox::str![[r#"
@@ -150,14 +149,13 @@ fn insert_single_node_segment_below() -> Result<()> {
 
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
     )?
     .validated()?;
     let mut ws = graph.into_workspace()?;
-    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+    let mut editor = Editor::create(&mut ws, &repo, &mut db)?;
 
     let a = repo.rev_parse_single("A")?.detach();
     let a_selector = editor
@@ -229,7 +227,7 @@ fn insert_single_node_segment_below() -> Result<()> {
 }
 #[test]
 fn insert_multi_node_segment_above() -> Result<()> {
-    let (repo, _tmp, mut meta, mut db) = fixture_writable("three-branches-merged")?;
+    let (repo, _tmp, mut db) = fixture_writable("three-branches-merged")?;
     snapbox::assert_data_eq!(
         visualize_commit_graph(&repo, "@")?,
         snapbox::str![[r#"
@@ -252,14 +250,13 @@ fn insert_multi_node_segment_above() -> Result<()> {
 
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
     )?
     .validated()?;
     let mut ws = graph.into_workspace()?;
-    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+    let mut editor = Editor::create(&mut ws, &repo, &mut db)?;
 
     let a = repo.rev_parse_single("A")?.detach();
     let a_selector = editor
@@ -289,8 +286,8 @@ fn insert_multi_node_segment_above() -> Result<()> {
 
 └── 👉►[0]:main[🌳]
     └── ·4411c89 (⌂)
-        ├── ►[1]:anon:
-        │   └── ·758c8a3 (⌂) ►A, ►B
+        ├── ►[1]:A
+        │   └── ·758c8a3 (⌂) ►B
         │       └── ►[2]:anon:
         │           └── ·db40ffc (⌂)
         │               ├── ►[3]:anon:
@@ -298,7 +295,7 @@ fn insert_multi_node_segment_above() -> Result<()> {
         │               │       └── ►[4]:anon:
         │               │           └── 🏁·8f0d338 (⌂) ►tags/base
         │               └── → segment ·8f0d338
-        ├── → segment ·758c8a3
+        ├── → segment A
         └── ►[1]:C
             ├── ·930563a (⌂)
             ├── ·68a2fc3 (⌂)
@@ -335,7 +332,7 @@ fn insert_multi_node_segment_above() -> Result<()> {
 
 #[test]
 fn insert_multi_node_segment_below() -> Result<()> {
-    let (repo, _tmp, mut meta, mut db) = fixture_writable("three-branches-merged")?;
+    let (repo, _tmp, mut db) = fixture_writable("three-branches-merged")?;
     snapbox::assert_data_eq!(
         visualize_commit_graph(&repo, "@")?,
         snapbox::str![[r#"
@@ -358,14 +355,13 @@ fn insert_multi_node_segment_below() -> Result<()> {
 
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
     )?
     .validated()?;
     let mut ws = graph.into_workspace()?;
-    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+    let mut editor = Editor::create(&mut ws, &repo, &mut db)?;
 
     let a = repo.rev_parse_single("A")?.detach();
     let a_selector = editor
@@ -442,7 +438,7 @@ fn insert_multi_node_segment_below() -> Result<()> {
 
 #[test]
 fn insert_single_node_segment_above_with_explicit_children() -> Result<()> {
-    let (repo, _tmp, mut meta, mut db) = fixture_writable("three-branches-merged")?;
+    let (repo, _tmp, mut db) = fixture_writable("three-branches-merged")?;
     snapbox::assert_data_eq!(
         visualize_commit_graph(&repo, "@")?,
         snapbox::str![[r#"
@@ -465,14 +461,13 @@ fn insert_single_node_segment_above_with_explicit_children() -> Result<()> {
 
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
     )?
     .validated()?;
     let mut ws = graph.into_workspace()?;
-    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+    let mut editor = Editor::create(&mut ws, &repo, &mut db)?;
 
     let a = repo.rev_parse_single("A")?.detach();
     let a_selector = editor
@@ -561,7 +556,7 @@ fn insert_single_node_segment_above_with_explicit_children() -> Result<()> {
 
 #[test]
 fn insert_single_node_segment_below_with_explicit_parents() -> Result<()> {
-    let (repo, _tmp, mut meta, mut db) = fixture_writable("three-branches-merged")?;
+    let (repo, _tmp, mut db) = fixture_writable("three-branches-merged")?;
     snapbox::assert_data_eq!(
         visualize_commit_graph(&repo, "@")?,
         snapbox::str![[r#"
@@ -584,14 +579,13 @@ fn insert_single_node_segment_below_with_explicit_parents() -> Result<()> {
 
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
     )?
     .validated()?;
     let mut ws = graph.into_workspace()?;
-    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+    let mut editor = Editor::create(&mut ws, &repo, &mut db)?;
 
     let a = repo.rev_parse_single("A")?.detach();
     let a_selector = editor
@@ -686,17 +680,16 @@ fn insert_single_node_segment_below_with_explicit_parents() -> Result<()> {
 
 #[test]
 fn insert_single_node_segment_below_can_append_reparented_parent() -> Result<()> {
-    let (repo, _tmp, mut meta, mut db) = fixture_writable("three-branches-merged")?;
+    let (repo, _tmp, mut db) = fixture_writable("three-branches-merged")?;
     let graph = but_testsupport::graph_from_head(
         &repo,
-        &*meta,
         but_core::ref_metadata::ProjectMeta::default(),
         &mut db,
         standard_options(),
     )?
     .validated()?;
     let mut ws = graph.into_workspace()?;
-    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+    let mut editor = Editor::create(&mut ws, &repo, &mut db)?;
 
     let a = repo.rev_parse_single("A")?.detach();
     let a_selector = editor
