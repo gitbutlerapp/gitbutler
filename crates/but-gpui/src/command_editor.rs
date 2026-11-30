@@ -640,7 +640,7 @@ impl CommandEditor {
             .on_click(cx.listener(|this, _, window, cx| this.start_finding(window, cx)));
         let press = match (finding, found) {
             (true, _) => press.child("Press a key…"),
-            (false, Some(keys)) => press.child(ui::keycap_large(keys, theme)),
+            (false, Some(keys)) => press.child(ui::kbd_large(keys, theme)),
             (false, None) => press
                 .text_color(theme.subtle_foreground)
                 .child("Find by pressing a key"),
@@ -992,7 +992,7 @@ impl CommandEditor {
                 .id(("locked-key", ix))
                 .mr(dp(8.))
                 .tooltip(Tooltip::text("Bound in ui::text_input"))
-                .child(ui::keycap_large(&key.label, theme))
+                .child(ui::kbd_large(&key.label, theme))
                 .into_any_element();
         };
         let target = Target::Change(binding.clone());
@@ -1025,7 +1025,7 @@ impl CommandEditor {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.start_recording(target.clone(), window, cx)
             }))
-            .child(ui::keycap_large(&key.label, theme))
+            .child(ui::kbd_large(&key.label, theme))
             .when(key.shown, |el| el.child(ui::dot(theme.primary_text)))
             .when(key.shared(), |el| el.child("shared"))
             .when_some(key.platforms.clone(), |el, platforms| el.child(platforms));

@@ -1,11 +1,11 @@
-//! Keys, written as the platform writes them and drawn as but-ui-react's `Kbd`.
+//! Keys, written as the platform writes them and drawn as but-ui-react's `Kbd`: [`kbd`].
 
 use gpui::{App, Div, Font, Hsla, SharedString, TextRun, Window, div, prelude::*};
 
 use crate::theme::Theme;
 use crate::*;
 
-/// The keys bound to `action` as macOS writes them (`⌘⇧P`) on every platform: [`keycap`] and
+/// The keys bound to `action` as macOS writes them (`⌘⇧P`) on every platform: [`kbd`] and
 /// [`keys_text`] show them as the platform does.
 pub fn shortcut(action: &dyn gpui::Action, cx: &App) -> Option<SharedString> {
     let keymap = cx.key_bindings();
@@ -123,19 +123,20 @@ pub fn keys_text(text: &str) -> String {
         .collect()
 }
 
-/// A box per key, as but-ui-react's `Kbd`; `text` writes them as macOS does.
-pub fn keycap(text: &str, theme: &Theme) -> Div {
-    keycaps(text, 16., 11., theme.muted_foreground, theme)
+/// A shortcut, a cap per key, as but-ui-react's `Kbd`; `text` writes them as macOS does.
+pub fn kbd(text: &str, theme: &Theme) -> Div {
+    caps(text, 16., 11., theme.derived.kbd_foreground, theme)
 }
 
-/// For a table of keys, where they're what's being read.
-pub fn keycap_large(text: &str, theme: &Theme) -> Div {
-    keycaps(text, 20., 13., theme.foreground, theme)
+/// For a table of keys, where they're what's being read: bigger, in the same colours. but-ui-react
+/// has no large `Kbd`.
+pub fn kbd_large(text: &str, theme: &Theme) -> Div {
+    caps(text, 20., 13., theme.derived.kbd_foreground, theme)
 }
 
-/// How wide [`keycap`] draws `text`, in design pixels: for a column that lines several up, as a
+/// How wide [`kbd`] draws `text`, in design pixels: for a column that lines several up, as a
 /// menu's keys do.
-pub fn keycap_width(text: &str, window: &Window, theme: &Theme) -> f32 {
+pub fn kbd_width(text: &str, window: &Window, theme: &Theme) -> f32 {
     let font = Font {
         weight: weight(FONT_WEIGHT_SEMIBOLD),
         ..gpui::font(theme.ui_font.clone())
@@ -157,11 +158,11 @@ pub fn keycap_width(text: &str, window: &Window, theme: &Theme) -> f32 {
                 &[run],
                 None,
             );
-            // Its padding and its border, which keeps its pixel at every scale.
-            (f32::from(line.width) / theme.scale + 6. + 2. / theme.scale).max(16.)
+            // Its ring keeps its pixel at every scale.
+            (f32::from(line.width) / theme.scale + 6.).max(14.) + 2. / theme.scale
         })
         .sum();
-    caps + 3. * keys.len().saturating_sub(1) as f32
+    caps + (3. - 2. / theme.scale) * keys.len().saturating_sub(1) as f32
 }
 
 /// The caps `text` is drawn as: each modifier on its own, then the rest of each chord.
@@ -184,24 +185,28 @@ fn key_caps(text: &str) -> Vec<String> {
     keys
 }
 
-fn keycaps(text: &str, height: f32, size: f32, color: Hsla, theme: &Theme) -> Div {
+/// `Kbd`'s caps: `height` tall and at least two pixels narrower, 3px apart, with a 1px ring of
+/// `kbd_ring` outside that. A shadow spread outside would fill the translucent ground, so
+/// the ring is a border on a box a pixel bigger all round, the gap a pixel smaller each side.
+fn caps(text: &str, height: f32, size: f32, color: Hsla, theme: &Theme) -> Div {
     let keys = key_caps(text);
+    let ring = fixed(1.);
     h_flex()
         .flex_none()
-        .gap(dp(3.))
+        .gap(theme.scaled(3.) - ring * 2.)
         .children(keys.into_iter().map(|key| {
             div()
                 .flex_none()
-                .min_w(dp(height))
-                .h(dp(height))
+                .min_w(theme.scaled(height - 2.) + ring * 2.)
+                .h(theme.scaled(height) + ring * 2.)
                 .px(dp(3.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(dp(theme.shape.xs))
-                .bg(theme.hover)
+                .rounded(theme.scaled(theme.shape.xs) + ring)
+                .bg(theme.derived.kbd_ground)
                 .border_1()
-                .border_color(theme.border_subtle)
+                .border_color(theme.derived.kbd_ring)
                 .text_off_scale(size)
                 .semibold()
                 .text_color(color)

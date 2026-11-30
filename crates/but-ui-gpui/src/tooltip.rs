@@ -92,7 +92,7 @@ impl Render for Tooltip {
             // A long one, even a path, wraps within the cap.
             .child(div().min_w_0().child(self.text.clone()))
             .when_some(self.key.clone(), |el, key| {
-                el.child(keycap(&key, theme).flex_none())
+                el.child(kbd(&key, theme).flex_none())
             })
     }
 }

@@ -34,7 +34,7 @@ use crate::ui::Text;
 use crate::ui::scrollbar::{Scroll, scrollbar};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{
-    Icon, commit_title, dp, h_flex, keycap, list_row, matched, muted, popover, shortcut_here,
+    Icon, commit_title, dp, h_flex, kbd, list_row, matched, muted, popover, shortcut_here,
     small_icon, tab_after, tab_stop, v_flex,
 };
 
@@ -1872,7 +1872,7 @@ impl AppView {
                         }))
                     })
                     .children(status)
-                    .when_some(choice.key.clone(), |el, key| el.child(keycap(&key, &theme)))
+                    .when_some(choice.key.clone(), |el, key| el.child(kbd(&key, &theme)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.run_command(ix, window, cx)
                     }));
@@ -2007,7 +2007,7 @@ impl AppView {
                         .into_iter()
                         .flatten()
                         .map(|(key, hint)| {
-                            h_flex().gap(dp(4.)).child(keycap(key, &theme)).child(hint)
+                            h_flex().gap(dp(4.)).child(kbd(key, &theme)).child(hint)
                         }),
                     ),
             );
