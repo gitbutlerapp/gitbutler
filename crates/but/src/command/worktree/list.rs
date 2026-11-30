@@ -141,29 +141,42 @@ impl CliOutputHuman for ListOutcome {
     }
 }
 
-impl CliOutput for ListOutcome {
-    fn on_json(self) -> impl Serialize {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Worktree {
-            id: Option<ShortId>,
-            name: String,
-            ref_name: Option<String>,
-            path: String,
-            updated_at_ms: Option<i64>,
-        }
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Output {
-            #[serde(skip_serializing_if = "Option::is_none")]
-            active: Option<Vec<Worktree>>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            archived: Option<Vec<Worktree>>,
-        }
+/// A worktree in the output of `but worktree list --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WorktreeJson {
+    /// The CLI ID of the worktree. Only active worktrees with a usable `HEAD` have one.
+    id: Option<ShortId>,
+    /// The stable name of the worktree.
+    name: String,
+    /// The full name of the branch checked out in the worktree, null when detached.
+    ref_name: Option<String>,
+    /// The worktree checkout directory.
+    path: String,
+    /// When the worktree or its branch was last updated according to their reflogs, in
+    /// milliseconds since the Unix epoch, or null without any reflog.
+    updated_at_ms: Option<i64>,
+}
 
+/// The output of `but worktree list --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ListJson {
+    /// The active worktrees, absent when only archived worktrees were asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    active: Option<Vec<WorktreeJson>>,
+    /// The archived worktrees, absent when only active worktrees were asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    archived: Option<Vec<WorktreeJson>>,
+}
+
+impl CliOutput for ListOutcome {
+    type Json = ListJson;
+
+    fn on_json(self) -> ListJson {
         let rows = |rows: Vec<Row>| {
             rows.into_iter()
-                .map(|row| Worktree {
+                .map(|row| WorktreeJson {
                     id: row.id,
                     name: row.name.to_string(),
                     ref_name: row.ref_name.map(|name| name.to_string()),
@@ -172,7 +185,7 @@ impl CliOutput for ListOutcome {
                 })
                 .collect()
         };
-        Output {
+        ListJson {
             active: self.active.map(rows),
             archived: self.archived.map(rows),
         }

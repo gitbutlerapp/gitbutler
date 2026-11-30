@@ -1,2 +1,2 @@
-mod update;
+pub(crate) mod update;
 pub use update::update;

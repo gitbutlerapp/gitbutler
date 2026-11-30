@@ -55,8 +55,8 @@ pub struct CommitOutcome {
     pub(crate) post_commit_hook_failure: Option<String>,
 }
 
-/// `--json` should only include newly created things. So if the branch already existed it
-/// wont be included in the JSON output.
+/// `--json` should only include newly created things. So if the branch already existed, its
+/// `branch` field is null.
 #[derive(Debug, Clone)]
 pub enum BranchNameTarget {
     Existing(FullName),
@@ -105,18 +105,22 @@ impl CliOutputHuman for CommitOutcome {
     }
 }
 
-impl CliOutput for CommitOutcome {
-    fn on_json(self) -> impl serde::Serialize {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Output {
-            commit_id: HexHash,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            change_id: Option<ChangeIdString>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            branch: Option<String>,
-        }
+/// The output of `but commit --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitJson {
+    /// The full hash of the new commit.
+    commit_id: HexHash,
+    /// The change ID of the new commit.
+    change_id: Option<ChangeIdString>,
+    /// The short name of the branch the commit created, null when it went on an existing branch.
+    branch: Option<String>,
+}
 
+impl CliOutput for CommitOutcome {
+    type Json = CommitJson;
+
+    fn on_json(self) -> CommitJson {
         let Self {
             new_commit,
             branch_name,
@@ -129,7 +133,7 @@ impl CliOutput for CommitOutcome {
             _ => None,
         };
 
-        Output {
+        CommitJson {
             commit_id: new_commit.commit_id.into(),
             change_id: new_commit.change_id.map(Into::into),
             branch: branch_name,

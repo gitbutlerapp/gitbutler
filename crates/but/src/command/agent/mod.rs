@@ -25,7 +25,7 @@ mod plan;
 mod policy;
 #[cfg(test)]
 mod tests;
-mod uninstall;
+pub(crate) mod uninstall;
 
 use files::upsert_managed_block_file;
 use plan::{AgentTarget, Plan};
@@ -159,7 +159,7 @@ fn print_cancelled(out: &mut OutputChannel) -> Result<()> {
 
 /// The default instructions that `but agent setup --print` prints.
 #[must_use]
-struct PolicyOutcome(String);
+pub(crate) struct PolicyOutcome(String);
 
 impl CliOutputHuman for PolicyOutcome {
     fn on_human(
@@ -173,9 +173,18 @@ impl CliOutputHuman for PolicyOutcome {
     }
 }
 
+/// The output of `but agent setup --print --json`.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct PolicyJson {
+    /// The default instructions for coding agents, as Markdown.
+    policy: String,
+}
+
 impl CliOutput for PolicyOutcome {
-    fn on_json(self) -> impl serde::Serialize {
-        serde_json::json!({ "policy": self.0 })
+    type Json = PolicyJson;
+
+    fn on_json(self) -> PolicyJson {
+        PolicyJson { policy: self.0 }
     }
 }
 

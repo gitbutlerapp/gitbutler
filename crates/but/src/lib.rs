@@ -48,6 +48,7 @@ pub use utils::binary_path::is_executed_as_but;
 mod alias;
 pub(crate) mod command;
 pub use command::legacy::status::{FilesStatusFlag, StatusFlags, json as status, workspace_status};
+mod json_schema;
 mod retired_syntax;
 pub mod theme;
 mod tui;
@@ -68,7 +69,28 @@ fn early_help_format(_args: &[OsString], agent_detected: bool) -> OutputFormat {
     }
 }
 
-fn parse_args_and_output_format(args: Vec<OsString>, agent_detected: bool) -> (Args, OutputFormat) {
+/// What the command line asks `but` to do.
+enum Invocation {
+    /// Run the command and print its output in this format.
+    Run {
+        args: Args,
+        output_format: OutputFormat,
+        /// What the command can print with `--json`, if it takes `--json`.
+        json_outputs: Option<Vec<json_schema::JsonOutput>>,
+    },
+    /// Print the JSON schema of a command's `--json` output without running it.
+    PrintJsonSchema(schemars::Schema),
+}
+
+fn parse_invocation(args: Vec<OsString>, agent_detected: bool) -> Invocation {
+    match json_schema::parse_request(&args) {
+        Some(Ok(schema)) => return Invocation::PrintJsonSchema(schema),
+        Some(Err(err)) => {
+            utils::metrics::emit_parse_error(&args, &err, false);
+            err.exit()
+        }
+        None => {}
+    }
     let command = Args::command();
     let matches = match command.try_get_matches_from(&args) {
         Ok(matches) => matches,
@@ -150,7 +172,11 @@ fn parse_args_and_output_format(args: Vec<OsString>, agent_detected: bool) -> (A
         err.exit()
     });
 
-    (parsed, output_format)
+    Invocation::Run {
+        args: parsed,
+        output_format,
+        json_outputs: json_schema::outputs(&json_schema::command_path(&matches)),
+    }
 }
 
 /// The output format the parsed command line asks for, or the error for `--json` before a
@@ -168,16 +194,16 @@ fn output_format(
         agent: agent_detected,
     };
     let from_env = OutputFormat::try_from_env(agent_detected).unwrap_or(human);
-    let cmd = match args.cmd.as_ref() {
+    match args.cmd.as_ref() {
         // Without a subcommand, `but` runs the default alias, so `--json` has no later position.
         None if args.json_before_subcommand => return Ok(OutputFormat::Json),
         None => return Ok(from_env),
         // An external command is only known to exist at dispatch, which reports an unknown or
         // removed one. `--json` never reached external commands.
         Some(Subcommands::External(_)) => return Ok(human),
-        Some(cmd) => cmd,
-    };
-    let Some(json_arg) = cmd.json_arg() else {
+        Some(_) => {}
+    }
+    if json_schema::outputs(&json_schema::command_path(matches)).is_none() {
         if args.json_before_subcommand {
             let mut err = Args::command().error(
                 clap::error::ErrorKind::UnknownArgument,
@@ -194,14 +220,19 @@ fn output_format(
             return Err(err);
         }
         return Ok(human);
-    };
+    }
     if args.json_before_subcommand {
         print_err_infallible(retired_syntax::leading_json_hint(
             &subcommand_path(matches),
             agent_detected,
         ));
     }
-    Ok(if json_arg.json || args.json_before_subcommand {
+    // `--json` is global, so the innermost subcommand has it wherever it was given.
+    let json = matches!(
+        json_schema::leaf(matches).try_get_one::<bool>("json"),
+        Ok(Some(true))
+    );
+    Ok(if json || args.json_before_subcommand {
         OutputFormat::Json
     } else {
         from_env
@@ -210,10 +241,7 @@ fn output_format(
 
 /// The names of the subcommands on the command line, such as `worktree list`.
 fn subcommand_path(matches: &clap::ArgMatches) -> String {
-    std::iter::successors(matches.subcommand(), |(_, matches)| matches.subcommand())
-        .map(|(name, _)| name)
-        .collect::<Vec<_>>()
-        .join(" ")
+    json_schema::command_path(matches).join(" ")
 }
 
 fn should_detect_terminal_theme(
@@ -223,7 +251,9 @@ fn should_detect_terminal_theme(
 ) -> bool {
     stdout_is_terminal
         && !agent_detected
-        && !args.iter().any(|arg| arg == "--json")
+        && !args
+            .iter()
+            .any(|arg| arg == "--json" || arg == "--json-schema")
         && !matches!(
             OutputFormat::try_from_env(agent_detected),
             Some(OutputFormat::Json)
@@ -343,7 +373,17 @@ pub async fn handle_args(args: impl Iterator<Item = OsString>) -> Result<()> {
         return Ok(());
     }
 
-    let (mut args, output_format) = parse_args_and_output_format(args, agent_detected);
+    let (mut args, output_format, json_outputs) = match parse_invocation(args, agent_detected) {
+        Invocation::Run {
+            args,
+            output_format,
+            json_outputs,
+        } => (args, output_format, json_outputs),
+        Invocation::PrintJsonSchema(schema) => {
+            OutputChannel::new(OutputFormat::Json).write_value(schema)?;
+            return Ok(());
+        }
+    };
     let _tracing_appender_worker_guard = if args.trace > 0 {
         trace::init(args.trace, args.log_file.as_deref())?
     } else {
@@ -365,6 +405,12 @@ pub async fn handle_args(args: impl Iterator<Item = OsString>) -> Result<()> {
 
     let mut out = OutputChannel::new(output_format);
     out.set_full_error_chain(watwat);
+    out.set_json_outputs(json_outputs.map(|outputs| {
+        outputs
+            .iter()
+            .map(json_schema::JsonOutput::type_id)
+            .collect()
+    }));
     if matches!(
         &args.cmd,
         Some(Subcommands::Status { .. }) | Some(Subcommands::Diff(..))
@@ -1893,9 +1939,9 @@ fn run_agentlog_command(
 
 /// The report of an agentlog command, printed with its `Display` implementation.
 #[must_use]
-struct AgentLogOutcome<T>(T);
+struct AgentLogOutcome(but_agentlog::AgentLogOutput);
 
-impl<T: std::fmt::Display> utils::CliOutputHuman for AgentLogOutcome<T> {
+impl utils::CliOutputHuman for AgentLogOutcome {
     fn on_human(
         self,
         out: &mut dyn utils::WriteWithUtils,
@@ -1907,8 +1953,10 @@ impl<T: std::fmt::Display> utils::CliOutputHuman for AgentLogOutcome<T> {
     }
 }
 
-impl<T: std::fmt::Display + serde::Serialize> utils::CliOutput for AgentLogOutcome<T> {
-    fn on_json(self) -> impl serde::Serialize {
+impl utils::CliOutput for AgentLogOutcome {
+    type Json = but_agentlog::AgentLogOutput;
+
+    fn on_json(self) -> but_agentlog::AgentLogOutput {
         self.0
     }
 }
@@ -1979,6 +2027,9 @@ fn run_status_after(
     invoked_from: Option<InvokedFrom>,
 ) {
     use crate::command::legacy::status::StatusFlags;
+
+    // The status is outside the command's `--json-schema`, which rejects `--status-after`.
+    out.set_json_outputs(None);
 
     if let Err(err) = ctx.invalidate_workspace_cache() {
         eprintln!("warning: failed to write status after mutation: {err}");
@@ -2062,6 +2113,20 @@ pub use utils::detect_agent::ENVIRONMENT_VARIABLES as AGENT_ENVIRONMENT_VARIABLE
 mod tests {
     use super::*;
 
+    fn parse_args_and_output_format(
+        args: Vec<OsString>,
+        agent_detected: bool,
+    ) -> (Args, OutputFormat) {
+        match parse_invocation(args, agent_detected) {
+            Invocation::Run {
+                args,
+                output_format,
+                json_outputs: _,
+            } => (args, output_format),
+            Invocation::PrintJsonSchema(_) => panic!("expected a command to run"),
+        }
+    }
+
     #[test]
     fn repository_discovery_errors_keep_their_classification() -> anyhow::Result<()> {
         let tmp = tempfile::tempdir()?;
@@ -2144,6 +2209,14 @@ mod tests {
             assert!(
                 !should_detect_terminal_theme(&os_args(&["but", "status", "--json"]), false, true),
                 "a JSON command should not query the terminal"
+            );
+            assert!(
+                !should_detect_terminal_theme(
+                    &os_args(&["but", "status", "--json-schema"]),
+                    false,
+                    true
+                ),
+                "a JSON schema request should not query the terminal"
             );
             assert!(
                 !should_detect_terminal_theme(&os_args(&["but", "status"]), false, false),

@@ -320,7 +320,9 @@ impl CliOutputHuman for OplogOutcome {
 }
 
 impl CliOutput for OplogOutcome {
-    fn on_json(self) -> impl serde::Serialize {
+    type Json = Vec<Snapshot>;
+
+    fn on_json(self) -> Vec<Snapshot> {
         self.snapshots
     }
 }
@@ -401,7 +403,9 @@ impl CliOutputHuman for RestoreOutcome {
 }
 
 impl CliOutput for RestoreOutcome {
-    fn on_json(self) -> impl serde::Serialize {}
+    type Json = ();
+
+    fn on_json(self) {}
 }
 
 pub(crate) fn create_snapshot(
@@ -453,12 +457,33 @@ impl CliOutputHuman for SnapshotOutcome {
     }
 }
 
+/// The output of `but oplog snapshot --json`.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct SnapshotJson {
+    /// The full hash of the new snapshot.
+    snapshot_id: String,
+    /// The snapshot message, empty when none was given.
+    message: String,
+    /// The operation that ran.
+    operation: SnapshotOperationJson,
+}
+
+/// The operation `but oplog snapshot` ran.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) enum SnapshotOperationJson {
+    /// A snapshot was created.
+    #[serde(rename = "create_snapshot")]
+    CreateSnapshot,
+}
+
 impl CliOutput for SnapshotOutcome {
-    fn on_json(self) -> impl serde::Serialize {
-        serde_json::json!({
-            "snapshot_id": self.snapshot_id.to_string(),
-            "message": self.message.unwrap_or_default(),
-            "operation": "create_snapshot"
-        })
+    type Json = SnapshotJson;
+
+    fn on_json(self) -> SnapshotJson {
+        SnapshotJson {
+            snapshot_id: self.snapshot_id.to_string(),
+            message: self.message.unwrap_or_default(),
+            operation: SnapshotOperationJson::CreateSnapshot,
+        }
     }
 }

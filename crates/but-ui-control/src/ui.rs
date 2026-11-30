@@ -20,6 +20,7 @@ pub const OPEN: &str = "ui.open";
 pub const CLOSE: &str = "ui.close";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
 pub struct State {
     pub navigator: bool,
     pub detail: bool,
@@ -32,6 +33,7 @@ pub struct State {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
 pub struct Row {
     pub project: Option<String>,
     pub kind: String,
@@ -41,6 +43,7 @@ pub struct Row {
 /// How a row lays out its tiles: the page it shows itself, its home tile, and any pinned
 /// beside it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
 pub struct Layout {
     pub row: Row,
     /// It's the one on screen: the selected row's, while the detail shows.
@@ -54,6 +57,7 @@ pub struct Layout {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
 pub struct Tile {
     /// Its number, which it keeps until it closes, wherever it moves and whatever it shows. A
     /// tile opened again gets a new one, and the numbers start over with the app.
@@ -67,6 +71,7 @@ pub struct Tile {
 
 /// Fractions of the room the tiles share.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
 pub struct Area {
     pub left: f32,
     pub top: f32,
@@ -75,6 +80,7 @@ pub struct Area {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
 pub struct Keys {
     pub tile: Option<String>,
     pub pane: Option<String>,
@@ -83,6 +89,7 @@ pub struct Keys {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
 pub struct ActionInfo {
     pub name: String,
     pub title: String,
@@ -108,6 +115,7 @@ pub struct SelectParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
 pub struct FocusParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile: Option<String>,
@@ -145,6 +153,7 @@ pub struct ReadParams {
 
 /// What a terminal shows, and what the program running in it says it's doing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
 pub struct Read {
     pub title: String,
     pub status: TerminalStatus,
@@ -155,6 +164,7 @@ pub struct Read {
 /// What the program running in a terminal reports it's doing, as Claude Code does with its
 /// progress. A program that reports nothing, as a shell's commands, stays `idle`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum TerminalStatus {
     Idle,
@@ -203,6 +213,7 @@ pub enum Open {
 
 /// The tile `ui.open` opened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
 pub struct Opened {
     pub id: String,
     pub shows: Row,

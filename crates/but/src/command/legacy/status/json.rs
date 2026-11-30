@@ -24,7 +24,8 @@ use crate::{
 
 use super::StatusContext;
 
-#[derive(Clone, Debug, Serialize)]
+/// The output of `but status --json`.
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceStatus {
     /// Represents uncommitted changes that are not assigned to any stack
@@ -43,7 +44,7 @@ pub struct WorkspaceStatus {
 }
 
 /// A linked worktree with the commits it owns exclusively.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Worktree {
     /// The CLI ID of the worktree's top branch; `<cliId>:@` names its uncommitted area,
@@ -61,7 +62,7 @@ pub struct Worktree {
 }
 
 /// What a linked worktree's commits rest on, and whether that is inside the workspace.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeBase {
     pub commit_id: String,
@@ -75,7 +76,7 @@ pub struct WorktreeBase {
 }
 
 /// Represents the state of the upstream branch compared to the merge base
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpstreamState {
     /// The number of commits the upstream is ahead of the merge base
@@ -109,7 +110,8 @@ impl WorkspaceStatus {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// A stack of branches applied in the workspace.
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Stack {
     /// A unique ID specific to the current state of the workspace, to be used by other CLI operations (e.g `squash`)
@@ -133,7 +135,8 @@ impl Stack {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// A branch in a stack or a linked worktree.
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Branch {
     /// A unique ID specific to the current state of the workspace, to be used by other CLI operations (e.g `squash`)
@@ -158,7 +161,7 @@ pub struct Branch {
 }
 
 /// The aggregated status of CI checks associated with a branch.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Ci {
     /// Titles of CI checks that are currently pending or still running
@@ -173,7 +176,8 @@ pub struct Ci {
     pub conclusion: CiConclusion,
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// Whether the CI checks of a branch are still running.
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum CiStatus {
     /// All CI checks have finished running, regardless of whether they passed or failed.
@@ -182,7 +186,8 @@ pub enum CiStatus {
     InProgress,
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// The overall result of the completed CI checks of a branch.
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum CiConclusion {
     /// At least one required CI check failed or reported an error.
@@ -194,7 +199,8 @@ pub enum CiConclusion {
     Unknown,
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// Whether a branch can be integrated cleanly with the upstream.
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum MergeStatus {
     /// The branch can be cleanly merged or rebased onto the upstream
@@ -210,7 +216,8 @@ pub enum MergeStatus {
     Empty,
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// The push status of a branch.
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum BranchStatus {
     /// Can push, but there are no changes to be pushed
@@ -225,7 +232,8 @@ pub enum BranchStatus {
     Integrated,
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// A commit.
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Commit {
     /// A unique ID specific to the current state of the workspace, to be used by other CLI operations (e.g `squash`)
@@ -250,7 +258,8 @@ pub struct Commit {
     pub changes: Option<Vec<FileChange>>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// A changed file.
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FileChange {
     /// A unique ID specific to the current state of the workspace, to be used by other CLI operations (e.g `squash`)
@@ -260,7 +269,8 @@ pub struct FileChange {
     pub change_type: ChangeType,
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// How a file changed.
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ChangeType {
     /// The file was newly added (it was not tracked before)

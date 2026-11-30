@@ -84,60 +84,80 @@ impl CliOutputHuman for RewordOutcome {
     }
 }
 
-impl CliOutput for RewordOutcome {
-    fn on_json(self) -> impl Serialize {
-        #[derive(Serialize)]
-        #[serde(
-            tag = "type",
-            rename_all = "camelCase",
-            rename_all_fields = "camelCase"
-        )]
-        enum Output {
-            CommitUpdated {
-                changed: bool,
-                source_commit_id: HexHash,
-                #[serde(skip_serializing_if = "Option::is_none")]
-                source_change_id: Option<ChangeIdString>,
-                new_commit_id: HexHash,
-                #[serde(skip_serializing_if = "Option::is_none")]
-                new_change_id: Option<ChangeIdString>,
-            },
-            CommitUnchanged {
-                changed: bool,
-                commit_id: HexHash,
-                #[serde(skip_serializing_if = "Option::is_none")]
-                change_id: Option<ChangeIdString>,
-            },
-            BranchRenamed {
-                changed: bool,
-                old_branch_name: String,
-                new_branch_name: String,
-            },
-            BranchUnchanged {
-                changed: bool,
-                branch_name: String,
-            },
-        }
+/// The output of `but _reword2 --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Reword2Json {
+    /// The commit message changed, which rewrote the commit.
+    CommitUpdated {
+        /// Always true.
+        changed: bool,
+        /// The full hash of the commit before the reword.
+        source_commit_id: HexHash,
+        /// The change ID of the commit before the reword.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        source_change_id: Option<ChangeIdString>,
+        /// The full hash of the reworded commit.
+        new_commit_id: HexHash,
+        /// The change ID of the reworded commit.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        new_change_id: Option<ChangeIdString>,
+    },
+    /// The commit message was already the requested message.
+    CommitUnchanged {
+        /// Always false.
+        changed: bool,
+        /// The full hash of the commit.
+        commit_id: HexHash,
+        /// The change ID of the commit.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        change_id: Option<ChangeIdString>,
+    },
+    /// The branch was renamed.
+    BranchRenamed {
+        /// Always true.
+        changed: bool,
+        /// The short name of the branch before the rename.
+        old_branch_name: String,
+        /// The new short name of the branch.
+        new_branch_name: String,
+    },
+    /// The branch already had the requested name.
+    BranchUnchanged {
+        /// Always false.
+        changed: bool,
+        /// The short name of the branch.
+        branch_name: String,
+    },
+}
 
+impl CliOutput for RewordOutcome {
+    type Json = Reword2Json;
+
+    fn on_json(self) -> Reword2Json {
         match self {
-            RewordOutcome::CommitUpdated { target, new_commit } => Output::CommitUpdated {
+            RewordOutcome::CommitUpdated { target, new_commit } => Reword2Json::CommitUpdated {
                 changed: true,
                 source_commit_id: target.commit_id.into(),
                 source_change_id: target.change_id.map(Into::into),
                 new_commit_id: new_commit.commit_id.into(),
                 new_change_id: new_commit.change_id.map(Into::into),
             },
-            RewordOutcome::CommitUnchanged { target } => Output::CommitUnchanged {
+            RewordOutcome::CommitUnchanged { target } => Reword2Json::CommitUnchanged {
                 changed: false,
                 commit_id: target.commit_id.into(),
                 change_id: target.change_id.map(Into::into),
             },
-            RewordOutcome::BranchRenamed { old_name, new_name } => Output::BranchRenamed {
+            RewordOutcome::BranchRenamed { old_name, new_name } => Reword2Json::BranchRenamed {
                 changed: true,
                 old_branch_name: old_name.shorten().to_string(),
                 new_branch_name: new_name,
             },
-            RewordOutcome::BranchUnchanged { name } => Output::BranchUnchanged {
+            RewordOutcome::BranchUnchanged { name } => Reword2Json::BranchUnchanged {
                 changed: false,
                 branch_name: name.shorten().to_string(),
             },

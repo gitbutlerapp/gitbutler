@@ -6,7 +6,12 @@ pub struct Platform {
     pub cmd: Option<Subcommands>,
 }
 
-#[derive(Debug, clap::Subcommand)]
+#[derive(Debug, clap::Subcommand, strum::EnumDiscriminants)]
+#[strum_discriminants(
+    name(SubcommandDiscriminant),
+    derive(strum::EnumString),
+    strum(serialize_all = "kebab-case")
+)]
 pub enum Subcommands {
     /// Configure GitButler skills and workflow instructions for coding agents.
     ///

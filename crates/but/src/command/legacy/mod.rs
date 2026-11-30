@@ -126,7 +126,7 @@ pub(crate) fn commit_summary(commit: &gix::objs::CommitRef<'_>) -> String {
 }
 
 /// A summarized file change used by legacy show-style command output.
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct FileChange {
     /// The repository-relative path of the changed file.
     path: String,

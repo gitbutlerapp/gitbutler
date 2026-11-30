@@ -49,7 +49,7 @@ impl From<AiKeyOption> for String {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum AiScope {
+pub(crate) enum AiScope {
     Global,
     Local,
 }
@@ -155,14 +155,16 @@ async fn show_overview(ctx: &mut Context) -> Result<OverviewOutcome> {
     })
 }
 
-#[derive(Serialize)]
+/// A forge account the CLI is authenticated with.
+#[derive(Serialize, schemars::JsonSchema)]
 struct ForgeAccountInfo {
+    /// The forge, as `GitHub`.
     provider: String,
     username: String,
 }
 
 #[must_use]
-struct OverviewOutcome {
+pub(crate) struct OverviewOutcome {
     user_info: UserConfigInfo,
     target_branch: Option<String>,
     forge_accounts: Vec<ForgeAccountInfo>,
@@ -244,17 +246,26 @@ impl CliOutputHuman for OverviewOutcome {
     }
 }
 
+/// The output of `but config --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct ConfigOverviewJson {
+    /// The Git `user.name`.
+    name: Option<String>,
+    /// The Git `user.email`.
+    email: Option<String>,
+    /// The command that opens an editor, null when the built-in editor is used.
+    editor: Option<String>,
+    /// The name of the target branch, null when none is set.
+    target_branch: Option<String>,
+    /// The GitHub accounts the CLI is authenticated with.
+    forge_accounts: Vec<ForgeAccountInfo>,
+}
+
 impl CliOutput for OverviewOutcome {
-    fn on_json(self) -> impl Serialize {
-        #[derive(Serialize)]
-        struct ConfigOverview {
-            name: Option<String>,
-            email: Option<String>,
-            editor: Option<String>,
-            target_branch: Option<String>,
-            forge_accounts: Vec<ForgeAccountInfo>,
-        }
-        ConfigOverview {
+    type Json = ConfigOverviewJson;
+
+    fn on_json(self) -> ConfigOverviewJson {
+        ConfigOverviewJson {
             name: self.user_info.name,
             email: self.user_info.email,
             editor: self.user_info.editor,
@@ -356,9 +367,20 @@ impl CliOutputHuman for MetricsOutcome {
     }
 }
 
+/// The output of `but config metrics --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct MetricsJson {
+    /// Whether GitButler sends usage metrics.
+    app_metrics_enabled: bool,
+}
+
 impl CliOutput for MetricsOutcome {
-    fn on_json(self) -> impl Serialize {
-        serde_json::json!({ "app_metrics_enabled": self.enabled })
+    type Json = MetricsJson;
+
+    fn on_json(self) -> MetricsJson {
+        MetricsJson {
+            app_metrics_enabled: self.enabled,
+        }
     }
 }
 
@@ -448,19 +470,28 @@ impl CliOutputHuman for FeatureOutcome {
     }
 }
 
+/// The output of `but config feature --json`: each feature flag shown or set, by its key, mapped
+/// to whether it is enabled.
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct FeatureFlagsJson(
+    #[schemars(with = "std::collections::BTreeMap<String, bool>")]
+    indexmap::IndexMap<&'static str, bool>,
+);
+
 impl CliOutput for FeatureOutcome {
-    fn on_json(self) -> impl Serialize {
-        match self {
+    type Json = FeatureFlagsJson;
+
+    fn on_json(self) -> FeatureFlagsJson {
+        let flags = match self {
             FeatureOutcome::Set { flag, enabled } | FeatureOutcome::Get { flag, enabled } => {
-                serde_json::json!({ flag.as_json_key(): enabled })
+                indexmap::IndexMap::from([(flag.as_json_key(), enabled)])
             }
-            FeatureOutcome::List(flags) => serde_json::Value::Object(
-                flags
-                    .into_iter()
-                    .map(|(flag, enabled)| (flag.as_json_key().to_owned(), enabled.into()))
-                    .collect(),
-            ),
-        }
+            FeatureOutcome::List(flags) => flags
+                .into_iter()
+                .map(|(flag, enabled)| (flag.as_json_key(), enabled))
+                .collect(),
+        };
+        FeatureFlagsJson(flags)
     }
 }
 
@@ -482,16 +513,26 @@ pub(crate) fn load_app_settings_sync() -> Result<AppSettingsWithDiskSync> {
     AppSettingsWithDiskSync::new_with_customization(config_dir, None)
 }
 
-#[derive(serde::Serialize)]
+/// The user settings `but config user --json` shows.
+#[derive(serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct UserConfigInfo {
+    /// The Git `user.name`.
     name: Option<String>,
+    /// The Git `user.email`.
     email: Option<String>,
+    /// The command that opens an editor, null when the built-in editor is used.
     editor: Option<String>,
+    /// The config file `user.name` comes from, as `local` or `global`.
     #[serde(serialize_with = "serialize_config_source")]
+    #[schemars(with = "Option<String>")]
     name_scope: Option<gix::config::Source>,
+    /// The config file `user.email` comes from, as `local` or `global`.
     #[serde(serialize_with = "serialize_config_source")]
+    #[schemars(with = "Option<String>")]
     email_scope: Option<gix::config::Source>,
+    /// The config file `core.editor` comes from, as `local` or `global`.
     #[serde(serialize_with = "serialize_config_source")]
+    #[schemars(with = "Option<String>")]
     editor_scope: Option<gix::config::Source>,
 }
 
@@ -651,25 +692,85 @@ impl CliOutputHuman for UserConfigOutcome {
     }
 }
 
+/// The Git config file a setting was written to.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ConfigScopeJson {
+    /// The user's global config.
+    Global,
+    /// The repository's config.
+    Local,
+}
+
+impl ConfigScopeJson {
+    fn from_global(global: bool) -> ConfigScopeJson {
+        if global {
+            ConfigScopeJson::Global
+        } else {
+            ConfigScopeJson::Local
+        }
+    }
+}
+
+impl From<AiScope> for ConfigScopeJson {
+    fn from(scope: AiScope) -> ConfigScopeJson {
+        match scope {
+            AiScope::Global => ConfigScopeJson::Global,
+            AiScope::Local => ConfigScopeJson::Local,
+        }
+    }
+}
+
+/// What `but config user unset --json` did.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum UnsetActionJson {
+    /// The setting was removed.
+    Unset,
+}
+
+/// The output of `but config user --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub(crate) enum UserConfigJson {
+    /// The user settings, when showing them.
+    Show(UserConfigInfo),
+    /// The setting `but config user set` wrote.
+    Set {
+        /// The Git config key, as `user.name`.
+        key: &'static str,
+        value: String,
+        scope: ConfigScopeJson,
+    },
+    /// The setting `but config user unset` removed.
+    Unset {
+        /// The Git config key, as `user.name`.
+        key: &'static str,
+        action: UnsetActionJson,
+        scope: ConfigScopeJson,
+    },
+}
+
 impl CliOutput for UserConfigOutcome {
-    fn on_json(self) -> impl Serialize {
-        let scope = |global| if global { "global" } else { "local" };
+    type Json = UserConfigJson;
+
+    fn on_json(self) -> UserConfigJson {
         match self {
-            UserConfigOutcome::Show(user_info) => serde_json::json!(user_info),
+            UserConfigOutcome::Show(user_info) => UserConfigJson::Show(user_info),
             UserConfigOutcome::Set {
                 git_key,
                 value,
                 global,
-            } => serde_json::json!({
-                "key": git_key,
-                "value": value,
-                "scope": scope(global)
-            }),
-            UserConfigOutcome::Unset { git_key, global } => serde_json::json!({
-                "key": git_key,
-                "action": "unset",
-                "scope": scope(global)
-            }),
+            } => UserConfigJson::Set {
+                key: git_key,
+                value,
+                scope: ConfigScopeJson::from_global(global),
+            },
+            UserConfigOutcome::Unset { git_key, global } => UserConfigJson::Unset {
+                key: git_key,
+                action: UnsetActionJson::Unset,
+                scope: ConfigScopeJson::from_global(global),
+            },
         }
     }
 }
@@ -777,9 +878,20 @@ impl CliOutputHuman for GithubStacksOutcome {
     }
 }
 
+/// The output of `but config forge github-stacks --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct GithubStacksJson {
+    /// Whether the repository uses GitHub's native stacked pull requests.
+    mode: GitHubStackingMode,
+}
+
 impl CliOutput for GithubStacksOutcome {
-    fn on_json(self) -> impl Serialize {
-        serde_json::json!({ "mode": self.configured })
+    type Json = GithubStacksJson;
+
+    fn on_json(self) -> GithubStacksJson {
+        GithubStacksJson {
+            mode: self.configured,
+        }
     }
 }
 
@@ -863,7 +975,7 @@ fn write_forge_accounts_section(
 }
 
 #[must_use]
-struct ForgeAccountsOutcome {
+pub(crate) struct ForgeAccountsOutcome {
     no_accounts: bool,
     accounts: Vec<ForgeAccount>,
     /// Whether the credential checks the human output printed found a problem.
@@ -927,16 +1039,31 @@ impl CliOutputHuman for ForgeAccountsOutcome {
     }
 }
 
+/// The output of `but config forge --json` and `but config forge list-users --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct ForgeAccountsJson {
+    /// The forge accounts the CLI is authenticated with.
+    accounts: Vec<ForgeAccount>,
+}
+
 impl CliOutput for ForgeAccountsOutcome {
-    fn on_json(self) -> impl Serialize {
-        serde_json::json!({ "accounts": self.accounts })
+    type Json = ForgeAccountsJson;
+
+    fn on_json(self) -> ForgeAccountsJson {
+        ForgeAccountsJson {
+            accounts: self.accounts,
+        }
     }
 }
 
-#[derive(Serialize)]
+/// A forge account the CLI is authenticated with.
+#[derive(Serialize, schemars::JsonSchema)]
 struct ForgeAccount {
+    /// The forge, as `GitHub` or `GitLab`.
     provider: String,
+    /// The account's username, with `@host` for a self-hosted forge, or the email for Bitbucket.
     username: String,
+    /// How the account authenticates, as `OAuth` or `Personal Access Token`.
     account_type: String,
 }
 
@@ -1425,7 +1552,7 @@ async fn check_gitbutler_code_accounts(
 }
 
 #[derive(Debug, Clone)]
-enum AccountToForget {
+pub(crate) enum AccountToForget {
     GitHub(but_github::GithubAccountIdentifier),
     GitLab(but_gitlab::GitlabAccountIdentifier),
     Bitbucket(but_bitbucket::BitbucketAccountIdentifier),
@@ -1534,7 +1661,7 @@ async fn forge_forget(username: Option<String>, out: &mut OutputChannel) -> CliR
 }
 
 #[must_use]
-enum ForgetOutcome {
+pub(crate) enum ForgetOutcome {
     /// No known account matched `username`, or there are no accounts if it's `None`.
     NoMatch {
         username: Option<String>,
@@ -1567,13 +1694,22 @@ impl CliOutputHuman for ForgetOutcome {
     }
 }
 
+/// The output of `but config forge forget --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct ForgetJson {
+    /// The accounts that were forgotten, empty when none matched or none were picked.
+    forgotten: Vec<ForgeAccount>,
+}
+
 impl CliOutput for ForgetOutcome {
-    fn on_json(self) -> impl Serialize {
+    type Json = ForgetJson;
+
+    fn on_json(self) -> ForgetJson {
         let forgotten: Vec<ForgeAccount> = match self {
             ForgetOutcome::NoMatch { .. } | ForgetOutcome::NoneSelected => Vec::new(),
             ForgetOutcome::Forgot(accounts) => accounts.iter().map(ForgeAccount::from).collect(),
         };
-        serde_json::json!({ "forgotten": forgotten })
+        ForgetJson { forgotten }
     }
 }
 
@@ -1617,7 +1753,7 @@ fn show_ai_config(repo: Option<&gix::Repository>, scope: AiScope) -> Result<AiCo
 }
 
 #[must_use]
-enum AiConfigOutcome {
+pub(crate) enum AiConfigOutcome {
     Show {
         info: Box<AiConfigInfo>,
         scope: AiScope,
@@ -1726,14 +1862,30 @@ impl CliOutputHuman for AiConfigOutcome {
     }
 }
 
+/// The output of `but config ai --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub(crate) enum AiConfigJson {
+    /// The AI settings, when showing them.
+    Show(Box<AiConfigInfo>),
+    /// The provider a `but config ai <provider>` command configured.
+    Set {
+        /// The provider as Git config stores it, as `openai` or `ollama`.
+        provider: &'static str,
+        scope: ConfigScopeJson,
+    },
+}
+
 impl CliOutput for AiConfigOutcome {
-    fn on_json(self) -> impl Serialize {
+    type Json = AiConfigJson;
+
+    fn on_json(self) -> AiConfigJson {
         match self {
-            AiConfigOutcome::Show { info, scope: _ } => serde_json::json!(info),
-            AiConfigOutcome::Set { provider, scope } => serde_json::json!({
-                "provider": provider.as_git_config_value(),
-                "scope": scope.as_str(),
-            }),
+            AiConfigOutcome::Show { info, scope: _ } => AiConfigJson::Show(info),
+            AiConfigOutcome::Set { provider, scope } => AiConfigJson::Set {
+                provider: provider.as_git_config_value(),
+                scope: scope.into(),
+            },
         }
     }
 }
@@ -2174,7 +2326,7 @@ pub(crate) fn set_target(
 }
 
 /// A project's target branch, as `but config target` shows it.
-struct Target {
+pub(crate) struct Target {
     branch_name: String,
     remote_url: Option<String>,
     base_sha: String,
@@ -2182,7 +2334,7 @@ struct Target {
 
 /// What `but config target` shows or changed.
 #[must_use]
-enum TargetOutcome {
+pub(crate) enum TargetOutcome {
     /// The project has no target branch.
     Unset,
     /// The current target branch.
@@ -2249,10 +2401,32 @@ impl CliOutputHuman for TargetOutcome {
     }
 }
 
+/// The output of `but config target --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub(crate) enum TargetJson {
+    /// The project has no target branch.
+    Unset {
+        /// Always null.
+        branch: (),
+    },
+    /// The target branch, shown or just set.
+    Target {
+        /// The target branch's name, as `origin/main`.
+        branch: String,
+        /// The URL of the target branch's remote.
+        remote_url: Option<String>,
+        /// The full hash of the commit the workspace is based on.
+        sha: String,
+    },
+}
+
 impl CliOutput for TargetOutcome {
-    fn on_json(self) -> impl Serialize {
+    type Json = TargetJson;
+
+    fn on_json(self) -> TargetJson {
         match self {
-            TargetOutcome::Unset => serde_json::json!({ "branch": null }),
+            TargetOutcome::Unset => TargetJson::Unset { branch: () },
             TargetOutcome::Shown(Target {
                 branch_name,
                 remote_url,
@@ -2262,11 +2436,11 @@ impl CliOutput for TargetOutcome {
                 branch_name,
                 remote_url,
                 base_sha,
-            }) => serde_json::json!({
-                "branch": branch_name,
-                "remote_url": remote_url,
-                "sha": base_sha,
-            }),
+            }) => TargetJson::Target {
+                branch: branch_name,
+                remote_url,
+                sha: base_sha,
+            },
         }
     }
 }
@@ -2314,7 +2488,7 @@ fn push_remote_config(ctx: &mut Context, remote: Option<String>) -> Result<PushR
 }
 
 #[must_use]
-enum PushRemoteOutcome {
+pub(crate) enum PushRemoteOutcome {
     Show {
         push_remote: String,
         /// Whether the push remote is set rather than inherited from the target.
@@ -2351,17 +2525,39 @@ impl CliOutputHuman for PushRemoteOutcome {
     }
 }
 
+/// The output of `but config push-remote --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub(crate) enum PushRemoteJson {
+    /// The push remote, when showing it.
+    Show {
+        /// The name of the remote branches are pushed to.
+        push_remote: String,
+        /// Whether the push remote is set rather than inherited from the target.
+        explicit: bool,
+    },
+    /// The push remote that was set.
+    Set {
+        /// The name of the remote branches are pushed to.
+        push_remote: String,
+    },
+}
+
 impl CliOutput for PushRemoteOutcome {
-    fn on_json(self) -> impl Serialize {
+    type Json = PushRemoteJson;
+
+    fn on_json(self) -> PushRemoteJson {
         match self {
             PushRemoteOutcome::Show {
                 push_remote,
                 explicitly_configured,
-            } => serde_json::json!({
-                "push_remote": push_remote,
-                "explicit": explicitly_configured,
-            }),
-            PushRemoteOutcome::Set(remote) => serde_json::json!({ "push_remote": remote }),
+            } => PushRemoteJson::Show {
+                push_remote,
+                explicit: explicitly_configured,
+            },
+            PushRemoteOutcome::Set(remote) => PushRemoteJson::Set {
+                push_remote: remote,
+            },
         }
     }
 }

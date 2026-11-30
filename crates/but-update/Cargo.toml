@@ -10,6 +10,10 @@ description = "A crate with functionality for updating of the application itself
 [lib]
 doctest = true
 
+[features]
+## Derive `schemars::JsonSchema` on types that are part of the output of other tools.
+export-schema = ["dep:schemars"]
+
 [dependencies]
 but-http.workspace = true
 but-settings.workspace = true
@@ -24,6 +28,7 @@ tokio = { workspace = true, features = ["rt-multi-thread"] }
 sha2.workspace = true
 machine-uid = "0.5.4"
 chrono = { workspace = true, features = ["serde", "clock"] }
+schemars = { workspace = true, optional = true }
 
 [lints]
 workspace = true

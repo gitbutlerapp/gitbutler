@@ -236,23 +236,34 @@ pub struct CommitAbsorption {
 #[cfg(feature = "export-schema")]
 but_schemars::register_sdk_type!(CommitAbsorption);
 
+/// A file whose changes are absorbed into a commit.
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
 pub struct JsonFileAbsorption {
     pub path: String,
+    /// The absorbed hunk ranges, like `@1,2 +1,3`, or `(binary or large file)` when there are no hunks.
     pub hunks: Vec<String>,
 }
 
+/// The changes absorbed into one commit.
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
 pub struct JsonCommitAbsorption {
+    /// The full hash of the commit the changes are absorbed into.
     pub commit_id: String,
+    /// The first line of the commit message.
     pub commit_summary: String,
     pub reason: AbsorptionReason,
+    /// A human readable description of `reason`.
     pub reason_description: String,
     pub files: Vec<JsonFileAbsorption>,
 }
 
+/// The plan of which changes are absorbed into which commits.
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
 pub struct JsonAbsorbOutput {
+    /// The number of distinct files in the plan.
     pub total_files: usize,
     pub commits: Vec<JsonCommitAbsorption>,
 }

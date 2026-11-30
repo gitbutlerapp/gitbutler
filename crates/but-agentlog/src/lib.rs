@@ -10,7 +10,7 @@ mod skim;
 mod transcript;
 
 pub use agent::Agent;
-pub use cli::{Command, RelatedSessionTarget, run_from_dir};
+pub use cli::{AgentLogOutput, Command, CommandDiscriminant, RelatedSessionTarget, run_from_dir};
 
 #[cfg(test)]
 pub(crate) fn hide_global_git_config() {

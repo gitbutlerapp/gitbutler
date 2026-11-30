@@ -1232,6 +1232,7 @@ dependencies = [
  "but-path",
  "but-project-handle",
  "but-rebase",
+ "but-schemars",
  "but-secret",
  "but-settings",
  "but-testsupport",
@@ -1308,9 +1309,11 @@ dependencies = [
  "git-meta-lib",
  "gix",
  "hex",
+ "schemars 1.2.1",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "strum 0.27.2",
  "tempfile",
 ]
 
@@ -2207,6 +2210,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "but-path",
+ "schemars 1.2.1",
  "serde",
  "serde_json",
  "tempfile",
@@ -2237,6 +2241,7 @@ dependencies = [
  "chrono",
  "machine-uid",
  "reqwest",
+ "schemars 1.2.1",
  "serde",
  "serde_json",
  "sha2 0.10.9",

@@ -2,14 +2,16 @@ use serde::Serialize;
 
 const PREVIEW_TEXT_CHARS: usize = 320;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+/// The branches, reviews and changes seen while a turn was captured.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub(crate) struct ObservedTargetKeys {
     pub(crate) branches: Vec<String>,
     pub(crate) reviews: Vec<String>,
     pub(crate) changes: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// A shortened preview of a transcript record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub(crate) struct RecordPreview {
     pub(crate) timestamp: Option<String>,
     pub(crate) source_event_kind: Option<String>,

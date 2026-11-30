@@ -82,7 +82,9 @@ impl CliOutputHuman for UpdateOutcome {
 }
 
 impl CliOutput for UpdateOutcome {
-    fn on_json(self) -> impl serde::Serialize {
+    type Json = json::IntegrateBranchResult;
+
+    fn on_json(self) -> json::IntegrateBranchResult {
         self.result
     }
 }

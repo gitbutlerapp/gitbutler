@@ -433,7 +433,8 @@ fn agent_commit_json_uses_native_result_without_status_by_default() {
         .stdout_eq(snapbox::str![[r#"
 {
   "commitId": "ad3beae727eb9f82f063c32ccff084d97ad0fd5e",
-  "changeId": "ssvtnomvyusxrxwspzwsqkssnkmsnylz"
+  "changeId": "ssvtnomvyusxrxwspzwsqkssnkmsnylz",
+  "branch": null
 }
 
 "#]]);
@@ -452,7 +453,8 @@ fn non_agent_commit_json_uses_native_result() {
         .stdout_eq(snapbox::str![[r#"
 {
   "commitId": "ad3beae727eb9f82f063c32ccff084d97ad0fd5e",
-  "changeId": "ssvtnomvyusxrxwspzwsqkssnkmsnylz"
+  "changeId": "ssvtnomvyusxrxwspzwsqkssnkmsnylz",
+  "branch": null
 }
 
 "#]]);
@@ -471,7 +473,8 @@ fn commit_json_before_subcommand_still_prints_json_and_teaches_the_new_position(
         .stdout_eq(snapbox::str![[r#"
 {
   "commitId": "ad3beae727eb9f82f063c32ccff084d97ad0fd5e",
-  "changeId": "ssvtnomvyusxrxwspzwsqkssnkmsnylz"
+  "changeId": "ssvtnomvyusxrxwspzwsqkssnkmsnylz",
+  "branch": null
 }
 
 "#]])
@@ -502,9 +505,10 @@ fn commit_json_status_after_includes_committed_files() {
     let result = output["result"]
         .as_object()
         .expect("status-after result should be an object");
-    assert_eq!(result.len(), 2, "status-after must preserve result shape");
+    assert_eq!(result.len(), 3, "status-after must preserve result shape");
     assert!(result["commitId"].is_string());
     assert!(result["changeId"].is_string());
+    assert!(result["branch"].is_null());
     assert_eq!(
         find_branch(&output["status"], "A")["commits"][0]["changes"][0]["filePath"],
         "status-after.txt",
@@ -598,7 +602,8 @@ fn json_without_message_commits_with_empty_message_instead_of_editor() {
         .stdout_eq(snapbox::str![[r#"
 {
   "commitId": "ad3beae727eb9f82f063c32ccff084d97ad0fd5e",
-  "changeId": "ssvtnomvyusxrxwspzwsqkssnkmsnylz"
+  "changeId": "ssvtnomvyusxrxwspzwsqkssnkmsnylz",
+  "branch": null
 }
 
 "#]]);

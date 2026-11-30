@@ -25,7 +25,12 @@ pub struct Platform {
     pub json: crate::args::atoms::JsonArg,
 }
 
-#[derive(Debug, clap::Subcommand)]
+#[derive(Debug, clap::Subcommand, strum::EnumDiscriminants)]
+#[strum_discriminants(
+    name(SubcommandDiscriminant),
+    derive(strum::EnumString),
+    strum(serialize_all = "kebab-case")
+)]
 pub enum Subcommands {
     #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
     New(NewPlatform),

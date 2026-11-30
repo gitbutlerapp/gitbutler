@@ -10,7 +10,12 @@ pub struct Platform {
     pub json: crate::args::atoms::JsonArg,
 }
 
-#[derive(Debug, clap::Subcommand)]
+#[derive(Debug, clap::Subcommand, strum::EnumDiscriminants)]
+#[strum_discriminants(
+    name(SubcommandDiscriminant),
+    derive(strum::EnumString),
+    strum(serialize_all = "kebab-case")
+)]
 pub enum Subcommands {
     /// List all configured aliases (default)
     List,

@@ -155,14 +155,19 @@ impl CliOutputHuman for RewordOutcome {
     }
 }
 
+/// The output of `but reword --json`, null unless a commit message changed.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct RewordJson {
+    /// The full hash of the reworded commit.
+    new_commit_id: String,
+}
+
 impl CliOutput for RewordOutcome {
-    fn on_json(self) -> impl serde::Serialize {
-        #[derive(serde::Serialize)]
-        struct Output {
-            new_commit_id: String,
-        }
+    type Json = Option<RewordJson>;
+
+    fn on_json(self) -> Option<RewordJson> {
         match self {
-            RewordOutcome::RewordedCommit { new_commit_id, .. } => Some(Output {
+            RewordOutcome::RewordedCommit { new_commit_id, .. } => Some(RewordJson {
                 new_commit_id: new_commit_id.to_string(),
             }),
             RewordOutcome::NamedAnonymousBranch { .. }

@@ -23,7 +23,12 @@ use crate::{
 const DEFAULT_TIMELINE_LIMIT: usize = 20;
 const DEFAULT_RECORD_LIMIT: usize = 20;
 
-#[derive(Debug, clap::Subcommand)]
+#[derive(Debug, clap::Subcommand, strum::EnumDiscriminants)]
+#[strum_discriminants(
+    name(CommandDiscriminant),
+    derive(strum::EnumString),
+    strum(serialize_all = "kebab-case")
+)]
 pub enum Command {
     /// Capture an agent transcript from hook input.
     Hook {
@@ -73,10 +78,25 @@ pub enum Command {
     Sync,
 }
 
-#[derive(Debug, Serialize)]
+/// The output of `but agentlog --json`.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[serde(transparent)]
+pub struct AgentLogOutput(CommandOutput);
+
+impl fmt::Display for AgentLogOutput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
+/// The output of `but agentlog --json`, which depends on the subcommand.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(untagged)]
 enum CommandOutput {
-    Message { message: String },
+    /// A plain message, printed by `but agentlog sync`.
+    Message {
+        message: String,
+    },
     Timeline(SessionTimeline),
     Records(SessionRecords),
     Skim(SkimReport),
@@ -186,11 +206,14 @@ impl RelatedSessionTarget {
     }
 }
 
-#[derive(Debug, Serialize)]
+/// The output of `but agentlog publish --json`.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 pub(crate) struct ShareReport {
+    /// The kind of target the sessions relate to: `branch`, `review` or `change`.
     target_kind: &'static str,
     target_value: String,
     target_key: String,
+    /// Whether this was a dry run that shared nothing.
     dry_run: bool,
     session_count: usize,
     turn_count: usize,
@@ -201,7 +224,8 @@ pub(crate) struct ShareReport {
     synced: bool,
 }
 
-#[derive(Debug, Serialize)]
+/// A local-only session that was shared, or would be in a dry run.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 struct ShareSession {
     session_key: String,
     turn_count: usize,
@@ -303,7 +327,11 @@ impl fmt::Display for ShareReport {
     }
 }
 
-pub fn run_from_dir(dir: &Path, command: Command) -> anyhow::Result<impl Serialize + fmt::Display> {
+pub fn run_from_dir(dir: &Path, command: Command) -> anyhow::Result<AgentLogOutput> {
+    run_command(dir, command).map(AgentLogOutput)
+}
+
+fn run_command(dir: &Path, command: Command) -> anyhow::Result<CommandOutput> {
     match command {
         Command::Hook { agent } => {
             let mut input = String::new();

@@ -225,40 +225,54 @@ impl CliOutputHuman for DiscardOutcome {
     }
 }
 
-impl CliOutput for DiscardOutcome {
-    fn on_json(self) -> impl Serialize {
-        #[derive(Serialize)]
-        #[serde(
-            tag = "type",
-            rename_all = "camelCase",
-            rename_all_fields = "camelCase"
-        )]
-        enum Output {
-            Branches {
-                branches: Vec<String>,
-            },
-            Commits {
-                commits: Vec<CommitIdJson>,
-            },
-            CommittedChanges {
-                source_commit_id: HexHash,
-                #[serde(skip_serializing_if = "Option::is_none")]
-                source_change_id: Option<ChangeIdString>,
-                paths: Vec<String>,
-                new_commit_id: HexHash,
-                #[serde(skip_serializing_if = "Option::is_none")]
-                new_change_id: Option<ChangeIdString>,
-            },
-            UncommittedChanges {
-                paths: Vec<String>,
-            },
-            Worktree {
-                name: String,
-            },
-        }
+/// The output of `but discard --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum DiscardJson {
+    /// Whole branches were discarded.
+    Branches {
+        /// The short names of the discarded branches.
+        branches: Vec<String>,
+    },
+    /// Whole commits were discarded.
+    Commits { commits: Vec<CommitIdJson> },
+    /// Changes were removed from a commit, which rewrote it.
+    CommittedChanges {
+        /// The full hash of the commit the changes were removed from.
+        source_commit_id: HexHash,
+        /// The change ID of the commit the changes were removed from.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        source_change_id: Option<ChangeIdString>,
+        /// The paths whose changes were discarded.
+        paths: Vec<String>,
+        /// The full hash of the rewritten commit.
+        new_commit_id: HexHash,
+        /// The change ID of the rewritten commit.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        new_change_id: Option<ChangeIdString>,
+    },
+    /// Uncommitted changes were discarded.
+    UncommittedChanges {
+        /// The paths whose changes were discarded.
+        paths: Vec<String>,
+    },
+    /// A linked worktree was removed.
+    Worktree {
+        /// The name of the removed worktree.
+        name: String,
+    },
+}
 
+impl CliOutput for DiscardOutcome {
+    type Json = DiscardJson;
+
+    fn on_json(self) -> DiscardJson {
         match self {
-            DiscardOutcome::Branches(branches) => Output::Branches {
+            DiscardOutcome::Branches(branches) => DiscardJson::Branches {
                 branches: branches
                     .into_iter()
                     .map(|branch| branch.shorten().to_string())
@@ -267,14 +281,14 @@ impl CliOutput for DiscardOutcome {
             DiscardOutcome::Commits {
                 commits,
                 replaced_commits: _,
-            } => Output::Commits {
+            } => DiscardJson::Commits {
                 commits: commits.into_iter().map(Into::into).collect(),
             },
             DiscardOutcome::CommittedChanges {
                 source,
                 paths,
                 new_commit,
-            } => Output::CommittedChanges {
+            } => DiscardJson::CommittedChanges {
                 source_commit_id: source.commit_id.into(),
                 source_change_id: source.change_id.map(Into::into),
                 new_commit_id: new_commit.commit_id.into(),
@@ -284,13 +298,13 @@ impl CliOutput for DiscardOutcome {
                     .map(|path| path.to_str_lossy().into_owned())
                     .collect(),
             },
-            DiscardOutcome::Uncommitted { paths } => Output::UncommittedChanges {
+            DiscardOutcome::Uncommitted { paths } => DiscardJson::UncommittedChanges {
                 paths: paths
                     .into_iter()
                     .map(|path| path.to_str_lossy().into_owned())
                     .collect(),
             },
-            DiscardOutcome::Worktree(removed) => Output::Worktree {
+            DiscardOutcome::Worktree(removed) => DiscardJson::Worktree {
                 name: removed.name.to_string(),
             },
         }

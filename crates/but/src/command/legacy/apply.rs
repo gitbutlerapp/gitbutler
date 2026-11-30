@@ -93,45 +93,51 @@ impl CliOutputHuman for ApplyOutcome {
     }
 }
 
+/// The output of `but apply --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyJson {
+    status: OutcomeStatus,
+    /// Whether the apply changed the workspace.
+    workspace_changed: bool,
+    /// The full ref names of the branches that were applied.
+    applied_branches: Vec<String>,
+    /// The full ref names of the stacks that conflict with the requested branch.
+    conflicting_stacks: Vec<String>,
+}
+
+impl From<but_workspace::branch::apply::Outcome> for ApplyJson {
+    fn from(value: but_workspace::branch::apply::Outcome) -> ApplyJson {
+        ApplyJson {
+            status: value.status,
+            // `Outcome::workspace_changed()` is also true for the unpersisted
+            // projection of a conflict-aborted apply.
+            workspace_changed: value.status.persisted_mutation(),
+            applied_branches: value
+                .applied_branches
+                .into_iter()
+                .map(|branch| branch.to_string())
+                .collect(),
+            conflicting_stacks: value
+                .conflicting_stacks
+                .into_iter()
+                .map(|stack| stack.ref_name.to_string())
+                .collect(),
+        }
+    }
+}
+
 impl CliOutput for ApplyOutcome {
-    fn on_json(self) -> impl Serialize {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Output {
-            status: OutcomeStatus,
-            workspace_changed: bool,
-            applied_branches: Vec<String>,
-            conflicting_stacks: Vec<String>,
-        }
+    type Json = ApplyJson;
 
-        impl From<but_workspace::branch::apply::Outcome> for Output {
-            fn from(value: but_workspace::branch::apply::Outcome) -> Self {
-                Self {
-                    status: value.status,
-                    // `Outcome::workspace_changed()` is also true for the unpersisted
-                    // projection of a conflict-aborted apply.
-                    workspace_changed: value.status.persisted_mutation(),
-                    applied_branches: value
-                        .applied_branches
-                        .into_iter()
-                        .map(|branch| branch.to_string())
-                        .collect(),
-                    conflicting_stacks: value
-                        .conflicting_stacks
-                        .into_iter()
-                        .map(|stack| stack.ref_name.to_string())
-                        .collect(),
-                }
-            }
-        }
-
+    fn on_json(self) -> ApplyJson {
         let outcome = match self {
             ApplyOutcome::AlreadyApplied { outcome, .. }
             | ApplyOutcome::ConflictAborted(ConflictAbortedOutcome { outcome, .. })
             | ApplyOutcome::Applied { outcome, .. } => outcome,
         };
 
-        Output::from(outcome)
+        ApplyJson::from(outcome)
     }
 }
 

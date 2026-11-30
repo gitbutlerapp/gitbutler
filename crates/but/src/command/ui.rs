@@ -36,7 +36,7 @@ enum UiOperation {
 }
 
 #[must_use]
-enum UiOutcome {
+pub(crate) enum UiOutcome {
     State(State),
     Actions(Vec<ActionInfo>),
     Dispatched(String),
@@ -254,23 +254,67 @@ impl CliOutputHuman for UiOutcome {
     }
 }
 
+/// The output of `but _ui --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub(crate) enum UiJson {
+    /// What `but _ui state` read.
+    State(#[schemars(with = "State")] StateJson),
+    /// The actions that would act where the keys are.
+    Actions(Vec<ActionInfo>),
+    Dispatched {
+        /// The action that ran.
+        dispatched: String,
+    },
+    /// The row that was selected.
+    Selected(Row),
+    /// Where the keys went.
+    Focused(FocusParams),
+    Typed {
+        /// The number of characters typed.
+        typed: usize,
+        /// The number of keys pressed.
+        pressed: usize,
+    },
+    /// What the terminal shows.
+    Read(Read),
+    /// The tile that was opened.
+    Opened(Opened),
+    Closed {
+        /// The tile that was closed.
+        closed: String,
+    },
+}
+
+/// A [`State`] serialized through a [`serde_json::Value`], which widens its `f32` fractions to
+/// `f64` digits, as `but _ui state --json` has always printed them.
+pub(crate) struct StateJson(State);
+
+impl Serialize for StateJson {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serde_json::to_value(&self.0)
+            .map_err(serde::ser::Error::custom)?
+            .serialize(serializer)
+    }
+}
+
 impl CliOutput for UiOutcome {
-    fn on_json(self) -> impl Serialize {
+    type Json = UiJson;
+
+    fn on_json(self) -> UiJson {
         match self {
-            UiOutcome::State(state) => serde_json::to_value(state),
-            UiOutcome::Actions(actions) => serde_json::to_value(actions),
-            UiOutcome::Dispatched(action) => {
-                serde_json::to_value(serde_json::json!({ "dispatched": action }))
-            }
-            UiOutcome::Selected(row) => serde_json::to_value(row),
-            UiOutcome::Focused(params) => serde_json::to_value(params),
-            UiOutcome::Typed { characters, keys } => {
-                serde_json::to_value(serde_json::json!({ "typed": characters, "pressed": keys }))
-            }
-            UiOutcome::Read(read) => serde_json::to_value(read),
-            UiOutcome::Opened(opened) => serde_json::to_value(opened),
-            UiOutcome::Closed(tile) => serde_json::to_value(serde_json::json!({ "closed": tile })),
+            UiOutcome::State(state) => UiJson::State(StateJson(state)),
+            UiOutcome::Actions(actions) => UiJson::Actions(actions),
+            UiOutcome::Dispatched(action) => UiJson::Dispatched { dispatched: action },
+            UiOutcome::Selected(row) => UiJson::Selected(row),
+            UiOutcome::Focused(params) => UiJson::Focused(params),
+            UiOutcome::Typed { characters, keys } => UiJson::Typed {
+                typed: characters,
+                pressed: keys,
+            },
+            UiOutcome::Read(read) => UiJson::Read(read),
+            UiOutcome::Opened(opened) => UiJson::Opened(opened),
+            UiOutcome::Closed(tile) => UiJson::Closed { closed: tile },
         }
-        .unwrap_or_default()
     }
 }

@@ -177,7 +177,8 @@ impl HelpTopic {
 )]
 #[strum(serialize_all = "kebab-case")]
 #[strum_discriminants(
-    derive(strum::EnumIter, strum::AsRefStr, Hash),
+    derive(strum::EnumIter, strum::EnumString, Hash),
+    strum(serialize_all = "kebab-case"),
     name(SubcommandDiscriminant)
 )]
 pub enum Subcommands {
@@ -296,6 +297,7 @@ pub enum Subcommands {
     Split(split::Platform),
 
     #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
+    #[strum_discriminants(strum(serialize = "_reword2"))]
     #[clap(hide = true, name = "_reword2")]
     _Reword2(reword2::Platform),
 
@@ -304,6 +306,7 @@ pub enum Subcommands {
     /// This is not considered a feature of the CLI and should not be relied upon. It is only for
     /// testing and debugging.
     #[cfg(feature = "nightly")]
+    #[strum_discriminants(strum(serialize = "_expand"))]
     #[clap(hide = true, name = "_expand")]
     _Expand {
         /// CLI ID to parse.
@@ -404,11 +407,13 @@ pub enum Subcommands {
     // comments are an experiment, read and archived by agents that are pointed at the command
     // explicitly.
     #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
+    #[strum_discriminants(strum(serialize = "_comment"))]
     #[clap(hide = true, name = "_comment")]
     _Comment(comment::Platform),
 
     #[cfg(feature = "nightly")]
     #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
+    #[strum_discriminants(strum(serialize = "_ui"))]
     #[clap(hide = true, name = "_ui")]
     _Ui(ui::Platform),
 
@@ -703,6 +708,7 @@ pub enum Subcommands {
 
     /// Open files or hunks in an editor, or with `--gui`, what a CLI ID names in the GitButler GUI.
     #[cfg(feature = "nightly")]
+    #[strum_discriminants(strum(serialize = "_open"))]
     #[clap(hide = true, name = "_open", after_long_help = gui_places_help())]
     #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
     _Open {
@@ -999,6 +1005,7 @@ pub enum Subcommands {
     },
 
     /// AI: capture agent logs into GitMeta.
+    #[strum_discriminants(strum(serialize = "agentlog"))]
     #[clap(name = "agentlog", hide = true)]
     AgentLog {
         #[clap(subcommand)]
@@ -1033,90 +1040,9 @@ pub enum Subcommands {
     /// External commands are currently only supported on UNIX platforms, but this is available on
     /// Windows for alias resolution.
     #[strum(disabled)]
+    #[strum_discriminants(strum(disabled))]
     #[clap(hide = true, external_subcommand)]
     External(Vec<OsString>),
-}
-
-impl Subcommands {
-    /// The command's `--json` flag, or `None` if the command doesn't print JSON.
-    ///
-    /// For a subcommand, this is its own flag or that of the command above it, whichever has one.
-    pub fn json_arg(&self) -> Option<&atoms::JsonArg> {
-        match self {
-            Subcommands::Init(init::Platform { json, .. })
-            | Subcommands::Status { json, .. }
-            | Subcommands::Diff(diff::Platform { json, .. })
-            | Subcommands::Show { json, .. }
-            | Subcommands::Commit(commit::Platform { json, .. })
-            | Subcommands::Squash(squash::Platform { json, .. })
-            | Subcommands::Move(r#move::Platform { json, .. })
-            | Subcommands::Split(split::Platform { json, .. })
-            | Subcommands::_Reword2(reword2::Platform { json, .. })
-            | Subcommands::Branch(branch::Platform { json, .. })
-            | Subcommands::Worktree(worktree::Platform { json, .. })
-            | Subcommands::Discard(discard::Platform { json, .. })
-            | Subcommands::_Comment(comment::Platform { json, .. })
-            | Subcommands::Resolve { json, .. }
-            | Subcommands::Unapply(unapply::Platform { json, .. })
-            | Subcommands::Apply(apply::Platform { json, .. })
-            | Subcommands::Push(push::Command { json, .. })
-            | Subcommands::Pull { json, .. }
-            | Subcommands::Absorb { json, .. }
-            | Subcommands::Reword { json, .. }
-            | Subcommands::Uncommit(uncommit::Platform { json, .. })
-            | Subcommands::Amend(amend::Platform { json, .. })
-            | Subcommands::Oplog(oplog::Platform { json, .. })
-            | Subcommands::Undo(undo::Platform { json })
-            | Subcommands::Redo(redo::Platform { json })
-            | Subcommands::Teardown { json, .. }
-            | Subcommands::Clean { json, .. }
-            | Subcommands::Alias(alias::Platform { json, .. })
-            | Subcommands::Config(config::Platform { json, .. })
-            | Subcommands::Pick(pick::Platform { json, .. })
-            | Subcommands::Switch(switch::Platform { json, .. })
-            | Subcommands::Skill(skill::Platform { json, .. })
-            | Subcommands::Fetch { json }
-            | Subcommands::AgentLog { json, .. } => Some(json),
-            Subcommands::Pr(forge::pr::Platform { cmd, .. }) => match cmd {
-                Some(forge::pr::Subcommands::New { json, .. }) => Some(json),
-                Some(
-                    forge::pr::Subcommands::AutoMerge { .. }
-                    | forge::pr::Subcommands::SetDraft { .. }
-                    | forge::pr::Subcommands::SetReady { .. }
-                    | forge::pr::Subcommands::Template { .. },
-                )
-                | None => None,
-            },
-            Subcommands::Update(update::Platform { cmd }) => match cmd {
-                update::Subcommands::Check { json }
-                | update::Subcommands::Suppress { json, .. } => Some(json),
-                #[cfg(all(unix, not(feature = "packaged-but-distribution")))]
-                update::Subcommands::Install { .. } => None,
-            },
-            Subcommands::Agent(agent::Platform { cmd }) => match cmd {
-                Some(
-                    agent::Subcommands::Setup { json, .. } | agent::Subcommands::Uninstall { json },
-                ) => Some(json),
-                None => None,
-            },
-            Subcommands::Merge { .. }
-            | Subcommands::Setup { .. }
-            | Subcommands::Gui { .. }
-            | Subcommands::Tui(_)
-            | Subcommands::Edit { .. }
-            | Subcommands::RefreshRemoteData { .. }
-            | Subcommands::Mcp(_)
-            | Subcommands::Metrics { .. }
-            | Subcommands::Completions { .. }
-            | Subcommands::Help { .. }
-            | Subcommands::Onboarding
-            | Subcommands::External(_) => None,
-            #[cfg(feature = "nightly")]
-            Subcommands::_Expand { json, .. }
-            | Subcommands::_Ui(ui::Platform { json, .. })
-            | Subcommands::_Open { json, .. } => Some(json),
-        }
-    }
 }
 
 pub mod agent;

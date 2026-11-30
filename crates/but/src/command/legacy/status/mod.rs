@@ -390,7 +390,7 @@ pub(crate) fn worktree(
 /// The workspace status in the form of the output format, as human and JSON status are built
 /// separately.
 #[must_use]
-enum StatusOutcome {
+pub(crate) enum StatusOutcome {
     Human(Vec<StatusOutputLine>),
     Json(Box<json::WorkspaceStatus>),
 }
@@ -417,9 +417,11 @@ impl CliOutputHuman for StatusOutcome {
 }
 
 impl CliOutput for StatusOutcome {
-    fn on_json(self) -> impl Serialize {
+    type Json = json::WorkspaceStatus;
+
+    fn on_json(self) -> json::WorkspaceStatus {
         match self {
-            StatusOutcome::Json(status) => status,
+            StatusOutcome::Json(status) => *status,
             StatusOutcome::Human(_) => unreachable!("human status is only built for human output"),
         }
     }

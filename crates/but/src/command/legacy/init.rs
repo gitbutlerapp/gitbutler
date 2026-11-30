@@ -130,20 +130,27 @@ impl CliOutputHuman for InitOutcome {
     }
 }
 
-impl CliOutput for InitOutcome {
-    fn on_json(self) -> impl serde::Serialize {
-        #[derive(serde::Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Output {
-            repository_path: PathBuf,
-            created: bool,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            initial_commit_id: Option<HexHash>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            initial_change_id: Option<ChangeIdString>,
-        }
+/// The output of `but init --json`.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InitJson {
+    /// The absolute path of the repository's Git directory.
+    repository_path: PathBuf,
+    /// Whether `but init` created the repository, false when it already existed.
+    created: bool,
+    /// The full hash of the initial commit, absent when none was made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    initial_commit_id: Option<HexHash>,
+    /// The change ID of the initial commit, absent when none was made or it has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    initial_change_id: Option<ChangeIdString>,
+}
 
-        Output {
+impl CliOutput for InitOutcome {
+    type Json = InitJson;
+
+    fn on_json(self) -> InitJson {
+        InitJson {
             repository_path: self.repository_path,
             created: self.created,
             initial_commit_id: self.initial_commit.as_ref().map(|c| c.commit_id.into()),

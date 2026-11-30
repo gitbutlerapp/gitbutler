@@ -278,24 +278,30 @@ impl CliOutputHuman for TeardownOutcome {
     }
 }
 
+/// The output of `but teardown --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TeardownJson {
+    /// The ID of the oplog snapshot taken before tearing down.
+    snapshot_id: String,
+    /// The short name of the branch that is now checked out.
+    checked_out_branch: String,
+    /// Hook cleanup problems. When there are any, some GitButler hooks are still
+    /// installed and may keep affecting Git operations. Absent when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    hook_warnings: Vec<String>,
+}
+
 impl CliOutput for TeardownOutcome {
-    fn on_json(self) -> impl Serialize {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Output {
-            snapshot_id: String,
-            checked_out_branch: String,
-            /// Hook cleanup problems; when non-empty, some GitButler hooks are still
-            /// installed and may keep affecting git operations.
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            hook_warnings: Vec<String>,
-        }
-        let Self {
+    type Json = TeardownJson;
+
+    fn on_json(self) -> TeardownJson {
+        let TeardownOutcome {
             snapshot_id,
             checked_out_branch,
             hook_warnings,
         } = self;
-        Output {
+        TeardownJson {
             snapshot_id,
             checked_out_branch,
             hook_warnings,

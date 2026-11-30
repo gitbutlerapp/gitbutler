@@ -107,13 +107,18 @@ impl CliOutputHuman for RemoveOutcome {
     }
 }
 
+/// The output of `but worktree remove --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct RemoveJson {
+    /// The stable name of the removed worktree.
+    name: String,
+}
+
 impl CliOutput for RemoveOutcome {
-    fn on_json(self) -> impl Serialize {
-        #[derive(Serialize)]
-        struct Output {
-            name: String,
-        }
-        Output {
+    type Json = RemoveJson;
+
+    fn on_json(self) -> RemoveJson {
+        RemoveJson {
             name: self.name.to_string(),
         }
     }

@@ -11,9 +11,11 @@ use crate::{
     utils::{CliOutput, CliOutputHuman, WriteWithUtils},
 };
 
-#[derive(Debug, Clone, Serialize)]
+/// An alias set in Git config.
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct AliasEntry {
     pub name: String,
+    /// What the alias expands to.
     pub value: String,
     /// Unique scopes in configuration traversal order; user and XDG config share `global`.
     pub scopes: Vec<&'static str>,
@@ -170,47 +172,104 @@ impl CliOutputHuman for AliasOutcome {
     }
 }
 
+/// The Git config file an alias was written to or removed from.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AliasScopeJson {
+    /// The user's global config.
+    Global,
+    /// The repository's config.
+    Local,
+}
+
+impl AliasScopeJson {
+    fn from_global(is_global: bool) -> AliasScopeJson {
+        if is_global {
+            AliasScopeJson::Global
+        } else {
+            AliasScopeJson::Local
+        }
+    }
+}
+
+/// An empty object.
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct EmptyObjectJson {}
+
+/// The aliases set in Git config.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum UserAliasesJson {
+    /// The aliases, in Git config order.
+    Aliases(Vec<AliasEntry>),
+    /// An empty object instead of an empty list, when there are no aliases of either kind.
+    NoAliases(EmptyObjectJson),
+}
+
+/// The output of `but alias --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum AliasJson {
+    /// The aliases `but alias list` shows.
+    List {
+        user: UserAliasesJson,
+        /// The built-in aliases, mapping each name to what it expands to.
+        #[schemars(with = "std::collections::BTreeMap<String, String>")]
+        default: indexmap::IndexMap<String, String>,
+    },
+    /// The alias `but alias add` set.
+    Added {
+        name: String,
+        /// What the alias expands to.
+        value: String,
+        scope: AliasScopeJson,
+    },
+    /// The alias `but alias remove` removed.
+    Removed {
+        name: String,
+        scope: AliasScopeJson,
+        /// Whether the alias existed.
+        removed: bool,
+    },
+}
+
 impl CliOutput for AliasOutcome {
-    fn on_json(self) -> impl Serialize {
-        let scope = |is_global| if is_global { "global" } else { "local" };
+    type Json = AliasJson;
+
+    fn on_json(self) -> AliasJson {
         match self {
             AliasOutcome::List {
                 user_aliases,
                 default_aliases,
             } => {
-                if user_aliases.is_empty() && default_aliases.is_empty() {
-                    return serde_json::json!({
-                        "user": {},
-                        "default": {}
-                    });
+                let user = if user_aliases.is_empty() && default_aliases.is_empty() {
+                    UserAliasesJson::NoAliases(EmptyObjectJson {})
+                } else {
+                    UserAliasesJson::Aliases(user_aliases)
+                };
+                AliasJson::List {
+                    user,
+                    default: default_aliases.into_iter().collect(),
                 }
-                let default_json: serde_json::Map<String, serde_json::Value> = default_aliases
-                    .into_iter()
-                    .map(|(k, v)| (k, serde_json::Value::String(v)))
-                    .collect();
-                serde_json::json!({
-                    "user": user_aliases,
-                    "default": default_json
-                })
             }
             AliasOutcome::Added {
                 name,
                 value,
                 is_global,
-            } => serde_json::json!({
-                "name": name,
-                "value": value,
-                "scope": scope(is_global)
-            }),
+            } => AliasJson::Added {
+                name,
+                value,
+                scope: AliasScopeJson::from_global(is_global),
+            },
             AliasOutcome::Removed {
                 name,
                 is_global,
                 removed,
-            } => serde_json::json!({
-                "name": name,
-                "scope": scope(is_global),
-                "removed": removed
-            }),
+            } => AliasJson::Removed {
+                name,
+                scope: AliasScopeJson::from_global(is_global),
+                removed,
+            },
         }
     }
 }

@@ -41,14 +41,18 @@ impl CliOutputHuman for UnapplyOutcome {
     }
 }
 
-impl CliOutput for UnapplyOutcome {
-    fn on_json(self) -> impl Serialize {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Output {
-            branches: Vec<String>,
-        }
+/// The output of `but unapply --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UnapplyJson {
+    /// The short names of the branches in the unapplied stack.
+    branches: Vec<String>,
+}
 
+impl CliOutput for UnapplyOutcome {
+    type Json = UnapplyJson;
+
+    fn on_json(self) -> UnapplyJson {
         let Self { branches_in_stack } = self;
 
         let branches = branches_in_stack
@@ -56,7 +60,7 @@ impl CliOutput for UnapplyOutcome {
             .map(|branch| branch.shorten().to_string())
             .collect();
 
-        Output { branches }
+        UnapplyJson { branches }
     }
 }
 

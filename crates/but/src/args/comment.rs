@@ -20,7 +20,12 @@ pub struct Platform {
 }
 
 /// The `but _comment` subcommands.
-#[derive(Debug, clap::Subcommand)]
+#[derive(Debug, clap::Subcommand, strum::EnumDiscriminants)]
+#[strum_discriminants(
+    name(SubcommandDiscriminant),
+    derive(strum::EnumString),
+    strum(serialize_all = "kebab-case")
+)]
 pub enum Subcommands {
     /// List all comments, with their anchors refreshed against the current diffs.
     ///

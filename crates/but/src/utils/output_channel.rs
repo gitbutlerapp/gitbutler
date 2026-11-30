@@ -46,6 +46,13 @@ pub struct OutputChannel {
     /// Used to buffer mutation JSON before combining with status JSON.
     json_buffer: Option<serde_json::Value>,
     full_error_chain: bool,
+    /// The JSON types the running command's `--json-schema` lists, if it takes `--json`.
+    ///
+    /// Debug builds assert that [`OutputChannel::print_cli_output`] only prints these as JSON,
+    /// which keeps the schema honest in every test that runs a command with `--json`. Human
+    /// output can print types that JSON output can't, such as an interactive `but resolve
+    /// status` finishing the resolution.
+    json_outputs: Option<Vec<std::any::TypeId>>,
 }
 
 /// A channel that implements [`std::io::Write`], to make unbuffered writes to [`std::io::stderr`]
@@ -227,7 +234,13 @@ pub trait CliOutputHuman {
 }
 
 pub trait CliOutput: CliOutputHuman {
-    fn on_json(self) -> impl serde::Serialize;
+    /// What `--json` prints. `--json-schema` prints its schema.
+    ///
+    /// Define it next to the outcome rather than deriving `Serialize` on the outcome, so that
+    /// changing the outcome can't change the JSON by accident.
+    type Json: serde::Serialize + schemars::JsonSchema + 'static;
+
+    fn on_json(self) -> Self::Json;
 }
 
 impl std::fmt::Write for OutputChannel {
@@ -687,7 +700,13 @@ impl OutputChannel {
             pager: None,
             json_buffer: None,
             full_error_chain: false,
+            json_outputs: None,
         }
+    }
+
+    /// Set the JSON types the running command may print, `None` to allow any.
+    pub(crate) fn set_json_outputs(&mut self, json_outputs: Option<Vec<std::any::TypeId>>) {
+        self.json_outputs = json_outputs;
     }
 
     /// Configure complete error-chain output for diagnostic invocations.
@@ -822,7 +841,7 @@ impl OutputChannel {
         self.format.is_json()
     }
 
-    pub fn print_cli_output(&mut self, output: impl CliOutput) -> CliResult<()> {
+    pub fn print_cli_output<O: CliOutput>(&mut self, output: O) -> CliResult<()> {
         match self.format {
             OutputFormat::Human { agent } => {
                 if output.is_rejection() {
@@ -835,6 +854,14 @@ impl OutputChannel {
                 }
             }
             OutputFormat::Json => {
+                debug_assert!(
+                    self.json_outputs
+                        .as_ref()
+                        .is_none_or(|json_outputs| json_outputs
+                            .contains(&std::any::TypeId::of::<O::Json>())),
+                    "the command printed `{}`, which its `--json-schema` in `crate::json_schema::outputs` doesn't list",
+                    std::any::type_name::<O>(),
+                );
                 let is_rejection = output.is_rejection();
 
                 let value = output.on_json();

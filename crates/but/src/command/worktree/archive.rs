@@ -84,14 +84,20 @@ impl CliOutputHuman for ArchiveOutcome {
     }
 }
 
+/// The output of `but worktree archive --json` and `but worktree unarchive --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct ArchiveJson {
+    /// The stable name of the worktree.
+    name: String,
+    /// Whether the worktree is now archived.
+    archived: bool,
+}
+
 impl CliOutput for ArchiveOutcome {
-    fn on_json(self) -> impl Serialize {
-        #[derive(Serialize)]
-        struct Output {
-            name: String,
-            archived: bool,
-        }
-        Output {
+    type Json = ArchiveJson;
+
+    fn on_json(self) -> ArchiveJson {
+        ArchiveJson {
             name: self.name.to_string(),
             archived: self.archived,
         }

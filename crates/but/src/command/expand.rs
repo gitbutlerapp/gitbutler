@@ -12,13 +12,14 @@ use crate::{
     },
 };
 
-#[derive(Serialize)]
+/// What a CLI ID matched.
+#[derive(Serialize, schemars::JsonSchema)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-enum Resource {
+pub enum Resource {
     Commit {
         change_id: Option<String>,
         commit_id: String,
@@ -113,16 +114,21 @@ impl CliOutputHuman for ExpandOutcome {
     }
 }
 
-impl CliOutput for ExpandOutcome {
-    fn on_json(self) -> impl Serialize {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Output {
-            matches: usize,
-            resources: Vec<Resource>,
-        }
+/// The output of `but _expand --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpandJson {
+    /// The number of resources the ID matched.
+    matches: usize,
+    /// What the ID matched.
+    resources: Vec<Resource>,
+}
 
-        Output {
+impl CliOutput for ExpandOutcome {
+    type Json = ExpandJson;
+
+    fn on_json(self) -> ExpandJson {
+        ExpandJson {
             matches: self.resources.len(),
             resources: self.resources,
         }

@@ -233,13 +233,17 @@ impl CliOutputHuman for GuiOutcome {
     }
 }
 
-impl CliOutput for GuiOutcome {
-    fn on_json(self) -> impl serde::Serialize {
-        #[derive(serde::Serialize)]
-        struct Output {
-            link: String,
-        }
+/// The output of `but _open --gui --dry-run --json`.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct GuiJson {
+    /// The `but://open` link that opens the item in the GitButler GUI.
+    link: String,
+}
 
-        Output { link: self.0 }
+impl CliOutput for GuiOutcome {
+    type Json = GuiJson;
+
+    fn on_json(self) -> GuiJson {
+        GuiJson { link: self.0 }
     }
 }

@@ -18,21 +18,30 @@ pub use cli_id::*;
 mod message_file;
 pub use message_file::*;
 
-/// The `--json` flag, flattened into each command that can print its output as JSON.
+/// The `--json` and `--json-schema` flags, flattened into each command that can print its output
+/// as JSON.
 ///
-/// The flag is global, so on a command with subcommands it also covers every subcommand, and is
+/// The flags are global, so on a command with subcommands it also covers every subcommand, and is
 /// accepted before or after the subcommand's name. A command with `args_conflicts_with_subcommands`,
 /// like `skill`, accepts it only after the subcommand's name. Put it on a command with
 /// subcommands only when the command and all of its subcommands print JSON, and otherwise on
 /// each subcommand that does.
 ///
-/// Commands without it reject `--json`. [`crate::args::Subcommands::json_arg`] finds it on the
-/// parsed command.
+/// Commands without it reject `--json`. `json_schema::outputs` lists what each command that has
+/// it prints.
 #[derive(Debug, Clone, Copy, Default, clap::Args)]
 pub struct JsonArg {
     /// Output detailed information as JSON for tool consumption.
     #[clap(long, global = true)]
     pub json: bool,
+
+    // `json_schema::parse_request` handles it before the regular parse, which would require the
+    // command's arguments.
+    /// Print the JSON schema of the `--json` output and exit without running the command.
+    ///
+    /// Takes no other arguments.
+    #[clap(long, global = true)]
+    pub json_schema: bool,
 }
 
 /// Escape hatch for the merged-upstream guard, shared by mutation commands.

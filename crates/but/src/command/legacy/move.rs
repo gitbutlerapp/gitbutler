@@ -138,62 +138,84 @@ impl CliOutputHuman for MoveOutcome {
     }
 }
 
+/// A commit that `but move` moved.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MovedCommitJson {
+    /// The full hash of the commit before the move.
+    source_commit_id: HexHash,
+    /// The change ID of the commit before the move.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_change_id: Option<ChangeIdString>,
+    /// The full hash of the commit after the move.
+    new_commit_id: HexHash,
+    /// The change ID of the commit after the move.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    new_change_id: Option<ChangeIdString>,
+}
+
+/// The output of `but move --json` and `but split --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum MoveJson {
+    /// Whole commits were moved.
+    Commits {
+        commits: Vec<MovedCommitJson>,
+        /// The short name of the branch the move created, absent when no branch was created.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+    },
+    /// Changes were moved out of a commit into a new commit.
+    Changes {
+        /// The full hash of the commit the changes were moved out of.
+        source_commit_id: HexHash,
+        /// The change ID of the commit the changes were moved out of.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        source_change_id: Option<ChangeIdString>,
+        /// The number of changes that were moved.
+        num_changes: usize,
+        /// The full hash of the new commit holding the moved changes.
+        new_commit_id: HexHash,
+        /// The change ID of the new commit holding the moved changes.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        new_change_id: Option<ChangeIdString>,
+        /// The short name of the branch the move created, absent when no branch was created.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+    },
+    /// A branch was stacked on top of another branch.
+    StackBranch {
+        /// The short name of the branch that was moved.
+        source_branch: String,
+        /// The short name of the branch it was stacked on.
+        target_branch: String,
+    },
+    /// A branch was unstacked from the branch below it.
+    UnstackBranch {
+        /// The short name of the branch that was moved.
+        source_branch: String,
+    },
+}
+
 impl CliOutput for MoveOutcome {
-    fn on_json(self) -> impl Serialize {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct MovedCommit {
-            source_commit_id: HexHash,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            source_change_id: Option<ChangeIdString>,
-            new_commit_id: HexHash,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            new_change_id: Option<ChangeIdString>,
-        }
+    type Json = MoveJson;
 
-        #[derive(Serialize)]
-        #[serde(
-            tag = "type",
-            rename_all = "camelCase",
-            rename_all_fields = "camelCase"
-        )]
-        enum Output {
-            Commits {
-                commits: Vec<MovedCommit>,
-                #[serde(skip_serializing_if = "Option::is_none")]
-                branch: Option<String>,
-            },
-            Changes {
-                source_commit_id: HexHash,
-                #[serde(skip_serializing_if = "Option::is_none")]
-                source_change_id: Option<ChangeIdString>,
-                num_changes: usize,
-                new_commit_id: HexHash,
-                #[serde(skip_serializing_if = "Option::is_none")]
-                new_change_id: Option<ChangeIdString>,
-                #[serde(skip_serializing_if = "Option::is_none")]
-                branch: Option<String>,
-            },
-            StackBranch {
-                source_branch: String,
-                target_branch: String,
-            },
-            UnstackBranch {
-                source_branch: String,
-            },
-        }
-
+    fn on_json(self) -> MoveJson {
         match self {
             Self::Commits {
                 sources,
                 moved_commits,
                 target: _,
                 new_branch_name,
-            } => Output::Commits {
+            } => MoveJson::Commits {
                 commits: sources
                     .into_iter()
                     .zip(moved_commits)
-                    .map(|(source, moved)| MovedCommit {
+                    .map(|(source, moved)| MovedCommitJson {
                         source_commit_id: source.commit_id.into(),
                         source_change_id: source.change_id.map(Into::into),
                         new_commit_id: moved.commit_id.into(),
@@ -208,7 +230,7 @@ impl CliOutput for MoveOutcome {
                 target: _,
                 new_branch_name,
                 new_commit,
-            } => Output::Changes {
+            } => MoveJson::Changes {
                 source_commit_id: source_commit.commit_id.into(),
                 source_change_id: source_commit.change_id.map(Into::into),
                 num_changes,
@@ -219,11 +241,11 @@ impl CliOutput for MoveOutcome {
             Self::StackBranch {
                 source_branch,
                 target_branch,
-            } => Output::StackBranch {
+            } => MoveJson::StackBranch {
                 source_branch: source_branch.shorten().to_string(),
                 target_branch: target_branch.shorten().to_string(),
             },
-            Self::UnstackBranch { source_branch } => Output::UnstackBranch {
+            Self::UnstackBranch { source_branch } => MoveJson::UnstackBranch {
                 source_branch: source_branch.shorten().to_string(),
             },
         }

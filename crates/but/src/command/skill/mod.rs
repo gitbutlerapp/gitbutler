@@ -383,7 +383,8 @@ impl From<InstallScopeOption> for String {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// One installation of the GitButler skill.
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct SkillStatus {
     /// Path to the skill installation directory
     pub path: PathBuf,
@@ -397,10 +398,14 @@ pub struct SkillStatus {
     pub up_to_date: bool,
 }
 
-#[derive(Debug, Serialize)]
+/// The output of `but skill check --json`.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct SkillCheckResult {
+    /// The version of the running `but` CLI.
     pub cli_version: String,
+    /// Every skill installation that was found.
     pub skills: Vec<SkillStatus>,
+    /// How many of the installations are not up to date with the CLI.
     pub outdated_count: usize,
 }
 
@@ -479,7 +484,7 @@ fn doc_outcome(name: &'static str, full: bool) -> DocOutcome {
 }
 
 #[must_use]
-struct DocOutcome {
+pub(crate) struct DocOutcome {
     name: &'static str,
     body: String,
     /// The name and text of each appended reference.
@@ -502,14 +507,43 @@ impl CliOutputHuman for DocOutcome {
     }
 }
 
+/// The output of `but skill --json` and its document subcommands.
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct DocJson {
+    /// The name of the skill document.
+    name: &'static str,
+    /// The document text, without frontmatter.
+    content: String,
+    /// The reference documents appended with `--full`, empty otherwise.
+    references: Vec<DocReferenceJson>,
+}
+
+/// A reference document appended to a skill document.
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct DocReferenceJson {
+    /// The name of the reference document.
+    name: &'static str,
+    /// The text of the reference document.
+    content: String,
+}
+
 impl CliOutput for DocOutcome {
-    fn on_json(self) -> impl Serialize {
-        let docs: Vec<serde_json::Value> = self
-            .references
-            .iter()
-            .map(|(name, text)| serde_json::json!({ "name": name, "content": text }))
-            .collect();
-        serde_json::json!({ "name": self.name, "content": self.body, "references": docs })
+    type Json = DocJson;
+
+    fn on_json(self) -> DocJson {
+        let DocOutcome {
+            name,
+            body,
+            references,
+        } = self;
+        DocJson {
+            name,
+            content: body,
+            references: references
+                .into_iter()
+                .map(|(name, content)| DocReferenceJson { name, content })
+                .collect(),
+        }
     }
 }
 
@@ -898,7 +932,7 @@ fn check_skills(
 }
 
 #[must_use]
-struct CheckOutcome {
+pub(crate) struct CheckOutcome {
     result: SkillCheckResult,
     /// Whether outdated skills were updated, so there is no need to suggest it.
     auto_update: bool,
@@ -925,7 +959,9 @@ impl CliOutputHuman for CheckOutcome {
 }
 
 impl CliOutput for CheckOutcome {
-    fn on_json(self) -> impl Serialize {
+    type Json = SkillCheckResult;
+
+    fn on_json(self) -> SkillCheckResult {
         self.result
     }
 }
@@ -1350,7 +1386,7 @@ fn install_skill(
 }
 
 #[must_use]
-struct InstallOutcome {
+pub(crate) struct InstallOutcome {
     version: &'static str,
     install_paths: Vec<PathBuf>,
     /// Each install path with the layout it holds after the install.
@@ -1420,42 +1456,68 @@ impl CliOutputHuman for InstallOutcome {
     }
 }
 
+/// The output of `but skill install --json`.
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct InstallJson {
+    /// Always true, failures are reported as errors.
+    success: bool,
+    /// The version of the installed skill.
+    version: &'static str,
+    /// Every directory the skill was installed to.
+    paths: Vec<String>,
+    /// Each install directory with the files it holds after the install.
+    installations: Vec<InstallationJson>,
+    /// The files installed, present only when every location has the same files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    files: Option<Vec<String>>,
+}
+
+/// One directory the skill was installed to.
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct InstallationJson {
+    /// The install directory.
+    path: String,
+    /// The skill files in the directory, relative to it.
+    files: Vec<String>,
+}
+
 impl CliOutput for InstallOutcome {
-    fn on_json(self) -> impl Serialize {
-        let Self {
+    type Json = InstallJson;
+
+    fn on_json(self) -> InstallJson {
+        let InstallOutcome {
             version,
             install_paths,
             written,
             installed_for_driving_agent: _,
         } = self;
-        let installations: Vec<serde_json::Value> = written
+        let installations: Vec<InstallationJson> = written
             .iter()
-            .map(|(path, layout)| {
-                serde_json::json!({
-                    "path": path.display().to_string(),
-                    "files": skill_files_in_write_order(*layout)
-                        .map(|f| f.display_path())
-                        .collect::<Vec<_>>(),
-                })
+            .map(|(path, layout)| InstallationJson {
+                path: path.display().to_string(),
+                files: skill_files_in_write_order(*layout)
+                    .map(|f| f.display_path())
+                    .collect(),
             })
             .collect();
         let paths: Vec<String> = install_paths
             .iter()
             .map(|p| p.display().to_string())
             .collect();
-        let mut result = serde_json::json!({
-            "success": true,
-            "version": version,
-            "paths": paths,
-            "installations": installations,
-        });
         // `files` describes every location only when they share a layout.
-        if let Some((_, first)) = written.first()
-            && written.iter().all(|(_, layout)| layout == first)
-        {
-            result["files"] = installations[0]["files"].clone();
+        let files = match written.first() {
+            Some((_, first)) if written.iter().all(|(_, layout)| layout == first) => {
+                installations.first().map(|first| first.files.clone())
+            }
+            Some(_) | None => None,
+        };
+        InstallJson {
+            success: true,
+            version,
+            paths,
+            installations,
+            files,
         }
-        result
     }
 }
 

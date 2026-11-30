@@ -17,7 +17,8 @@ const LOCAL_KEY_PREFIX: &str = "local:";
 const SESSION_SET_KEY: &str = "gitbutler:agent-sessions";
 const SESSION_PREFIX: &str = "gitbutler:agent-session";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// Whether an agent session is only in the local repository or was published.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum PublicationStatus {
     LocalOnly,

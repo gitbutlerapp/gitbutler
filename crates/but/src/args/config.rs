@@ -10,7 +10,12 @@ pub struct Platform {
     pub json: crate::args::atoms::JsonArg,
 }
 
-#[derive(Debug, clap::Subcommand)]
+#[derive(Debug, clap::Subcommand, strum::EnumDiscriminants)]
+#[strum_discriminants(
+    name(SubcommandDiscriminant),
+    derive(strum::EnumString),
+    strum(serialize_all = "kebab-case")
+)]
 pub enum Subcommands {
     /// View and configure user information (name, email, editor).
     ///
@@ -247,7 +252,12 @@ pub enum Subcommands {
 }
 
 /// Subcommands for `but config ai`
-#[derive(Debug, Clone, clap::Subcommand)]
+#[derive(Debug, Clone, clap::Subcommand, strum::EnumDiscriminants)]
+#[strum_discriminants(
+    name(AiSubcommandDiscriminant),
+    derive(strum::EnumString),
+    strum(serialize_all = "kebab-case")
+)]
 pub enum AiSubcommand {
     /// Show current AI provider configuration.
     Show,
@@ -338,7 +348,12 @@ impl From<AiKeyOption> for but_llm::CredentialsKeyOption {
 }
 
 /// Subcommands for `but config user`
-#[derive(Debug, Clone, clap::Subcommand)]
+#[derive(Debug, Clone, clap::Subcommand, strum::EnumDiscriminants)]
+#[strum_discriminants(
+    name(UserSubcommandDiscriminant),
+    derive(strum::EnumString),
+    strum(serialize_all = "kebab-case")
+)]
 pub enum UserSubcommand {
     /// Set a user configuration value.
     ///
@@ -438,7 +453,12 @@ impl UserConfigKey {
 }
 
 /// Subcommands for `but config forge`
-#[derive(Debug, Clone, clap::Subcommand)]
+#[derive(Debug, Clone, clap::Subcommand, strum::EnumDiscriminants)]
+#[strum_discriminants(
+    name(ForgeSubcommandDiscriminant),
+    derive(strum::EnumString),
+    strum(serialize_all = "kebab-case")
+)]
 pub enum ForgeSubcommand {
     /// Authenticate with the forge (GitHub, GitLab, or Bitbucket).
     ///
@@ -524,6 +544,7 @@ pub enum ForgeSubcommand {
     /// but config forge _move gitbutler.com
     /// ```
     #[cfg(feature = "nightly")]
+    #[strum_discriminants(strum(serialize = "_move"))]
     #[clap(hide = true, name = "_move")]
     _Move {
         /// Where to move the repository: `<DOMAIN>` or `<DOMAIN>/<NAME>`. Defaults to your

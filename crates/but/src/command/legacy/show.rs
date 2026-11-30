@@ -186,7 +186,9 @@ impl CliOutputHuman for ShowOutcome {
 }
 
 impl CliOutput for ShowOutcome {
-    fn on_json(self) -> impl serde::Serialize {
+    type Json = ShowJson;
+
+    fn on_json(self) -> ShowJson {
         match self {
             ShowOutcome::Commit(CommitDetails {
                 commit_id,
@@ -198,41 +200,84 @@ impl CliOutput for ShowOutcome {
                 message,
                 changes: _,
                 line_counts,
-            }) => {
-                let mut json_output = serde_json::json!({
-                    "commit": commit_id.to_string(),
-                    "author": {
-                        "name": author.0,
-                        "email": author.1
-                    },
-                    "committer": {
-                        "name": committer.0,
-                        "email": committer.1
-                    },
-                    "date": date,
-                    "message": message,
-                    "files": line_counts.unwrap_or_default()
-                });
-
-                if let Some(change_id) = change_id {
-                    json_output["changeId"] = serde_json::json!(change_id);
-                }
-                json_output
-            }
+            }) => ShowJson::Commit(ShowCommitJson {
+                commit: commit_id.to_string(),
+                author: PersonJson {
+                    name: author.0,
+                    email: author.1,
+                },
+                committer: PersonJson {
+                    name: committer.0,
+                    email: committer.1,
+                },
+                date,
+                message,
+                files: line_counts.unwrap_or_default(),
+                change_id,
+            }),
             ShowOutcome::Branch(BranchDetails {
                 branch_name,
                 verbose: _,
                 commits,
                 base_commit_info,
                 stack_chain,
-            }) => serde_json::json!({
-                "branch": branch_name,
-                "commits": commits,
-                "stackedOn": stack_chain,
-                "baseCommit": base_commit_info,
+            }) => ShowJson::Branch(ShowBranchJson {
+                branch: branch_name,
+                commits,
+                stacked_on: stack_chain,
+                base_commit: base_commit_info,
             }),
         }
     }
+}
+
+/// The output of `but show --json`.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub(crate) enum ShowJson {
+    /// The target is a commit.
+    Commit(ShowCommitJson),
+    /// The target is a branch.
+    Branch(ShowBranchJson),
+}
+
+/// A commit shown by `but show --json`.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ShowCommitJson {
+    /// The full commit hash.
+    commit: String,
+    author: PersonJson,
+    committer: PersonJson,
+    /// The commit time, formatted for display.
+    date: String,
+    message: String,
+    /// The changed files with their line counts.
+    files: Vec<FileChange>,
+    /// The change ID from the commit headers, omitted when the commit has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    change_id: Option<String>,
+}
+
+/// The name and email of a commit author or committer.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct PersonJson {
+    name: String,
+    email: String,
+}
+
+/// A branch shown by `but show --json`.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ShowBranchJson {
+    /// The branch name.
+    branch: String,
+    /// The commits of the branch, newest first.
+    commits: Vec<BranchCommitInfo>,
+    /// The branches below this one in its stack.
+    stacked_on: Vec<StackChainBranch>,
+    /// The merge base of the branch with the target, null when there is none.
+    base_commit: Option<BranchCommitInfo>,
 }
 
 fn show_commit_human(
@@ -530,15 +575,19 @@ fn show_branch_human(
     Ok(())
 }
 
-#[derive(Debug, serde::Serialize)]
+/// A commit shown by `but show <branch> --json`.
+#[derive(Debug, serde::Serialize, schemars::JsonSchema)]
 struct BranchCommitInfo {
     #[serde(skip)]
     change_id: but_core::ChangeId,
+    /// The full commit hash.
     sha: String,
     short_sha: String,
     /// The stable change-ID ref shown by `but status`, when the commit has one.
     cli_id: Option<String>,
+    /// The first line of the commit message.
     message: String,
+    /// The whole commit message, null when it is empty.
     full_message: Option<String>,
     author_name: String,
     author_email: String,
@@ -557,7 +606,8 @@ impl BranchCommitInfo {
     }
 }
 
-#[derive(Debug, serde::Serialize)]
+/// A branch below the shown branch in its stack.
+#[derive(Debug, serde::Serialize, schemars::JsonSchema)]
 struct StackChainBranch {
     name: String,
     commit_count: usize,

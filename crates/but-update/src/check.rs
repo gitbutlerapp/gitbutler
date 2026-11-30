@@ -191,6 +191,7 @@ struct CheckUpdatesRequest {
 
 /// Information about the latest available version and whether an update is needed.
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
 pub struct CheckUpdateStatus {
     /// `true` if the current version matches the latest available version, `false` otherwise.
     pub up_to_date: bool,
