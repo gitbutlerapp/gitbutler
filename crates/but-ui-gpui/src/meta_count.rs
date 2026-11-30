@@ -33,7 +33,7 @@ pub enum MetaCountType {
     AgentWorking,
     /// An agent waiting for you, in amber.
     AgentWaiting,
-    /// Any other program at work in a terminal, as the spinner.
+    /// Any other program at work in a terminal, as the terminal's dots spinner.
     Running,
     /// Where a branch sits in its stack, "1/3 in stack".
     Stack,
@@ -167,7 +167,7 @@ fn counted(
         false => kind.color(theme),
     };
     let glyph = match kind {
-        MetaCountType::Running => dots_glyph(color, turning).into_any_element(),
+        MetaCountType::Running => glyph_box(running_dots(color, turning)).into_any_element(),
         // A step quieter than its value, as 🍑 But UI draws it, so the value reads first.
         _ => icon_at(kind.glyph(), 14.)
             .flex_none()
@@ -212,7 +212,9 @@ pub fn meta_status(variant: MetaStatusVariant, label: Option<SharedString>, them
         MetaStatusVariant::Neutral => theme.muted_foreground,
     };
     let glyph = match variant {
-        MetaStatusVariant::Working => dots_glyph(color, true).opacity(0.7).into_any_element(),
+        MetaStatusVariant::Working => glyph_box(spinning(color, true))
+            .opacity(0.7)
+            .into_any_element(),
         MetaStatusVariant::Passed => status_icon(Icon::Tick, color),
         MetaStatusVariant::Failed => status_icon(Icon::Cross, color),
         MetaStatusVariant::Warning => status_icon(Icon::Warning, color),
@@ -221,15 +223,15 @@ pub fn meta_status(variant: MetaStatusVariant, label: Option<SharedString>, them
     count_box(color, glyph, label)
 }
 
-/// The spinner, [`spinning`] in a glyph's 14px box.
-fn dots_glyph(color: Hsla, turning: bool) -> Div {
+/// A 12px spinner in a glyph's 14px box.
+fn glyph_box(spinner: impl IntoElement) -> Div {
     div()
         .flex_none()
         .size(dp(14.))
         .flex()
         .items_center()
         .justify_center()
-        .child(spinning(color, turning))
+        .child(spinner)
 }
 
 /// A [`meta_status`]'s glyph, a step quieter than its label, as a MetaCount's glyph is.
@@ -274,6 +276,40 @@ pub fn spinning(color: Hsla, turning: bool) -> impl IntoElement {
             .bg(color)
             .opacity(strength)
     });
+    div()
+        .relative()
+        .flex_none()
+        .size(dp(12.))
+        .children(dots)
+        .when(turning, |el| el.child(at.next()))
+}
+
+/// The dots each step of [`running_dots`] shows, as braille's: the low three bits are the left
+/// column's, top down, the next three the right's. The terminal's dots spinner, ⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏.
+const BRAILLE_FRAMES: [u8; 10] = [0x0b, 0x19, 0x39, 0x38, 0x3c, 0x34, 0x26, 0x27, 0x07, 0x0f];
+/// A dot of [`running_dots`], and how far apart their centres are, in a `small_icon`'s box.
+const BRAILLE_DOT: f32 = 2.;
+const BRAILLE_PITCH: f32 = 3.5;
+
+/// A program at work in a terminal, as the terminal's own spinner draws it: braille's dots
+/// stepping round, `turning` only while it shows, on the same [`Looping`] timer as [`spinning`].
+pub fn running_dots(color: Hsla, turning: bool) -> impl IntoElement {
+    let at = Looping::now(BRAILLE_FRAMES.len());
+    let frame = BRAILLE_FRAMES.get(at.step).copied().unwrap_or(0);
+    let left = (12. - BRAILLE_PITCH - BRAILLE_DOT) / 2.;
+    let top = (12. - 2. * BRAILLE_PITCH - BRAILLE_DOT) / 2.;
+    let dots = (0..6)
+        .filter(move |bit| frame & (1 << bit) != 0)
+        .map(move |bit| {
+            let (column, row) = ((bit / 3) as f32, (bit % 3) as f32);
+            div()
+                .absolute()
+                .left(dp(left + column * BRAILLE_PITCH))
+                .top(dp(top + row * BRAILLE_PITCH))
+                .size(dp(BRAILLE_DOT))
+                .rounded_full()
+                .bg(color)
+        });
     div()
         .relative()
         .flex_none()
