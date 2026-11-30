@@ -978,6 +978,14 @@ impl Detail {
             .collect()
     }
 
+    /// As [`Self::listed_paths`], with the files in folded folders too, which their folder's
+    /// checkbox still stands for.
+    pub(super) fn held_paths(&self, cx: &App) -> Vec<String> {
+        (self.files_in_list_order(&HashSet::new(), cx).into_iter())
+            .filter_map(|file| self.diff_path(file))
+            .collect()
+    }
+
     /// The files under the folder `dir` in `source`, to act on together.
     fn folder_payload(
         &self,
