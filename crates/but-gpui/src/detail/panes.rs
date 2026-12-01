@@ -656,7 +656,7 @@ impl Detail {
             }
             CommitState::Pushed => None,
             CommitState::Integrated => Some(
-                meta_part(Icon::BranchMerge, MetaPartTone::Neutral, theme)
+                meta_part(Icon::BranchMerge, MetaPartTone::Purple, theme)
                     .child(format!("In {target}")),
             ),
         };
@@ -2418,11 +2418,11 @@ fn branch_meta(ws: &backend::Workspace, branch: &Branch, theme: &Theme) -> Div {
     let target = ws.target.as_ref().map_or("the target", |t| t.name.as_str());
     // Pushed and no more, it needs nothing, so it says nothing.
     let state = match branch.push {
-        PushState::Integrated => Some((Icon::BranchMerge, MetaPartTone::Neutral)),
+        PushState::Integrated => Some((Icon::BranchMerge, MetaPartTone::Purple)),
         // The remote has commits it doesn't: pulling comes first.
         _ if !branch.incoming.is_empty() => Some((Icon::ArrowDown, MetaPartTone::Amber)),
         PushState::NothingToPush => None,
-        PushState::NeedsForce => Some((Icon::ArrowDoubleUp, MetaPartTone::Neutral)),
+        PushState::NeedsForce => Some((Icon::ArrowDoubleUp, MetaPartTone::Blue)),
         PushState::Unpushed | PushState::NeverPushed => Some((Icon::ArrowUp, MetaPartTone::Blue)),
     };
     let state = state.map(|(glyph, tone)| {

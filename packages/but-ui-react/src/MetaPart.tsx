@@ -29,8 +29,9 @@ type Props = {
  * One part of a meta line, as 🍑 But UI's MetaPart draws it: a glyph, then the words, in a header's
  * meta line or a row's where {@link MetaCount} has no type for what the part says, such as "2 PRs
  * · 1 failing", "CLI 0.2.1662 outdated" or "Needs force push". Amber is work waiting on you, blue is
- * work to send, green is a state that is fine, red is something that failed, purple a pull request
- * that merged; neutral is the rest, an agent at work among them.
+ * work to send, green is a state that is fine, red is something that failed, purple work that
+ * has landed, "In master" or a merged pull request; neutral is the rest, an agent at work and a
+ * branch it follows among them.
  *
  * A part that opens what it describes takes `href`, and only then is it underlined, dotted, in its
  * own colour; a part that only explains on hover is a plain part in a `Tooltip`. Wrap the words a

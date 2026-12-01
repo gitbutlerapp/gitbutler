@@ -65,7 +65,9 @@ export const StatesAndPlaces = meta.story({
 			<MetaPart icon="warning" tone="amber">
 				2 conflicted
 			</MetaPart>
-			<MetaPart icon="branch-merge">In master</MetaPart>
+			<MetaPart icon="branch-merge" tone="purple">
+				In master
+			</MetaPart>
 			<MetaPart icon="cloud" tone="amber">
 				Only on origin
 			</MetaPart>

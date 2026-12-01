@@ -7,7 +7,7 @@ use crate::theme::Theme;
 use crate::*;
 
 /// As React's `MetaPartTone`: amber is work waiting on you, blue work to send, green a state that's
-/// fine, red something that failed, purple a pull request that merged.
+/// fine, red something that failed, purple work that has landed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MetaPartTone {
     Neutral,

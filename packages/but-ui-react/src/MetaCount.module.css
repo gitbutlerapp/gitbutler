@@ -552,7 +552,8 @@
 	color: var(--but-subtle-foreground);
 }
 
-.unpushed {
+.unpushed,
+.rebased {
 	color: var(--but-info-text);
 }
 

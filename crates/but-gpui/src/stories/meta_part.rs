@@ -60,7 +60,7 @@ pub(super) const EXAMPLES: [Example; 4] = [
         draw: |theme| {
             column([
                 part(Icon::Warning, MetaPartTone::Amber, "2 conflicted", theme),
-                part(Icon::BranchMerge, MetaPartTone::Neutral, "In master", theme),
+                part(Icon::BranchMerge, MetaPartTone::Purple, "In master", theme),
                 part(Icon::Cloud, MetaPartTone::Amber, "Only on origin", theme),
                 part(Icon::Signed, MetaPartTone::Neutral, "Signed", theme),
                 part(

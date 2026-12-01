@@ -52,18 +52,18 @@ type MetaCountProps = { type: MetaCountType } & ComponentProps<"span">;
 
 /**
  * A glyph and a short value in a row's meta: a count, an age, a branch's name. The type sets both.
- * Amber is work waiting on you (`behind`, `uncommitted`, `agent-waiting`, and `conflicts`, how
- * many of a branch's commits are conflicted: a conflict waits on you, it hasn't failed), blue is
- * work to send
- * (`unpushed`); the rest are neutral. An agent at work (`agent-working`) is among them: it needs
- * nothing from you, and its robot moving says it's at work. So is `running`, any other program at
- * work in a terminal, as the terminal's own dots spinner, and `stack`: where a branch sits in its
- * stack, "1/3 in stack". `rebased` is the unpushed arrow in that neutral grey: commits that were
- * pushed and have been rewritten since, most often by a rebase onto the target, so a push replaces
- * them rather than sending new work. Quietest of all are `empty`, a branch with no commits yet, and `head`, what a worktree with nothing to list is on
- * (`empty`, `detached`); a row shows either first, ahead of its counts. `cpu` is a process's CPU
- * use while it stays low, in green; `cpu-danger` is the same use once it runs high, in red with a
- * warning on the chip.
+ * Amber is work waiting on you (`behind`, `uncommitted`, `agent-waiting`, and `conflicts`, how many
+ * of a branch's commits are conflicted: a conflict waits on you, it hasn't failed), blue is work to
+ * send (`unpushed`, and `rebased`); the rest are neutral. An agent at work (`agent-working`) is
+ * among them: it needs nothing from you, and its robot moving says it's at work. So is `running`,
+ * any other program at work in a terminal, as the terminal's own dots spinner, and `stack`: where a
+ * branch sits in its stack, "1/3 in stack". `rebased` is the unpushed arrow in the same blue:
+ * commits that were pushed and have been rewritten since, most often by a rebase onto the target,
+ * which a force push sends in place of the remote's, as a header's Needs force push says. Quietest
+ * of all are `empty`, a branch with no commits yet, and `head`, what a worktree with nothing to
+ * list is on (`empty`, `detached`); a row shows either first, ahead of its counts. `cpu` is a
+ * process's CPU use while it stays low, in green; `cpu-danger` is the same use once it runs high,
+ * in red with a warning on the chip.
  *
  * The value is the children, so a host formats it (`12`, `3d`, `retry-transfers`). The glyph says
  * nothing to a screen reader: wrap the count in a `Tooltip` saying what it counts, or give it an
