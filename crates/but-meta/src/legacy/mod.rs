@@ -2,7 +2,7 @@ use std::{
     any::Any,
     cell::RefCell,
     cmp::Ordering,
-    collections::{BTreeMap, HashSet, btree_map},
+    collections::{BTreeMap, HashSet},
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     time::Instant,
@@ -116,8 +116,8 @@ impl Snapshot {
     /// Enforce data constraints and return `true` if this instance changed.
     /// * ensure stack.name is set with the top-most segment name.
     /// * Use `repo` to fill in object hashes which were set with `<null>`
-    /// * each ref-name is used once, unless the workspace projection shows duplicates
-    ///   refer to the same segment.
+    /// * each ref-name is used once, unless the workspace projection has a segment of that
+    ///   name, which the stacks listing it then share.
     fn enforce_constraints(
         &mut self,
         repo: Option<&gix::Repository>,
@@ -127,7 +127,7 @@ impl Snapshot {
         let mut changed = false;
         let mut empty_stacks_to_remove = Vec::new();
         let null_id = gix::hash::Kind::Sha1.null();
-        let mut seen_refnames = BTreeMap::<String, Option<but_graph::SegmentIndex>>::new();
+        let mut seen_refnames = HashSet::<String>::new();
         for (stack_id, stack) in self
             .content
             .branches
@@ -160,23 +160,18 @@ impl Snapshot {
                     head_indices_to_remove.push(head_idx);
                     continue;
                 }
-                let projected_segment_id =
+                if seen_refnames.insert(head.name.clone()) {
+                    continue;
+                }
+                // Another stack listed this name already. The projection is only built
+                // now, as building it costs a graph traversal and duplicates are rare.
+                // A name maps to at most one projected segment, so both stacks share it
+                // if the projection has it.
+                let preserve_duplicate =
                     get_or_project_segment_ids(disposable_snapshot, repo, projected_segment_ids)?
-                        .and_then(|ids| ids.get(&head.name).copied());
-                match seen_refnames.entry(head.name.clone()) {
-                    btree_map::Entry::Vacant(entry) => {
-                        entry.insert(projected_segment_id);
-                    }
-                    btree_map::Entry::Occupied(entry) => {
-                        let preserve_duplicate = entry
-                            .get()
-                            .as_ref()
-                            .zip(projected_segment_id)
-                            .is_some_and(|(seen, current)| *seen == current);
-                        if !preserve_duplicate {
-                            head_indices_to_remove.push(head_idx);
-                        }
-                    }
+                        .is_some_and(|ids| ids.contains_key(&head.name));
+                if !preserve_duplicate {
+                    head_indices_to_remove.push(head_idx);
                 }
             }
             for head_idx in head_indices_to_remove.into_iter().rev() {
