@@ -320,10 +320,10 @@ export const Merging = meta.story({
 });
 
 /**
- * Merged work reads as merged whether or not its pull request is known: a request shows its number,
- * and a branch with none known says Merged beside its name. Open, its commits are `integrated`, in
- * the target already, in purple. A worktree whose only branch merged is done with: it shows its
- * age, and Delete.
+ * Merged work reads as merged whether or not its pull request is known: both take the merge glyph,
+ * a request shows its number in a badge, and a branch with none known shows no badge, with how it
+ * landed in its tooltip. Open, its commits are `integrated`, in the target already, in purple. A
+ * worktree whose only branch merged is done with: it shows its age, and Delete.
  */
 export const Merged = meta.story({
 	parameters: { design: { type: "figma", url: core("2572-3458") } },
@@ -345,6 +345,7 @@ export const Merged = meta.story({
 			<BranchItem
 				title="tidy-sidebar-rows"
 				merged
+				tooltip="Merged into master"
 				depth={2}
 				folded={false}
 				meta={<MetaCount type="age">5d</MetaCount>}

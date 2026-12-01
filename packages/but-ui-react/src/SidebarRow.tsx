@@ -404,7 +404,7 @@ const prGlyph: Record<PullRequestState, IconName> = {
 	draft: "pr-draft",
 	open: "pr",
 	closed: "pr-close",
-	merged: "pr",
+	merged: "branch-merge",
 };
 
 const prBadge: Record<PullRequestState, BadgeVariant> = {
@@ -441,8 +441,10 @@ const Authors: FC<{ authors: ReadonlyArray<CommitAuthor> }> = ({ authors }) =>
  * always shown after the counts: Update and Push take the place of ↓ and ↑, as their number and
  * arrow in a `warning` or `info` button. Opening the pull request is in the row's menu.
  *
- * A merged request is done with: its title recedes. A branch merged into its target with no request
- * known takes `merged`: the same muted title, its branch glyph and a Merged badge.
+ * Merged work is done with: its title recedes and its glyph is the merge glyph, so the shape says
+ * merged, not the colour alone. A branch merged into its target with no request known takes
+ * `merged`: the same title and glyph, and no badge, as the badge is the request's. Say how it
+ * landed in its `tooltip`.
  *
  * While an action on the branch runs, its `busy` spinner takes the glyph's colour. A merge takes `pr` state `merged` as it starts, so the row reads as where it is heading;
  * back to `open` if it is refused.
@@ -477,11 +479,11 @@ export const BranchItem: FC<
 			className={classes(styles.branchGlyph, state !== undefined && styles[state])}
 		/>
 	);
-	const icon = glyph(pr ? prGlyph[pr.state] : "branch");
+	const icon = glyph(pr ? prGlyph[pr.state] : merged ? prGlyph.merged : "branch");
 	const spinner = glyph("spinner");
-	const badge = state !== undefined && (
-		<Badge variant={prBadge[state]} className={styles.badge}>
-			{pr ? `#${pr.number}` : "Merged"}
+	const badge = pr && (
+		<Badge variant={prBadge[pr.state]} className={styles.badge}>
+			{`#${pr.number}`}
 		</Badge>
 	);
 
