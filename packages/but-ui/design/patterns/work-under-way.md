@@ -11,7 +11,7 @@ are `MetaCount`'s Work under way story.
 
 | Mark                  | Component                   | It says                                  | On                                                |
 | --------------------- | --------------------------- | ---------------------------------------- | ------------------------------------------------- |
-| Spinner, in the glyph | `Icon` `spinner`            | an action you started here is running    | a row's `busy`, a busy snackbar                   |
+| Spinner, in the glyph | `Icon` `spinner`            | an action you started here is running    | a row's or a button's `busy`, a busy snackbar     |
 | Amber spinner         | `MetaStatus` `working`      | a result you'll look at is on its way    | checks, a deploy, a sync                          |
 | Robot, moving, grey   | `MetaCount` `agent-working` | an agent is at work; nothing for you     | a branch, a worktree, a terminal, a header's line |
 | Robot, still, amber   | `MetaCount` `agent-waiting` | an agent is waiting for you              | the same places                                   |
@@ -47,8 +47,8 @@ never stops, so the rule adapts to it. It draws the whole window again for
 every frame a motion asks for, and even a spinner that steps ten times a
 second redraws it that often for as long as a check runs. So wherever the GPUI
 client says something is under way, it shows the clock, still: in a row's
-glyph for your own action, in amber on the meta line for a check, in a push or
-update button's arrow's place while it runs, under the graph's oldest commits
+glyph for your own action, in amber on the meta line for a check, in a busy
+button's icon's place or over its label, under the graph's oldest commits
 while it reads further back, and beside the status bar's note of what's
 running. A terminal keeps braille's dots stepping round, as in React, the one
 mark that moves, so a running program still reads apart from the rest.
