@@ -19,7 +19,7 @@ use super::panes::{
     meta_row, not_found, reveal_side_row, rows_under, side_header, side_list, step_from,
     title_text, unfinished_banner,
 };
-use super::pull_request::{TABS_HEIGHT, tab};
+use super::pull_request::{TABS_HEIGHT, tabs_id};
 use super::slots::{SlotGesture, SlotPick, ends_drag, picks_slot};
 use super::{Detail, PageFold};
 use crate::app::{CopyCommitId, OpenPullRequest};
@@ -37,9 +37,9 @@ use crate::ui::fold::inert;
 use crate::ui::markdown;
 use crate::ui::person::{byline, byline_avatar};
 use crate::ui::{
-    ButtonStyle, Icon, Tooltip, age_column, button, count_badge, dp, error_summary, faint, fixed,
+    ButtonStyle, Icon, Tab, Tooltip, age_column, button, dp, error_summary, faint, fixed,
     fold_button, guide, h_flex, icon, list_row, muted, plural, quiet, resize_handle, resize_pane,
-    section_label, shortcut, shown_row, side_row, small_icon, v_flex,
+    section_label, shortcut, shown_row, side_row, small_icon, tab, tabs, v_flex,
 };
 
 /// Where the middle of a merge's chevron sits in its row: the row's padding and half the
@@ -1765,34 +1765,34 @@ impl Detail {
         let project = page.project();
         let unapplied = self.unapplied(project).filter(|n| *n > 0);
         let solid = has_keys(&self.project_tabs_focus, window, cx);
-        h_flex()
+        let row = ProjectTab::ALL.map(|to| {
+            let (id, glyph, label) = match to {
+                ProjectTab::Overview => ("tab-overview", Icon::Repo, "Overview"),
+                ProjectTab::Branches => ("tab-branches", Icon::Branch, "Branches"),
+                ProjectTab::History => ("tab-history", Icon::Clock, "Operations history"),
+                ProjectTab::Graph => ("tab-graph", Icon::Fork, "Graph"),
+            };
+            let count = unapplied.filter(|_| to == ProjectTab::Branches);
+            let label = (Tab::new(label).icon(glyph)).when_some(count, Tab::count);
+            let selected = self.project_tab() == to;
+            let el = tab(id, label, selected, theme)
+                .when(to == ProjectTab::Branches, |el| {
+                    el.tooltip(Tooltip::text(
+                        "Branches that aren't applied. The count is those in progress: \
+                         with commits of their own, and no merged or closed pull request",
+                    ))
+                })
+                // Clicking what's open only gives the tabs the keys, as any press on them.
+                .when(!selected, |el| {
+                    el.on_click(
+                        cx.listener(move |this, _, window, cx| this.show_tab(to, window, cx)),
+                    )
+                });
+            (el, selected)
+        });
+        tabs(tabs_id("project-tabs", project), solid, row)
             .track_focus(&self.project_tabs_focus)
             .map(|el| self.tab_keys(el, cx))
-            // The first tab's label, not its hover ground, lines up with the text above.
-            .ml(dp(-8.))
-            .children(ProjectTab::ALL.map(|to| {
-                let (id, glyph, label) = match to {
-                    ProjectTab::Overview => ("tab-overview", Icon::Repo, "Overview"),
-                    ProjectTab::Branches => ("tab-branches", Icon::Branch, "Branches"),
-                    ProjectTab::History => ("tab-history", Icon::Clock, "Operations history"),
-                    ProjectTab::Graph => ("tab-graph", Icon::Fork, "Graph"),
-                };
-                let selected = self.project_tab() == to;
-                tab(id, glyph, label, selected, solid, theme)
-                    .when(id == "tab-branches", |el| {
-                        el.children(unapplied.map(|n| count_badge(n, theme)))
-                            .tooltip(Tooltip::text(
-                                "Branches that aren't applied. The count is those in progress: \
-                                 with commits of their own, and no merged or closed pull request",
-                            ))
-                    })
-                    // Clicking what's open only gives the tabs the keys, as any press on them.
-                    .when(!selected, |el| {
-                        el.on_click(
-                            cx.listener(move |this, _, window, cx| this.show_tab(to, window, cx)),
-                        )
-                    })
-            }))
             .into_any_element()
     }
 

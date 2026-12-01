@@ -8,8 +8,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, MouseButton, Role, ScrollHandle, SharedString,
-    Stateful, Window, div, list, prelude::*, relative,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, MouseButton, Role, ScrollHandle,
+    SharedString, Stateful, Window, div, list, prelude::*, relative,
 };
 
 use super::diff_view::pressed;
@@ -32,9 +32,9 @@ use crate::ui::review as ui_review;
 use crate::ui::scrollbar::{Scroll, scrolled};
 use crate::ui::{BadgeSize, BadgeVariant, badge};
 use crate::ui::{
-    ButtonStyle, Icon, SwitchButton, SwitchButtonStyle, TextPoint, Tooltip, ago, button,
-    count_badge, dot, dp, dropdown_button, duration, h_flex, icon, icon_at, icon_button,
-    local_time, now, relative_time, shortcut, small_icon, switch_button, tab_after, v_flex,
+    ButtonStyle, Icon, SwitchButton, SwitchButtonStyle, Tab, TextPoint, Tooltip, ago, button, dot,
+    dp, dropdown_button, duration, h_flex, icon, icon_at, icon_button, local_time, now,
+    relative_time, shortcut, small_icon, switch_button, tab, tab_after, tabs, v_flex,
 };
 
 /// How tall the tabs over the diff beside a list are.
@@ -208,7 +208,7 @@ impl Detail {
     }
 
     /// The keys either row of tabs takes: ↑ and ↓ go on from them.
-    pub(super) fn tab_keys(&self, el: Div, cx: &Context<Self>) -> Div {
+    pub(super) fn tab_keys<E: InteractiveElement>(&self, el: E, cx: &Context<Self>) -> E {
         el.key_context("Tabs")
             .on_action(
                 cx.listener(|this, _: &SelectNext, window, cx| {
@@ -481,67 +481,55 @@ impl Detail {
         let shown = self.shown_tab(cx);
         let files = (self.shown_diff().map(|diff| diff.files.len())).filter(|n| *n > 0);
         let solid = has_keys(&self.tabs_focus, window, cx);
-        let tabs =
-            h_flex()
-                .track_focus(&self.tabs_focus)
-                .map(|el| self.tab_keys(el, cx))
-                // The first tab's label, not its hover ground, lines up with the text above.
-                .ml(dp(-8.))
-                .child(
-                    tab(
-                        "tab-changes",
-                        Icon::Diff,
-                        "Changes",
-                        shown == PageTab::Changes,
-                        solid,
-                        theme,
-                    )
-                    .children(files.map(|n| count_badge(n, theme)))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.set_page_tab(PageTab::Changes, window, cx)
-                    })),
-                )
-                .children(review.map(|review| {
-                    let checks = review.checks.filter(|c| c.failed > 0 || c.running > 0);
-                    let state = (self.selected_project()).map_or(review.state, |project| {
-                        self.store.read(cx).review_state(&project, review)
-                    });
-                    tab(
-                        "tab-review",
-                        Icon::Pr,
-                        // The tab is named by its number.
-                        match state {
-                            ReviewState::Draft => format!("Draft #{}", review.number),
-                            _ => format!("PR #{}", review.number),
-                        },
-                        shown == PageTab::Review,
-                        solid,
-                        theme,
-                    )
-                    .children(checks.map(|checks| {
-                        let (glyph, color, _) = ui_review::checks_summary(checks, theme);
-                        small_icon(glyph).text_color(color)
-                    }))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.set_page_tab(PageTab::Review, window, cx)
-                    }))
-                }))
-                .when(self.has_brief(), |el| {
-                    el.child(
-                        tab(
-                            "tab-brief",
-                            Icon::Docs,
-                            "Brief",
-                            shown == PageTab::Brief,
-                            solid,
-                            theme,
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.set_page_tab(PageTab::Brief, window, cx)
-                        })),
-                    )
-                })
-                .into_any_element();
+        let on = shown == PageTab::Changes;
+        let changes = tab(
+            "tab-changes",
+            (Tab::new("Changes").icon(Icon::Diff)).when_some(files, Tab::count),
+            on,
+            theme,
+        )
+        .on_click(
+            cx.listener(|this, _, window, cx| this.set_page_tab(PageTab::Changes, window, cx)),
+        );
+        let changes = (changes, on);
+        let review = review.map(|review| {
+            let checks = review.checks.filter(|c| c.failed > 0 || c.running > 0);
+            let state = (self.selected_project()).map_or(review.state, |project| {
+                self.store.read(cx).review_state(&project, review)
+            });
+            // The tab is named by its number.
+            let label = match state {
+                ReviewState::Draft => format!("Draft #{}", review.number),
+                _ => format!("PR #{}", review.number),
+            };
+            let checks = checks.map(|checks| {
+                let (glyph, color, _) = ui_review::checks_summary(checks, theme);
+                small_icon(glyph).text_color(color)
+            });
+            let on = shown == PageTab::Review;
+            let el = tab(
+                "tab-review",
+                (Tab::new(label).icon(Icon::Pr)).when_some(checks, Tab::status),
+                on,
+                theme,
+            )
+            .on_click(
+                cx.listener(|this, _, window, cx| this.set_page_tab(PageTab::Review, window, cx)),
+            );
+            (el, on)
+        });
+        let brief = self.has_brief().then(|| {
+            let on = shown == PageTab::Brief;
+            let el = tab("tab-brief", Tab::new("Brief").icon(Icon::Docs), on, theme).on_click(
+                cx.listener(|this, _, window, cx| this.set_page_tab(PageTab::Brief, window, cx)),
+            );
+            (el, on)
+        });
+        let row = [changes].into_iter().chain(review).chain(brief);
+        let tabs = tabs(tabs_id("page-tabs", &self.selection()), solid, row)
+            .track_focus(&self.tabs_focus)
+            .map(|el| self.tab_keys(el, cx))
+            .into_any_element();
         // Beside the tabs, what the one showing says of itself: there's no bar under them.
         let actions = (shown == PageTab::Brief)
             .then(|| self.brief_tab_actions(cx))
@@ -1418,51 +1406,11 @@ fn check_row(ix: usize, run: &CheckRun, theme: &Theme) -> Stateful<Div> {
         })
 }
 
-/// A tab of a page's header, as but-ui-react's and but.dev's: its glyph, its label faded unless
-/// it's selected or under the pointer, and under the selected one a bar along the header's edge,
-/// solid while the tabs have the keys, as a list's selected row is.
-pub(super) fn tab(
-    id: &'static str,
-    glyph: Icon,
-    label: impl Into<SharedString>,
-    selected: bool,
-    solid: bool,
-    theme: &Theme,
-) -> Stateful<Div> {
-    let hover = theme.hover;
-    h_flex()
-        .id(id)
-        .group(id)
-        .relative()
-        .h(dp(theme.sizes.control))
-        // Room for the bar, 6 below, down to the header's edge.
-        .mb(dp(10.))
-        .gap(dp(6.))
-        .px(dp(8. + theme.sizes.padding))
-        .rounded(dp(theme.shape.control))
-        .text_13()
-        .semibold()
-        .text_color(theme.foreground)
-        .when(!selected, |el| el.hover(move |el| el.bg(hover)))
-        .child(icon(glyph).text_color(theme.foreground).opacity(0.7))
-        .child(
-            div()
-                .opacity(if selected { 0.9 } else { 0.63 })
-                .group_hover(id, |el| el.opacity(0.9))
-                .child(label.into()),
-        )
-        .when(selected, |el| {
-            el.child(
-                div()
-                    .absolute()
-                    .top(dp(34.))
-                    .left(dp(8.))
-                    .right(dp(8.))
-                    .h(dp(4.))
-                    .bg(match solid {
-                        true => theme.inverse,
-                        false => theme.selected_inactive,
-                    }),
-            )
-        })
+/// The id a row of tabs keeps its underline under, one for each `page`, so the underline slides
+/// only between tabs picked on one page, not as another page opens on another tab.
+pub(super) fn tabs_id(row: &'static str, page: &impl std::hash::Hash) -> ElementId {
+    use std::hash::Hasher as _;
+    let mut hasher = std::hash::DefaultHasher::new();
+    page.hash(&mut hasher);
+    ElementId::NamedInteger(row.into(), hasher.finish())
 }
