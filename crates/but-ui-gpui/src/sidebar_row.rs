@@ -972,7 +972,9 @@ pub fn worktree_item(
 }
 
 /// A branch: its glyph, and with a pull request, the request's glyph in its state's colour and
-/// its number in a badge before the title. A merged one's title recedes until it's picked.
+/// its number in a badge before the title. Merged work, with a request or with none known, takes
+/// the merge glyph, so its shape says merged, and its title recedes until it's picked. One with
+/// none known has no badge, as the badge is the request's.
 pub fn branch_item(
     id: impl Into<ElementId>,
     title: impl Into<SharedString>,
@@ -988,13 +990,13 @@ pub fn branch_item(
         Some(PullRequestState::Draft) => (Icon::PrDraft, Ink::Muted),
         Some(PullRequestState::Open) => (Icon::Pr, Ink::Success),
         Some(PullRequestState::Closed) => (Icon::PrClose, Ink::Danger),
-        Some(PullRequestState::Merged) => (Icon::Pr, Ink::Done),
-        None if merged => (Icon::Branch, Ink::Done),
+        Some(PullRequestState::Merged) => (Icon::BranchMerge, Ink::Done),
+        None if merged => (Icon::BranchMerge, Ink::Done),
         None => (Icon::Branch, Ink::Muted),
     };
     let row = sidebar_row(id).inked_icon(glyph, 14., ink);
-    let row = match (pr, state) {
-        (Some((number, state)), _) => {
+    let row = match pr {
+        Some((number, state)) => {
             let variant = match state {
                 PullRequestState::Draft => BadgeVariant::LightGray,
                 PullRequestState::Open => BadgeVariant::Safe,
@@ -1003,8 +1005,7 @@ pub fn branch_item(
             };
             row.badge(variant, format!("#{number}"))
         }
-        (None, Some(_)) => row.badge(BadgeVariant::Purple, "Merged"),
-        (None, None) => row,
+        None => row,
     };
     let title = item_name(title);
     match state == Some(PullRequestState::Merged) && !selected {
