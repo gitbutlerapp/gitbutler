@@ -111,7 +111,6 @@ pub struct SidebarRow {
     solid: bool,
     linked: bool,
     busy: bool,
-    busy_color: Option<Hsla>,
     unread: bool,
     quiet: bool,
     glyph: Option<AnyElement>,
@@ -145,7 +144,6 @@ pub fn sidebar_row(id: impl Into<ElementId>) -> SidebarRow {
         solid: false,
         linked: false,
         busy: false,
-        busy_color: None,
         unread: false,
         quiet: false,
         glyph: None,
@@ -243,11 +241,10 @@ impl SidebarRow {
         self
     }
 
-    /// An action on the row is running: the clock stands in for its glyph, in `color` where the
-    /// row colours its own.
-    pub fn busy(mut self, busy: bool, color: Option<Hsla>) -> Self {
+    /// An action on the row is running: the clock stands in for its glyph, in the glyph's ink, as
+    /// React's spinner takes a branch's state's colour.
+    pub fn busy(mut self, busy: bool) -> Self {
         self.busy = busy;
-        self.busy_color = color;
         self
     }
 
@@ -404,6 +401,7 @@ impl SidebarRow {
             false => theme,
         };
         let muted = Ink::Muted.of(inks);
+        let busy_ink = (self.icon).map_or(muted, |(_, _, ink)| ink.of(inks));
         let guide_color = if self.solid {
             theme.derived.inverse_guide
         } else {
@@ -428,7 +426,7 @@ impl SidebarRow {
                 (Some(mark), false) => mark,
                 (None, _) => NodeMark::Dot,
             };
-            node_mark(mark, self.busy_color.unwrap_or(muted), self.solid, inks)
+            node_mark(mark, busy_ink, self.solid, inks)
         });
         let glyph = glyph.filter(|_| !marked);
         let has_glyph = (glyph.is_some() || self.busy) && !marked;
@@ -484,7 +482,7 @@ impl SidebarRow {
         let glyph = match (self.busy && !marked, glyph) {
             (true, _) => Some(
                 icon_at(Icon::Clock, 14.)
-                    .text_color(self.busy_color.unwrap_or(muted))
+                    .text_color(busy_ink)
                     .into_any_element(),
             ),
             (false, glyph) => glyph,

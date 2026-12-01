@@ -2119,6 +2119,12 @@ impl Store {
             .unwrap_or(review.state)
     }
 
+    /// Whether `review`'s merge is running.
+    pub fn merging(&self, project: &ProjectId, review: &Review) -> bool {
+        self.overlays(project)
+            .any(|o| o.merges == Some(review.number))
+    }
+
     /// Whether `review` merges by itself once it can, as pending mutations leave it.
     pub fn auto_merge_on(&self, project: &ProjectId, review: &Review) -> bool {
         (self.overlays(project))
