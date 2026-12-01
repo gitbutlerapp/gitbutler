@@ -4693,7 +4693,6 @@ fn welcome(store: &Entity<Store>, theme: &Theme, cx: &App) -> AnyElement {
                         .gap(dp(8.))
                         .child(
                             button("welcome-add", "Add a repository…")
-                                .style(ButtonStyle::Pop)
                                 .tooltip("Pick a folder with a Git repository")
                                 .dispatch(&AddProject),
                         )

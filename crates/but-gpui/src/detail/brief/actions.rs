@@ -178,7 +178,6 @@ impl Detail {
         let read_newer = newer.map(|latest| {
             button("brief-read-newer", "Read it")
                 .small()
-                .style(ButtonStyle::Gray)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(brief) = this.page.brief_mut() {
                         brief.version = Some(latest);
@@ -254,7 +253,6 @@ impl Detail {
                 Some(_) => buttons.extend(self.next_brief(true, cx).map(|next| {
                     button("brief-next-answered", "Next brief")
                         .small()
-                        .style(ButtonStyle::Gray)
                         .tooltip_for(format!("Go on to {}", next.title), &NextBrief)
                         .on_click(cx.listener(|this, _, _, cx| this.hop_to_brief(true, cx)))
                         .into_any_element()
@@ -270,7 +268,6 @@ impl Detail {
                         )
                         .small()
                         .icon(Icon::ArrowUpRight)
-                        .style(ButtonStyle::Gray)
                         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                         .into_any_element(),
                     );

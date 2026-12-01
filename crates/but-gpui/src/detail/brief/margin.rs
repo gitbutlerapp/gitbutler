@@ -429,7 +429,7 @@ impl Detail {
                     },
                 )
                 .small()
-                .style(ButtonStyle::Gray)
+                .style(ButtonStyle::Pop)
                 .disabled_because((!written).then_some("Nothing written yet"))
                 .on_click(cx.listener(|this, _, window, cx| this.submit_writing(window, cx))),
             );

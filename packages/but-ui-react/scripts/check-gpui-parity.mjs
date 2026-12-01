@@ -49,11 +49,9 @@ const PARITY = [
 		gpui: "button.rs",
 		values: {
 			pop: ["ButtonStyle::Pop"],
-			gray: ["ButtonStyle::Gray"],
 			outline: ["ButtonStyle::Outline"],
 			"outline-inverted": ["ButtonStyle::Outline", "fn inverted"],
-			danger: ["ButtonStyle::Danger"],
-			"danger-solid": null,
+			"danger-solid": ["ButtonStyle::DangerSolid"],
 			info: ["ButtonStyle::Info"],
 			warning: ["ButtonStyle::Warning"],
 			success: ["ButtonStyle::Success"],
@@ -75,7 +73,6 @@ const PARITY = [
 		gpui: "button.rs",
 		values: {
 			pop: ["fn dropdown_button", "ButtonStyle::Pop"],
-			gray: ["fn dropdown_button", "ButtonStyle::Gray"],
 			outline: ["fn dropdown_button", "ButtonStyle::Outline"],
 		},
 	},

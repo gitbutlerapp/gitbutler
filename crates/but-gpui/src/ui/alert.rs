@@ -56,7 +56,7 @@ impl Render for Alert {
             button(("alert", ix), action.label().clone())
                 .style(match ix {
                     _ if action.is_cancel() => ButtonStyle::Ghost,
-                    0 => ButtonStyle::Gray,
+                    0 => ButtonStyle::Pop,
                     _ => ButtonStyle::Outline,
                 })
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(PromptResponse(ix))))

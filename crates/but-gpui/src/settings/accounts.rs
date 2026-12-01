@@ -516,7 +516,7 @@ fn token_field(
         .child({
             let token = token.clone();
             button("add-token", submit)
-                .style(ButtonStyle::Gray)
+                .style(ButtonStyle::Pop)
                 .on_click(move |_, _, cx| token.update(cx, |_, cx| cx.emit(InputEvent::Submit)))
         });
     let token = field(token, focused(token), theme);

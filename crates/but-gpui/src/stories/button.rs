@@ -4,19 +4,18 @@ use super::{Example, example, page, section, variant};
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonStyle, Icon, button, dp, h_flex, icon_button, v_flex};
 
-const STYLES: [(&str, ButtonStyle); 8] = [
+const STYLES: [(&str, ButtonStyle); 7] = [
     ("Ghost", ButtonStyle::Ghost),
     ("Outline", ButtonStyle::Outline),
-    ("Gray", ButtonStyle::Gray),
     ("Pop", ButtonStyle::Pop),
-    ("Danger", ButtonStyle::Danger),
+    ("Danger solid", ButtonStyle::DangerSolid),
     ("Info", ButtonStyle::Info),
     ("Warning", ButtonStyle::Warning),
     ("Success", ButtonStyle::Success),
 ];
 
-/// The stories of `Button.stories.tsx` this client can draw. It has no solid danger, no medium
-/// size and no keys in a button, so `Danger`, `WithKbd` and `DenseHeader` aren't here.
+/// The stories of `Button.stories.tsx` this client can draw. It has no keys in a button and no
+/// medium size, so `WithKbd` and `DenseHeader` aren't here, nor `Danger` yet.
 pub(super) const EXAMPLES: [Example; 6] = [
     Example {
         id: "components-button--default",
@@ -168,12 +167,11 @@ fn pressable(button: Button) -> Button {
 fn in_order(theme: &Theme, build: impl Fn(usize, ButtonStyle, bool) -> Button) -> AnyElement {
     let order = [
         (ButtonStyle::Pop, false),
-        (ButtonStyle::Gray, false),
         (ButtonStyle::Outline, false),
         (ButtonStyle::Outline, true),
         (ButtonStyle::Ghost, false),
         (ButtonStyle::Ghost, true),
-        (ButtonStyle::Danger, false),
+        (ButtonStyle::DangerSolid, false),
     ];
     h_flex()
         .gap(dp(12.))
@@ -243,7 +241,7 @@ impl Render for ButtonStory {
                             "Danger",
                             theme,
                             (button("icon-danger", "Discard").icon(Icon::Bin))
-                                .style(ButtonStyle::Danger),
+                                .style(ButtonStyle::DangerSolid),
                         ),
                     ],
                 ),
@@ -254,14 +252,11 @@ impl Render for ButtonStory {
                         "Two that shrink beside one that doesn't",
                         theme,
                         h_flex().w(dp(360.)).gap(dp(6.)).children([
-                            (button("shrinks-0", "Leave them out"))
-                                .style(ButtonStyle::Gray)
-                                .small(),
+                            (button("shrinks-0", "Leave them out")).small(),
                             (button(
                                 "shrinks-1",
                                 "New branch above dp-gpui-hunk-resolution-dialog",
                             ))
-                            .style(ButtonStyle::Gray)
                             .small()
                             .shrinks(),
                             (button("shrinks-2", "Commit to dp-gpui-hunk-resolution-dialog"))

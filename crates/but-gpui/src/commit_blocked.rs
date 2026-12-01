@@ -645,7 +645,7 @@ impl Render for CommitBlocked {
                 } = offer;
                 let style = match primary {
                     true => ButtonStyle::Pop,
-                    false => ButtonStyle::Gray,
+                    false => ButtonStyle::Outline,
                 };
                 let choice = button(("commit-blocked-offer", ix), label.clone())
                     .small()

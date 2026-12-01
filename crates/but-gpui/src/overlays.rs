@@ -942,7 +942,7 @@ impl AppView {
                     )
                     .child(
                         button("prompt-confirm", prompt.confirm.clone())
-                            .style(ButtonStyle::Gray)
+                            .style(ButtonStyle::Pop)
                             .on_click(move |_, _, cx| {
                                 input.update(cx, |_, cx| cx.emit(InputEvent::Submit))
                             }),
@@ -1008,17 +1008,15 @@ impl AppView {
                         clipboard::copy_error(&this.store, copied.clone(), cx)
                     });
                     let retry = retry.clone().map(|(label, run)| {
-                        button(("retry", id), label)
-                            .small()
-                            // What a waiting card is for, so its one primary action.
-                            .when(*waits, |b| b.style(ButtonStyle::Pop))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        button(("retry", id), label).small().on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
                                 this.store.update(cx, |store, cx| {
                                     if store.take_toast(id, cx) {
                                         run(store, cx)
                                     }
                                 })
-                            }))
+                            },
+                        ))
                     });
                     errors.push(
                         popover(theme)

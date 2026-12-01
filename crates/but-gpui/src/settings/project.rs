@@ -424,10 +424,7 @@ impl SettingsView {
             "Remove project",
             "Takes it out of GitButler, and its operations history with it. The repository's \
              files and branches stay on disk.",
-            button("remove-project", "Remove…")
-                .small()
-                .style(ButtonStyle::Danger)
-                .on_click(remove),
+            button("remove-project", "Remove…").small().on_click(remove),
         )
     }
 
