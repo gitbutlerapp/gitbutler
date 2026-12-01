@@ -20,6 +20,8 @@ nothing else, so it reads the same everywhere:
 
 - `chart-bar` is stats and overviews: the tab or page that sums something up,
   as a project's or a branch's overview.
+- `history` is the operations history: the list of what was done that can be
+  taken back. A plain time, as when a commit was made, takes `clock`.
 
 **The exception: file icons.** `packages/but-ui-react/src/file-icons/` holds
 language/filetype glyphs in their brand colors (the Rust gear, the TypeScript
