@@ -16,7 +16,7 @@ const STYLES: [(&str, ButtonStyle); 7] = [
 
 /// The stories of `Button.stories.tsx` this client can draw. It has no keys in a button and no
 /// medium size, so `WithKbd` and `DenseHeader` aren't here, nor `Danger` yet.
-pub(super) const EXAMPLES: [Example; 6] = [
+pub(super) const EXAMPLES: [Example; 7] = [
     Example {
         id: "components-button--default",
         name: "Default",
@@ -93,6 +93,49 @@ pub(super) const EXAMPLES: [Example; 6] = [
                     ]
                     .map(|button| pressable(button.small().inverted(true))),
                 )
+                .into_any_element()
+        },
+    },
+    Example {
+        id: "components-button--busy",
+        name: "Busy",
+        draw: |_| {
+            // As the docs site's: the row as it rests, then each busy, the clock where it shows.
+            let row = |busy: bool| {
+                let what = |what: &'static str| busy.then_some(what);
+                let id = |name: &'static str| (name, usize::from(busy));
+                h_flex().gap(dp(12.)).items_center().children(
+                    [
+                        button(id("busy-push"), "8")
+                            .icon(Icon::ArrowUp)
+                            .style(ButtonStyle::Info)
+                            .small()
+                            .tooltip("Push 8 commits")
+                            .busy(what("Pushing")),
+                        button(id("busy-update"), "3")
+                            .icon(Icon::ArrowDown)
+                            .style(ButtonStyle::Warning)
+                            .small()
+                            .tooltip("Update 3 commits")
+                            .busy(what("Updating")),
+                        button(id("busy-fetch"), "Fetch")
+                            .icon(Icon::Refresh)
+                            .busy(what("Fetching")),
+                        button(id("busy-retry"), "Try again").busy(what("Fetching")),
+                        icon_button(id("busy-more"), Icon::Kebab)
+                            .tooltip("More")
+                            .busy(what("Loading")),
+                        button(id("busy-commit"), "Commit")
+                            .style(ButtonStyle::Pop)
+                            .busy(what("Committing")),
+                    ]
+                    .map(pressable),
+                )
+            };
+            v_flex()
+                .gap(dp(12.))
+                .child(row(false))
+                .child(row(true))
                 .into_any_element()
         },
     },
