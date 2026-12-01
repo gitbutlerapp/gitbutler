@@ -4,9 +4,12 @@ The line under a header's title, and a row's meta: small facts, each a glyph
 and its words (`MetaPart`) or a glyph and a number (`MetaCount`).
 
 **Colour says what it asks of you.** Amber is work waiting on you (behind,
-uncommitted, an agent waiting), blue is work to send (unpushed), green is a
-branch this one follows, red is what failed. The rest are gray, an agent at
-work among them: it needs nothing from you, and its robot moving says so.
+uncommitted, an agent waiting), blue is work to send (unpushed, Needs force
+push), green is a state that's fine (Checks passed, an open pull request), red
+is what failed, and purple is work that has landed (In master, a merged pull
+request). The rest are gray, an agent at work among them: it needs nothing from
+you, and its robot moving says so. So is a branch this one follows, or one that
+follows it: a relation, not a state, and its underline already marks it.
 
 **A header's line says what needs you.** Then one fact about the thing and its
 age: three or four parts at most. What the page shows below the header, or a
@@ -14,7 +17,8 @@ hover explains, stays off it: a worktree's branches and diff stats, a branch's
 place in its stack, a plain Pushed, a machine's OS. A branch's header says its
 worktree's uncommitted files only on a plain checkout, where a commit lands on
 that branch; in a GitButler workspace they belong to no branch until they're
-committed, so the worktree's header says them instead.
+committed, so the worktree's header says them instead. A branch's age is its
+newest commit's, last: Updated 2h ago.
 
 **A header names what it counts; a row doesn't.** A header has room a sidebar
 row lacks, so each part says what it counts, and stays short:
@@ -53,9 +57,9 @@ after they ran, they're Checks outdated, and the tooltip names both commits. A
 narrow pane keeps the glyph and a count. A branch with a pull request shows its
 checks in the pull request's tab, not on its meta line.
 
-**A rewritten branch needs a force push.** It shows Needs force push in gray,
-where unpushed would stand, in both widths; the tooltip says why: rewritten
-here, so pushing replaces the remote.
+**A rewritten branch needs a force push.** It shows Needs force push in blue,
+where unpushed would stand, in both widths, since it's work to send all the
+same; the tooltip says why: rewritten here, so pushing replaces the remote.
 
 **A machine shows its CLI.** After the uptime on its header: CLI 0.2.1662 in
 gray when it matches the latest release, CLI 0.2.1521 outdated in amber when a
@@ -77,3 +81,32 @@ running and only the doer differs: the agent's logo and name, or a code glyph
 and Command for a check or plain command. What it's doing now comes before the
 place: its current command, in mono beside a code glyph. A narrow pane keeps
 the logo, and the command's first word or two.
+
+**A commit's line starts with who made it.** A `Byline` comes first: their
+picture, with the agent's small at its corner when an agent wrote it, then
+"Pavel Laptev with Claude at 18:34". Its ID follows as a `CopyableId`, then
+what needs you: Not pushed in blue, where a branch would say 4 unpushed, and
+Conflicted in amber. A commit already in the target says In master in purple,
+and one only the remote has says Only on origin in amber. Signed comes last,
+in gray, since it's read after the rest.
+
+**A pull request's state shows only where its tab doesn't.** A branch in a
+list of branches says Open #512 in green, Draft #512 in gray, Merged #512 in
+purple or Closed #512 in red, its glyph the state's. A branch's own page has
+the pull request's tab instead.
+
+**A path is cut in its middle.** A worktree's or a repo's folder keeps its own
+name at the end and gives way first: ~/Documents/…/gitbutler. A narrow pane
+keeps the name alone.
+
+**Every part's glyph stands at its edge.** A count on a header's meta line
+drops its row padding, so the gap alone parts the facts and they line up
+whether they're a `MetaCount` or a `MetaPart`.
+
+**No dots between parts.** Each part opens with its own glyph, which already
+marks where one fact ends and the next begins, so the line's gap is all that
+stands between them; a dot beside each glyph would be two marks for one break.
+A middle dot parts facts only where no glyph does: inside one part, as
+2 PRs · 1 failing, or on a line of words alone. Nor do two facts share a part
+with a comma: 1 worktree on other machines, 2 branches is two parts, or one
+with the rest in its tooltip.

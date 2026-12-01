@@ -4,8 +4,11 @@ import { usePicture } from "./usePicture.ts";
 import type { CSSProperties, FC } from "react";
 import styles from "./Avatar.module.css";
 
-/** The sizes a person's picture is drawn at: 14 in a compact row, 16 inline, 18 heading a card. */
-export type AvatarSize = 14 | 16 | 18;
+/**
+ * The sizes a person's picture is drawn at: 14 in a compact row, 16 inline, 18 heading a card,
+ * and 10 at another's corner, as an agent's on a `Byline`.
+ */
+export type AvatarSize = 10 | 14 | 16 | 18;
 
 /**
  * A person's picture in a circle. Without one, or when it fails to load, the real Gravatar

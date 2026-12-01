@@ -15,7 +15,7 @@ pub enum MetaCountType {
     Conflicts,
     /// Commits to send, in blue.
     Unpushed,
-    /// Pushed commits rewritten since, the unpushed arrow in grey.
+    /// Pushed commits rewritten since, which a force push sends: the unpushed arrow, in blue too.
     Rebased,
     Commits,
     /// A branch with no commits yet, quietest of all.
@@ -73,11 +73,10 @@ impl MetaCountType {
                 flipped.warning_text
             }
             Self::AgentWorking | Self::Empty | Self::Head => flipped.subtle_foreground,
-            Self::Unpushed => flipped.info_text,
+            Self::Unpushed | Self::Rebased => flipped.info_text,
             Self::Cpu => flipped.success_text,
             Self::CpuDanger => flipped.danger_text,
-            Self::Rebased
-            | Self::Commits
+            Self::Commits
             | Self::Clean
             | Self::Age
             | Self::Branch
@@ -94,11 +93,10 @@ impl MetaCountType {
                 theme.warning_text
             }
             Self::AgentWorking | Self::Empty | Self::Head => theme.subtle_foreground,
-            Self::Unpushed => theme.info_text,
+            Self::Unpushed | Self::Rebased => theme.info_text,
             Self::Cpu => theme.success_text,
             Self::CpuDanger => theme.danger_text,
-            Self::Rebased
-            | Self::Commits
+            Self::Commits
             | Self::Clean
             | Self::Age
             | Self::Branch

@@ -5,6 +5,12 @@ const meta = stories({
 	title: "Actions/CopyableId",
 	id: "components-copyableid",
 	component: CopyableId,
+	parameters: {
+		design: {
+			type: "figma",
+			url: "https://www.figma.com/design/cqdnAotT8n9op8WGYLOHg4/%F0%9F%8D%91-But-UI?node-id=5728-1620",
+		},
+	},
 	// It takes its line's colour, so it is shown in a meta line, as a header has it.
 	decorators: [
 		(Story) => (

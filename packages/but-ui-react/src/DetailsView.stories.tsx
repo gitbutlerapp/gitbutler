@@ -259,7 +259,7 @@ export const Default = meta.story({
 						<>
 							<Tabs defaultValue="diff" aria-label="Branch tab">
 								<Tab value="diff" icon={<Icon name="diff" />}>
-									Diff
+									Changes
 								</Tab>
 								<Tab value="pr" icon={<Icon name="pr" />}>
 									Pull Request

@@ -1,5 +1,5 @@
 import { stories } from "../stories/stories.ts";
-import { Avatar } from "./Avatar.tsx";
+import { Byline } from "./Byline.tsx";
 import { Badge } from "./Badge.tsx";
 import { Button } from "./Button.tsx";
 import { CopyableId } from "./CopyableId.tsx";
@@ -32,7 +32,7 @@ const BranchTabs: FC<{ tab?: "diff" | "pr"; prDisabled?: boolean }> = ({
 }) => (
 	<Tabs defaultValue={tab} aria-label="Branch tab">
 		<Tab value="diff" icon={<Icon name="diff" />}>
-			Diff
+			Changes
 		</Tab>
 		<Tab value="pr" icon={<Icon name="pr" />} disabled={prDisabled}>
 			{prDisabled ? "No pull request" : "Pull Request"}
@@ -57,8 +57,10 @@ const copyToClipboard = (value: string) => void navigator.clipboard.writeText(va
 /** The author line every commit view shares: who, when, and the two IDs, each copied on click. */
 const CommitAuthorLine: FC = () => (
 	<>
-		<Avatar src={null} seed="pavel@gitbutler.com" alt="Commit author avatar" />
-		<span>Pavel Laptev at 12.09.2026, 18:34</span>
+		<Byline
+			author={{ name: "Pavel Laptev", seed: "pavel@gitbutler.com" }}
+			time="12.09.2026, 18:34"
+		/>
 		<CopyableId
 			label="Copy change ID"
 			icon="finger-print"

@@ -80,6 +80,27 @@ const PARITY = [
 		},
 	},
 	{
+		component: "MetaPart",
+		react: "MetaPart.tsx",
+		type: "MetaPartTone",
+		gpui: "meta_part.rs",
+		values: {
+			neutral: ["MetaPartTone::Neutral"],
+			green: ["MetaPartTone::Green"],
+			amber: ["MetaPartTone::Amber"],
+			blue: ["MetaPartTone::Blue"],
+			red: ["MetaPartTone::Red"],
+			purple: ["MetaPartTone::Purple"],
+		},
+	},
+	{
+		component: "MetaPart",
+		react: "MetaPart.tsx",
+		type: "MetaPartCut",
+		gpui: "meta_part.rs",
+		values: { end: ["fn meta_part", "fn meta_words"], middle: ["fn meta_path"] },
+	},
+	{
 		component: "MetaCount",
 		react: "MetaCount.tsx",
 		type: "MetaCountType",

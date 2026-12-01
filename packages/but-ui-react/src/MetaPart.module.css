@@ -19,6 +19,21 @@
 	text-overflow: ellipsis;
 }
 
+/* A path gives way with its line, down to its last folder, rather than holding its whole width. */
+.cut {
+	min-width: 0;
+}
+
+/* A path's words: its head gives way, its last folder stays whole. */
+.middle {
+	display: inline-flex;
+	min-width: 0;
+}
+
+.tail {
+	flex-shrink: 0;
+}
+
 .green {
 	color: var(--but-success-text);
 }
@@ -33,6 +48,11 @@
 
 .red {
 	color: var(--but-danger-text);
+}
+
+/* A pull request that merged: done, in the colour a merged branch's glyph has in a row. */
+.purple {
+	color: var(--but-done-text);
 }
 
 /* Only a part that opens something is underlined: dotted, in its own colour. Under the pointer the

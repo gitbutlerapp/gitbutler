@@ -673,8 +673,8 @@ impl Detail {
             day_label(operation.time),
             local_clock(operation.time)
         );
+        // Its time last, as every meta line has it.
         let meta = meta_row(theme)
-            .child(meta_item(Icon::Clock, theme).child(when))
             .when_some(operation.agent.clone(), |el, agent| {
                 el.child(meta_item(Icon::Ai, theme).child(agent))
             })
@@ -690,7 +690,8 @@ impl Detail {
             .when_some(
                 branches.first().filter(|_| branches.len() == 1),
                 |el, branch| el.child(meta_item(Icon::Branch, theme).child(branch.to_string())),
-            );
+            )
+            .child(meta_item(Icon::Clock, theme).child(when));
         let more = operation.changes.len().saturating_sub(LISTED);
         let lines = (operation.changes.iter().take(LISTED).enumerate())
             .map(|(ix, change)| self.change_line(ix, project, operation.kind, change, theme, cx));

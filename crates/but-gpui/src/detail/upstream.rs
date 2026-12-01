@@ -35,6 +35,7 @@ use crate::ui::Text;
 use crate::ui::emoji::ProjectIcon;
 use crate::ui::fold::inert;
 use crate::ui::markdown;
+use crate::ui::meta_path;
 use crate::ui::person::{byline, byline_avatar};
 use crate::ui::{
     ButtonStyle, Icon, Tab, Tooltip, age_column, button, dp, error_summary, faint, fixed,
@@ -1651,15 +1652,7 @@ impl Detail {
                 }),
             );
         let meta = meta_row(theme)
-            .child(
-                div()
-                    .min_w_0()
-                    // Cut in the middle, keeping the folder's own name at its end.
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis_middle()
-                    .child(crate::ui::short_path(&entry.project.path)),
-            )
+            .child(meta_path(crate::ui::short_path(&entry.project.path), theme))
             .when(!entry.gone, |el| {
                 let said = match &fetch {
                     Some(None) => "No remote to fetch from".into(),
