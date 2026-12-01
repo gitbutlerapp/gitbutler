@@ -43,6 +43,7 @@ mod status_bar;
 mod switch;
 mod switch_button;
 mod tabs;
+mod toasts;
 mod toggle_group;
 
 use gpui::{
@@ -163,6 +164,7 @@ fn examples() -> impl Iterator<Item = Example> {
         .chain(split_preview::EXAMPLES)
         .chain(status_bar::EXAMPLES)
         .chain(tabs::EXAMPLES)
+        .chain(toasts::EXAMPLES)
 }
 
 /// An example under its name, as the docs site titles it, at its own width at the start of the
@@ -252,6 +254,7 @@ impl Gallery {
                 cx,
             ),
             story("Tabs", tabs::TabsStory::default(), cx),
+            story("Toasts", toasts::ToastsStory, cx),
             story(
                 "Toggle group",
                 toggle_group::ToggleGroupStory::default(),

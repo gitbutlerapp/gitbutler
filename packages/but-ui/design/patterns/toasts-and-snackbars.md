@@ -10,7 +10,7 @@ snackbar.
 
 **A toast is a card in the corner of the window.** A glyph, a title, a
 description that can hold real content — a list of rejected paths, an error
-message — at most one action under it, and a close button, in a 320px stack at
+message — at most one action under it, and a close button, in a 340px stack at
 the bottom right — `Toasts.tsx`, 🍑 But UI node `2805-61892`. It is for news that
 outlives its source: a background failure, a half-succeeded operation, an
 uncaught error.

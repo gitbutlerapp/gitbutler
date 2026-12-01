@@ -144,6 +144,7 @@ icons! {
     Terminal => "terminal",
     TerminalCopy => "terminal-copy",
     Tick => "tick",
+    TickCircle => "tick-circle",
     Undo => "undo",
     Warning => "warning",
 }

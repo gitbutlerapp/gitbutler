@@ -218,6 +218,18 @@ const PARITY = [
 		},
 	},
 	{
+		component: "Toasts",
+		react: "Toasts.tsx",
+		type: "ToastType",
+		gpui: "toast.rs",
+		values: {
+			info: ["ToastType::Info"],
+			warning: ["ToastType::Warning"],
+			error: ["ToastType::Error"],
+			success: ["ToastType::Success"],
+		},
+	},
+	{
 		component: "Switch",
 		react: "Switch.tsx",
 		type: "SwitchSize",

@@ -61,6 +61,9 @@ pub struct Button {
     /// Colours a host restates for its own ground, text and hover, as React's `--button-fg`
     /// and `--button-hover-bg`.
     ink: Option<(Hsla, Hsla)>,
+    /// A side, in design pixels, for an icon-only button a host squares up, as React's
+    /// `--button-width` and `--button-height` restated together.
+    square: Option<f32>,
 }
 
 #[derive(Clone, Copy)]
@@ -95,6 +98,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
         half: None,
         shrinks: false,
         ink: None,
+        square: None,
     }
 }
 
@@ -185,6 +189,13 @@ impl Button {
     /// A ghost's text and hover restated for a ground it can't know, as the snackbar's.
     pub(crate) fn ink(mut self, text: Hsla, hover: Hsla) -> Self {
         self.ink = Some((text, hover));
+        self
+    }
+
+    /// `side` across both ways, keeping its size's icon, for a host that squares an icon-only
+    /// button up, as the toast's close button.
+    pub(crate) fn square(mut self, side: f32) -> Self {
+        self.square = Some(side);
         self
     }
 
@@ -356,6 +367,7 @@ impl RenderOnce for Button {
                 tokens::BUTTON_REGULAR_ICON_SIZE,
             ),
         };
+        let (height, width) = (self.square).map_or((height, width), |side| (side, side));
         // The clock in the leading icon's place, or over the label when it has none. A dropdown's
         // chevron is the menu's, not the act's, so it stays.
         let clocked = busy && !pictured && !matches!(self.half, Some(Half::Menu));

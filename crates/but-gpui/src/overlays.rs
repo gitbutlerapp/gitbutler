@@ -24,9 +24,9 @@ use crate::theme::{Hue, Theme};
 use crate::ui::Text;
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{
-    ButtonStyle, FocusedAt, Icon, ShowFocused, SnackbarVariant, button, dp, error_summary, field,
-    fixed, h_flex, icon, icon_at, kbd, kbd_width, list_row, muted, popover, shortcut,
-    snackbar_undo, v_flex,
+    ButtonStyle, FocusedAt, Icon, ShowFocused, SnackbarVariant, ToastType, button, dp,
+    error_summary, field, fixed, h_flex, icon, icon_at, kbd, kbd_width, list_row, muted, popover,
+    shortcut, snackbar_undo, toast, v_flex,
 };
 
 /// A right-click menu. It takes the keys while it's open, as ⌘K does, so ↑ and ↓ go through
@@ -959,13 +959,13 @@ impl AppView {
         let store = self.store.read(cx);
         let mut errors = Vec::new();
         let mut snackbar = None;
-        for toast in &store.toasts {
-            let id = toast.id;
+        for shown in &store.toasts {
+            let id = shown.id;
             let dismiss = cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.store
                     .update(cx, |store, cx| store.dismiss_toast(id, cx))
             });
-            match &toast.notice {
+            match &shown.notice {
                 Notice::Snackbar {
                     message,
                     undo,
@@ -1007,76 +1007,46 @@ impl AppView {
                     let copy_error = cx.listener(move |this, _: &ClickEvent, _, cx| {
                         clipboard::copy_error(&this.store, copied.clone(), cx)
                     });
-                    let retry = retry.clone().map(|(label, run)| {
-                        button(("retry", id), label).small().on_click(cx.listener(
-                            move |this, _: &ClickEvent, _, cx| {
+                    // A waiting card's action is the way forward, so it's the card's primary;
+                    // an error's retry, as Push anyway, isn't urged. With no way forward, the
+                    // one action is copying the error for a bug report.
+                    let action = match retry.clone() {
+                        Some((label, run)) => button(("retry", id), label)
+                            .style(match waits {
+                                true => ButtonStyle::Pop,
+                                false => ButtonStyle::Outline,
+                            })
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.store.update(cx, |store, cx| {
                                     if store.take_toast(id, cx) {
                                         run(store, cx)
                                     }
                                 })
-                            },
-                        ))
-                    });
+                            })),
+                        None => {
+                            button(("copy-error", id), "Copy error message").on_click(copy_error)
+                        }
+                    };
+                    // Not a failure: it waits on something, which the clock says.
+                    let card = match waits {
+                        true => {
+                            toast(("error", id), ToastType::Info, title.clone()).icon(Icon::Clock)
+                        }
+                        false => toast(("error", id), ToastType::Error, title.clone()),
+                    };
                     errors.push(
-                        popover(theme)
-                            .id(("error", id))
-                            .role(Role::Alert)
-                            .aria_label(title.clone())
-                            .aria_description(detail.clone())
-                            .w(dp(320.))
-                            .p(dp(14.))
-                            .gap(dp(8.))
-                            .occlude()
-                            .child(
-                                h_flex()
-                                    .items_start()
-                                    .gap(dp(8.))
-                                    .child(match waits {
-                                        // A round glyph centred on the line looks low beside
-                                        // the letters, so it sits on their middle instead.
-                                        true => {
-                                            icon(Icon::Clock).text_color(theme.subtle_foreground)
-                                        }
-                                        false => icon(Icon::Warning)
-                                            .text_color(theme.danger_text)
-                                            .mt(dp(2.)),
-                                    })
-                                    .child(
-                                        // A long title wraps rather than running off the card.
-                                        div().flex_1().min_w_0().semibold().child(title.clone()),
-                                    ),
-                            )
+                        card
                             // Room for what a server or hook says to do, under what failed.
-                            .child(
-                                muted(error_summary(detail), theme)
+                            .description_with(
+                                detail.clone(),
+                                div()
                                     .line_clamp(8)
-                                    .text_ellipsis(),
+                                    .text_ellipsis()
+                                    .child(error_summary(detail)),
                             )
-                            .child(
-                                h_flex()
-                                    .gap(dp(6.))
-                                    .justify_end()
-                                    // At most one action beside Dismiss: a card with a way
-                                    // forward is advice, with no raw error to copy.
-                                    .when(retry.is_none(), |el| {
-                                        el.child(
-                                            button(("copy-error", id), "Copy error message")
-                                                .small()
-                                                .style(ButtonStyle::Ghost)
-                                                .on_click(copy_error),
-                                        )
-                                    })
-                                    .child(
-                                        button(
-                                            ("dismiss", id),
-                                            if *waits { "Not now" } else { "Dismiss" },
-                                        )
-                                        .small()
-                                        .on_click(dismiss),
-                                    )
-                                    .children(retry),
-                            ),
+                            .action(action)
+                            .on_dismiss(dismiss)
+                            .into_any_element(),
                     );
                 }
             }
@@ -1085,10 +1055,12 @@ impl AppView {
         div()
             .absolute()
             .inset_0()
+            // Toasts 16px in from the corner above the status bar, as but-ui's are from the
+            // window's, the newest at the bottom.
             .child(
                 v_flex()
                     .absolute()
-                    .bottom(dp(bar + 12.))
+                    .bottom(dp(bar + 16.))
                     .right(dp(16.))
                     .gap(dp(8.))
                     .children(errors)
