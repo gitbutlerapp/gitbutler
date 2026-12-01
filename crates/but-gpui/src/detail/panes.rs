@@ -1321,22 +1321,22 @@ impl Detail {
         let target = Selection::Branch(project.clone(), ref_name.cloned());
         // Not on a pinned page, as creating one goes to the selected branch.
         let offer = crate::pr::create_offer(store, &target).filter(|_| self.pinned.is_none());
+        // In the corner beside the ⋯, the same size, as every button a header has.
         let create = offer.map(|offer| {
             button("header-create-pr", "Create pull request")
-                .small()
                 .style(ButtonStyle::Pop)
                 .tooltip("Push and open a pull request")
                 .dispatch(&crate::pr::CreatePullRequest)
                 .disabled_because(offer.err())
+                .into_any_element()
         });
-        let meta = meta.child(div().flex_1()).children(create);
         let name = match self.rename_field(project, ref_name, theme) {
             Some(field) => field,
             None => self.branch_title(project, ref_name, branch, name, theme, cx),
         };
         let title = page_title(Icon::Branch, theme).child(name);
         let tabs = self.page_tabs(theme, window, cx);
-        self.page_header(title, meta, target, None, tabs, theme)
+        self.page_header(title, meta, target, create, tabs, theme)
     }
 
     /// A branch's `name` in its header, which a click starts editing, unless it's an unnamed

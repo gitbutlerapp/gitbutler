@@ -3,9 +3,10 @@
 The header of a details view: what is shown, a line about it, and the buttons
 for it. What goes on the line is in [Meta lines](meta-lines.md).
 
-**The buttons stand at the end,** level with the meta line, and above the tabs
-when the view has them. The menu comes last: ghost and icon-only. Every button
-in the row shares one size (see [Buttons](buttons.md)).
+**The buttons stand in the top corner,** centred on the title's line, so the
+meta line under it keeps the header's full width. The menu comes last: ghost
+and icon-only. Every button in the row shares one size (see
+[Buttons](buttons.md)).
 
 **Primary actions get buttons, three at most; the rest go in the `⋯` menu.**
 A primary action is one someone comes to this view to take: Send to on a

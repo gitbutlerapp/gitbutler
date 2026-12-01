@@ -1912,7 +1912,9 @@ impl Detail {
                 this.branch_menu(&p, &r, event.position(), cx)
             },
         ));
-        let (top, description) = self.other_branch_parts(project, menu, false, theme, cx)?;
+        let apply = apply_button(cx.entity().downgrade());
+        let actions = h_flex().gap(dp(8.)).child(apply).child(menu);
+        let (top, description) = self.other_branch_parts(project, actions, false, theme, cx)?;
         // And the rule along its bottom, which the diff starts below, as a commit's message.
         let height = measured(&self.target_message_height, &self.app, |bounds| {
             f32::from(bounds.size.height) + 1.
@@ -1947,6 +1949,7 @@ impl Detail {
             project.clone(),
             self.selected_other_branch(project)?.ref_name.clone(),
         );
+        let apply = apply_button(entity.clone());
         let menu = icon_button("branch-menu", Icon::Kebab).on_click(
             move |event: &ClickEvent, window, cx| {
                 let at = event.position();
@@ -1957,7 +1960,8 @@ impl Detail {
                 .ok();
             },
         );
-        self.other_branch_parts(project, menu, flat, theme, cx)
+        let actions = h_flex().gap(dp(8.)).child(apply).child(menu);
+        self.other_branch_parts(project, actions, flat, theme, cx)
     }
 
     /// How the file list names the opened branch, where the diff lists its header first: a
@@ -2276,4 +2280,19 @@ impl AppView {
         let place = store.place(&Selection::Project(project));
         self.open_picker(Some(place), "Apply a branch", "Apply", choices, window, cx);
     }
+}
+
+/// The opened branch's Apply, its header's one primary action: every branch the page lists is
+/// outside the workspace, so it always can. Outline, as it moves the branch rather than
+/// finishing anything.
+fn apply_button(entity: WeakEntity<Detail>) -> crate::ui::Button {
+    button("branch-apply", "Apply")
+        .tooltip_for("Apply to the workspace", &ApplyBranch)
+        .on_click(move |_, window, cx| {
+            (entity.update(cx, |this, cx| {
+                window.focus(&this.focus, cx);
+                this.apply_selected_branch(window, cx)
+            }))
+            .ok();
+        })
 }
