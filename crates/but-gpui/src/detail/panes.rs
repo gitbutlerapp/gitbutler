@@ -41,7 +41,7 @@ use crate::ui::{
     button, commit_title, dp, empty_state, faint, field, fixed, fold_row, h_flex, icon, icon_at,
     icon_button, list_row, plural, quiet, section_label, shortcut, side_row, small_icon, v_flex,
 };
-use crate::ui::{MetaPartTone, meta_part};
+use crate::ui::{MetaPartTone, ago, meta_part};
 
 /// How wide a commit's message reads at most where it fills the pane: some 90 columns of its
 /// mono text, past the 72 most messages wrap at.
@@ -2442,7 +2442,11 @@ fn branch_meta(ws: &backend::Workspace, branch: &Branch, theme: &Theme) -> Div {
         n => el
             .child(meta_item(Icon::Commit, theme).child(plural(n, "commit")))
             .children(state)
-            .children(conflicted_note(conflicted, theme)),
+            .children(conflicted_note(conflicted, theme))
+            .children(
+                (branch.commits.iter().map(|c| c.time).max())
+                    .map(|at| meta_item(Icon::Clock, theme).child(format!("Updated {}", ago(at)))),
+            ),
     })
 }
 

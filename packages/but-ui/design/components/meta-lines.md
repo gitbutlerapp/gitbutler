@@ -17,7 +17,8 @@ hover explains, stays off it: a worktree's branches and diff stats, a branch's
 place in its stack, a plain Pushed, a machine's OS. A branch's header says its
 worktree's uncommitted files only on a plain checkout, where a commit lands on
 that branch; in a GitButler workspace they belong to no branch until they're
-committed, so the worktree's header says them instead.
+committed, so the worktree's header says them instead. A branch's age is its
+newest commit's, last: Updated 2h ago.
 
 **A header names what it counts; a row doesn't.** A header has room a sidebar
 row lacks, so each part says what it counts, and stays short:
