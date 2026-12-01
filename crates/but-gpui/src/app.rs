@@ -39,9 +39,9 @@ use crate::transfer::{
 use crate::ui::Text;
 use crate::ui::fold::{OnTop, REORDER, Slide, edge, inert, on_top};
 use crate::ui::{
-    Button, ButtonStyle, HEADER_HEIGHT, Icon, TILE_BAR, TILE_MARGIN, commit_title, dp, fixed,
-    gap_divider, gap_junction, h_flex, icon_button, mark_dragged, placed, resize_pane, small_icon,
-    tile_card, tile_content, v_flex,
+    Button, HEADER_HEIGHT, Icon, TILE_BAR, TILE_MARGIN, commit_title, dp, fixed, gap_divider,
+    gap_junction, h_flex, icon_button, mark_dragged, placed, resize_pane, small_icon, tile_card,
+    tile_content, v_flex,
 };
 use crate::{clipboard, clock};
 
@@ -4405,14 +4405,15 @@ impl AppView {
                 })
         };
         let zoomed = self.zoomed() == Some(tile);
-        let (icon, label, style) = match zoomed {
-            true => (Icon::FullscreenExit, "Zoom out", ButtonStyle::Pop),
-            false => (Icon::FullscreenEnter, "Zoom", ButtonStyle::Ghost),
+        // Pressed while zoomed, as a toggle that's on.
+        let (icon, label) = match zoomed {
+            true => (Icon::FullscreenExit, "Zoom out"),
+            false => (Icon::FullscreenEnter, "Zoom"),
         };
         let (this, target) = (cx.entity().downgrade(), tile.clone());
         let zoom = icon_button(SharedString::from(format!("zoom-{tile:?}")), icon)
             .small()
-            .style(style)
+            .selected(zoomed)
             .tooltip_for(label, &ZoomTile)
             .on_click(move |_, window, cx| {
                 let tile = target.clone();

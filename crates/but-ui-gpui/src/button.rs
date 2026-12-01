@@ -10,12 +10,14 @@ use crate::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonStyle {
+    /// Inside a container, as a row, a toolbar or a popup; Cancel and the ⋯ menu.
     Ghost,
+    /// Every other button on open ground.
     Outline,
-    Gray,
-    /// The one primary action of a surface.
+    /// The act that finishes the surface's work, one at most.
     Pop,
-    Danger,
+    /// Pop's place when the act that finishes the work destroys something.
+    DangerSolid,
     /// An outline in blue, for work to send: a branch's Push, with its unpushed count.
     Info,
     /// An outline in amber, for work waiting on you: Update for what's behind, Resolve.
@@ -240,23 +242,17 @@ impl RenderOnce for Button {
             ),
             ButtonStyle::Ghost => (theme.foreground, None, None, theme.hover),
             ButtonStyle::Outline => (theme.foreground, None, Some(theme.input), theme.hover),
-            ButtonStyle::Gray => (
-                theme.inverse_foreground,
-                Some(theme.inverse),
-                None,
-                theme.inverse_hover,
-            ),
             ButtonStyle::Pop => (
                 theme.primary_foreground,
                 Some(theme.primary),
                 None,
                 theme.primary_hover,
             ),
-            ButtonStyle::Danger => (
-                theme.danger_soft_foreground,
-                Some(theme.danger_soft),
+            ButtonStyle::DangerSolid => (
+                theme.danger_foreground,
+                Some(theme.danger),
                 None,
-                theme.danger_soft_hover,
+                theme.danger_hover,
             ),
             // The colour's text and an edge of it at 40%, and under the pointer a faint
             // see-through tint of it, as React's coloured outlines draw them.
@@ -282,14 +278,18 @@ impl RenderOnce for Button {
                 let (fg, _, hover) = theme.outline_on_solid(coloured_hue(self.style));
                 (fg, bg, hover)
             }
-            None if self.inverted && self.style != ButtonStyle::Pop => (
-                theme.inverse_foreground,
-                bg.map(|_| theme.inverse_soft),
-                match bg {
-                    Some(_) => theme.inverse_soft_hover,
-                    None => theme.inverse_ghost_hover,
-                },
-            ),
+            None if self.inverted
+                && !matches!(self.style, ButtonStyle::Pop | ButtonStyle::DangerSolid) =>
+            {
+                (
+                    theme.inverse_foreground,
+                    bg.map(|_| theme.inverse_soft),
+                    match bg {
+                        Some(_) => theme.inverse_soft_hover,
+                        None => theme.inverse_ghost_hover,
+                    },
+                )
+            }
             None => (fg, bg, hover),
         };
         let (fg, hover) = self.ink.unwrap_or((fg, hover));

@@ -392,7 +392,7 @@ impl Render for ReviewView {
                     )
                     .child(
                         button("pr-submit", confirm)
-                            .style(ButtonStyle::Gray)
+                            .style(ButtonStyle::Pop)
                             .disabled_because(if self.writing.is_some() {
                                 Some("Wait for the AI to finish writing")
                             } else if empty_title {

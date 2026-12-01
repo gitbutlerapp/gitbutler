@@ -48,8 +48,8 @@ answer button repeats the verb — Discard, Upload, Continue — never "OK" or
 "Yes", so the button reads right without the title. See
 [Voice](../content/voice.md).
 
-**Cancel, then the answer.** Cancel is `ghost`; the answer is `gray`, or
-`danger-solid` when it destroys something, and sits last. A confirmation exists
-for that one act, so its answer takes the solid ground. Never `pop`: two
-buttons are not the busy surface pop is kept for. See [Buttons](../components/buttons.md)
-and [Emphasis](../foundations/emphasis.md).
+**Cancel, then the answer.** Cancel is `ghost`; the answer is `pop`, or
+`danger-solid` when it destroys something, and sits last. The answer finishes
+what the modal is for, so it's the modal's one solid (see
+[Buttons](../components/buttons.md) and [Emphasis](../foundations/emphasis.md)).
+A modal that offers other ways out shows them as `outline`, before the answer.

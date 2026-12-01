@@ -80,14 +80,6 @@
 	);
 }
 
-.gray {
-	--dropdown-button-separator: color-mix(
-		in srgb,
-		var(--but-inverse-foreground) 20%,
-		var(--but-inverse)
-	);
-}
-
 /* Outline has no fill to divide, so the seam is its border, lighter so it sits
    inside the control rather than reading as a second edge. */
 .outline {

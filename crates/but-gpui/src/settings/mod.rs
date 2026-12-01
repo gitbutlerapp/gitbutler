@@ -2326,7 +2326,7 @@ fn field_with_save(
                     SharedString::from(format!("save-{}", input.entity_id())),
                     "Save",
                 )
-                .style(ButtonStyle::Gray)
+                .style(ButtonStyle::Pop)
                 .on_click(cx.listener(move |this, _, _, cx| save(this, &saved, cx))),
             )
         })

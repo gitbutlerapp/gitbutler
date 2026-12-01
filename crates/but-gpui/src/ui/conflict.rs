@@ -567,7 +567,7 @@ fn editor(input: Entity<TextInput>, row: &Row, theme: &Theme) -> AnyElement {
                 .child(
                     button("conflict-done", "Keep")
                         .small()
-                        .style(ButtonStyle::Gray)
+                        .style(ButtonStyle::Pop)
                         .tooltip_with_key("Keep these lines", Some("⌘↩".into()))
                         .on_click(move |_, window, cx| done(window, cx)),
                 ),

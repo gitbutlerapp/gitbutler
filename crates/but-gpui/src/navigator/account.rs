@@ -9,7 +9,7 @@ use crate::state::Store;
 use crate::theme::Theme;
 use crate::ui::Text;
 use crate::ui::person::account_avatar;
-use crate::ui::{Button, ButtonStyle, Icon, button, dp, icon_button, picture_button};
+use crate::ui::{Button, Icon, button, dp, icon_button, picture_button};
 
 impl Navigator {
     /// New version, standing in for the update card while Later puts it off, and how far
@@ -24,7 +24,6 @@ impl Navigator {
         let label = progress.unwrap_or_else(|| "New version".to_owned());
         let update = button("update-app", label)
             .small()
-            .style(ButtonStyle::Gray)
             .tooltip(format!("Update to {version}"))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.store.update(cx, |store, cx| store.show_update(cx))

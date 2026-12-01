@@ -59,7 +59,7 @@ export const Default = meta.story({
 		description: "You have 5 branches to pick from",
 		children: (
 			<>
-				<Button variant="gray">
+				<Button variant="outline">
 					<Icon name="list" />
 					See all
 				</Button>

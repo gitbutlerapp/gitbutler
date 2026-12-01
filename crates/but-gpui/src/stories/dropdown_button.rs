@@ -5,11 +5,8 @@ use crate::theme::Theme;
 use crate::ui::{ButtonStyle, button, dropdown_button};
 
 /// As but-ui-react's DropdownButton: an action joined to a chevron that opens its menu.
-const STYLES: [(&str, ButtonStyle); 3] = [
-    ("Pop", ButtonStyle::Pop),
-    ("Gray", ButtonStyle::Gray),
-    ("Outline", ButtonStyle::Outline),
-];
+const STYLES: [(&str, ButtonStyle); 2] =
+    [("Pop", ButtonStyle::Pop), ("Outline", ButtonStyle::Outline)];
 
 pub struct DropdownButtonStory;
 

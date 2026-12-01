@@ -14,8 +14,8 @@ shows no hover.
 **A button's label is full strength; its icons are not.** Icons sit at 0.7 and
 lift to 0.8 on hover, so the label leads at rest and the button answers the
 pointer beyond its ground. One opacity rather than a muted colour per variant,
-because it works on every ground — gray, pop and danger have no quieter text
-token to reach for. Danger and the coloured outlines are the exception, 0.8
+because it works on every ground — pop and `danger-solid` have no quieter text
+token to reach for. The coloured outlines are the exception, 0.8
 lifting to 0.9: a coloured glyph is too faint at 0.7.
 
 **Hover changes the ground, never the text.** A label keeps its colour under

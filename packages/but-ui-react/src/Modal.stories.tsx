@@ -48,7 +48,7 @@ export const Default = meta.story({
 				/>
 				<ModalFooter>
 					<Button variant="ghost">Cancel</Button>
-					<Button variant="gray">Leave</Button>
+					<Button variant="danger-solid">Leave</Button>
 				</ModalFooter>
 			</>
 		),
@@ -57,7 +57,7 @@ export const Default = meta.story({
 
 /**
  * A confirmation: the title asks, the description says what answering does, the body shows what
- * it acts on, and the footer holds Cancel and the answer. The answer is `gray` and repeats the
+ * it acts on, and the footer holds Cancel and the answer. The answer is `pop` and repeats the
  * title's verb. Escape and the backdrop cancel it.
  */
 export const Confirm = meta.story({
@@ -85,7 +85,7 @@ export const Confirm = meta.story({
 					<Button variant="ghost" onClick={() => setOpen(false)}>
 						Cancel
 					</Button>
-					<Button variant="gray" onClick={() => setOpen(false)}>
+					<Button variant="pop" onClick={() => setOpen(false)}>
 						Upload
 					</Button>
 				</ModalFooter>
@@ -129,7 +129,7 @@ export const LongList = meta.story({
 					<Button variant="ghost" onClick={() => setOpen(false)}>
 						Cancel
 					</Button>
-					<Button variant="gray" onClick={() => setOpen(false)}>
+					<Button variant="pop" onClick={() => setOpen(false)}>
 						Upload
 					</Button>
 				</ModalFooter>
@@ -177,7 +177,7 @@ export const Form = meta.story({
 						<Button variant="ghost" onClick={() => setOpen(false)}>
 							Cancel
 						</Button>
-						<Button type="submit" variant="gray">
+						<Button type="submit" variant="pop">
 							Continue
 						</Button>
 					</ModalFooter>

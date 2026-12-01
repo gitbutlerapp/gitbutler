@@ -229,7 +229,7 @@ export const Discarding = meta.story({
 			<div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
 				<div style={{ display: "flex", gap: 8 }}>
 					<Button
-						variant="danger"
+						variant="outline"
 						onClick={discard}
 						disabled={working.size > 0 || picked.size === 0}
 					>

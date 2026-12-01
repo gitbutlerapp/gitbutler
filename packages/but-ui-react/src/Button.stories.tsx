@@ -57,9 +57,8 @@ export const Default = meta.story({
 
 export const Variants = meta.story({
 	render: () => (
-		<div style={{ display: "grid", gridTemplateColumns: "repeat(7, max-content)", gap: 12 }}>
+		<div style={{ display: "grid", gridTemplateColumns: "repeat(6, max-content)", gap: 12 }}>
 			<Button variant="pop">Button</Button>
-			<Button variant="gray">Button</Button>
 			<Button variant="outline">Button</Button>
 			<div style={invertedDemoStyle}>
 				<Button variant="outline-inverted">Button</Button>
@@ -68,7 +67,7 @@ export const Variants = meta.story({
 			<div style={invertedDemoStyle}>
 				<Button variant="ghost-inverted">Button</Button>
 			</div>
-			<Button variant="danger">Button</Button>
+			<Button variant="danger-solid">Button</Button>
 		</div>
 	),
 });
@@ -158,13 +157,14 @@ export const ColoursOnASelection = meta.story({
 });
 
 /**
- * Danger at both strengths: soft for a destructive act in a row or a toolbar, and `danger-solid`
- * for the answer to a confirmation that destroys something.
+ * `danger-solid` takes pop's place when the act that finishes the work destroys something: the
+ * answer to "Discard 3 files?", after a ghost Cancel. An act that can't be taken back is never a
+ * button of its own elsewhere; it goes in the `⋯` menu and asks first.
  */
 export const Danger = meta.story({
 	render: () => (
-		<div style={{ display: "flex", gap: 12 }}>
-			<Button variant="danger">Discard</Button>
+		<div style={{ display: "flex", gap: 8 }}>
+			<Button variant="ghost">Cancel</Button>
 			<Button variant="danger-solid">Discard</Button>
 		</div>
 	),
@@ -174,9 +174,6 @@ export const IconOnly = meta.story({
 	render: () => (
 		<div style={{ display: "flex", gap: 12 }}>
 			<Button variant="pop" iconOnly aria-label="Pop action">
-				<Icon name="plus" />
-			</Button>
-			<Button variant="gray" iconOnly aria-label="Gray action">
 				<Icon name="plus" />
 			</Button>
 			<Button variant="outline" iconOnly aria-label="Outline action">
@@ -195,7 +192,7 @@ export const IconOnly = meta.story({
 					<Icon name="plus" />
 				</Button>
 			</div>
-			<Button variant="danger" iconOnly aria-label="Danger action">
+			<Button variant="danger-solid" iconOnly aria-label="Danger action">
 				<Icon name="plus" />
 			</Button>
 		</div>
@@ -246,10 +243,9 @@ export const WithIconStartAndEnd = meta.story({
 
 const kbdExamples = [
 	{ variant: "pop", label: "Commit", hotkey: "Mod+Enter" },
-	{ variant: "gray", label: "Undo", hotkey: "Mod+Z" },
 	{ variant: "outline", label: "Toggle files", hotkey: "F" },
 	{ variant: "ghost", label: "Amend", hotkey: "Shift+A" },
-	{ variant: "danger", label: "Delete", hotkey: "Mod+Backspace" },
+	{ variant: "danger-solid", label: "Delete", hotkey: "Mod+Backspace" },
 ] as const;
 
 export const WithKbd = meta.story({

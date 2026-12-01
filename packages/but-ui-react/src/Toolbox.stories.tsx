@@ -63,7 +63,7 @@ export const Default = meta.story({
 			<ToolboxSection>
 				<Action label="Absorb" hotkey="A" />
 				<Action label="Cut" hotkey="Mod+X" />
-				<Action label="Discard" hotkey="Mod+Backspace" variant="danger" />
+				<Action label="Discard" hotkey="Mod+Backspace" />
 				<ToolboxSeparator />
 				<Button aria-label="Cancel" variant="ghost" iconOnly>
 					<Icon name="cross" />
@@ -100,7 +100,7 @@ export const WithConfirmation = meta.story({
 				</ToggleGroup>
 			</ToolboxSection>
 			<ToolboxSection variant="confirm">
-				<Action label="Move commit" hotkey="Mod+Enter" variant="gray" small />
+				<Action label="Move commit" hotkey="Mod+Enter" variant="pop" small />
 				<Action label="Cancel" hotkey="Escape" small />
 			</ToolboxSection>
 		</Toolbox>
@@ -157,7 +157,7 @@ export const WithTypeSelector = meta.story({
 					</ToggleGroup>
 				</ToolboxSection>
 				<ToolboxSection variant="confirm">
-					<Action label="Cherry-pick" hotkey="Mod+Enter" variant="gray" small />
+					<Action label="Cherry-pick" hotkey="Mod+Enter" variant="pop" small />
 					<Action label="Cancel" hotkey="Escape" small />
 				</ToolboxSection>
 			</Toolbox>

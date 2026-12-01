@@ -379,7 +379,6 @@ impl Detail {
         if state == ReviewState::Draft {
             let ready = button("ready-for-review", "Ready for review")
                 .small()
-                .style(ButtonStyle::Pop)
                 .disabled_because(waiting)
                 .dispatch(&MarkReadyForReview)
                 .tooltip("Take it out of draft on the forge");
