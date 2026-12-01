@@ -1760,7 +1760,7 @@ impl Detail {
         let solid = has_keys(&self.project_tabs_focus, window, cx);
         let row = ProjectTab::ALL.map(|to| {
             let (id, glyph, label) = match to {
-                ProjectTab::Overview => ("tab-overview", Icon::Repo, "Overview"),
+                ProjectTab::Overview => ("tab-overview", Icon::ChartBar, "Overview"),
                 ProjectTab::Branches => ("tab-branches", Icon::Branch, "Branches"),
                 ProjectTab::History => ("tab-history", Icon::Clock, "Operations history"),
                 ProjectTab::Graph => ("tab-graph", Icon::Fork, "Graph"),
