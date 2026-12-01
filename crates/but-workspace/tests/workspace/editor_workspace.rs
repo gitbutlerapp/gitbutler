@@ -20,7 +20,8 @@ fn switch_to_workspace(
     let editor = but_rebase::graph_rebase::Editor::create(&mut ws, meta, repo, db)?;
     but_workspace::editor_workspace::switch_to_workspace(editor)?
         .0
-        .materialize(Default::default())?;
+        .materialize(Default::default())?
+        .refresh_workspace(repo)?;
     Ok(ws)
 }
 
@@ -101,7 +102,8 @@ fn switch_from_removed_head_reference() -> anyhow::Result<()> {
 
     but_workspace::editor_workspace::switch_to_workspace(editor)?
         .0
-        .materialize(Default::default())?;
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
 
     // A is gone, and the workspace commit sits on the commit A pointed to.
     snapbox::assert_data_eq!(
@@ -152,7 +154,8 @@ fn switching_to_a_branch_drops_a_workspace_entered_in_the_same_edit() -> anyhow:
     let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
     let entered = but_workspace::branch::tear_off_branch(editor, c.as_ref(), None)?;
     but_workspace::editor_workspace::switch_to_branch(entered.into_editor(), c.as_ref())?
-        .materialize(Default::default())?;
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
 
     // `C` is torn off `B` and checked out, and no workspace is left that nothing is on.
     snapbox::assert_data_eq!(

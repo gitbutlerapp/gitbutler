@@ -253,7 +253,8 @@ fn diamond_partially_content_integrated_rebase() -> Result<()> {
         }],
     )?;
 
-    let materialized = rebase.materialize(Default::default())?;
+    let mut materialized = rebase.materialize(Default::default())?;
+    materialized.refresh_workspace(&repo)?;
 
     snapbox::assert_data_eq!(
         visualize_commit_graph_all(&repo)?,
@@ -3652,8 +3653,9 @@ fn integrate_and_materialize<M: RefMetadata>(
         project_meta,
         ..
     } = integrate_upstream(workspace, meta, current_project_meta, repo, db, updates)?;
-    let materialized = rebase.materialize(Default::default())?;
-    drop(materialized);
+    rebase
+        .materialize(Default::default())?
+        .refresh_workspace(repo)?;
 
     Ok(project_meta)
 }
@@ -3690,8 +3692,9 @@ fn integrate_with_hints_and_materialize<M: RefMetadata>(
         SignCommit::IfSignCommitsEnabled,
         true,
     )?;
-    let materialized = rebase.materialize(Default::default())?;
-    drop(materialized);
+    rebase
+        .materialize(Default::default())?
+        .refresh_workspace(repo)?;
 
     Ok(project_meta)
 }

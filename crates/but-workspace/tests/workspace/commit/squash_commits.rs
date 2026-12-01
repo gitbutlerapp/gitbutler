@@ -516,7 +516,8 @@ fn squash_across_stacks_subject_into_target() -> Result<()> {
         squash_commits::MessageCombinationStrategy::KeepBoth,
     )?;
 
-    let materialized = outcome.rebase.materialize(Default::default())?;
+    let mut materialized = outcome.rebase.materialize(Default::default())?;
+    materialized.refresh_workspace(&repo)?;
     let squashed_id = materialized.lookup_pick(outcome.commit_selector)?;
 
     let squashed_commit = repo.find_commit(squashed_id)?;
@@ -601,7 +602,8 @@ fn squash_across_stacks_target_into_subject() -> Result<()> {
         squash_commits::MessageCombinationStrategy::KeepBoth,
     )?;
 
-    let materialized = outcome.rebase.materialize(Default::default())?;
+    let mut materialized = outcome.rebase.materialize(Default::default())?;
+    materialized.refresh_workspace(&repo)?;
     let squashed_id = materialized.lookup_pick(outcome.commit_selector)?;
 
     let squashed_commit = repo.find_commit(squashed_id)?;
@@ -985,7 +987,8 @@ fn squashing_the_last_commit_of_an_unnamed_lane_leaves_the_workspace() -> Result
         but_workspace::commit::squash_commits::MessageCombinationStrategy::KeepTarget,
     )?
     .rebase
-    .materialize(Default::default())?;
+    .materialize(Default::default())?
+    .refresh_workspace(&repo)?;
 
     // One stack is left, so `HEAD` is on its branch and the workspace commit is gone.
     snapbox::assert_data_eq!(

@@ -26,7 +26,8 @@ fn renaming_a_lane_keeps_it_in_the_workspace() -> anyhow::Result<()> {
     let mut ws = graph.into_workspace()?;
     let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
     but_workspace::branch::rename_reference(editor, r("refs/heads/A"), r("refs/heads/C"))?
-        .materialize(Default::default())?;
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
 
     // `A` is `C` now, on the same commit and still merged by the workspace commit.
     snapbox::assert_data_eq!(
@@ -77,7 +78,8 @@ fn renaming_into_and_out_of_its_own_directory() -> anyhow::Result<()> {
     let mut ws = graph.into_workspace()?;
     let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
     but_workspace::branch::rename_reference(editor, r("refs/heads/A"), r("refs/heads/A/inner"))?
-        .materialize(Default::default())?;
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
 
     // `A` goes before `A/inner` is made, as Git can't hold both.
     snapbox::assert_data_eq!(
@@ -94,7 +96,8 @@ fn renaming_into_and_out_of_its_own_directory() -> anyhow::Result<()> {
 
     let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
     but_workspace::branch::rename_reference(editor, r("refs/heads/A/inner"), r("refs/heads/A"))?
-        .materialize(Default::default())?;
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
 
     // And back, `A/inner` going before its directory becomes `A`.
     snapbox::assert_data_eq!(

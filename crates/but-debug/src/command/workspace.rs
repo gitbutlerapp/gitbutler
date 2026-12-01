@@ -27,7 +27,9 @@ pub(crate) fn apply(
         applied_branches,
         tracking,
     } = but_workspace::branch::apply_stack(editor, branch.as_ref(), None)?;
-    rebase.materialize(Default::default())?;
+    rebase
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
     if let Some(tracking) = tracking {
         tracking.write(&repo)?;
     }
@@ -59,7 +61,9 @@ pub(crate) fn unapply(
         },
     )?;
     let workspace_changed = rebase.references_updated()?;
-    rebase.materialize(Default::default())?;
+    rebase
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
 
     let head = repo
         .head_name()?

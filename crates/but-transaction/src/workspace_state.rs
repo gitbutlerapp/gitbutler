@@ -196,9 +196,10 @@ impl WorkspaceState {
     /// checkouts conflicted — is read from one place. A caller cannot forget to pass one on,
     /// which is the failure mode [`Self::from_workspace_with_db`] invites for materialized work.
     pub fn from_materialized<M: RefMetadata>(
-        materialized: MaterializeOutcome<'_, '_, M>,
+        mut materialized: MaterializeOutcome<'_, '_, M>,
         repo: &gix::Repository,
     ) -> anyhow::Result<WorkspaceState> {
+        materialized.refresh_workspace(repo)?;
         let prs_by_head = but_forge::review_associations_by_head(materialized.db, repo)?;
         Self::from_workspace_with_prs(
             materialized.workspace,

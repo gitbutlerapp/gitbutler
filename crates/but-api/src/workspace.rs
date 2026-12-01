@@ -131,8 +131,6 @@ pub fn workspace_recreate_with_perm(
                 return Err(err);
             }
         }
-        drop((repo, db));
-        ctx.update_workspace_cache(ws);
 
         conflicting_stacks
     };

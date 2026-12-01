@@ -72,7 +72,9 @@ fn apply_stack(
         applied_branches,
         tracking,
     } = but_workspace::branch::apply_stack(editor, branch, None)?;
-    rebase.materialize(Default::default())?;
+    rebase
+        .materialize(Default::default())?
+        .refresh_workspace(repo)?;
     if let Some(tracking) = tracking {
         tracking.write(repo)?;
     }
@@ -95,7 +97,9 @@ fn unapply_stack<'ws>(
     let editor = Editor::create(&mut changed, meta, repo, db)?;
     let rebase = but_workspace::branch::unapply_stack(editor, branch, Default::default())?;
     let workspace = if rebase.references_updated()? {
-        rebase.materialize(Default::default())?;
+        rebase
+            .materialize(Default::default())?
+            .refresh_workspace(repo)?;
         Cow::Owned(changed)
     } else {
         Cow::Borrowed(ws)
@@ -157,7 +161,9 @@ fn apply_and_unapply_compose_in_one_editor() -> anyhow::Result<()> {
         r("refs/heads/B"),
         Default::default(),
     )?;
-    rebase.materialize(Default::default())?;
+    rebase
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
 
     // C replaced B as a lane with a single rewrite of the workspace commit.
     snapbox::assert_data_eq!(
@@ -263,7 +269,9 @@ fn apply_adds_a_branch_at_the_given_order() -> anyhow::Result<()> {
 
     let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
     let out = but_workspace::branch::apply_stack(editor, r("refs/heads/C"), 1)?;
-    out.rebase.materialize(Default::default())?;
+    out.rebase
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
 
     assert_eq!(
         out.status,

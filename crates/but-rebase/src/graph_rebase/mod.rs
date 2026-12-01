@@ -710,6 +710,9 @@ pub struct MaterializeOutcome<'ws, 'meta, M: RefMetadata> {
     pub db: &'meta mut but_db::DbHandle,
     /// The checkouts whose uncommitted changes now carry conflict markers.
     pub conflicted_checkouts: Vec<ConflictedCheckout>,
+    /// The extra refs to refresh `workspace` with, where the rebase left them, or `None`
+    /// if it's current: materializing changed nothing it shows, or it was refreshed already.
+    pub(crate) extra_refs_to_refresh: Option<Vec<gix::refs::FullName>>,
 }
 
 /// A checkout whose uncommitted changes conflicted with the commit it moved to.

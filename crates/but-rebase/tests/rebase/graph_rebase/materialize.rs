@@ -109,7 +109,8 @@ fn materialize_removes_dropped_commit_changes_from_worktree() -> Result<()> {
 
 "#]]
     );
-    let outcome = outcome.materialize(Default::default())?;
+    let mut outcome = outcome.materialize(Default::default())?;
+    outcome.refresh_workspace(&repo)?;
     assert_eq!(overlayed, graph_tree(&outcome.workspace.graph).to_string());
 
     // After materialize, file 'c' should be GONE from worktree
@@ -259,7 +260,8 @@ fn materialize_without_checkout_preserves_dropped_commit_changes_in_worktree() -
 
 "#]]
     );
-    let outcome = outcome.materialize_without_checkout()?;
+    let mut outcome = outcome.materialize_without_checkout()?;
+    outcome.refresh_workspace(&repo)?;
     assert_eq!(overlayed, graph_tree(&outcome.workspace.graph).to_string());
 
     // After materialize_without_checkout, file 'c' should STILL exist in worktree
@@ -313,7 +315,8 @@ fn both_methods_update_references_identically() -> Result<()> {
 
         let outcome = editor.rebase()?;
         let overlayed = graph_tree(&outcome.overlayed_graph()?).to_string();
-        let outcome = outcome.materialize(Default::default())?;
+        let mut outcome = outcome.materialize(Default::default())?;
+        outcome.refresh_workspace(&repo)?;
         assert_eq!(overlayed, graph_tree(&outcome.workspace.graph).to_string());
 
         (repo.rev_parse_single("main")?.detach(), overlayed)
@@ -340,7 +343,8 @@ fn both_methods_update_references_identically() -> Result<()> {
 
         let outcome = editor.rebase()?;
         let overlayed = graph_tree(&outcome.overlayed_graph()?).to_string();
-        let outcome = outcome.materialize_without_checkout()?;
+        let mut outcome = outcome.materialize_without_checkout()?;
+        outcome.refresh_workspace(&repo)?;
         assert_eq!(overlayed, graph_tree(&outcome.workspace.graph).to_string());
 
         (repo.rev_parse_single("main")?.detach(), overlayed)
@@ -368,6 +372,69 @@ fn both_methods_update_references_identically() -> Result<()> {
     snapbox::assert_data_eq!(
         ref_after_materialize.to_string(),
         snapbox::str!["a96434e2505c2ea0896cf4f58fec0778e074d3da"]
+    );
+
+    Ok(())
+}
+
+#[test]
+fn materialize_leaves_the_workspace_until_it_is_refreshed() -> Result<()> {
+    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("four-commits")?;
+
+    let graph = but_testsupport::graph_from_head(
+        &repo,
+        &*meta,
+        Default::default(),
+        &mut db,
+        standard_options(),
+    )?
+    .validated()?;
+    let mut ws = graph.into_workspace()?;
+    let before = graph_tree(&ws.graph).to_string();
+    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+
+    let c = repo.rev_parse_single("HEAD")?;
+    let c_sel = editor.select_commit(c.detach())?;
+    editor.replace_with_none(c_sel)?;
+
+    let mut outcome = editor.rebase()?.materialize(Default::default())?;
+    assert_eq!(
+        repo.rev_parse_single("main")?.to_string(),
+        "a96434e2505c2ea0896cf4f58fec0778e074d3da",
+        "the references move"
+    );
+
+    // The workspace still has the dropped commit, as it was before the rebase.
+    snapbox::assert_data_eq!(
+        graph_tree(&outcome.workspace.graph).to_string(),
+        snapbox::str![[r#"
+
+└── 👉►[0]:main[🌳]
+    ├── ·120e3a9 (⌂)
+    ├── ·a96434e (⌂)
+    ├── ·d591dfe (⌂)
+    └── 🏁·35b8235 (⌂)
+
+"#]]
+    );
+    assert_eq!(
+        graph_tree(&outcome.workspace.graph).to_string(),
+        before,
+        "materializing doesn't refresh the workspace"
+    );
+
+    outcome.refresh_workspace(&repo)?;
+    // Refreshed, it no longer has the dropped commit.
+    snapbox::assert_data_eq!(
+        graph_tree(&outcome.workspace.graph).to_string(),
+        snapbox::str![[r#"
+
+└── 👉►[0]:main[🌳]
+    ├── ·a96434e (⌂)
+    ├── ·d591dfe (⌂)
+    └── 🏁·35b8235 (⌂)
+
+"#]]
     );
 
     Ok(())
@@ -415,7 +482,9 @@ fn materialize_repoints_head_when_checkout_reference_is_replaced() -> Result<()>
         "overlay preview should not repoint HEAD before materialization"
     );
 
-    let outcome = outcome.materialize(Default::default())?;
+    let mut outcome = outcome.materialize(Default::default())?;
+
+    outcome.refresh_workspace(&repo)?;
     assert_eq!(overlayed, graph_tree(&outcome.workspace.graph).to_string());
     assert_eq!(
         repo.head_name()?,

@@ -59,7 +59,8 @@ fn commits_maintain_state_if_not_cherry_picked() -> Result<()> {
 
 "#]]
     );
-    let outcome = outcome.materialize(Default::default())?;
+    let mut outcome = outcome.materialize(Default::default())?;
+    outcome.refresh_workspace(&repo)?;
     assert_eq!(overlayed, graph_tree(&outcome.workspace.graph).to_string());
 
     assert_eq!(visualize_commit_graph_all(&repo)?, before);
@@ -113,7 +114,8 @@ fn commits_are_signed_by_default() -> Result<()> {
 
 "#]]
     );
-    let outcome = outcome.materialize(Default::default())?;
+    let mut outcome = outcome.materialize(Default::default())?;
+    outcome.refresh_workspace(&repo)?;
     assert_eq!(overlayed, graph_tree(&outcome.workspace.graph).to_string());
 
     snapbox::assert_data_eq!(
@@ -212,7 +214,8 @@ fn when_cherry_picking_dont_resign_if_not_set() -> Result<()> {
 
 "#]]
     );
-    let outcome = outcome.materialize(Default::default())?;
+    let mut outcome = outcome.materialize(Default::default())?;
+    outcome.refresh_workspace(&repo)?;
     assert_eq!(overlayed, graph_tree(&outcome.workspace.graph).to_string());
 
     snapbox::assert_data_eq!(

@@ -56,7 +56,8 @@ fn by_default_conflicts_are_allowed() -> Result<()> {
 
 "#]]
     );
-    let outcome = outcome.materialize(Default::default())?;
+    let mut outcome = outcome.materialize(Default::default())?;
+    outcome.refresh_workspace(&repo)?;
     // Unlike the overlay, the refreshed graph sees the padding commit that was checked out on top of c.
     snapbox::assert_data_eq!(
         graph_tree(&outcome.workspace.graph).to_string(),
@@ -257,7 +258,8 @@ fn if_a_commit_has_been_configured_not_to_conflict_and_doesnt_end_up_conflicted_
 
 "#]]
     );
-    let outcome = outcome.materialize(Default::default())?;
+    let mut outcome = outcome.materialize(Default::default())?;
+    outcome.refresh_workspace(&repo)?;
     assert_eq!(overlayed, graph_tree(&outcome.workspace.graph).to_string());
 
     // The rebase is successful because `c` remained unconflicted
