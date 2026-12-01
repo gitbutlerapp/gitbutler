@@ -101,3 +101,11 @@ keeps the name alone.
 **Every part's glyph stands at its edge.** A count on a header's meta line
 drops its row padding, so the gap alone parts the facts and they line up
 whether they're a `MetaCount` or a `MetaPart`.
+
+**No dots between parts.** Each part opens with its own glyph, which already
+marks where one fact ends and the next begins, so the line's gap is all that
+stands between them; a dot beside each glyph would be two marks for one break.
+A middle dot parts facts only where no glyph does: inside one part, as
+2 PRs · 1 failing, or on a line of words alone. Nor do two facts share a part
+with a comma: 1 worktree on other machines, 2 branches is two parts, or one
+with the rest in its tooltip.
