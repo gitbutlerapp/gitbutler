@@ -56,6 +56,7 @@ icons! {
     BulletDisc => "bullet-disc",
     Burger => "burger",
     Camera => "camera",
+    ChartBar => "chart-bar",
     ChevronDown => "chevron-down",
     ChevronLeft => "chevron-left",
     ChevronUp => "chevron-up",

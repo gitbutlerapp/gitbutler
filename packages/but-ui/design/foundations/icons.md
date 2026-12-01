@@ -15,6 +15,12 @@ icon its own color; to change it in a state, change its container's.
 **Sizing.** Size is owned by CSS (`--icon-size`, default 16px), not the asset.
 Don't size an icon by editing the SVG.
 
+**A glyph means one thing.** Where a glyph has a job, use it for that job and
+nothing else, so it reads the same everywhere:
+
+- `chart-bar` is stats and overviews: the tab or page that sums something up,
+  as a project's or a branch's overview.
+
 **The exception: file icons.** `packages/but-ui-react/src/file-icons/` holds
 language/filetype glyphs in their brand colors (the Rust gear, the TypeScript
 square), the only icons that don't inherit `currentColor`. Use them for files
