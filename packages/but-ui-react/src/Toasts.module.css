@@ -5,7 +5,7 @@
 	/* Toasts take the bottom-right corner; the bottom centre belongs to snackbars. */
 	right: 16px;
 	bottom: 16px;
-	width: 320px;
+	width: 340px;
 }
 
 /* At rest the toasts stack behind the newest, narrowing as they go back: the first behind peeks
