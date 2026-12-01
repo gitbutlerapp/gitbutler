@@ -97,6 +97,7 @@ icons! {
     Fork => "fork",
     Globe => "globe",
     Hash => "hash",
+    History => "history",
     Info => "info",
     Kebab => "kebab",
     Keyboard => "keyboard",

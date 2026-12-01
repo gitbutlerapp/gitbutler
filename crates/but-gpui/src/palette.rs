@@ -644,7 +644,7 @@ fn kind_choices(
         SelectionKind::Project => {
             let tabs = [
                 (ProjectTab::Branches, "Branches", Icon::Branch),
-                (ProjectTab::History, "Operations history", Icon::Clock),
+                (ProjectTab::History, "Operations history", Icon::History),
                 (ProjectTab::Graph, "Graph", Icon::Fork),
             ];
             let tabs = tabs.into_iter().flat_map(|(tab, label, icon)| {
