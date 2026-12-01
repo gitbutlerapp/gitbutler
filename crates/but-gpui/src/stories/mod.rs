@@ -15,6 +15,7 @@ mod activity;
 mod avatar;
 mod badge;
 mod button;
+mod byline;
 mod checkbox;
 mod counts;
 mod crumb_menu;
@@ -28,6 +29,7 @@ mod icons;
 mod kbd;
 mod machine_status;
 mod meta_count;
+mod meta_part;
 mod popover;
 mod radio;
 mod review;
@@ -143,6 +145,7 @@ fn examples() -> impl Iterator<Item = Example> {
     (avatar::EXAMPLES.into_iter())
         .chain(badge::EXAMPLES)
         .chain(button::EXAMPLES)
+        .chain(byline::EXAMPLES)
         .chain(diff_stats::EXAMPLES)
         .chain(drawer::ITEM_EXAMPLES)
         .chain(drawer::EXAMPLES)
@@ -152,6 +155,7 @@ fn examples() -> impl Iterator<Item = Example> {
         .chain(machine_status::EXAMPLES)
         .chain(meta_count::COUNT_EXAMPLES)
         .chain(meta_count::STATUS_EXAMPLES)
+        .chain(meta_part::EXAMPLES)
         .chain(sidebar_rows::EXAMPLES)
         .chain(sidebar_rows::BRANCH_EXAMPLES)
         .chain(sidebar_rows::TERMINAL_EXAMPLES)
@@ -213,6 +217,7 @@ impl Gallery {
             story("Avatar", avatar::AvatarStory, cx),
             story("Badge", badge::BadgeStory, cx),
             story("Button", button::ButtonStory, cx),
+            story("Byline", byline::BylineStory, cx),
             story("Checkbox", checkbox::CheckboxStory::default(), cx),
             story("Counts and marks", counts::CountsStory, cx),
             story("Crumb menu button", crumb_menu::CrumbMenuStory, cx),
@@ -227,6 +232,7 @@ impl Gallery {
             story("List rows", rows::RowsStory::default(), cx),
             story("MachineStatus", machine_status::MachineStatusStory, cx),
             story("MetaCount", meta_count::MetaCountStory, cx),
+            story("MetaPart", meta_part::MetaPartStory, cx),
             story("MetaStatus", meta_count::MetaStatusStory, cx),
             story("Popover and modal", popover::PopoverStory, cx),
             story("Pull request state", review::ReviewStory, cx),

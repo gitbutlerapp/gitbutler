@@ -41,6 +41,7 @@ use crate::ui::{
     button, commit_title, dp, empty_state, faint, field, fixed, fold_row, h_flex, icon, icon_at,
     icon_button, list_row, plural, quiet, section_label, shortcut, side_row, small_icon, v_flex,
 };
+use crate::ui::{MetaPartTone, meta_part};
 
 /// How wide a commit's message reads at most where it fills the pane: some 90 columns of its
 /// mono text, past the 72 most messages wrap at.
@@ -648,10 +649,16 @@ impl Detail {
         let store = self.store.read(cx);
         let target = (store.workspace(project).and_then(|ws| ws.target.as_ref()))
             .map_or("the target", |t| t.name.as_str());
-        let (state, color) = match commit.state {
-            CommitState::Local => ("not pushed".to_owned(), theme.info_text),
-            CommitState::Pushed => ("on the remote".to_owned(), theme.success_text),
-            CommitState::Integrated => (format!("in {target}"), theme.muted_foreground),
+        // A commit that's pushed and no more needs nothing, so it says nothing.
+        let state = match commit.state {
+            CommitState::Local => {
+                Some(meta_part(Icon::ArrowUp, MetaPartTone::Blue, theme).child("Not pushed"))
+            }
+            CommitState::Pushed => None,
+            CommitState::Integrated => Some(
+                meta_part(Icon::BranchMerge, MetaPartTone::Neutral, theme)
+                    .child(format!("In {target}")),
+            ),
         };
         meta_row(theme)
             .child(byline(
@@ -662,18 +669,17 @@ impl Detail {
                 theme,
             ))
             .child(self.reference_chip(commit, theme))
-            .child(div().text_color(color).child(state))
+            .children(state)
             .when(commit.conflicted, |el| {
-                el.child(div().text_color(theme.warning_text).child("conflicted"))
+                el.child(meta_part(Icon::Warning, MetaPartTone::Amber, theme).child("Conflicted"))
             })
             // Last, as it's read after the rest, so nothing moves when it shows.
             .when_some(
                 self.signers.get(&commit.id).copied().flatten(),
                 |el, signer| {
                     el.child(
-                        meta_item(Icon::Lock, theme)
+                        meta_item(Icon::Signed, theme)
                             .id("commit-signed")
-                            .text_color(theme.subtle_foreground)
                             .child("Signed")
                             .tooltip(Tooltip::text(format!("Signed with {signer}, not verified"))),
                     )
@@ -861,12 +867,10 @@ impl Detail {
             ))
             .child(self.sha_chip(id, theme))
             .child(
-                div()
-                    .text_color(theme.warning_text)
-                    .child(match commit.remote {
-                        Some(remote) => format!("only on {remote}"),
-                        None => "only on the remote".to_owned(),
-                    }),
+                meta_part(Icon::Cloud, MetaPartTone::Amber, theme).child(match commit.remote {
+                    Some(remote) => format!("Only on {remote}"),
+                    None => "Only on the remote".to_owned(),
+                }),
             )
     }
 
@@ -1552,14 +1556,9 @@ pub(super) fn meta_row(theme: &Theme) -> Div {
         .text_color(theme.muted_foreground)
 }
 
-/// One of a header's facts in its `meta_row`: its glyph at 0.7 of the line's ink, as
-/// but-ui-react's meta glyphs are, then what's added after.
+/// One of a header's facts in its `meta_row`: but-ui's meta part, `glyph` then what's added after.
 pub(super) fn meta_item(glyph: Icon, theme: &Theme) -> Div {
-    h_flex().gap(dp(3.)).child(
-        icon_at(glyph, 14.)
-            .text_color(theme.muted_foreground)
-            .opacity(0.7),
-    )
+    meta_part(glyph, MetaPartTone::Neutral, theme)
 }
 
 /// A row of an overview, which opens `at` in the navigator, the navigator taking the keys, as a
@@ -2417,13 +2416,22 @@ pub(super) fn message_body(body: impl IntoElement, theme: &Theme) -> Div {
 /// against its remote, and any conflicted.
 fn branch_meta(ws: &backend::Workspace, branch: &Branch, theme: &Theme) -> Div {
     let target = ws.target.as_ref().map_or("the target", |t| t.name.as_str());
-    let (state, color) = match branch.push {
-        PushState::Integrated => (format!("in {target}"), theme.muted_foreground),
+    // Pushed and no more, it needs nothing, so it says nothing.
+    let state = match branch.push {
+        PushState::Integrated => Some((Icon::BranchMerge, MetaPartTone::Neutral)),
         // The remote has commits it doesn't: pulling comes first.
-        _ if !branch.incoming.is_empty() => (branch.remote_state(), theme.warning_text),
-        PushState::NothingToPush => (branch.remote_state(), theme.success_text),
-        _ => (branch.remote_state(), theme.info_text),
+        _ if !branch.incoming.is_empty() => Some((Icon::ArrowDown, MetaPartTone::Amber)),
+        PushState::NothingToPush => None,
+        PushState::NeedsForce => Some((Icon::ArrowDoubleUp, MetaPartTone::Neutral)),
+        PushState::Unpushed | PushState::NeverPushed => Some((Icon::ArrowUp, MetaPartTone::Blue)),
     };
+    let state = state.map(|(glyph, tone)| {
+        let said = match branch.push {
+            PushState::Integrated => format!("In {target}"),
+            _ => branch.remote_state(),
+        };
+        meta_part(glyph, tone, theme).child(said)
+    });
     let conflicted = branch.commits.iter().filter(|c| c.conflicted).count();
     meta_row(theme).map(|el| match branch.commits.len() {
         0 => el.child(
@@ -2433,16 +2441,14 @@ fn branch_meta(ws: &backend::Workspace, branch: &Branch, theme: &Theme) -> Div {
         ),
         n => el
             .child(meta_item(Icon::Commit, theme).child(plural(n, "commit")))
-            .child(div().text_color(color).child(state))
+            .children(state)
             .children(conflicted_note(conflicted, theme)),
     })
 }
 
 fn conflicted_note(n: usize, theme: &Theme) -> Option<Div> {
     (n > 0).then(|| {
-        div()
-            .text_color(theme.warning_text)
-            .child(format!("{n} conflicted"))
+        meta_part(Icon::Warning, MetaPartTone::Amber, theme).child(format!("{n} conflicted"))
     })
 }
 

@@ -1,5 +1,6 @@
 /* A 20px box, the small controls' height, so counts line up with the buttons beside them. Counts sit
-   flush, 6px from glyph to glyph through the two paddings. */
+   flush, 6px from glyph to glyph through the two paddings. A header's meta line spaces its parts
+   itself, and sets --meta-count-inset to 0 so a count's glyph lines up with a MetaPart's. */
 .count {
 	display: inline-flex;
 	column-gap: 4px;
@@ -8,7 +9,7 @@
 	min-width: 20px;
 	/* A glyph alone, a MetaStatus with no label, stays as tall as the counts beside it. */
 	min-height: 20px;
-	padding: 2px 3px;
+	padding: 2px var(--meta-count-inset, 3px);
 	color: var(--but-muted-foreground);
 	line-height: 16px;
 	white-space: nowrap;

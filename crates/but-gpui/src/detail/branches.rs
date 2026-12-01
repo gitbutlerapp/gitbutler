@@ -49,9 +49,10 @@ use crate::ui::person::{byline, byline_avatar};
 use crate::ui::text_input::TextInput;
 use crate::ui::{
     ButtonStyle, Icon, Tooltip, age_column, button, dp, error_summary, faint, fold_button, guide,
-    h_flex, icon_at, icon_button, loading_state, plural, quiet, review, shown_row, side_row,
-    small_icon, v_flex,
+    h_flex, icon_button, loading_state, plural, quiet, review, shown_row, side_row, small_icon,
+    v_flex,
 };
+use crate::ui::{MetaPartTone, meta_part};
 
 pub(super) struct Branches {
     project: ProjectId,
@@ -2011,17 +2012,15 @@ impl Detail {
         let review = (branch.review.as_ref())
             .filter(|_| !branches.stack)
             .map(|review| {
-                let (glyph, color) = review::state_glyph(review.state, theme);
-                let state = match review.state {
-                    ReviewState::Open => "Open",
-                    ReviewState::Draft => "Draft",
-                    ReviewState::Merged => "Merged",
-                    ReviewState::Closed => "Closed",
+                let (state, tone) = match review.state {
+                    ReviewState::Open => ("Open", MetaPartTone::Green),
+                    ReviewState::Draft => ("Draft", MetaPartTone::Neutral),
+                    ReviewState::Merged => ("Merged", MetaPartTone::Purple),
+                    ReviewState::Closed => ("Closed", MetaPartTone::Red),
                 };
-                h_flex()
+                let (glyph, _) = review::state_glyph(review.state, theme);
+                meta_part(glyph, tone, theme)
                     .flex_none()
-                    .gap(dp(3.))
-                    .child(icon_at(glyph, 14.).text_color(color))
                     .child(format!("{state} #{}", review.number))
             });
         let commits = match (branch.ahead, branches.stack) {

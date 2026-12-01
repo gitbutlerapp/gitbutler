@@ -3,7 +3,7 @@
 	"2159:1542": {
 		"component": "Avatar",
 		"file": "Avatar.tsx",
-		"description": "A person's picture in a circle. Without one, or when it fails to load, the real Gravatar photo for an email `seed`; failing that, the person's initial on a colour picked from `seed` (a login or an email), which also shows while a picture loads and is the colour `ProfileImage` draws. Never a generated face, a blank or a broken image. Decorative by default: the name beside it is what a screen reader reads, so give `alt` only where it stands alone.\n\nsize: The sizes a person's picture is drawn at: 14 in a compact row, 16 inline, 18 heading a card.\n\nIn Figma: The sample is the login \"tj\": purple, T.\n\nCode: Avatar in @gitbutler/but-ui-react/Avatar.tsx"
+		"description": "A person's picture in a circle. Without one, or when it fails to load, the real Gravatar photo for an email `seed`; failing that, the person's initial on a colour picked from `seed` (a login or an email), which also shows while a picture loads and is the colour `ProfileImage` draws. Never a generated face, a blank or a broken image. Decorative by default: the name beside it is what a screen reader reads, so give `alt` only where it stands alone.\n\nsize: The sizes a person's picture is drawn at: 14 in a compact row, 16 inline, 18 heading a card, and 10 at another's corner, as an agent's on a `Byline`.\n\nIn Figma: The sample is the login \"tj\": purple, T.\n\nCode: Avatar in @gitbutler/but-ui-react/Avatar.tsx"
 	},
 	"706:478": {
 		"component": "Badge",
@@ -24,6 +24,11 @@
 		"component": "Button",
 		"file": "Button.tsx",
 		"description": "The button: Base UI's, so `focusableWhenDisabled` and `render` work, styled by variant and size. An icon goes in as a child, before or after the label, and so does a `Kbd variant=\"button\"`; an icon-only button takes `iconOnly` and needs an `aria-label`. It is `type=\"button\"` unless told otherwise, so one inside a form doesn't submit it by accident.\n\nTo make another component look like a button — a toolbar item, a number field's stepper — give it `getButtonClassName` instead; to make a Base UI trigger one, pass this as its `render`.\n\nvariant:\n- pop: The accent, solid, as a checked checkbox or switch is: the primary action of the whole surface. At most one per surface: if two things pop, neither does.\n- gray: Solid gray ground. Lifts a button above the ones around it without spending color — a highlight, not a primary action.\n- outline: The default. A ghost with an edge, for a button on open ground where nothing else marks it as a target. Ranks equally with `ghost`: mixing the two in one group separates kinds of control (the PR toolbar outlines its Auto-merge toggle among ghost actions), never levels of importance.\n- outline-inverted: `outline` for a button on an inverted ground — a selected row, not dark mode.\n- danger: For an act the user cannot take back: deleting, discarding, hard-resetting. Chosen by consequence, so it sits outside the ladder.\n- danger-solid: `danger` at full strength, for the answer to a confirmation that destroys something.\n- info: `outline` in blue, for work to send: a branch's Push, with its unpushed count.\n- warning: `outline` in amber, for work waiting on you: Update for what's behind, Resolve.\n- success: `outline` in green, for what an agent or a check finished: Merge once it's green.\n- ghost: No ground, no border. For actions inside something already a container: a row, a toolbar, a popup.\n- ghost-inverted: `ghost` for a button on an inverted ground — a selected row, not dark mode.\n\nIn Figma: `state` is the drawing's only: hover is the button under the pointer, which the code draws from CSS rather than a prop.\n\nRules: https://github.com/gitbutlerapp/gitbutler/blob/master/packages/but-ui/design/components/buttons.md, https://github.com/gitbutlerapp/gitbutler/blob/master/packages/but-ui/design/foundations/emphasis.md\n\nCode: Button in @gitbutler/but-ui-react/Button.tsx"
+	},
+	"5728:1659": {
+		"component": "Byline",
+		"file": "Byline.tsx",
+		"description": "Who made something and when, as a commit's header says it: their picture, with the agent's small at its corner when an agent wrote what they committed, then \"Pavel Laptev with Claude at 18:34\". It leads a commit's meta line, and a branch's where a list of branches heads it.\n\nIn Figma: `agent` picks none, or which agent's mark sits at the corner.\n\nRules: https://github.com/gitbutlerapp/gitbutler/blob/master/packages/but-ui/design/components/meta-lines.md\n\nCode: Byline in @gitbutler/but-ui-react/Byline.tsx"
 	},
 	"4537:7201": {
 		"component": "Cell",
@@ -54,6 +59,11 @@
 		"component": "ConflictIcon",
 		"file": "ConflictIcon.tsx",
 		"description": "The paired marks on the two sides of a conflicted hunk: `plus` and `minus`. A conflicted commit or file is marked with the `warning` icon in amber instead (but-ui's Conflicts note).\n\nCode: ConflictIcon in @gitbutler/but-ui-react/ConflictIcon.tsx"
+	},
+	"5728:1620": {
+		"component": "CopyableId",
+		"file": "CopyableId.tsx",
+		"description": "An ID that copies itself when pressed: a commit's or a change's, in a meta line. It shows the short form and copies the whole one, and says \"Copied!\" in its place for a moment. It takes its line's colour, so it reads as one of the line's parts.\n\nThe copying is the host's, through `onCopy`, since the library doesn't know the clipboard: a native app hands the value to its own clipboard, a web page to `navigator.clipboard`.\n\nCode: CopyableId in @gitbutler/but-ui-react/CopyableId.tsx"
 	},
 	"4629:806": {
 		"component": "DescriptionList",
@@ -148,7 +158,7 @@
 	"3006:44182": {
 		"component": "MetaPart",
 		"file": "MetaPart.tsx",
-		"description": "One part of a meta line, as 🍑 But UI's MetaPart draws it: a glyph, then the words, in a header's meta line or a row's where MetaCount has no type for what the part says, such as \"2 PRs · 1 failing\", \"CLI 0.2.1662 outdated\" or \"Needs force push\". Amber is work waiting on you, blue is work to send, green is a state that is fine, red is something that failed; neutral is the rest, an agent at work among them.\n\nA part that opens what it describes takes `href`, and only then is it underlined, dotted, in its own colour; a part that only explains on hover is a plain part in a `Tooltip`. Wrap the words a narrow pane can do without in MetaWord, so \"2 PRs · 1 failing\" reads \"2 · 1\" there.\n\nIn Figma: `type` picks one of the parts the meta lines note describes, with its glyph, colour and words; several wrap a MetaCount. `width=narrow` is a pane under 640px. There is no pull request part: a branch with one is ViewHeader's `view=branch-pr`. `agent-working` and `agent-waiting` are two of those.\n\nRules: https://github.com/gitbutlerapp/gitbutler/blob/master/packages/but-ui/design/components/meta-lines.md\n\nCode: MetaPart in @gitbutler/but-ui-react/MetaPart.tsx"
+		"description": "One part of a meta line, as 🍑 But UI's MetaPart draws it: a glyph, then the words, in a header's meta line or a row's where MetaCount has no type for what the part says, such as \"2 PRs · 1 failing\", \"CLI 0.2.1662 outdated\" or \"Needs force push\". Amber is work waiting on you, blue is work to send, green is a state that is fine, red is something that failed, purple a pull request that merged; neutral is the rest, an agent at work among them.\n\nA part that opens what it describes takes `href`, and only then is it underlined, dotted, in its own colour; a part that only explains on hover is a plain part in a `Tooltip`. Wrap the words a narrow pane can do without in MetaWord, so \"2 PRs · 1 failing\" reads \"2 · 1\" there.\n\nIn Figma: `type` picks one of the parts the meta lines note describes, with its glyph, colour and words; several wrap a MetaCount. `width=narrow` is a pane under 640px. `agent-working` and `agent-waiting` are two of those. `pr-open`, `pr-draft`, `pr-merged` and `pr-closed` name a pull request where the page doesn't show it in a tab, as a branch in a list of branches; `path` is `cut=\"middle\"`.\n\nRules: https://github.com/gitbutlerapp/gitbutler/blob/master/packages/but-ui/design/components/meta-lines.md\n\nCode: MetaPart in @gitbutler/but-ui-react/MetaPart.tsx"
 	},
 	"2572:3595": {
 		"component": "MetaStatus",

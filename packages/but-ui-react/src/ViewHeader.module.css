@@ -116,8 +116,11 @@
 }
 
 /* Its parts lead with their glyphs, so the gap alone parts them: three or four times the room
-   inside a part. */
+   inside a part. A MetaCount among them drops its row padding, so every glyph stands at its part's
+   edge and every gap is the same. */
 .meta {
+	--meta-count-inset: 0;
+
 	display: flex;
 	column-gap: 12px;
 	align-items: center;

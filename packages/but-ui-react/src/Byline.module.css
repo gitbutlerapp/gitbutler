@@ -1,0 +1,30 @@
+.byline {
+	display: inline-flex;
+	column-gap: 8px;
+	align-items: center;
+	min-width: 0;
+	color: var(--but-muted-foreground);
+	line-height: 16px;
+	white-space: nowrap;
+}
+
+.picture {
+	display: inline-flex;
+	position: relative;
+	flex: none;
+}
+
+/* The agent's picture over the person's corner, a third of it past the edge, ringed in the ground
+   so the two read apart. */
+.agent {
+	position: absolute;
+	right: -3px;
+	bottom: -3px;
+	box-shadow: 0 0 0 1px var(--but-background);
+}
+
+.words {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}

@@ -27,7 +27,7 @@ const meta = stories({
 export const Default = meta.story({
 	render: () => (
 		<Tabs defaultValue="diff" aria-label="Branch">
-			<Tab value="diff">Diff</Tab>
+			<Tab value="diff">Changes</Tab>
 			<Tab value="pr">Pull Request</Tab>
 			<Tab value="sessions">Sessions</Tab>
 			<Tab value="activity">Activity</Tab>
@@ -68,7 +68,9 @@ export const PullRequest = meta.story({
 	},
 	render: () => (
 		<Tabs defaultValue="diff" aria-label="Branch">
-			<Tab value="diff">Diff</Tab>
+			<Tab value="diff" icon={<Icon name="diff" />}>
+				Changes
+			</Tab>
 			<Tab
 				value="pr"
 				icon={<Icon name="pr" style={{ color: "var(--but-success-text)" }} />}
@@ -85,7 +87,7 @@ export const Shortcuts = meta.story({
 	render: () => (
 		<Tabs defaultValue="diff" aria-label="Branch">
 			<Tab value="diff" kbd="Mod+1">
-				Diff
+				Changes
 			</Tab>
 			<Tab value="pr" kbd="Mod+2" count={4}>
 				Pull Request

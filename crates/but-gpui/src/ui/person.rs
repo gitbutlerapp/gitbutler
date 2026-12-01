@@ -8,7 +8,6 @@ use gpui::{
     prelude::*,
 };
 
-use super::dp;
 use crate::backend::Agent;
 use crate::backend::accounts::GitButlerUser;
 use crate::theme::Theme;
@@ -65,32 +64,25 @@ pub fn byline_avatar(
     size: f32,
     theme: &Theme,
 ) -> Div {
-    let person = author_avatar(name, email, size, theme);
-    let Some(agent) = agent else {
-        return person;
-    };
-    let small = (size * 0.6).round();
-    person.child(
-        author_avatar(&agent.name, &agent.email, small, theme)
-            .absolute()
-            .right(dp(-small / 3.))
-            .bottom(dp(-small / 3.))
-            .border_1()
-            .border_color(theme.background),
-    )
+    let agent = agent.map(|agent| person(&agent.name, &agent.email));
+    but_ui_gpui::byline_picture(&person(name, email), agent.as_ref(), size, theme)
 }
 
-/// Who it's by and when, as a page's header says it: `name`'s picture, with `agent`'s, and
-/// "Ada with Claude at" `time`.
+/// Who it's by and when, as a page's header says it: but-ui's byline, "Ada with Claude at"
+/// `time`, with their photos.
 pub fn byline(name: &str, email: &str, agent: Option<&Agent>, time: i64, theme: &Theme) -> Div {
-    let by = match agent {
-        Some(agent) => format!("{name} with {}", agent.name),
-        None => name.to_owned(),
-    };
-    super::h_flex()
-        .gap(dp(8.))
-        .child(byline_avatar(name, email, agent, 16., theme))
-        .child(format!("{by} at {}", super::local_time(time)))
+    let agent = agent.map(|agent| person(&agent.name, &agent.email));
+    but_ui_gpui::byline(person(name, email), agent, super::local_time(time), theme)
+}
+
+/// `name` for a byline, seeded by their name as [`author_avatar`] is, with the photo for `email`.
+fn person(name: &str, email: &str) -> but_ui_gpui::BylinePerson {
+    let email = SharedString::from(email.trim().to_lowercase());
+    but_ui_gpui::BylinePerson {
+        name: name.to_owned().into(),
+        seed: name.to_owned().into(),
+        picture: Some(photo::<Photo>(email)),
+    }
 }
 
 /// The photo for a lowercased email, fetched once a run, off the UI thread: the GitHub

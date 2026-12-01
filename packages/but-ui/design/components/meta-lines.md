@@ -77,3 +77,23 @@ running and only the doer differs: the agent's logo and name, or a code glyph
 and Command for a check or plain command. What it's doing now comes before the
 place: its current command, in mono beside a code glyph. A narrow pane keeps
 the logo, and the command's first word or two.
+
+**A commit's line starts with who made it.** A `Byline` comes first: their
+picture, with the agent's small at its corner when an agent wrote it, then
+"Pavel Laptev with Claude at 18:34". Its ID follows as a `CopyableId`, then
+what needs you: Not pushed in blue, where a branch would say 4 unpushed, and
+Conflicted in amber. A commit only the remote has says Only on origin in amber.
+Signed comes last, in gray, since it's read after the rest.
+
+**A pull request's state shows only where its tab doesn't.** A branch in a
+list of branches says Open #512 in green, Draft #512 in gray, Merged #512 in
+purple or Closed #512 in red, its glyph the state's. A branch's own page has
+the pull request's tab instead.
+
+**A path is cut in its middle.** A worktree's or a repo's folder keeps its own
+name at the end and gives way first: ~/Documents/…/gitbutler. A narrow pane
+keeps the name alone.
+
+**Every part's glyph stands at its edge.** A count on a header's meta line
+drops its row padding, so the gap alone parts the facts and they line up
+whether they're a `MetaCount` or a `MetaPart`.

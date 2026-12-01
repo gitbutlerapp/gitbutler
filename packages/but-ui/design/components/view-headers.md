@@ -39,4 +39,4 @@ step brings back, and it says why: Merge waiting on checks (see
 just after it, rather than taking room until it's asked for.
 
 **Tabs only when there's more than one thing to show.** A branch with a pull
-request has Diff and its pull request's tab; without one, it has no tabs.
+request has Changes and its pull request's tab; without one, it has no tabs.

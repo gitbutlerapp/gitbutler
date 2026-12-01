@@ -23,6 +23,7 @@ use crate::state::{
 use crate::theme::{Hue, Theme};
 use crate::ui::diff;
 use crate::ui::file_icons::file_icon;
+use crate::ui::meta_path;
 use crate::ui::review::state_glyph;
 use crate::ui::scrollbar::{Scroll, scrollbar};
 use crate::ui::{
@@ -322,16 +323,7 @@ impl Detail {
         let meta = meta_row(theme)
             .child(meta_item(Icon::Branch, theme).child(branch))
             .children(rests_on.map(|on| meta_item(Icon::Stack, theme).child(on)))
-            .children(folder.map(|folder| {
-                meta_item(Icon::Folder, theme)
-                    .min_w_0()
-                    // Cut in the middle, keeping the folder's own name, as the project's page does.
-                    .child(
-                        (div().min_w_0().overflow_hidden().whitespace_nowrap())
-                            .text_ellipsis_middle()
-                            .child(folder),
-                    )
-            }));
+            .children(folder.map(|folder| meta_path(folder, theme)));
         let title = page_title(folder_icon, theme).child(title_text(name));
         let target = Selection::Checkout(project.clone(), checkout.clone());
         self.page_header(title, meta, target, None, None, theme)
