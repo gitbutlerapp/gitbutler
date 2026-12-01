@@ -13,9 +13,18 @@ type NodeIndex = usize;
 
 #[derive(Debug)]
 enum NodeWeight {
-    Pick { oid: gix::ObjectId },
-    Ref { full_name: FullName },
-    ShallowPoint { oid: gix::ObjectId },
+    Pick {
+        oid: gix::ObjectId,
+        /// Whether the lane of a linked worktree lands on this commit past a branch another
+        /// checkout has on it, so the commit doesn't stay with that branch.
+        worktree_lane_lands: bool,
+    },
+    Ref {
+        full_name: FullName,
+    },
+    ShallowPoint {
+        oid: gix::ObjectId,
+    },
 }
 
 #[derive(Debug)]
@@ -47,6 +56,8 @@ pub(crate) fn graph(
     remote_names: &gix::remote::Names,
     forked_branches: &BTreeSet<FullName>,
     head_ref: Option<&FullNameRef>,
+    head_commit: Option<gix::ObjectId>,
+    worktree_tips: &[crate::init::WorktreeTip],
     collect_tags: bool,
     mut heads: Vec<gix::ObjectId>,
     target_ref: &FullNameRef,
@@ -373,6 +384,33 @@ pub(crate) fn graph(
         shallow_commits.as_ref(),
     )?;
 
+    // Like after a traversal, each lane belongs to the first checkout that reaches it: the
+    // entrypoint, then each linked worktree in tip order. A checkout is known by its position
+    // in that order, and lanes no checkout reaches by `NO_CHECKOUT`.
+    const NO_CHECKOUT: usize = usize::MAX;
+    let mut checkout_by_ref = HashMap::<FullName, usize>::new();
+    let mut checkout_by_commit = HashMap::<gix::ObjectId, usize>::new();
+    match head_ref.filter(|name| ref_to_oid.contains_key(*name)) {
+        Some(name) => {
+            checkout_by_ref.insert(name.to_owned(), 0);
+        }
+        None => {
+            if let Some(id) = head_commit.or(commit_ids.first().copied()) {
+                checkout_by_commit.insert(id, 0);
+            }
+        }
+    }
+    for (position, tip) in worktree_tips.iter().enumerate() {
+        match tip
+            .ref_name
+            .as_ref()
+            .filter(|name| ref_to_oid.contains_key(*name))
+        {
+            Some(name) => checkout_by_ref.entry(name.clone()).or_insert(position + 1),
+            None => checkout_by_commit.entry(tip.id).or_insert(position + 1),
+        };
+    }
+
     /// The children of each commit can be partitioned by stack lineages. The
     /// stack lineage determines whether a child points to a branch or directly
     /// to the commit itself. For example, suppose a commit C has a child A of
@@ -389,7 +427,7 @@ pub(crate) fn graph(
     ///
     /// (The stacks are not stored directly in this data structure; only their
     /// branches are.)
-    #[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
     struct StackLineage {
         branches_in_lineage: BTreeSet<gix::refs::FullName>,
         /// This lineage comes directly from the workspace, either along a parent
@@ -398,6 +436,8 @@ pub(crate) fn graph(
         /// first commit with a branch it takes in. It takes in every reference on
         /// the commit it reaches, whichever stack the reference belongs to.
         is_unclaimed_workspace_edge: bool,
+        /// The checkout the lane belongs to, or `NO_CHECKOUT`.
+        checkout: usize,
     }
     /// An element of [Node::parents] that must be updated when an unassigned
     /// OID becomes assigned to a node.
@@ -436,6 +476,7 @@ pub(crate) fn graph(
         let mut workspace_took_in_branch = false;
         // The branches of the stack whose branch on this commit a lane ran into, if any.
         let mut stack_run_into: Option<&[FullName]> = None;
+        let mut worktree_lane_lands = false;
 
         for full_name in oid_to_refs.remove(&commit_id).unwrap_or_default() {
             // 1. Calculate some flags. LEGACY this seems overly complicated
@@ -504,7 +545,6 @@ pub(crate) fn graph(
             // this commit. Some ToRepoint elements are executed, and others are reinserted into
             // `unassigned_oid_map`.
 
-            let mut new_stack_lineage = StackLineage::default();
             let mut new_map = HashMap::<StackLineage, Vec<ToRepoint>>::new();
             let node_index = nodes.len();
             // Like after a traversal, where the branch naming the segment of a commit has it for
@@ -529,18 +569,50 @@ pub(crate) fn graph(
                         .any(|stack_lineage| stack_lineage.branches_in_lineage.contains(&full_name))
                 })
                 && !is_in_target(commit_id, &mut revision_graph);
-            for (stack_lineage, to_repoints) in
-                unassigned_oid_map.remove(&commit_id).unwrap_or_default()
-            {
-                // Like after a traversal, the branch a linked worktree has checked out is a
-                // fork of its own onto its commit, which stays in the lanes reaching it.
-                let in_lineage = !target_in_other_worktree
-                    && !forked_branches.contains(&full_name)
-                    && (full_name.as_ref() == target_ref
-                        || (stack_lineage.is_unclaimed_workspace_edge && !rests_beside)
-                        || is_stackless_branch
-                        || stack_lineage.branches_in_lineage.contains(&full_name)
-                        || (own_lane_reaches_it && is_workspace_lane(&stack_lineage)));
+            let lanes: Vec<_> = unassigned_oid_map
+                .remove(&commit_id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(stack_lineage, to_repoints)| {
+                    // Like after a traversal, the branch a linked worktree has checked out is a
+                    // fork of its own onto its commit, which stays in the lanes reaching it.
+                    let in_lineage = !target_in_other_worktree
+                        && !forked_branches.contains(&full_name)
+                        && (full_name.as_ref() == target_ref
+                            || (stack_lineage.is_unclaimed_workspace_edge && !rests_beside)
+                            || is_stackless_branch
+                            || stack_lineage.branches_in_lineage.contains(&full_name)
+                            || (own_lane_reaches_it && is_workspace_lane(&stack_lineage)));
+                    (stack_lineage, to_repoints, in_lineage)
+                })
+                .collect();
+            // The reference belongs to the first checkout whose lane takes it in, or whose head
+            // it is.
+            let checkout = lanes
+                .iter()
+                .filter(|(_, _, in_lineage)| *in_lineage)
+                .map(|(stack_lineage, _, _)| stack_lineage.checkout)
+                .chain(checkout_by_ref.get(&full_name).copied())
+                .min()
+                .unwrap_or(NO_CHECKOUT);
+            let mut new_stack_lineage = StackLineage {
+                branches_in_lineage: BTreeSet::new(),
+                is_unclaimed_workspace_edge: false,
+                checkout,
+            };
+            for (stack_lineage, to_repoints, in_lineage) in lanes {
+                // Like after a traversal, a linked worktree forks from the commit it was created
+                // at, so its lane lands on the commit rather than on the local branch an earlier
+                // checkout has there, which would otherwise take the worktree along when it's
+                // rewritten. Only local branches are rewritten, and the workspace reference stays
+                // the head of the workspace.
+                let lands_past_branch = category == Some(gix::refs::Category::LocalBranch)
+                    && !is_workspace_ref_name(full_name.as_ref())
+                    && stack_lineage.checkout != 0
+                    && stack_lineage.checkout != NO_CHECKOUT
+                    && checkout < stack_lineage.checkout;
+                worktree_lane_lands |= lands_past_branch;
+                let in_lineage = in_lineage && !lands_past_branch;
                 if in_lineage
                     && own_lane_reaches_it
                     && !stack_lineage.branches_in_lineage.contains(&full_name)
@@ -606,6 +678,7 @@ pub(crate) fn graph(
                         .entry(StackLineage {
                             branches_in_lineage: stack.branches.iter().cloned().collect(),
                             is_unclaimed_workspace_edge: false,
+                            checkout,
                         })
                         .or_default()
                         .push(ToRepoint {
@@ -650,6 +723,7 @@ pub(crate) fn graph(
                     .entry(StackLineage {
                         branches_in_lineage: stack.branches.iter().cloned().collect(),
                         is_unclaimed_workspace_edge: false,
+                        checkout,
                     })
                     .or_default()
                     .push(ToRepoint {
@@ -670,12 +744,18 @@ pub(crate) fn graph(
 
         let mut branches_in_lineage = BTreeSet::<gix::refs::FullName>::new();
         let mut reached_by_unclaimed_workspace_edge = false;
+        // The commit belongs to the first checkout that reaches it.
+        let mut checkout = checkout_by_commit
+            .get(&commit_id)
+            .copied()
+            .unwrap_or(NO_CHECKOUT);
         let node_index = nodes.len();
         for (stack_lineage, to_repoints) in
             unassigned_oid_map.remove(&commit_id).unwrap_or_default()
         {
             branches_in_lineage.extend(stack_lineage.branches_in_lineage);
             reached_by_unclaimed_workspace_edge |= stack_lineage.is_unclaimed_workspace_edge;
+            checkout = checkout.min(stack_lineage.checkout);
             repoint(&mut nodes, to_repoints, node_index);
         }
 
@@ -709,6 +789,7 @@ pub(crate) fn graph(
                         StackLineage {
                             branches_in_lineage: stack.branches.iter().cloned().collect(),
                             is_unclaimed_workspace_edge: false,
+                            checkout,
                         },
                     ));
                 }
@@ -722,6 +803,7 @@ pub(crate) fn graph(
                 || (workspace_commit.is_none()
                     && reached_by_unclaimed_workspace_edge
                     && !workspace_took_in_branch),
+            checkout,
         };
         let covered_parent_ids: Vec<gix::ObjectId> =
             stack_edges.iter().map(|(tip, _)| *tip).collect();
@@ -749,7 +831,10 @@ pub(crate) fn graph(
         parent_edges.extend(stack_edges);
 
         nodes.push(Node {
-            weight: NodeWeight::Pick { oid: commit_id },
+            weight: NodeWeight::Pick {
+                oid: commit_id,
+                worktree_lane_lands,
+            },
             parents: vec![UNKNOWN_PARENT_NODE_INDEX; parent_edges.len()],
         });
         for (parent_index, (parent_id, stack_lineage)) in parent_edges.into_iter().enumerate() {
@@ -795,7 +880,7 @@ impl WorkspaceGraph {
                 i,
                 i,
                 match &node.weight {
-                    NodeWeight::Pick { oid } => format!("pick {}", oid.to_hex_with_len(7)),
+                    NodeWeight::Pick { oid, .. } => format!("pick {}", oid.to_hex_with_len(7)),
                     NodeWeight::Ref { full_name, .. } => format!("ref {}", full_name.shorten()),
                     NodeWeight::ShallowPoint { oid } =>
                         format!("shallow {}", oid.to_hex_with_len(7)),
@@ -870,7 +955,7 @@ impl WorkspaceGraph {
     fn commit_id_of(&self, mut i: NodeIndex) -> gix::ObjectId {
         loop {
             match &self.nodes[i].weight {
-                NodeWeight::Pick { oid } | NodeWeight::ShallowPoint { oid } => return *oid,
+                NodeWeight::Pick { oid, .. } | NodeWeight::ShallowPoint { oid } => return *oid,
                 NodeWeight::Ref { .. } => i = self.nodes[i].parents[0],
             }
         }
@@ -995,7 +1080,7 @@ impl WorkspaceGraph {
             };
             // Like the tip of a traversal, the commit the graph is seen from isn't only in a
             // remote, even without a branch.
-            if let NodeWeight::Pick { oid } | NodeWeight::ShallowPoint { oid } = &node.weight
+            if let NodeWeight::Pick { oid, .. } | NodeWeight::ShallowPoint { oid } = &node.weight
                 && seen_from_commit == Some(*oid)
             {
                 predecessor_segment_info
@@ -1163,7 +1248,7 @@ impl WorkspaceGraph {
                 continue;
             }
             let commit = match &node.weight {
-                NodeWeight::Pick { oid } | NodeWeight::ShallowPoint { oid } => {
+                NodeWeight::Pick { oid, .. } | NodeWeight::ShallowPoint { oid } => {
                     Some(repo.find_commit(*oid)?)
                 }
                 NodeWeight::Ref { .. } => None,
@@ -1250,7 +1335,7 @@ impl WorkspaceGraph {
                         // and a workspace commit always starts a segment of its own. Any other
                         // commit starts a segment of its own below the workspace's, which
                         // stays empty.
-                        NodeWeight::Pick { oid } | NodeWeight::ShallowPoint { oid } => {
+                        NodeWeight::Pick { oid, .. } | NodeWeight::ShallowPoint { oid } => {
                             let segment = &inner_graph[segment_index];
                             let continues = if segment.workspace_metadata().is_some() {
                                 is_workspace_commit
@@ -1302,9 +1387,14 @@ impl WorkspaceGraph {
                 // reach it. Without such a local branch, the commit stays with a remote-tracking
                 // branch without commits of its own that points at it if only remote-tracking
                 // branches with commits reach it too, so each remote history keeps the commits
-                // its branch points at.
+                // its branch points at. A commit a linked worktree's lane lands on past such a
+                // branch doesn't stay with it.
                 _ => match &node.weight {
-                    NodeWeight::Pick { oid } | NodeWeight::ShallowPoint { oid }
+                    NodeWeight::Pick {
+                        worktree_lane_lands: true,
+                        ..
+                    } if !is_workspace_commit => None,
+                    NodeWeight::Pick { oid, .. } | NodeWeight::ShallowPoint { oid }
                         if !is_workspace_commit && detached_commit != Some(*oid) =>
                     {
                         let mut local_branch_segment = None;
@@ -1413,7 +1503,7 @@ impl WorkspaceGraph {
                     // Like after a traversal, the workspace commit stays with the workspace
                     // reference even where other lanes reach it too, like those of linked
                     // worktrees started on it.
-                    NodeWeight::Pick { oid } | NodeWeight::ShallowPoint { oid }
+                    NodeWeight::Pick { oid, .. } | NodeWeight::ShallowPoint { oid }
                         if is_workspace_commit && detached_commit != Some(*oid) =>
                     {
                         predecessor_segment_info
@@ -1518,7 +1608,7 @@ impl WorkspaceGraph {
                 segment_index
             };
             match &node.weight {
-                NodeWeight::Pick { oid } | NodeWeight::ShallowPoint { oid } => {
+                NodeWeight::Pick { oid, .. } | NodeWeight::ShallowPoint { oid } => {
                     // A shallow point keeps its parents too, so the editor knows the walk
                     // stopped there and keeps it as it is.
                     let parent_ids: Vec<_> = commit
@@ -1984,6 +2074,8 @@ pub fn segment_graph(
         &overlay_repo.remote_names(),
         &forked_branches,
         seen_from_ref,
+        seen_from_commit,
+        &worktree_tips,
         collect_tags,
         heads,
         target_ref,
@@ -2005,9 +2097,5 @@ pub fn segment_graph(
         &worktree_tips,
     )?;
     graph.worktree_tips = worktree_tips;
-    // Like after a traversal, a linked worktree's lane lands on the commit another checkout's
-    // branch names there, rather than on that branch.
-    graph.land_worktree_lanes_on_commits(&overlay_meta, &worktree_by_branch)?;
-    graph.compute_generation_numbers();
     Ok(graph)
 }
