@@ -63,6 +63,7 @@ mod switch;
 mod switch_button;
 mod tabs;
 mod text;
+mod toast;
 mod toggle_group;
 mod tooltip;
 
@@ -99,5 +100,6 @@ pub use switch::*;
 pub use switch_button::*;
 pub use tabs::*;
 pub use text::*;
+pub use toast::*;
 pub use toggle_group::*;
 pub use tooltip::*;
