@@ -23,7 +23,7 @@ const meta = stories({
 	],
 });
 
-const variants = ["pop", "gray", "outline"] as const satisfies ReadonlyArray<DropdownButtonVariant>;
+const variants = ["pop", "outline"] as const satisfies ReadonlyArray<DropdownButtonVariant>;
 
 /** Stands in for the native menu, which the docs site has no host process for. */
 const Demo = ({
@@ -67,7 +67,7 @@ export const Default = meta.story({
 	},
 });
 
-/** Pop carries the primary action; gray and outline sit lower in the hierarchy. */
+/** Pop when its act finishes the surface's work, as Commit does; outline otherwise. */
 export const Variants = meta.story({
 	render: () => (
 		<div style={{ display: "flex", gap: 12, flexDirection: "column", alignItems: "flex-start" }}>

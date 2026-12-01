@@ -68,9 +68,9 @@ narrower one.
 **Both lines wrap balanced.** They get `text-balance` within that measure.
 Figma has no equivalent, so lines there are broken by hand.
 
-**At most two buttons, and never `pop`.** The surface's accent is spent
-elsewhere. Gray marks the likelier of two, outline the other; a lone button is
-outline. Rarer routes stay in the panel header's controls.
+**At most two buttons, both `outline`.** An empty state starts work rather
+than finishing it, so it has no pop; the likelier of two comes first. Rarer
+routes stay in the panel header's controls.
 
 **A button is not always owed.** Where the app handles the state itself —
 committing with no branches creates one — any button is a shortcut and is not

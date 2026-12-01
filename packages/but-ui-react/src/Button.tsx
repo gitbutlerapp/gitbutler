@@ -5,30 +5,25 @@ import { Match } from "effect";
 import type { FC, Ref } from "react";
 
 /**
- * Ghost and outline are the two quiet buttons and rank equally; gray and pop are the two ways to
- * raise one above the rest. Reach for a quiet one unless there is a reason not to. Gray is how you
- * highlight, pop is how you point — see `packages/but-ui/design/foundations/emphasis.md`.
- * Danger says what pressing does and takes pop's place rather than a step on the ladder: one
- * coloured button per surface, soft unless it answers a confirmation, then `danger-solid`.
+ * One solid button at most, for the act that finishes the surface's work: `pop`, or `danger-solid`
+ * when that act destroys something. Everything else is quiet: `outline` on open ground, `ghost`
+ * inside a container. The coloured outlines are a count's next step. See
+ * `packages/but-ui/design/components/buttons.md`.
  *
  * @public
  */
 export type ButtonVariant =
-	/** The accent, solid, as a checked checkbox or switch is: the primary action of the whole surface. At most one per surface: if two things pop, neither does. */
+	/** Solid: the act that finishes the surface's work — Commit, Merge, Create pull request, a modal's answer. At most one per surface: if two things pop, neither does. */
 	| "pop"
-	/** Solid gray ground. Lifts a button above the ones around it without spending color — a highlight, not a primary action. */
-	| "gray"
 	/**
-	 * The default. A ghost with an edge, for a button on open ground where nothing else marks it as a target.
+	 * The default. A ghost with an edge, for every other button on open ground, a view's other primary actions among them.
 	 * Ranks equally with `ghost`: mixing the two in one group separates kinds of control (the PR
 	 * toolbar outlines its Auto-merge toggle among ghost actions), never levels of importance.
 	 */
 	| "outline"
 	/** `outline` for a button on an inverted ground — a selected row, not dark mode. */
 	| "outline-inverted"
-	/** For an act the user cannot take back: deleting, discarding, hard-resetting. Chosen by consequence, so it sits outside the ladder. */
-	| "danger"
-	/** `danger` at full strength, for the answer to a confirmation that destroys something. */
+	/** Pop's place when the act that finishes the work destroys something: the answer to "Discard 3 files?". */
 	| "danger-solid"
 	/** `outline` in blue, for work to send: a branch's Push, with its unpushed count. */
 	| "info"

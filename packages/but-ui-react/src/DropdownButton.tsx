@@ -11,11 +11,9 @@ import styles from "./DropdownButton.module.css";
  * @public
  */
 export type DropdownButtonVariant =
-	/** The primary action of the whole surface, as the pop button is. */
+	/** The act that finishes the surface's work, as the pop button is: Commit, Merge. */
 	| "pop"
-	/** Lifts it above the buttons around it without spending colour. */
-	| "gray"
-	/** For a control on open ground. */
+	/** Any other on open ground. */
 	| "outline";
 
 type Props = {

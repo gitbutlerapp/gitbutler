@@ -20,7 +20,7 @@ type Props = {
 	 * the live answer — a count, a name, a time — rather than restating the title.
 	 */
 	description?: ReactNode;
-	/** The actions slot: at most two buttons, and never `pop`. In `tidy`, the buttons are `medium`. */
+	/** The actions slot: at most two buttons, both `outline`, since an empty state starts work rather than finishing it. In `tidy`, the buttons are `medium`. */
 	children?: ReactNode;
 	/**
 	 * `tidy` where the block stands in for a few rows — a search in a picker

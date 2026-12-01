@@ -1,49 +1,66 @@
 # Buttons
 
-Ghost and outline are the two quiet buttons, at the same level; gray and pop
-raise one above the rest (see [Emphasis](../foundations/emphasis.md)). Default
-to a quiet one.
+**One solid button, at most, for the act that finishes the work.** Ask of each
+button what it does to the work the surface is about. The act that finishes it,
+taking it somewhere it counts, is `pop`: Commit, Merge, Create pull request, a
+resolution's Apply, a modal's answer. Everything else is quiet: an act someone
+opens the view for that moves the work rather than finishing it (Apply to
+workspace, Send to), a step on the way, a rarer choice. A surface has one pop at
+most, so nothing competes with it, and many have none. See
+[Emphasis](../foundations/emphasis.md).
 
-- **`outline`** — the default; a `Button` with no `variant` is one. For a
-  button on open ground where nothing else marks it as a target.
-- **`ghost`** — no ground, no border. For actions inside a container: a row, a
-  toolbar, a card header, a popup.
-- **`gray`** — solid gray ground. Lifts one button above its neighbours
-  without spending color. It highlights; it is not a primary action.
-- **`pop`** — the accent, solid, as a checked checkbox or switch is. The
-  primary action of the whole surface, at most one.
-- **`danger`** — the soft red ground, for an act the user cannot take back:
-  deleting, discarding, hard-resetting. Chosen by consequence, outside the
-  ladder.
-- **`danger-solid`** — danger at full strength, for the answer to a
-  confirmation that destroys something (see [Modals](../patterns/modals.md)).
-- **`info`, `warning`, `success`** — `outline` in a colour: the colour's text,
-  an edge of it at 40%, and under the pointer a faint see-through tint
-  (`--but-*-outline-hover`). For the next step of a coloured count (see
-  [Meta lines](meta-lines.md)). On a light page's selected row, whose solid
-  fill is dark, the edge goes to 55%, as `outline-inverted`'s goes to 35% from
-  `outline`'s 26%: a faint light line on a dark fill reads fainter than the
-  same dark line on a light one. Blue's goes to 70% there, as it reads darker
-  than amber and green, so that it matches theirs. A dark page's selection is
-  light and keeps 40% and 26%.
+- **`pop`** — solid, in `--but-primary`. The act that finishes the surface's
+  work, one at most.
+- **`outline`** — the default; a `Button` with no `variant` is one. Every other
+  button on open ground.
+- **`ghost`** — no ground, no border. For actions inside a container (a row, a
+  toolbar, a card header, a popup), Cancel, and the `⋯` menu.
+- **`danger-solid`** — takes pop's place when the act that finishes the work
+  destroys something: the answer to "Discard 3 files?" (see
+  [Modals](../patterns/modals.md)).
+- **`info`, `warning`, `success`** — `outline` in a colour, for the next step
+  of a coloured count (below).
+
+That is the whole set. A spot that seems to need a button of its own is one of
+two things: another component, since a control that's pressed isn't always a
+button (a count is a `MetaCount`, a warning with an act a `StatusNote`, words
+that open a page a link, a button with a menu a `DropdownButton`, a setting a
+`SwitchButton`, a set of choices a `SegmentedControl`); or something `Button`
+lacks, as an icon after the label or a shortcut, which is added to `Button` for
+everyone rather than styled where it's used.
+
+**No second solid, and no soft button.** `gray`, a solid ground of its own,
+competed with pop and is retired: what it lifted is pop when it finishes the
+work and outline when it doesn't. So is the soft `danger` button: an act that
+can't be taken back goes in the `⋯` menu (see [View headers](view-headers.md)),
+and the confirmation it asks answers with `danger-solid`.
 
 **A coloured outline is a count's next step, and only that.** Push beside an
 unpushed count is `info`, Update beside a behind count is `warning`, Merge once
 the checks pass is `success`: the step takes the colour of what it acts on, so
 the two read as one. Anywhere else a button doesn't take a status: going ahead
-despite a risk is said in the words around the button, and an act that lands
-the work on a surface is pop. Danger takes pop's place rather than standing
-beside it, so a surface still has one solid coloured button.
+despite a risk is said in the words around the button. Their edge is the
+colour at 40%, and under the pointer a faint see-through tint
+(`--but-*-outline-hover`).
+
+**Inversion is the ground's, not a choice.** On an inverted ground, a light
+page's selected row whose fill is dark, ghost and outline turn light
+(`ghost-inverted`, `outline-inverted`), and the host switches them, as a row
+does through CSS on selection, without a re-render: the choice is still ghost
+or outline. There a coloured outline's edge goes to 55%, as outline's goes to
+35% from 26%: a faint light line on a dark fill reads fainter than the same
+dark line on a light one. Blue's goes to 70%, as it reads darker than amber and
+green, so that it matches theirs. A dark page's selection is light and keeps
+40% and 26%.
 
 **Two weights of a colour.** Every colour has the same two: soft, a pale tint
 (step 3) with coloured text (step 11); and solid (step 9, with its
 `foreground`) for checked controls, pop and `danger-solid`. A badge labels and
 a button acts, so a pop badge is soft while the pop button is solid.
 
-**Soft comes two ways, by size.** A mark or a control that sits on a ground (a
-badge, a status note, the soft `danger` button) takes `--but-*-soft`, which is
-see-through: its hue at one lightness and one opacity, the same for every
-colour, so the colours weigh the same, and it blends with a card or a bar
+**Soft comes two ways, by size.** A mark that sits on a ground (a badge, a
+status note) takes `--but-*-soft`, which is see-through: its hue at one
+lightness and one opacity, the same for every colour, so the colours weigh the same, and it blends with a card or a bar
 under it and reads as one tint wherever it sits. An area (a banner, a
 callout, a tile) is a ground itself and takes `--but-*-surface`, step 3 opaque,
 so a whole strip of it stays clean on any ground. Both carry
@@ -76,9 +93,3 @@ a menu or a picker, a right arrow goes to the next step, an up-right arrow
 leaves the app, and a shortcut's `Kbd` sits there too. A button can carry one
 of each, as a filter's funnel, its label and a chevron, but never two on one
 side, and an icon that names the action never goes after the label.
-
-**The inverted pair.** `ghost-inverted` and `outline-inverted` are for a
-button on an inverted ground — a selected row, where the text turns to
-`--but-inverse-foreground` — not for dark mode, which the tokens handle. A row can apply
-these styles through CSS on selection rather than the variant, avoiding a
-re-render.

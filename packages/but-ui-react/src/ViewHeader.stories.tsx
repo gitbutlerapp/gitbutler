@@ -219,7 +219,7 @@ export const BranchNotApplied = meta.story({
 		title: "debug-this-nightmare",
 		meta: "3 commits ahead of origin/master",
 		toolbar: <BranchTabs prDisabled />,
-		actions: <ViewHeaderButton variant="gray">Apply to workspace</ViewHeaderButton>,
+		actions: <ViewHeaderButton>Apply to workspace</ViewHeaderButton>,
 	},
 });
 
@@ -287,7 +287,7 @@ export const Machine = meta.story({
 	},
 });
 
-/** A cloud session: an avatar, the branch's tabs, and Send to… as the surface's pop. */
+/** A cloud session: an avatar, the branch's tabs, and Send to…, which moves the work rather than finishing it, so it stays outline. */
 export const CloudSession = meta.story({
 	args: {
 		avatar: <Icon name="cloud" size={32} />,
@@ -295,7 +295,7 @@ export const CloudSession = meta.story({
 		meta: "Claude Code · started from your phone · works on feature/JIRA-404-search-filters · 4 commits · 3 uncommitted",
 		toolbar: <BranchTabs />,
 		actions: (
-			<ViewHeaderButton variant="pop">
+			<ViewHeaderButton>
 				<Icon name="arrow-right" />
 				Send to…
 			</ViewHeaderButton>

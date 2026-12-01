@@ -254,8 +254,8 @@ export const ModalBody: FC<ComponentProps<"div">> = ({ className, ...props }) =>
 
 /**
  * A modal's buttons, right-aligned with the one that answers last: Cancel as `ghost`, then the
- * answer as `gray`, or `danger` when it destroys something. Not `pop`: a modal with two buttons is
- * not the busy surface pop is kept for (see Emphasis in the design notes).
+ * answer as `pop`, or `danger-solid` when it destroys something. The answer finishes what the
+ * modal is for, so it's the modal's one solid (see Buttons in the design notes).
  *
  * A form that submits on Enter wraps all three parts, header to footer, with the submit button
  * here; the modal lays a form out as it would the parts themselves.

@@ -110,13 +110,6 @@
 	--button-hover-bg: var(--but-primary-hover);
 }
 
-:where(.gray) {
-	--button-border: none;
-	--button-bg: var(--but-inverse);
-	--button-fg: var(--but-inverse-foreground);
-	--button-hover-bg: var(--but-inverse-hover);
-}
-
 :where(.ghost-inverted) {
 	--button-border: none;
 	--button-bg: transparent;
@@ -147,16 +140,6 @@
 	}
 }
 
-:where(.danger) {
-	--button-border: none;
-	--button-bg: var(--but-danger-soft);
-	--button-fg: var(--but-danger-soft-foreground);
-	/* A step up from the rest: red on its pink ground loses an icon at 0.7. */
-	--button-icon-opacity: 0.8;
-	--button-hover-icon-opacity: 0.9;
-	--button-hover-bg: var(--but-danger-soft-hover);
-}
-
 :where(.danger-solid) {
 	--button-border: none;
 	--button-bg: var(--but-danger);
@@ -168,7 +151,7 @@
 
 /* The coloured outlines: the colour's text and an edge of it at 40% at rest, and under the pointer
    a faint see-through tint of the colour, its a2 or a3, as Radix's outline buttons hover.
-   The glyph keeps danger's step up, as colour loses an icon at 0.7. */
+   The glyph keeps a step up, as colour loses an icon at 0.7. */
 :where(.info, .warning, .success) {
 	--button-edge: 1px;
 	--button-border: 1px solid color-mix(in srgb, var(--button-fg) 40%, transparent);
