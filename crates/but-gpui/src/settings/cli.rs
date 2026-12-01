@@ -24,9 +24,9 @@ fn install_button(
 ) -> Button {
     let store = store.clone();
     match store.read(cx).installing_cli {
-        true => button(id, "Installing…")
+        true => button(id, label)
             .small()
-            .disabled_because(Some("Waiting for the administrator password")),
+            .busy(Some("Waiting for the administrator password")),
         false => button(id, label)
             .small()
             .on_click(move |_, _, cx| store.update(cx, |store, cx| store.install_cli(cx))),

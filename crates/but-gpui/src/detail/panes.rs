@@ -425,7 +425,7 @@ impl Detail {
                     "Fetch, and check pull requests and CI again",
                     &crate::app::Fetch,
                 )
-                .disabled_because(busy.then_some("Fetching already"))
+                .busy(busy.then_some("Fetching"))
                 .dispatch(&crate::app::Fetch),
         )
     }
@@ -2533,10 +2533,10 @@ pub(super) fn reword_editor(
                 })
                 .child({
                     let input = input.clone();
-                    button("save-reword", if saving { "Saving…" } else { "Save" })
+                    button("save-reword", "Save")
                         .small()
                         .style(ButtonStyle::Pop)
-                        .disabled_because(saving.then_some("Waiting for the forge"))
+                        .busy(saving.then_some("Waiting for the forge"))
                         .on_click(move |_, _, cx| {
                             input.update(cx, |_, cx| cx.emit(InputEvent::Submit))
                         })

@@ -2264,6 +2264,11 @@ impl Store {
         (self.running_in(project)).any(|r| matches!(&r.kind, OpKind::Push(to) if sends(to)))
     }
 
+    /// Whether a pending operation brings in what only `ref_name`'s remote has.
+    pub fn pulling(&self, project: &ProjectId, ref_name: &FullName) -> bool {
+        (self.running_in(project)).any(|r| matches!(&r.kind, OpKind::Pull(of) if of == ref_name))
+    }
+
     /// Whether a pending operation opens `ref_name`'s pull request.
     pub fn publishing(&self, project: &ProjectId, ref_name: &FullName) -> bool {
         (self.running_in(project))

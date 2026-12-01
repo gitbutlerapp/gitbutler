@@ -984,6 +984,10 @@ pub struct Pull {
 impl Intent for Pull {
     type Done = Option<Vec<(Option<super::FullName>, usize)>>;
 
+    fn kind(&self) -> OpKind {
+        OpKind::Pull(self.branch.clone())
+    }
+
     fn apply(self, run: &mut Run) -> Result<Self::Done> {
         let Self { branch, accepted } = self;
         run.locked(|ctx, perm| {

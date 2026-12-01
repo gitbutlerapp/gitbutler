@@ -242,6 +242,7 @@ impl Detail {
                     .small()
                     .style(ButtonStyle::Outline)
                     .tooltip(format!("Send to {}", self.brief_reaches(state)))
+                    .busy(self.brief.sending.then_some("Sending"))
                     .disabled_because(self.brief_notes_busy())
                     .on_click(cx.listener(|this, _, _, cx| this.send_brief_talk(cx)))
                     .into_any_element(),

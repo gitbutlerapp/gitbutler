@@ -16,9 +16,9 @@ impl SettingsView {
             MeshState::SignedOut if mesh.signing_in => (
                 "Approve this machine on the page that opened.".into(),
                 Some(
-                    button("mesh-sign-in", "Signing in…")
+                    button("mesh-sign-in", "Sign in…")
                         .small()
-                        .disabled_because(Some("Waiting for the browser"))
+                        .busy(Some("Waiting for the browser"))
                         .into_any_element(),
                 ),
             ),
