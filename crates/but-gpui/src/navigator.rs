@@ -132,8 +132,6 @@ pub(super) const DRAWER_GAP: f32 = 8.;
 /// How tall the hidden projects' card is over its projects: its top edge, and its bar in the
 /// card's padding, as but-ui-react's hidden projects' card heads it with its `DrawerItem`.
 pub(super) const HIDDEN_HEAD: f32 = 1. + CARD_PADDING + DRAWER_ROW + CARD_PADDING;
-/// How far a drawer's line takes a press to drag it on either side of it.
-pub(crate) const DIVIDER_REACH: f32 = 6.;
 
 /// How far the rows under a row sit in from it, as but-ui-react's steps: a chevron's 12 points
 /// and the gap after it, so a child's chevron sits right of the guide that hangs from its

@@ -4800,11 +4800,12 @@ impl AppView {
                 theme,
                 cx,
             )
-            // Over the line at its top, its middle on it, as the hidden projects' is.
+            // Over the gap between the navigator's cards and the line at its top, its pill in
+            // the middle of it, as the gap beside the navigator has its own.
             .left_0()
             .right_0()
-            .top(dp(-crate::navigator::DIVIDER_REACH))
-            .h(dp(2. * crate::navigator::DIVIDER_REACH + 1.))
+            .top(dp(-2. * TILE_MARGIN))
+            .h(dp(2. * TILE_MARGIN))
             .on_drag(Pane::Terminals, mark_dragged(&self.store, which))
             .on_click(reset);
             // Folded out over the detail, its bar's own room under its row ends the card, as
@@ -4869,9 +4870,11 @@ impl AppView {
             .children(width_divider)
             .on_drag_move(move |event: &DragMoveEvent<Pane>, _, cx| {
                 if *event.drag(cx) == Pane::Terminals {
-                    // From the column's bottom to the pointer, less the margin under the card.
+                    // From the column's bottom to the pointer, less the margin under the card
+                    // and the half of the gap from the pill to the line, so the pill stays
+                    // under the pointer.
                     let height = f32::from(event.bounds.bottom() - event.event.position.y);
-                    let height = height / Theme::get(cx).scale - TERMINALS_MARGIN;
+                    let height = height / Theme::get(cx).scale - TERMINALS_MARGIN - TILE_MARGIN;
                     store.update(cx, |store, cx| {
                         store.set_width(Pane::Terminals, Some(height), cx)
                     });
