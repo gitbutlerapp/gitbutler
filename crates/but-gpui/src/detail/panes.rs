@@ -1122,11 +1122,15 @@ impl Detail {
                     .child(div().min_w_0().truncate().child(names.join(", "))),
             )
             .children(conflicted_note(conflicted, theme))
+            // Two or three words on the line; why it matters is the tooltip's.
             .when(!one_run, |el| {
                 el.child(
-                    div()
-                        .text_color(theme.subtle_foreground)
-                        .child("With others between them, so each one's changes show in turn"),
+                    meta_item(Icon::Info, theme)
+                        .id("picks-apart")
+                        .child("Not in a row")
+                        .tooltip(Tooltip::text(
+                            "Others sit between them, so each one's changes show in turn",
+                        )),
                 )
             });
         let title =

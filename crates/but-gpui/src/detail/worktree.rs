@@ -295,10 +295,10 @@ impl Detail {
                             .as_ref()
                             .map(|t| backend::short_ref(t).into_owned()))
                         .unwrap_or_else(|| "No branch checked out".to_owned()),
-                    ws => match ws.map_or(0, |ws| ws.branches_in(&Checkout::Main).count()) {
-                        1 => "1 branch applied".to_owned(),
-                        n => format!("{n} branches applied"),
-                    },
+                    ws => format!(
+                        "{} applied",
+                        ws.map_or(0, |ws| ws.branches_in(&Checkout::Main).count())
+                    ),
                 },
                 Some(short_path(&entry.project.path)),
             ),
