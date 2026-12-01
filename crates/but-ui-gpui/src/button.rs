@@ -39,6 +39,8 @@ pub struct Button {
     pressed: bool,
     /// Why it can't be pressed, shown in place of its tooltip.
     disabled: Option<SharedString>,
+    /// What its own act is doing while it runs, shown in place of its tooltip, as React's `busy`.
+    busy: Option<SharedString>,
     small: bool,
     /// 24px, as React's `medium`: a row of buttons in a dense header.
     medium: bool,
@@ -79,6 +81,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
         style: ButtonStyle::Outline,
         pressed: false,
         disabled: None,
+        busy: None,
         small: false,
         medium: false,
         min_width: None,
@@ -142,6 +145,16 @@ impl Button {
     /// Unpressable, with `why` as its tooltip; `None` keeps an earlier reason.
     pub fn disabled_because(mut self, why: Option<impl Into<SharedString>>) -> Self {
         self.disabled = why.map(Into::into).or(self.disabled);
+        self
+    }
+
+    /// Its own act is running, as React's `busy`: Push sending, Commit writing. It can't be
+    /// pressed again but keeps its place among the tab stops, with `what` as its tooltip, and
+    /// doesn't fade. The clock, still, as GPUI's work under way is, takes its leading icon's
+    /// place, or covers a label with none, kept for its width, so nothing beside it moves. `None`
+    /// keeps an earlier one.
+    pub fn busy(mut self, what: Option<impl Into<SharedString>>) -> Self {
+        self.busy = what.map(Into::into).or(self.busy);
         self
     }
 
@@ -304,7 +317,10 @@ impl RenderOnce for Button {
         // over what it sits on: GPUI's opacity fades each layer on its own, which would let the
         // fill show through the label. A picture can't be recoloured, so it keeps the opacity.
         let pictured = self.picture.is_some();
-        let faded = self.disabled.is_some() && !pictured;
+        let busy = self.busy.is_some();
+        // Busy, it can't be pressed but doesn't fade: the clock says why.
+        let enabled = self.disabled.is_none() && !busy;
+        let faded = self.disabled.is_some() && !busy && !pictured;
         let ground = match self.inverted {
             true => theme.inverse,
             false => theme.background,
@@ -339,6 +355,13 @@ impl RenderOnce for Button {
                 tokens::BUTTON_REGULAR_PADDING_INLINE,
                 tokens::BUTTON_REGULAR_ICON_SIZE,
             ),
+        };
+        // The clock in the leading icon's place, or over the label when it has none. A dropdown's
+        // chevron is the menu's, not the act's, so it stays.
+        let clocked = busy && !pictured && !matches!(self.half, Some(Half::Menu));
+        let (icon, covered) = match self.icon {
+            Some(_) if clocked => (Some(Icon::Clock), false),
+            icon => (icon, clocked && icon.is_none()),
         };
         let has_label = self.label.is_some();
         // Colour loses an icon at 0.7, so a coloured outline's glyph keeps a step up.
@@ -400,7 +423,6 @@ impl RenderOnce for Button {
                     (None, Some(border)) => (border, 0.6),
                     (None, None) => (theme.input, 0.6),
                 };
-                let enabled = self.disabled.is_none();
                 el.relative().child(
                     div()
                         .absolute()
@@ -415,7 +437,7 @@ impl RenderOnce for Button {
                         }),
                 )
             })
-            .when(self.disabled.is_none(), |el| {
+            .when(enabled, |el| {
                 el.map(|el| match pictured {
                     true => el.hover(|el| el.opacity(0.85)),
                     false => el.hover(move |el| el.bg(hover)),
@@ -423,33 +445,64 @@ impl RenderOnce for Button {
                 .active(|el| el.opacity(0.8))
             })
             .when(self.disabled.is_some() && pictured, |el| el.opacity(0.5))
-            .when_some(self.icon, |el, kind| {
+            .when_some(icon, |el, kind| {
                 el.child((icon_at(kind, icon_size).text_color(fg)).opacity(icon_opacity))
             })
             .children(self.picture)
             .when_some(self.label, |el, label| match shrinks {
-                true => el.child(div().min_w_0().truncate().child(label)),
+                true => el.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(label)
+                        .when(covered, |el| el.invisible()),
+                ),
+                false if covered => el.child(div().child(label).invisible()),
                 false => el.child(label),
             })
             .when_some(self.icon_end, |el, kind| {
-                el.child((icon_at(kind, icon_size).text_color(fg)).opacity(icon_opacity))
+                el.child(
+                    (icon_at(kind, icon_size).text_color(fg))
+                        .opacity(icon_opacity)
+                        .when(covered, |el| el.invisible()),
+                )
             })
-            .when_some(self.disabled.clone().or(self.tooltip), |el, tooltip| {
-                let enabled = self.disabled.is_none();
-                let key = self.tooltip_key.filter(|_| enabled);
-                let action = self.tooltip_action.filter(|_| enabled);
-                el.tooltip(move |window, cx| {
-                    let key = key.clone().or_else(|| shortcut(action.as_deref()?, cx));
-                    Tooltip::keyed(tooltip.clone(), key)(window, cx)
-                })
+            .when(covered, |el| {
+                el.relative().child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            (icon_at(Icon::Clock, icon_size).text_color(fg)).opacity(icon_opacity),
+                        ),
+                )
             })
+            .when_some(
+                self.busy.clone().or(self.disabled.clone()).or(self.tooltip),
+                |el, tooltip| {
+                    let key = self.tooltip_key.filter(|_| enabled);
+                    let action = self.tooltip_action.filter(|_| enabled);
+                    el.tooltip(move |window, cx| {
+                        let key = key.clone().or_else(|| shortcut(action.as_deref()?, cx));
+                        Tooltip::keyed(tooltip.clone(), key)(window, cx)
+                    })
+                },
+            )
             .when_some(
                 self.on_click.filter(|_| self.disabled.is_none()),
                 |el, handler| {
-                    tab_stop(el, theme).on_click(move |event, window, cx| {
-                        cx.stop_propagation();
-                        handler(event, window, cx)
-                    })
+                    // Busy, it keeps its tab stop, so the keys stay where they were, but not its act.
+                    let el = tab_stop(el, theme);
+                    match busy {
+                        true => el,
+                        false => el.on_click(move |event, window, cx| {
+                            cx.stop_propagation();
+                            handler(event, window, cx)
+                        }),
+                    }
                 },
             )
     }
@@ -474,7 +527,7 @@ fn outlined(theme: &Theme, hue: Hue) -> (Hsla, Option<Hsla>, Option<Hsla>, Hsla)
 const DROPDOWN_GROUP: &str = "dropdown-button";
 
 /// `action` joined to a chevron that opens its menu, at the regular size, the only one it has.
-/// The chevron, named `menu_label`, is disabled with the action.
+/// The chevron, named `menu_label`, is disabled or busy with the action.
 pub fn dropdown_button(
     action: Button,
     menu_label: impl Into<SharedString>,
@@ -485,6 +538,7 @@ pub fn dropdown_button(
         icon: Some(Icon::ChevronDown),
         style: action.style,
         disabled: action.disabled.clone(),
+        busy: action.busy.clone(),
         tooltip: Some(menu_label.into()),
         half: Some(Half::Menu),
         ..button(

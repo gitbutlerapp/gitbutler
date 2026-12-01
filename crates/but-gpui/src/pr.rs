@@ -319,19 +319,12 @@ impl Render for ReviewView {
                         h_flex()
                             .child(div().flex_1().child(label("Description")))
                             .child(
-                                button(
-                                    "pr-write",
-                                    if self.writing.is_some() {
-                                        "Writing…"
-                                    } else {
-                                        "Write with AI"
-                                    },
-                                )
-                                .small()
-                                .style(ButtonStyle::Ghost)
-                                .disabled_because(self.writing.is_some().then_some("Writing…"))
-                                .tooltip("Write the title and description from the commits")
-                                .on_click(cx.listener(|this, _, _, cx| this.write_with_ai(cx))),
+                                button("pr-write", "Write with AI")
+                                    .small()
+                                    .style(ButtonStyle::Ghost)
+                                    .busy(self.writing.is_some().then_some("Writing"))
+                                    .tooltip("Write the title and description from the commits")
+                                    .on_click(cx.listener(|this, _, _, cx| this.write_with_ai(cx))),
                             ),
                     )
                     .child(text_box(&self.body, true))

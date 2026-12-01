@@ -3875,16 +3875,12 @@ impl Navigator {
             ElementId::Name(format!("push-{project}-{}", ref_name.as_bstr()).into()),
             n.to_string(),
         )
-        // The clock while it pushes, in the arrow's place, so nothing beside it moves.
-        .icon(match pushing {
-            true => Icon::Clock,
-            false => Icon::ArrowUp,
-        })
+        .icon(Icon::ArrowUp)
         .style(ButtonStyle::Info)
         .small()
         .inverted(style.solid)
         .tooltip(ws.push_tooltip(ref_name))
-        .disabled_because(pushing.then_some("Pushing"));
+        .busy(pushing.then_some("Pushing"));
         let pushed = (project.clone(), ref_name.clone());
         let step = self.row_step(push, cx, move |this, window, cx| {
             let (project, ref_name) = pushed.clone();
@@ -3918,6 +3914,7 @@ impl Navigator {
         let remote = (ws.and_then(|ws| ws.find_branch(Some(ref_name))))
             .and_then(|branch| branch.remote.clone())
             .unwrap_or_else(|| "the remote".to_owned());
+        let pulling = self.store.read(cx).pulling(project, ref_name);
         let update = button(
             ElementId::Name(format!("update-{project}-{}", ref_name.as_bstr()).into()),
             n.to_string(),
@@ -3926,7 +3923,8 @@ impl Navigator {
         .style(ButtonStyle::Warning)
         .small()
         .inverted(style.solid)
-        .tooltip(format!("Update with {} from {remote}", plural(n, "commit")));
+        .tooltip(format!("Update with {} from {remote}", plural(n, "commit")))
+        .busy(pulling.then_some("Pulling"));
         let (project, ref_name) = (project.clone(), ref_name.clone());
         let step = self.row_step(update, cx, move |this, _, cx| {
             let ref_name = ref_name.clone();
@@ -4289,17 +4287,13 @@ impl Navigator {
         // Only its worktrees behind, the workspace has no count to show.
         let update = match target.filter(|t| t.behind > 0) {
             Some(t) => button(id, t.behind.to_string())
-                .icon(match updating {
-                    true => Icon::Clock,
-                    false => Icon::ArrowDown,
-                })
+                .icon(Icon::ArrowDown)
                 .style(ButtonStyle::Warning)
                 .tooltip_for(
                     format!("Update with {} from {}", plural(t.behind, "commit"), t.name),
                     &UpdateFromTarget,
                 ),
             None => button(id, "Update")
-                .when(updating, |button| button.icon(Icon::Clock))
                 .style(ButtonStyle::Outline)
                 .tooltip_for(
                     "Rebase your worktrees onto the target's new commits",
@@ -4308,14 +4302,13 @@ impl Navigator {
         }
         .small()
         .inverted(inverted)
-        .disabled_because(updating.then_some("Updating already"));
+        .busy(updating.then_some("Updating"));
         let step = self.row_step(update, cx, move |this, window, cx| {
             let project = project.clone();
             this.app.update_later(window, cx, move |app, _, cx| {
                 app.update_from_target(project, UpdateScope::All, cx)
             });
         });
-        // The clock while it updates, in its arrow's place or before its label.
         div().child(step)
     }
 

@@ -362,7 +362,6 @@ impl SettingsView {
         );
         let remote = (workspace.and_then(|ws| ws.target.as_ref())).is_some_and(|t| !t.local);
         let testing = (self.credentials.iter().flatten()).any(Option::is_none);
-        let label = if testing { "Testing…" } else { "Test" };
         let credentials = Row::new(
             "Credentials",
             if remote {
@@ -371,9 +370,9 @@ impl SettingsView {
             } else {
                 "Needs a target branch with a remote to test against."
             },
-            button("test-credentials", label)
+            button("test-credentials", "Test")
                 .small()
-                .disabled_because(testing.then_some("Testing"))
+                .busy(testing.then_some("Testing"))
                 .disabled_because((!remote).then_some("The target branch has no remote"))
                 .on_click(test_credentials),
         );

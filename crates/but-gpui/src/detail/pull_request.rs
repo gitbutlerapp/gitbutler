@@ -379,7 +379,7 @@ impl Detail {
         if state == ReviewState::Draft {
             let ready = button("ready-for-review", "Ready for review")
                 .small()
-                .disabled_because(waiting)
+                .busy(waiting)
                 .dispatch(&MarkReadyForReview)
                 .tooltip("Take it out of draft on the forge");
             return crate::pr::has_drafts(store, project)
@@ -785,7 +785,7 @@ impl Detail {
         let button = icon_button("review-check", Icon::Refresh)
             .small()
             .tooltip(tip)
-            .disabled_because(checking.then(|| format!("Asking {forge}…")))
+            .busy(checking.then(|| format!("Asking {forge}")))
             .on_click(ask);
         let age = stale.then(|| {
             div().text_color(theme.warning_text).child(match synced {

@@ -1185,7 +1185,7 @@ impl AppView {
                                     .on_click(|_, _, cx| cx.open_url(DOWNLOADS))
                             } else {
                                 button("update-app", "Update")
-                                    .disabled_because(installing)
+                                    .busy(installing)
                                     .on_click(cx.listener(|this, _, _, cx| this.install_update(cx)))
                             }
                             .small()

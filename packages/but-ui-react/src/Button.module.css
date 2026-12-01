@@ -32,6 +32,29 @@
 		opacity: 0.5;
 	}
 
+	/* Busy, it can't be pressed but doesn't fade: the spinner says why. */
+	&[data-busy] {
+		opacity: 1;
+	}
+
+	&[data-spinning] {
+		position: relative;
+	}
+
+	/* In the leading icon's place, the label where it was. */
+	&[data-spinning="icon"] > [data-icon]:first-child {
+		visibility: hidden;
+	}
+
+	/* Over the middle, the label and icons kept, unseen, for the width. */
+	&[data-spinning="over"] {
+		color: transparent;
+
+		& > :not(.spinner) {
+			visibility: hidden;
+		}
+	}
+
 	& [data-icon] {
 		opacity: var(--button-icon-opacity, 0.7);
 		transition: opacity var(--but-transition-fast);
@@ -48,6 +71,24 @@
 	& > svg {
 		display: block;
 		flex-shrink: 0;
+		width: var(--icon-size);
+		height: var(--icon-size);
+	}
+}
+
+.spinner {
+	display: grid;
+	position: absolute;
+	place-items: center;
+	inset: 0;
+	color: var(--button-fg);
+
+	[data-spinning="icon"] > & {
+		/* The padding the border leaves, as the leading icon starts there. */
+		inset-inline: calc(var(--button-padding-inline) - var(--button-edge, 0px)) auto;
+	}
+
+	& > [data-icon] {
 		width: var(--icon-size);
 		height: var(--icon-size);
 	}

@@ -28,6 +28,8 @@ pub enum OpKind {
     DeleteWorktree(bstr::BString),
     /// An update from the target.
     Update,
+    /// Bringing in the commits only the remote of the branch with this full ref has.
+    Pull(FullName),
     /// Resolving conflicts, which are numbered anew once it's done.
     Resolve,
     MarkResolved,
