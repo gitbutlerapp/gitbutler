@@ -3694,6 +3694,8 @@ impl Navigator {
         // Its pull request shows as it's asked for, the clock on its row until the forge has it.
         let publishing =
             branch.review.is_none() && ref_name.is_some_and(|r| store.publishing(id, r));
+        // A merge shows merged as it starts, the clock in its glyph's place until it's done.
+        let merging = (branch.review.as_ref()).is_some_and(|review| store.merging(id, review));
         let state = match (&branch.review, branch.push) {
             (Some(review), _) => Some(store.review_state(id, review)),
             (None, _) if publishing => Some(ReviewState::Open),
@@ -3728,7 +3730,7 @@ impl Navigator {
         let rename = self.rename_field(item, theme, cx);
         // As but-ui's branch_item: its pull request's glyph and number before its title, the
         // request's when the forge has one, or that it merged without one; the clock for its
-        // glyph while its request is being opened.
+        // glyph while its request is being opened or merged.
         let pr = (branch.review.as_ref()).map(|review| {
             let state = match store.review_state(id, review) {
                 ReviewState::Draft => PullRequestState::Draft,
@@ -3751,7 +3753,7 @@ impl Navigator {
             style.theme,
         )
         .unread(unread)
-        .busy(publishing, None);
+        .busy(publishing || merging);
         let row = match rename {
             Some(field) => row.rename(field),
             None => row,

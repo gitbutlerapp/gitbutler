@@ -985,11 +985,37 @@ fn mesh(theme: &Theme) -> Div {
 }
 
 /// The stories of `BranchItem.stories.tsx` this client can draw so far.
-pub(super) const BRANCH_EXAMPLES: [Example; 1] = [Example {
-    id: "components-sidebarrow-branch--chained",
-    name: "Chained",
-    draw: |theme| mesh(theme).into_any_element(),
-}];
+/// The `Merging` story: a pull request merging from the branch's menu takes the merged look as
+/// the merge starts, and the clock stands in its glyph's place until it is done. Its checks step
+/// aside; what is still to push and its age stay.
+fn merging(theme: &Theme) -> Div {
+    column([branch_item(
+        "merging",
+        "fix: redact remote URLs in logs",
+        Some((32, PullRequestState::Merged)),
+        false,
+        false,
+        theme,
+    )
+    .fold(Fold::Folded)
+    .busy(true)
+    .count(MetaCountType::Unpushed, Some("3".into()), None)
+    .meta(age("8m", theme))
+    .build(theme)])
+}
+
+pub(super) const BRANCH_EXAMPLES: [Example; 2] = [
+    Example {
+        id: "components-sidebarrow-branch--merging",
+        name: "Merging",
+        draw: |theme| merging(theme).into_any_element(),
+    },
+    Example {
+        id: "components-sidebarrow-branch--chained",
+        name: "Chained",
+        draw: |theme| mesh(theme).into_any_element(),
+    },
+];
 
 pub struct SidebarRowsStory;
 
