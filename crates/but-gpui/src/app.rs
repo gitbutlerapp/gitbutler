@@ -5090,9 +5090,9 @@ pub(crate) fn tile_label(store: &Store, row: &RowKey) -> (Icon, SharedString) {
 /// What a tile on `tab` of a project's page says of itself.
 fn tab_label(tab: ProjectTab) -> (Icon, SharedString) {
     match tab {
-        ProjectTab::Overview => (Icon::Repo, "Overview".into()),
+        ProjectTab::Overview => (Icon::ChartBar, "Overview".into()),
         ProjectTab::Branches => (Icon::Branch, "Branches".into()),
-        ProjectTab::History => (Icon::Clock, "Operations history".into()),
+        ProjectTab::History => (Icon::History, "Operations history".into()),
         ProjectTab::Graph => (Icon::Fork, "Graph".into()),
     }
 }
