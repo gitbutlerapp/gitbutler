@@ -20,6 +20,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod clock;
+pub mod easing;
 pub mod file_icons;
 pub mod illustration;
 pub mod modal;
@@ -58,6 +59,7 @@ mod split_preview;
 mod status_bar;
 mod switch;
 mod switch_button;
+mod tabs;
 mod text;
 mod toggle_group;
 mod tooltip;
@@ -91,6 +93,7 @@ pub use split_preview::*;
 pub use status_bar::*;
 pub use switch::*;
 pub use switch_button::*;
+pub use tabs::*;
 pub use text::*;
 pub use toggle_group::*;
 pub use tooltip::*;
