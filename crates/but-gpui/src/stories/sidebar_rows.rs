@@ -1004,7 +1004,82 @@ fn merging(theme: &Theme) -> Div {
     .build(theme)])
 }
 
-pub(super) const BRANCH_EXAMPLES: [Example; 2] = [
+/// The `Merged` story: merged work reads as merged whether or not its pull request is known. Both
+/// take the merge glyph; a request shows its number in a badge, a branch with none known shows
+/// none. Open, its commits are integrated, in purple. A worktree whose only branch merged is done
+/// with: it shows its age, and Delete.
+fn merged(theme: &Theme) -> Div {
+    let rows = vec![
+        (
+            1,
+            worktree_item("archive", "mesh-archive", false, false, theme)
+                .fold(Fold::Open)
+                .meta(age("2h", theme)),
+        ),
+        (
+            2,
+            branch_item(
+                "archive-old",
+                "feat: archive old worktrees",
+                Some((31, PullRequestState::Merged)),
+                false,
+                false,
+                theme,
+            )
+            .fold(Fold::Folded)
+            .meta(age("3d", theme)),
+        ),
+        (
+            2,
+            branch_item("tidy", "tidy-sidebar-rows", None, true, false, theme)
+                .fold(Fold::Open)
+                .meta(age("5d", theme)),
+        ),
+        (
+            3,
+            commit_item(
+                "padding",
+                "fix: rows keep their end padding",
+                CommitPlace::Integrated,
+                false,
+                false,
+                theme,
+            ),
+        ),
+        (
+            3,
+            commit_item(
+                "tidy-rows",
+                "feat: tidy the sidebar's rows",
+                CommitPlace::Integrated,
+                false,
+                false,
+                theme,
+            ),
+        ),
+        (
+            1,
+            worktree_item("retry", "retry-transfers", false, false, theme)
+                .fold(Fold::Open)
+                .meta(age("1d", theme))
+                .action(button("delete-retry", "Delete").small().into_any_element()),
+        ),
+        (
+            2,
+            branch_item("retry-branch", "retry-transfers", None, true, false, theme)
+                .fold(Fold::Folded)
+                .meta(age("1d", theme)),
+        ),
+    ];
+    column(laid_out(rows).map(|row| row.build(theme)))
+}
+
+pub(super) const BRANCH_EXAMPLES: [Example; 3] = [
+    Example {
+        id: "components-sidebarrow-branch--merged",
+        name: "Merged",
+        draw: |theme| merged(theme).into_any_element(),
+    },
     Example {
         id: "components-sidebarrow-branch--merging",
         name: "Merging",
