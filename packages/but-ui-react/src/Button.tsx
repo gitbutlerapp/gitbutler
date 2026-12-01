@@ -1,8 +1,9 @@
 import styles from "./Button.module.css";
 import { classes } from "./classes.ts";
+import { Icon } from "./Icon.tsx";
 import { Button as BaseButton } from "@base-ui/react/button";
 import { Match } from "effect";
-import type { FC, Ref } from "react";
+import { Children, isValidElement, useEffect, useState, type FC, type Ref } from "react";
 
 /**
  * One solid button at most, for the act that finishes the surface's work: `pop`, or `danger-solid`
@@ -74,13 +75,39 @@ export const getButtonClassName = ({
 	);
 
 /** @public */
-export type ButtonProps = BaseButton.Props & ButtonStyleProps & { ref?: Ref<HTMLElement> };
+export type ButtonProps = BaseButton.Props &
+	ButtonStyleProps & {
+		/**
+		 * Its own act is running: Push sending, Commit writing. It can't be pressed again but keeps
+		 * focus and its tooltip. Past 300ms, so a quick act never flashes it, a spinner
+		 * takes its leading icon's place, or covers its label, keeping its width.
+		 */
+		busy?: boolean;
+		ref?: Ref<HTMLElement>;
+	};
+
+/** How long an act runs before its button shows the spinner: a quicker one shows nothing. */
+const BUSY_DELAY = 300;
+
+/** `on`, once it has been for `delay` ms. */
+const useOnFor = (on: boolean, delay: number) => {
+	const [past, setPast] = useState(false);
+	useEffect(() => {
+		if (!on) return;
+		const timer = setTimeout(() => setPast(true), delay);
+		return () => {
+			clearTimeout(timer);
+			setPast(false);
+		};
+	}, [on, delay]);
+	return on && past;
+};
 
 /**
  * The button: Base UI's, so `focusableWhenDisabled` and `render` work, styled by variant and size.
  * An icon goes in as a child, before or after the label, and so does a `Kbd variant="button"`; an
  * icon-only button takes `iconOnly` and needs an `aria-label`. It is `type="button"` unless told otherwise, so one inside a form doesn't
- * submit it by accident.
+ * submit it by accident. While its act runs it takes `busy`, never a spinner put in by hand.
  *
  * To make another component look like a button — a toolbar item, a number field's stepper — give it
  * `getButtonClassName` instead; to make a Base UI trigger one, pass this as its `render`.
@@ -98,18 +125,39 @@ export const Button: FC<ButtonProps> = ({
 	disableTransition,
 	className,
 	type = "button",
+	busy = false,
+	disabled,
+	focusableWhenDisabled,
+	children,
 	...props
 }) => {
 	const own = getButtonClassName({ variant, size, iconOnly, disableTransition });
+	const spinning = useOnFor(busy, BUSY_DELAY);
+	// The spinner goes where the leading icon was; with none, or when the icon is all there is,
+	// over the middle, the label kept for its width.
+	const first = Children.toArray(children)[0];
+	const leading = !iconOnly && isValidElement(first) && first.type === Icon;
 	return (
 		<BaseButton
 			{...props}
 			type={type}
+			disabled={busy || disabled}
+			focusableWhenDisabled={busy || focusableWhenDisabled}
+			aria-busy={busy || undefined}
+			data-busy={busy || undefined}
+			data-spinning={spinning ? (leading ? "icon" : "over") : undefined}
 			className={
 				typeof className === "function"
 					? (state) => classes(own, className(state))
 					: classes(own, className)
 			}
-		/>
+		>
+			{children}
+			{spinning && (
+				<span className={styles.spinner}>
+					<Icon name="spinner" />
+				</span>
+			)}
+		</BaseButton>
 	);
 };

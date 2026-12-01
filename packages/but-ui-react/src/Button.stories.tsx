@@ -32,6 +32,7 @@ export const Default = meta.story({
 		variant: "pop",
 		size: "regular",
 		showIcon: false,
+		busy: false,
 	},
 	render: (args: ButtonProps & { showIcon?: boolean }) => {
 		const { showIcon, children, ...buttonArgs } = args;
@@ -154,6 +155,73 @@ export const ColoursOnASelection = meta.story({
 			</Button>
 		</div>
 	),
+});
+
+const BusySteps = () => {
+	const [running, setRunning] = React.useState<string | null>(null);
+	const run = (name: string) => () => {
+		setRunning(name);
+		setTimeout(() => setRunning(null), 3000);
+	};
+	const steps = (busy: (name: string) => boolean, press?: (name: string) => () => void) => (
+		<>
+			<Button
+				size="small"
+				variant="info"
+				aria-label="Push 8 commits"
+				busy={busy("push")}
+				onClick={press?.("push")}
+			>
+				<Icon name="arrow-up" />8
+			</Button>
+			<Button
+				size="small"
+				variant="warning"
+				aria-label="Update 3 commits"
+				busy={busy("update")}
+				onClick={press?.("update")}
+			>
+				<Icon name="arrow-down" />3
+			</Button>
+			<Button variant="outline" busy={busy("fetch")} onClick={press?.("fetch")}>
+				<Icon name="refresh" />
+				Fetch
+			</Button>
+			<Button variant="outline" busy={busy("retry")} onClick={press?.("retry")}>
+				Try again
+			</Button>
+			<Button
+				variant="ghost"
+				iconOnly
+				aria-label="More"
+				busy={busy("more")}
+				onClick={press?.("more")}
+			>
+				<Icon name="kebab" />
+			</Button>
+			<Button variant="pop" busy={busy("commit")} onClick={press?.("commit")}>
+				Commit
+			</Button>
+		</>
+	);
+	return (
+		<div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+			<div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+				{steps((name) => running === name, run)}
+			</div>
+			<div style={{ display: "flex", gap: 12, alignItems: "center" }}>{steps(() => true)}</div>
+		</div>
+	);
+};
+
+/**
+ * `busy` while a button's own act runs. It can't be pressed again but keeps focus and its tooltip,
+ * and doesn't fade. After 300ms, so a quick act never flashes it, a spinner takes the leading
+ * icon's place, or covers a label with none, and the button keeps its width either way. Press one
+ * to run it for three seconds; the row below stays busy.
+ */
+export const Busy = meta.story({
+	render: () => <BusySteps />,
 });
 
 /**
