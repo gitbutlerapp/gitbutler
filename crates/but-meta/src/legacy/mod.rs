@@ -1,6 +1,6 @@
 use std::{
     any::Any,
-    cell::RefCell,
+    cell::{OnceCell, RefCell},
     cmp::Ordering,
     collections::{BTreeMap, HashSet},
     ops::{Deref, DerefMut},
@@ -44,24 +44,23 @@ impl Snapshot {
         })
     }
 
-    fn write_if_changed(&mut self, repo: Option<&gix::Repository>) -> anyhow::Result<()> {
-        let discovered_repo = repo
-            .is_none()
-            .then(|| gix::discover(&self.path).ok())
-            .flatten();
-        let repo = repo.or(discovered_repo.as_ref());
+    fn write_if_changed(&mut self) -> anyhow::Result<()> {
+        let repo = LazyRepo {
+            path: &self.path,
+            repo: OnceCell::new(),
+        };
         let mut disposable_snapshot = self.clone();
         let mut projected_segment_ids = None;
         if self.changed_at.is_some() || self.has_null_head_hash() || {
             let mut snapshot = self.clone();
             snapshot.enforce_constraints(
-                repo,
+                &repo,
                 &mut disposable_snapshot,
                 &mut projected_segment_ids,
             )?
         } {
             let data = self.to_consistent_data(
-                repo,
+                &repo,
                 &mut disposable_snapshot,
                 &mut projected_segment_ids,
             )?;
@@ -72,8 +71,8 @@ impl Snapshot {
         Ok(())
     }
 
-    fn try_write_if_changed(&mut self, repo: Option<&gix::Repository>) {
-        let res = self.write_if_changed(repo);
+    fn try_write_if_changed(&mut self) {
+        let res = self.write_if_changed();
         if let Err(err) = res {
             tracing::error!(
                 "Could not write back virtual branches changes for '{}': {err}",
@@ -88,12 +87,27 @@ impl Snapshot {
     }
 }
 
+/// The repository holding a snapshot, discovered from the snapshot's path only once something
+/// needs it, as most writes don't.
+struct LazyRepo<'a> {
+    path: &'a Path,
+    repo: OnceCell<Option<gix::Repository>>,
+}
+
+impl LazyRepo<'_> {
+    fn get(&self) -> Option<&gix::Repository> {
+        self.repo
+            .get_or_init(|| gix::discover(self.path).ok())
+            .as_ref()
+    }
+}
+
 impl Snapshot {
     /// The fixes here aren't relevant for the ref-metadata, but important for storage.
     /// Instead of trying to maintain this, let's just fix it before writing.
     fn to_consistent_data(
         &self,
-        repo: Option<&gix::Repository>,
+        repo: &LazyRepo<'_>,
         disposable_snapshot: &mut Snapshot,
         projected_segment_ids: &mut Option<Option<BTreeMap<String, but_graph::SegmentIndex>>>,
     ) -> anyhow::Result<VirtualBranches> {
@@ -120,7 +134,7 @@ impl Snapshot {
     ///   name, which the stacks listing it then share.
     fn enforce_constraints(
         &mut self,
-        repo: Option<&gix::Repository>,
+        repo: &LazyRepo<'_>,
         disposable_snapshot: &mut Snapshot,
         projected_segment_ids: &mut Option<Option<BTreeMap<String, but_graph::SegmentIndex>>>,
     ) -> anyhow::Result<bool> {
@@ -134,17 +148,19 @@ impl Snapshot {
             .iter_mut()
             .sorted_by(|(_, a), (_, b)| order_then_name(&&**a, &&**b))
         {
-            if let Some(repo) = repo {
-                for segment in &mut stack.heads {
-                    if segment.head == null_id {
-                        let Ok(mut r) = repo.find_reference(&segment.name) else {
-                            continue;
-                        };
-                        if let Ok(id) = r.peel_to_id() {
-                            segment.head = id.detach();
-                            changed = true;
-                        }
-                    }
+            for segment in &mut stack.heads {
+                if segment.head != null_id {
+                    continue;
+                }
+                let Some(repo) = repo.get() else {
+                    continue;
+                };
+                let Ok(mut r) = repo.find_reference(&segment.name) else {
+                    continue;
+                };
+                if let Ok(id) = r.peel_to_id() {
+                    segment.head = id.detach();
+                    changed = true;
                 }
             }
 
@@ -167,9 +183,12 @@ impl Snapshot {
                 // now, as building it costs a graph traversal and duplicates are rare.
                 // A name maps to at most one projected segment, so both stacks share it
                 // if the projection has it.
-                let preserve_duplicate =
-                    get_or_project_segment_ids(disposable_snapshot, repo, projected_segment_ids)?
-                        .is_some_and(|ids| ids.contains_key(&head.name));
+                let preserve_duplicate = get_or_project_segment_ids(
+                    disposable_snapshot,
+                    repo.get(),
+                    projected_segment_ids,
+                )?
+                .is_some_and(|ids| ids.contains_key(&head.name));
                 if !preserve_duplicate {
                     head_indices_to_remove.push(head_idx);
                 }
@@ -289,7 +308,7 @@ impl VirtualBranchesMetadata {
     /// This is useful for tests that intentionally seed legacy metadata and need the write to be
     /// deterministic across cold and warm fixture creation paths.
     pub fn write_unreconciled(&mut self) -> anyhow::Result<()> {
-        self.snapshot.write_if_changed(None)
+        self.snapshot.write_if_changed()
     }
 
     /// Garbage collect stacks that are outside the workspace and hold no commits relative to the
@@ -354,7 +373,7 @@ impl VirtualBranchesMetadata {
 impl Drop for VirtualBranchesMetadata {
     fn drop(&mut self) {
         if self.write_on_drop {
-            self.snapshot.try_write_if_changed(None);
+            self.snapshot.try_write_if_changed();
         }
     }
 }
