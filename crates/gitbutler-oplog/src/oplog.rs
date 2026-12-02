@@ -964,6 +964,9 @@ fn prepare_snapshot_with_target_and_refs(
     let head_is_ad_hoc = head
         .referent_name()
         .is_some_and(|name| name.as_bstr() != WORKSPACE_REF_NAME);
+    let head_is_workspace_ref = head
+        .referent_name()
+        .is_some_and(|name| name.as_bstr() == WORKSPACE_REF_NAME);
     if let Some(head_ref) = head
         .referent_name()
         .filter(|head_ref| head_ref.as_bstr() != WORKSPACE_REF_NAME)
@@ -983,20 +986,26 @@ fn prepare_snapshot_with_target_and_refs(
     }
 
     let vb_content = {
-        // TODO(perf): use the cached version on `ctx`, why is the cache stale?
-        let ws = if workspace_ref_exists {
-            ctx.workspace_from_ref_uncached(workspace_ref, shared_access)?
+        let cached_ws;
+        let workspace_ref_ws;
+        let ws = if head_is_workspace_ref || !workspace_ref_exists {
+            cached_ws = ctx.workspace_and_db_with_perm(shared_access)?.1;
+            &*cached_ws
         } else {
-            ctx.workspace_from_head_uncached(shared_access)?
+            workspace_ref_ws = ctx.workspace_from_ref_uncached(workspace_ref, shared_access)?;
+            &workspace_ref_ws
         };
         if head_is_ad_hoc {
             // Ad-hoc refs aren't represented by applied legacy stacks. Capture both
             // named segments and refs on commits, just as the graph editor does.
             // Reuse the graph above unless it describes a separate managed workspace.
             let head_workspace = workspace_ref_exists
-                .then(|| ctx.workspace_from_head_uncached(shared_access))
+                .then(|| {
+                    ctx.workspace_and_db_with_perm(shared_access)
+                        .map(|(_, ws, _)| ws)
+                })
                 .transpose()?;
-            let graph = &head_workspace.as_ref().unwrap_or(&ws).graph;
+            let graph = &head_workspace.as_deref().unwrap_or(ws).graph;
             for id in graph.segments() {
                 let segment = &graph[id];
                 for name in segment.ref_name().into_iter().chain(
