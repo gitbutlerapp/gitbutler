@@ -70,15 +70,12 @@ const Steps: FC<{
 	name: string;
 	/** The row itself is the button that folds, so the chevron only says which way it is. */
 	rowFolds?: boolean;
-	/** What the row draws on its parent's line while its own guide is a node: a dot unless given. */
-	marker?: ReactNode;
-}> = ({ depth, guides, folded, onToggleFolded, name, rowFolds = false, marker }) =>
+}> = ({ depth, guides, folded, onToggleFolded, name, rowFolds = false }) =>
 	depth > 0 || folded !== undefined ? (
 		<span className={styles.steps}>
 			{Array.from({ length: depth }, (_, level) => {
 				const kind = guides?.[level];
 				const node = kind === "node" || kind === "nodeLast";
-				const own = node && level === depth - 1 && marker !== undefined;
 				return (
 					<span
 						key={level}
@@ -90,9 +87,9 @@ const Steps: FC<{
 							node && styles.guideNode,
 							kind === "nodeLast" && styles.guideNodeLast,
 						)}
-						aria-hidden={own ? undefined : true}
+						aria-hidden
 					>
-						{own ? marker : node && <span className={styles.dot} />}
+						{node && <span className={styles.dot} />}
 					</span>
 				);
 			})}
@@ -179,15 +176,11 @@ const Row: FC<
 		label: ReactNode;
 		rowClassName?: string;
 		rowFolds?: boolean;
-		/** Stands in for `icon` while the row's own guide is a node: drawn on its parent's line, in
-		 * the guide's column, so the row needs no glyph after it. */
-		marker?: ReactNode;
 	}
 > = ({
 	name,
 	icon,
 	rowFolds,
-	marker,
 	spinner = <Icon name="spinner" />,
 	label,
 	busy = false,
@@ -212,8 +205,6 @@ const Row: FC<
 		filled(splitSlot),
 		filled(glyphActionSlot),
 	];
-	const ownGuide = depth > 0 ? guides?.[depth - 1] : undefined;
-	const onLine = marker !== undefined && (ownGuide === "node" || ownGuide === "nodeLast");
 	return useRender({
 		render: render ?? <div />,
 		state: { selected, linked },
@@ -229,20 +220,8 @@ const Row: FC<
 						onToggleFolded={onToggleFolded}
 						name={name}
 						rowFolds={rowFolds}
-						marker={
-							onLine ? (
-								busy ? (
-									// The spinner itself is hidden from a screen reader; its cell says what it means.
-									<output className={styles.nodeIcon} aria-label="Working">
-										{spinner}
-									</output>
-								) : (
-									marker
-								)
-							) : undefined
-						}
 					/>
-					{onLine ? null : busy ? (
+					{busy ? (
 						// The spinner itself is hidden from a screen reader; its cell says what it means.
 						<output className={styles.icon} aria-label="Working">
 							{spinner}
@@ -577,27 +556,6 @@ export const CommitItem: FC<
 		<Row
 			{...props}
 			name={message}
-			marker={
-				conflicted ? (
-					<span
-						// oxlint-disable-next-line jsx_a11y/prefer-tag-over-role -- A glyph with a name, not a picture with a source.
-						role="img"
-						aria-label="Conflicted"
-						className={classes(styles.conflicted, styles.nodeIcon)}
-					>
-						<Icon name="warning" size={12} />
-					</span>
-				) : merge ? (
-					<span className={classes(styles.nodeIcon, tone)} aria-hidden>
-						<Icon name="branch-merge" size={12} />
-					</span>
-				) : (
-					<span
-						className={classes(styles.commitNode, solid && styles.commitNodeSolid, tone)}
-						aria-hidden
-					/>
-				)
-			}
 			meta={
 				merge ? (
 					props.folded === true && authors.length > 0 ? (

@@ -18,7 +18,7 @@ use crate::state::{NewAt, NewCommit, ProjectEntry, ProjectId, Section, Selection
 use crate::terminal::TerminalId;
 use crate::transfer::{self, Dragged, Stop};
 use crate::ui::fold::{Folds, MOVING_ROWS};
-use crate::ui::{CommitPlace, EMPTY_TIDY_DETAIL_HEIGHT, NodeMark, ROW_DIVIDER, empty_tidy_height};
+use crate::ui::{EMPTY_TIDY_DETAIL_HEIGHT, ROW_DIVIDER, empty_tidy_height};
 
 /// How wide each loading row's name is, as 🍑 But UI's loading card draws them: names of the
 /// lengths a card's rows often have.
@@ -321,13 +321,13 @@ pub(super) struct Guide {
 }
 
 /// How a row's innermost guide meets it: whether the row ends it, the last under it, and
-/// whether the row sits on it as a node of a chain, a stack's branch or a branch's commit, with
-/// what it draws there ([`crate::ui::chain_node`]). A node that ends it ends the line at its
-/// mark, rather than turning into it.
+/// whether the row sits on it as a node of a chain, a stack's branch, drawing its dot there
+/// ([`crate::ui::chain_node`]). A node that ends it ends the line at its dot, rather than
+/// turning into it.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct Tip {
     pub(super) ends: bool,
-    pub(super) node: Option<NodeMark>,
+    pub(super) node: bool,
 }
 
 /// The rows as they're built, each with how far in it sits: a worktree's section and a
@@ -398,15 +398,6 @@ pub(super) const ROW_LEFT: f32 = ROW_MARGIN + 8.;
 /// 2 on, where but-ui-react puts the glyph of a row that doesn't fold, under its branch's
 /// glyph, and a point into that 14-point box.
 pub(super) const COMMIT_INDENT: f32 = STEP + 2. + 1.;
-
-/// Where a commit's title starts, from its branch's, while the commit sits on its branch's line
-/// and draws no glyph: after the line's 12-point column, the pixel a step keeps and the 8 between
-/// a row's parts, as but-ui's `SidebarRow` sets a name after a node.
-pub(super) const ON_LINE_TEXT: f32 = 12. + 1. + 8.;
-
-/// How much further in a commit's title starts on its line than its glyph did off it: a
-/// remote's commits, set in under their heading, move as far as a branch's own.
-pub(super) const ON_LINE_SHIFT: f32 = ON_LINE_TEXT - (COMMIT_INDENT - 3.);
 
 /// Where the middle of a row's chevron sits in a row set in by nothing: the row's left edge
 /// and half the 12-point step, where the guide down to the rows under it hangs from.
@@ -558,11 +549,11 @@ impl Rows {
         }
     }
 
-    /// Set the row just pushed on its innermost guide as a node of a chain, drawing `mark`
-    /// there, as a stack's branches and a branch's commits sit on the line they hang from.
-    pub(super) fn node(&mut self, mark: NodeMark) {
+    /// Set the row just pushed on its innermost guide as a node of a chain, drawing a dot
+    /// there, as a stack's branches sit on the line they hang from.
+    pub(super) fn node(&mut self) {
         if let Some(tip) = self.tips.last_mut() {
-            tip.node = Some(mark);
+            tip.node = true;
         }
     }
 
@@ -969,12 +960,11 @@ impl Navigator {
                 branch_hit,
             );
             if caption.is_some() {
-                rows.node(NodeMark::Dot);
+                rows.node();
             }
             rows.open();
             for commit in commits {
                 rows.push_found(Selection::Commit(id.clone(), commit.id), true);
-                rows.node(commit_node(store, id, commit));
             }
             rows.close();
         }
@@ -1050,7 +1040,7 @@ impl Navigator {
     }
 
     /// A branch's row, on its stack's line while it's in one (`stacked`), and, unless it's closed,
-    /// its remote's commits and its own, each on its line, up to the fold unless that's open.
+    /// its remote's commits and its own, hanging off its guide, up to the fold unless that's open.
     fn branch_rows(
         &self,
         store: &Store,
@@ -1080,7 +1070,7 @@ impl Navigator {
         let item = Selection::Branch(key.0.clone(), key.1.clone());
         rows.push(Row::Item(item.clone()));
         if stacked {
-            rows.node(NodeMark::Dot);
+            rows.node();
         }
         let at_top = |at: &Stop| matches!(at, Stop::In(Destination::Branch(top)) if branch.ref_name.as_ref() == Some(top));
         let inside = |rows: &mut Rows| {
@@ -1092,14 +1082,7 @@ impl Navigator {
             let pending = |at: &dyn Fn(&NewAt) -> bool, rows: &mut Rows| {
                 if let Some(new) = store.new_commit(id, at) {
                     match new {
-                        NewCommit::Made(pending) => {
-                            rows.push(Row::Item(pending));
-                            rows.node(NodeMark::Commit {
-                                place: CommitPlace::Local,
-                                merge: false,
-                                conflicted: false,
-                            });
-                        }
+                        NewCommit::Made(pending) => rows.push(Row::Item(pending)),
                         NewCommit::Shown(title, slow, moved) => rows.push(Row::Pending(
                             title,
                             slow,
@@ -1132,7 +1115,6 @@ impl Navigator {
                         rows,
                     );
                     rows.push(Row::Item(Selection::Commit(id.clone(), commit.id)));
-                    rows.node(commit_node(store, id, commit));
                     let below = |at: &Stop| matches!(at, Stop::In(Destination::BelowCommit(c)) if *c == commit.id);
                     if let Some(moving) = landing_at(store, id, below) {
                         rows.push_ghosts(moving, false);
@@ -1257,12 +1239,6 @@ impl Navigator {
             for commit in commits {
                 let item = Selection::Upstream(id.clone(), owner.clone(), commit.id);
                 rows.push(Row::Item(item.clone()));
-                // On the heading's line, as a branch's own commits are on its.
-                rows.node(NodeMark::Commit {
-                    place: CommitPlace::Upstream,
-                    merge: commit.merge,
-                    conflicted: false,
-                });
                 if !commit.merge {
                     continue;
                 }
@@ -1282,11 +1258,6 @@ impl Navigator {
                                 owner.clone(),
                                 merged.id,
                             )));
-                            rows.node(NodeMark::Commit {
-                                place: CommitPlace::Upstream,
-                                merge: false,
-                                conflicted: false,
-                            });
                         }
                         rows.close();
                     }
@@ -1294,21 +1265,6 @@ impl Navigator {
             }
             rows.close();
         });
-    }
-}
-
-/// What `commit` of `id` draws on its branch's line: its mark by its state, or the warning while
-/// it's conflicted, as its row's glyph would be.
-fn commit_node(store: &Store, id: &ProjectId, commit: &Commit) -> NodeMark {
-    let item = Selection::Commit(id.clone(), commit.id);
-    NodeMark::Commit {
-        place: match commit.state {
-            crate::backend::CommitState::Local => CommitPlace::Local,
-            crate::backend::CommitState::Pushed => CommitPlace::Pushed,
-            crate::backend::CommitState::Integrated => CommitPlace::Integrated,
-        },
-        merge: false,
-        conflicted: commit.conflicted || super::moving::left_conflicted(store, &item),
     }
 }
 

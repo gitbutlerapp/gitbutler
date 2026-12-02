@@ -11,8 +11,7 @@ use gpui::{AnyElement, App, Context, Div, ElementId, Hsla, SharedString, Window,
 use super::drop::{stack_end, stack_start};
 use super::order::moving_terminal;
 use super::rows::{
-    COMMIT_INDENT, Fold, ON_LINE_TEXT, Row, RowKey, Rows, Tip, heads, listed_with, lists_changes,
-    span_height,
+    COMMIT_INDENT, Fold, Row, RowKey, Rows, Tip, heads, listed_with, lists_changes, span_height,
 };
 use super::{Navigator, RowStyle};
 use crate::app::{
@@ -28,7 +27,7 @@ use crate::transfer::{
 use crate::ui::Text;
 use crate::ui::fold::{self, on_top};
 use crate::ui::{
-    CommitPlace, Fold as RowFold, Icon, NodeMark, blink_once, branch_item, chain_node, commit_item,
+    CommitPlace, Fold as RowFold, Icon, blink_once, branch_item, chain_node, commit_item,
     count_badge, dp, fixed, guide, h_flex, icon, small_icon,
 };
 
@@ -414,16 +413,9 @@ impl Rows {
             | Moving::Terminal { .. }
             | Moving::Files(_) => return,
         };
-        // Each on the line, as the commit it'd be once it lands, which a move makes anew: only
-        // here.
         let push = |rows: &mut Self, copies: Vec<Row>| {
             for copy in copies {
                 rows.push(copy);
-                rows.node(NodeMark::Commit {
-                    place: CommitPlace::Local,
-                    merge: false,
-                    conflicted: false,
-                });
             }
         };
         if !new_branch {
@@ -1888,7 +1880,6 @@ fn copied_title(store: &Store, project: &ProjectId, id: CommitId) -> Option<Shar
 pub(super) fn ghost_row(
     item: &Selection,
     inset: f32,
-    on_line: bool,
     outlined_with: (bool, bool),
     blink: Option<usize>,
     store: &Store,
@@ -1898,7 +1889,6 @@ pub(super) fn ghost_row(
         held: true,
         outlined_with,
         blink,
-        on_line,
         ..RowStyle::plain(theme, inset)
     };
     let row = match item {
@@ -1929,7 +1919,6 @@ pub(super) fn ghost_row(
 pub(super) fn new_commit_row(
     project: &ProjectId,
     inset: f32,
-    on_line: bool,
     blink: Option<usize>,
     store: &Store,
     theme: &Theme,
@@ -1956,14 +1945,8 @@ pub(super) fn new_commit_row(
         conflicts,
         theme,
     );
-    // On its branch's line, which draws its mark, as the commits it lands among are, its title
-    // where theirs start; otherwise where a commit's row puts its glyph: see
-    // `RowStyle::commit_line`.
-    match on_line {
-        true => style.draw(row.on_line(), ON_LINE_TEXT),
-        false => style.draw(row, COMMIT_INDENT - 3.),
-    }
-    .into_any_element()
+    // Where a commit's row puts its glyph: see `RowStyle::commit_line`.
+    style.draw(row, COMMIT_INDENT - 3.).into_any_element()
 }
 
 /// Where what's moving lands outlined over its row, as dropping on it outlines it but in the
@@ -2033,7 +2016,6 @@ pub(super) fn stand_in(
     let style = RowStyle {
         taken: true,
         outlined_with: *outlined_with,
-        on_line: tip.node.is_some(),
         ..RowStyle::plain(theme, *inset)
     };
     let row = match of {
@@ -2049,13 +2031,13 @@ pub(super) fn stand_in(
     };
     let guides = (guides.iter().enumerate()).map(|(level, at)| {
         match (level + 1 == guides.len(), tip.node) {
-            // Its mark on the line, the node's 12-wide column where the guide is.
-            (true, Some(mark)) => div()
+            // Its dot on the line, the node's 12-wide column where the guide is.
+            (true, true) => div()
                 .absolute()
                 .top_0()
                 .bottom_0()
                 .left(dp(*at - 5.5))
-                .child(chain_node(mark, tip.ends, false, theme)),
+                .child(chain_node(tip.ends, false, theme)),
             _ => guide(*at, theme),
         }
     });

@@ -22,9 +22,8 @@ type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 /// on through the row; `Last`, on the last row under its directory, turns into the row's glyph
 /// and ends there; `None` on the rows under a `Last` one, where that level has ended.
 ///
-/// A row on a chain, a stack's branch or a commit, sits on its parent's guide as a node: `Node`
-/// puts its mark on the line, which runs on through, and `NodeLast` ends the line at the last
-/// one's mark.
+/// A row on a chain, a stack's branch, sits on its parent's guide as a node: `Node` puts its dot
+/// on the line, which runs on through, and `NodeLast` ends the line at the last one's dot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Guide {
     Line,
@@ -43,8 +42,8 @@ pub fn tree_guides(depths: &[usize]) -> Vec<Vec<Guide>> {
 }
 
 /// [`tree_guides`] for rows that say whether each is `chained`, as `treeGuides`' rows do: a
-/// chained row sits on its parent's line as a node, as a stack's branches and a branch's
-/// commits, which build on each other.
+/// chained row sits on its parent's line as a node, as a stack's branches, which build on each
+/// other.
 pub fn chain_guides(rows: &[(usize, bool)]) -> Vec<Vec<Guide>> {
     let depths: Vec<usize> = rows.iter().map(|&(depth, _)| depth).collect();
     let mut last = vec![false; depths.len()];

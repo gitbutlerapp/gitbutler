@@ -39,7 +39,8 @@ fn card(theme: &Theme, repositories: impl IntoIterator<Item = Div>) -> Div {
 }
 
 /// `rows` at their depths with their guides worked out from how deep each sits, as the stories'
-/// `guided` does: a stack's branches and a branch's own commits on the line they hang from.
+/// `guided` does: a stack's branches on the line they hang from, and commits off their branch's
+/// guide with their own glyphs.
 fn laid_out(rows: Vec<(usize, SidebarRow)>) -> impl Iterator<Item = SidebarRow> {
     // Each row's parent, the last row above it a level up.
     let mut ancestors: Vec<usize> = Vec::new();
@@ -59,7 +60,7 @@ fn laid_out(rows: Vec<(usize, SidebarRow)>) -> impl Iterator<Item = SidebarRow> 
             .is_some_and(|(_, row)| row.holds_stack())
     };
     let chained: Vec<(usize, bool)> = (rows.iter().enumerate())
-        .map(|(ix, (depth, row))| (*depth, row.chains() || in_stack(ix)))
+        .map(|(ix, (depth, _))| (*depth, in_stack(ix)))
         .collect();
     let guides = chain_guides(&chained);
     (rows.into_iter().zip(guides)).map(|((depth, row), guides)| row.depth(depth, guides))

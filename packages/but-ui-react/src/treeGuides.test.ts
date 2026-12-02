@@ -47,17 +47,18 @@ describe("treeGuides", () => {
 	});
 
 	test("a chained row sits on its parent's line, which ends at the last one", () => {
-		// A stack's caption, its branches, and the commits of the middle one.
+		// A stack's caption, its branches on its line, and the commits of the middle one hanging off
+		// that branch's guide.
 		expect(
 			treeGuides([
 				{ depth: 0 },
 				{ depth: 1, chained: true },
 				{ depth: 1, chained: true },
-				{ depth: 2, chained: true },
-				{ depth: 2, chained: true },
+				{ depth: 2 },
+				{ depth: 2 },
 				{ depth: 1, chained: true },
 				{ depth: 0 },
 			]),
-		).toEqual([[], ["node"], ["node"], ["line", "node"], ["line", "nodeLast"], ["nodeLast"], []]);
+		).toEqual([[], ["node"], ["node"], ["line", "line"], ["line", "last"], ["nodeLast"], []]);
 	});
 });

@@ -3,10 +3,10 @@
  * `line` runs on through the row; `last`, on the last row under its parent, turns into the row's
  * glyph and ends there; `none` on the rows under a `last` one, where that level has ended.
  *
- * A row on a chain, a stack's branch or a commit, sits on its parent's guide as a node rather
- * than hanging off it: `node` puts its mark on the line, which runs on through, and `nodeLast`
- * ends the line at the last one's mark. The line says the rows follow on from each other, where
- * `last`'s tail says they sit side by side.
+ * A row on a chain, a stack's branch, sits on its parent's guide as a node rather than hanging
+ * off it: `node` puts its dot on the line, which runs on through, and `nodeLast` ends the line at
+ * the last one's dot. The line says the rows follow on from each other, where `last`'s tail says
+ * they sit side by side.
  */
 export type Guides = ReadonlyArray<"line" | "last" | "none" | "node" | "nodeLast">;
 
@@ -14,7 +14,8 @@ export type Guides = ReadonlyArray<"line" | "last" | "none" | "node" | "nodeLast
  * Each row's guides, worked out from the rows of a tree in the order they draw: how deep each sits
  * (`depth`, as the row takes it). A row can't see the rows after it, so a host works its guides
  * out here, from the rows it shows, rather than by hand. `chained` puts a row on its parent's line
- * as a node: a stack's branches and a branch's commits, which build on each other.
+ * as a node: a stack's branches, which build on each other. A branch's commits hang off its guide
+ * with their own glyphs.
  *
  * @import import { treeGuides } from "@gitbutler/but-ui-react/treeGuides.ts";
  */

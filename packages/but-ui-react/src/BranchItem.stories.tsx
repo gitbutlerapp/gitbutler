@@ -503,10 +503,10 @@ const MeshTree: FC = () => {
 };
 
 /**
- * A stack's branches and a branch's commits build on each other, so they sit on the line they
- * hang from (`treeGuides`' `chained`) rather than off it, where the tree's tails say its rows sit
- * side by side. The line runs through each stack branch's dot and each commit's own mark, and
- * ends at the last.
+ * A stack's branches build on each other, so they sit on the caption's line (`treeGuides`'
+ * `chained`) rather than off it, where the tree's tails say its rows sit side by side. The line
+ * runs through each branch's dot and ends at the last. A branch's commits hang off its guide with
+ * their own glyphs.
  */
 export const Chained = meta.story({
 	render: () => <MeshTree />,

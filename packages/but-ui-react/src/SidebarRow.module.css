@@ -158,20 +158,12 @@
 	display: none;
 }
 
-/* A row on a chain, a stack's branch or a commit, sits on its parent's line as a node: the line
-   stops 2px short of its mark either side and ends at the last one's, one line in the guides' own
-   colour throughout. A branch's mark is a dot; a commit's is its own, in its state's colour. */
+/* A row on a chain, a stack's branch, sits on its parent's line as a node: the line stops 2px
+   short of its dot either side and ends at the last one's, one line in the guides' own colour
+   throughout. */
 .guideNode {
-	/* Half the mark and the 2px between it and the line. */
+	/* Half the dot and the 2px between it and the line. */
 	--node-gap: 5px;
-
-	&:has(> .commitNode) {
-		--node-gap: 5.5px;
-	}
-
-	&:has(> .nodeIcon) {
-		--node-gap: 8px;
-	}
 
 	&::before {
 		inset-block: 0 calc(50% + var(--node-gap));
@@ -195,26 +187,6 @@
 	height: 6px;
 	border-radius: var(--but-radius-full);
 	background-color: var(--node-color);
-}
-
-/* Hollow while the commit is only here, solid once it is pushed, as its glyph is. */
-.commitNode {
-	box-sizing: border-box;
-	width: 7px;
-	height: 7px;
-	border: 1.5px solid;
-	border-radius: var(--but-radius-full);
-}
-
-.commitNodeSolid {
-	background-color: currentcolor;
-}
-
-.nodeIcon {
-	--icon-size: 12px;
-
-	display: flex;
-	color: var(--but-muted-foreground);
 }
 
 /* Faded, so the glyph after it reads first; it comes up under the pointer. */
