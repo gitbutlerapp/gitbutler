@@ -59,10 +59,15 @@ pub(super) fn reconcile_after_land(ctx: &mut but_ctx::Context) -> anyhow::Result
             workspace: outcome.workspace_state,
             blocked_by_worktree: false,
         }),
-        Err(err) if is_uncommitted_changes_block(&err) => Ok(Reconciled {
-            workspace: current_state(ctx, guard.read_permission())?,
-            blocked_by_worktree: true,
-        }),
+        Err(err) if is_uncommitted_changes_block(&err) => {
+            // Read what's on disk (the target moved, the branches were not rebased) rather than
+            // any in-memory projection the failed integration left behind.
+            ctx.invalidate_workspace_cache()?;
+            Ok(Reconciled {
+                workspace: current_state(ctx, guard.read_permission())?,
+                blocked_by_worktree: true,
+            })
+        }
         Err(err) => Err(err),
     }
 }
@@ -98,14 +103,12 @@ fn is_uncommitted_changes_block(err: &anyhow::Error) -> bool {
         .is_some_and(|ctx| ctx.code == but_error::Code::PreconditionFailed)
 }
 
-/// The current workspace state with no commit rewrites, for the paths that don't reconcile. The
-/// cache is invalidated first so the state reflects what's actually on disk (the target moved, the
-/// branches were not rebased) rather than any in-memory projection a failed integration left behind.
+/// The current workspace state with no commit rewrites, for the paths that don't reconcile. It
+/// reads the cached workspace, which [`bottom_updates`] built after the target moved.
 fn current_state(
     ctx: &mut but_ctx::Context,
     perm: &but_core::sync::RepoShared,
 ) -> anyhow::Result<WorkspaceState> {
-    ctx.invalidate_workspace_cache()?;
     let mut meta = ctx.meta()?;
     let (repo, ws, mut db) = ctx.workspace_and_db_mut_with_perm(perm)?;
     WorkspaceState::from_workspace_with_db(
