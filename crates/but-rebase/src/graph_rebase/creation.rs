@@ -22,7 +22,8 @@ pub struct GraphEditorOptions {
     /// The editor always contains every segment in the workspace graph, with
     /// only those reachable from `HEAD` being mutable. Use this to force a
     /// segment that isn't reachable from `HEAD` to be mutable so it can be
-    /// rewritten.
+    /// rewritten. The workspace graph must contain it, for instance by having
+    /// walked it as one of its [extra refs](but_graph::init::Options::extra_refs).
     pub extra_mutable_refs: Vec<gix::refs::FullName>,
 }
 
@@ -70,23 +71,9 @@ impl<'ws, 'meta, M: RefMetadata> Editor<'ws, 'meta, M> {
             .map(|commit| commit.id)
             .or_else(|| entrypoint.segment.tip());
 
-        // The segment graph the editor is built from is produced by a
-        // topological walk of all commits reachable from the entrypoint and
-        // the other tips that may be rewritten, rather than reusing the
-        // workspace graph.
-        let mut heads = Vec::from_iter(entrypoint_commit_id);
-        heads.extend(worktree_tips.iter().map(|tip| tip.id));
-        for ref_name in &options.extra_mutable_refs {
-            heads.push(repo.find_reference(ref_name)?.peel_to_commit()?.id);
-        }
-        // Like a traversal, the graph's extra refs join it, leaving out those that are gone.
-        for ref_name in &workspace.graph.options.extra_refs {
-            if let Some(mut reference) = repo.try_find_reference(ref_name)? {
-                heads.push(reference.peel_to_commit()?.id);
-            }
-        }
-        let segment_graph =
-            but_graph::nosegment::workspace_segment_graph(workspace, repo, &*meta, heads)?;
+        // The editor is built from the workspace graph, which is expected to
+        // be current. What it doesn't contain can't be rewritten.
+        let segment_graph = &workspace.graph;
 
         let mut mutable_entrypoints = Vec::new();
         if let Some(entrypoint_commit_id) = entrypoint_commit_id {
