@@ -77,7 +77,8 @@ fn workspace_remains_unchanged_with_no_operations() -> Result<()> {
         "Workspace step should match workspace pick defaults after first rebase"
     );
 
-    let mat_outcome = outcome.materialize(Default::default())?;
+    let mut mat_outcome = outcome.materialize(Default::default())?;
+    mat_outcome.refresh_workspace(&repo)?;
     assert_eq!(
         overlayed,
         graph_tree(&mat_outcome.workspace.graph).to_string()
@@ -147,7 +148,8 @@ fn workspace_commit_is_not_signed_after_cherry_pick() -> Result<()> {
 
 "#]]
     );
-    let outcome = outcome.materialize(Default::default())?;
+    let mut outcome = outcome.materialize(Default::default())?;
+    outcome.refresh_workspace(&repo)?;
     assert_eq!(overlayed, graph_tree(&outcome.workspace.graph).to_string());
 
     snapbox::assert_data_eq!(
@@ -269,7 +271,8 @@ fn ad_hoc_workspace_keeps_regular_defaults() -> Result<()> {
         "Step should match regular pick defaults after rebase"
     );
 
-    let mat_outcome = outcome.materialize(Default::default())?;
+    let mut mat_outcome = outcome.materialize(Default::default())?;
+    mat_outcome.refresh_workspace(&repo)?;
     assert_eq!(
         overlayed,
         graph_tree(&mat_outcome.workspace.graph).to_string()

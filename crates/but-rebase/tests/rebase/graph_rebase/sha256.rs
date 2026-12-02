@@ -77,7 +77,8 @@ Sha256
 
 "#]]
     );
-    let outcome = outcome.materialize(Default::default())?;
+    let mut outcome = outcome.materialize(Default::default())?;
+    outcome.refresh_workspace(&repo)?;
     assert_eq!(overlayed, graph_tree(&outcome.workspace.graph).to_string());
 
     snapbox::assert_data_eq!(
@@ -176,7 +177,8 @@ Sha256
 
 "#]]
     );
-    let outcome = outcome.materialize(Default::default())?;
+    let mut outcome = outcome.materialize(Default::default())?;
+    outcome.refresh_workspace(&repo)?;
     assert_eq!(overlayed, graph_tree(&outcome.workspace.graph).to_string());
 
     snapbox::assert_data_eq!(
@@ -285,7 +287,8 @@ Sha256
 
 "#]]
     );
-    let outcome = outcome.materialize(Default::default())?;
+    let mut outcome = outcome.materialize(Default::default())?;
+    outcome.refresh_workspace(&repo)?;
     assert_eq!(overlayed, graph_tree(&outcome.workspace.graph).to_string());
 
     snapbox::assert_data_eq!(

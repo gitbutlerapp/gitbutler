@@ -721,7 +721,8 @@ fn materializing_persists_an_order_that_moves_no_reference() -> Result<()> {
         Step::new_reference("refs/heads/X".try_into()?),
         InsertSide::Below,
     )?;
-    let outcome = editor.rebase()?.materialize(Default::default())?;
+    let mut outcome = editor.rebase()?.materialize(Default::default())?;
+    outcome.refresh_workspace(&repo)?;
 
     // `X`, `Y` and `Z` all rest on one commit, so only the metadata can tell `X` went to the bottom.
     snapbox::assert_data_eq!(

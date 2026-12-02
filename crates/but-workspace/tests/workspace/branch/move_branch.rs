@@ -76,7 +76,9 @@ fn move_top_branch_to_top_of_another_stack() -> anyhow::Result<()> {
     )?;
 
     // Materialize the operation
-    rebase.materialize(Default::default())?;
+    rebase
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
     let project_meta = ws.graph.project_meta.clone();
     ws = but_testsupport::graph_from_head(
         &repo,
@@ -205,7 +207,9 @@ fn move_bottom_branch_to_top_of_another_stack() -> anyhow::Result<()> {
     )?;
 
     // Materialize the operation
-    rebase.materialize(Default::default())?;
+    rebase
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
     let project_meta = ws.graph.project_meta.clone();
     ws = but_testsupport::graph_from_head(
         &repo,
@@ -300,7 +304,9 @@ fn move_single_branch_to_top_of_another_stack() -> anyhow::Result<()> {
     )?;
 
     // Materialize the operation
-    rebase.materialize(Default::default())?;
+    rebase
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
     let project_meta = ws.graph.project_meta.clone();
     ws = but_testsupport::graph_from_head(
         &repo,
@@ -390,7 +396,9 @@ fn reorder_branch_in_stack() -> anyhow::Result<()> {
     )?;
 
     // Materialize the operation
-    rebase.materialize(Default::default())?;
+    rebase
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
     let project_meta = ws.graph.project_meta.clone();
     ws = but_testsupport::graph_from_head(
         &repo,
@@ -485,7 +493,9 @@ fn insert_branch_in_the_middle_of_a_stack() -> anyhow::Result<()> {
     )?;
 
     // Materialize the operation
-    rebase.materialize(Default::default())?;
+    rebase
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
     let project_meta = ws.graph.project_meta.clone();
     ws = but_testsupport::graph_from_head(
         &repo,
@@ -567,7 +577,9 @@ fn move_empty_branch() -> anyhow::Result<()> {
     )?;
 
     // Materialize the operation
-    rebase.materialize(Default::default())?;
+    rebase
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
     let project_meta = ws.graph.project_meta.clone();
     ws = but_testsupport::graph_from_head(
         &repo,
@@ -642,7 +654,9 @@ fn move_branch_on_top_of_empty_branch() -> anyhow::Result<()> {
     )?;
 
     // Materialize the operation
-    rebase.materialize(Default::default())?;
+    rebase
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
     let project_meta = ws.graph.project_meta.clone();
     ws = but_testsupport::graph_from_head(
         &repo,
@@ -711,7 +725,9 @@ fn move_empty_branch_on_top_of_empty_branch_in_same_stack() -> anyhow::Result<()
         "refs/heads/B".try_into()?,
     )?;
 
-    rebase.materialize(Default::default())?;
+    rebase
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
     let project_meta = ws.graph.project_meta.clone();
     ws = but_testsupport::graph_from_head(
         &repo,
@@ -772,7 +788,9 @@ fn move_empty_branch_on_top_of_empty_branch_across_stacks() -> anyhow::Result<()
         "refs/heads/B".try_into()?,
     )?;
 
-    rebase.materialize(Default::default())?;
+    rebase
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
     let project_meta = ws.graph.project_meta.clone();
     ws = but_testsupport::graph_from_head(
         &repo,
@@ -854,7 +872,9 @@ fn non_empty_move_updates_metadata_and_keeps_display_order_aligned() -> anyhow::
         "refs/heads/A".try_into()?,
     )?;
 
-    rebase.materialize(Default::default())?;
+    rebase
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
 
     // Materializing recorded how the branches stack, so `ws` is current without another refresh.
     snapbox::assert_data_eq!(
@@ -960,7 +980,9 @@ fn empty_move_keeps_display_order_aligned_with_metadata() -> anyhow::Result<()> 
         "refs/heads/A".try_into()?,
     )?;
 
-    rebase.materialize(Default::default())?;
+    rebase
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
     let project_meta = ws.graph.project_meta.clone();
     ws = but_testsupport::graph_from_head(
         &repo,
@@ -1062,7 +1084,9 @@ fn move_branch_when_base_segment_has_no_ref_name() -> anyhow::Result<()> {
         "refs/heads/A".try_into()?,
     )?;
 
-    rebase.materialize(Default::default())?;
+    rebase
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
     let project_meta = ws.graph.project_meta.clone();
     ws = but_testsupport::graph_from_head(
         &repo,
@@ -1156,7 +1180,9 @@ fn move_empty_branch_onto_non_empty_branch_with_advanced_target() -> anyhow::Res
         "refs/heads/A".try_into()?,
     )?;
 
-    rebase.materialize(Default::default())?;
+    rebase
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
     let project_meta = ws.graph.project_meta.clone();
     ws = but_testsupport::graph_from_head(
         &repo,
@@ -1239,7 +1265,9 @@ fn move_non_empty_branch_onto_empty_branch_with_advanced_target() -> anyhow::Res
         "refs/heads/B".try_into()?,
     )?;
 
-    rebase.materialize(Default::default())?;
+    rebase
+        .materialize(Default::default())?
+        .refresh_workspace(&repo)?;
     let project_meta = ws.graph.project_meta.clone();
     ws = but_testsupport::graph_from_head(
         &repo,
@@ -1364,7 +1392,9 @@ mod single_branch_mode {
                 .into_workspace()?;
         let editor = Editor::create(&mut ws, meta, repo, db)?;
         let rebase = move_branch_above(editor, subject, target)?;
-        rebase.materialize(Default::default())?;
+        rebase
+            .materialize(Default::default())?
+            .refresh_workspace(repo)?;
         Ok(())
     }
 
@@ -1508,7 +1538,9 @@ mod single_branch_mode {
 
         let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
         let rebase = move_branch_above(editor, r("refs/heads/empty-bottom"), main_ref)?;
-        rebase.materialize(Default::default())?;
+        rebase
+            .materialize(Default::default())?
+            .refresh_workspace(&repo)?;
 
         assert_eq!(
             repo.head_name()?.as_ref().map(|n| n.as_ref()),
@@ -1550,7 +1582,9 @@ mod single_branch_mode {
             r("refs/heads/empty-bottom"),
             r("refs/heads/empty-top"),
         )?;
-        rebase.materialize(Default::default())?;
+        rebase
+            .materialize(Default::default())?
+            .refresh_workspace(&repo)?;
 
         assert_eq!(
             repo.head_name()?.as_ref().map(|n| n.as_ref()),
@@ -1596,7 +1630,9 @@ mod single_branch_mode {
             r("refs/heads/empty-bottom"),
             r("refs/heads/empty-top"),
         )?;
-        rebase.materialize(Default::default())?;
+        rebase
+            .materialize(Default::default())?
+            .refresh_workspace(&repo)?;
 
         snapbox::assert_data_eq!(
             projected_workspace(&repo, &meta, project_meta, &mut db)?,
@@ -1842,7 +1878,9 @@ mod single_branch_mode {
 
         let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
         let rebase = move_branch_above(editor, r("refs/heads/empty-top"), r("refs/heads/base"))?;
-        rebase.materialize(Default::default())?;
+        rebase
+            .materialize(Default::default())?
+            .refresh_workspace(&repo)?;
 
         snapbox::assert_data_eq!(
             projected_workspace(&repo, &meta, project_meta, &mut db)?,
@@ -1897,7 +1935,9 @@ mod single_branch_mode {
         );
         let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
         let rebase = move_branch_above(editor, r("refs/heads/y"), r("refs/heads/x"))?;
-        rebase.materialize(Default::default())?;
+        rebase
+            .materialize(Default::default())?
+            .refresh_workspace(&repo)?;
 
         snapbox::assert_data_eq!(
             projected_workspace(&repo, &meta, project_meta, &mut db)?,

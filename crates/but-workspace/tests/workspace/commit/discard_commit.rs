@@ -120,7 +120,9 @@ fn discard_tip_commit_in_workspace_stack() -> Result<()> {
     let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
     let outcome = discard_commits(editor, [c.detach()])?;
 
-    let outcome = outcome.materialize(Default::default())?;
+    let mut outcome = outcome.materialize(Default::default())?;
+
+    outcome.refresh_workspace(&repo)?;
     snapbox::assert_data_eq!(
         graph_workspace(outcome.workspace).to_string(),
         snapbox::str![[r#"
@@ -205,7 +207,9 @@ fn discard_bottom_commit_in_workspace_stack() -> Result<()> {
     let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
     let outcome = discard_commits(editor, [b.detach()])?;
 
-    let outcome = outcome.materialize(Default::default())?;
+    let mut outcome = outcome.materialize(Default::default())?;
+
+    outcome.refresh_workspace(&repo)?;
     snapbox::assert_data_eq!(
         graph_workspace(outcome.workspace).to_string(),
         snapbox::str![[r#"

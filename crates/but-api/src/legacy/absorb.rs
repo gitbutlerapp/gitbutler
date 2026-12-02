@@ -85,10 +85,6 @@ pub fn absorb_with_perm(
 
     cancel_consumed_changes(&mut editor, &ChangeSource::Head, consumed, context_lines)?;
     editor.rebase()?.materialize(Default::default())?;
-
-    drop(repo);
-    drop(db);
-    ctx.update_workspace_cache(ws);
     Ok(total_rejected)
 }
 

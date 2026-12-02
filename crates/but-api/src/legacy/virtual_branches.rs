@@ -410,8 +410,6 @@ fn unapply_stack_v3_with_perm(
     // Keeping the workspace merge commit can make legacy reconciliation infer the
     // removed stack as applied again, so persist the explicit workspace metadata.
     meta.write_unreconciled()?;
-    drop((repo, db));
-    ctx.update_workspace_cache(ws);
     Ok(())
 }
 
