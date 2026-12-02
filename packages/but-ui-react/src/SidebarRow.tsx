@@ -790,6 +790,9 @@ export const MoreItem: FC<
  * row of its own, 14px tall, in the rows' column, with a faint line through its middle inset 6px
  * from either side. It takes no depth or guides, and the rows after it start at the top level.
  *
+ * @figma `Variant=Solid` is this. `Dotted` is a draft with nothing in code yet, and `Empty` is an
+ * 8px gap, which code leaves to the rows' layout.
+ *
  * @import import { RowDivider } from "@gitbutler/but-ui-react/SidebarRow.tsx";
  */
 export const RowDivider: FC<ComponentProps<"hr">> = ({ className, ...props }) => (

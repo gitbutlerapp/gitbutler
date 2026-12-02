@@ -195,6 +195,11 @@
 		"file": "Range.tsx",
 		"description": "A number the user finds by feel rather than by typing: an opacity, a scale, a limit on a bounded scale. The thumb rides a hairline track and the part below it fills in gray, so the value reads as a proportion before it reads as a number; the number itself sits in the header beside the label. Give it a pair of values and it grows a second thumb, for a span rather than a point, and give it `marks` for a scale under the track.\n\nThe thumb is inset so it sits inside the track at either end rather than hanging over it, the way 🍑 But UI draws it. Under the pointer it widens and grows a grip, and the drag cursor takes over while it is held.\n\nFor a number the user knows and would rather type or nudge — a font size, a tab width — reach for NumberField.\n\nRules: https://github.com/gitbutlerapp/gitbutler/blob/master/packages/but-ui/design/foundations/cursors.md\n\nCode: Range in @gitbutler/but-ui-react/Range.tsx"
 	},
+	"5377:207249": {
+		"component": "RowDivider",
+		"file": "SidebarRow.tsx",
+		"description": "A line between a card's rows, such as under the `RepoItem` that heads a repository's card: a row of its own, 14px tall, in the rows' column, with a faint line through its middle inset 6px from either side. It takes no depth or guides, and the rows after it start at the top level.\n\nIn Figma: `Variant=Solid` is this. `Dotted` is a draft with nothing in code yet, and `Empty` is an 8px gap, which code leaves to the rows' layout.\n\nCode: RowDivider in @gitbutler/but-ui-react/SidebarRow.tsx"
+	},
 	"4732:1025": {
 		"component": "RowGroup",
 		"file": "RowGroup.tsx",
