@@ -474,15 +474,13 @@ type TreeNode = {
 	id: string;
 	row: (place: Place, fold: Fold) => ReactNode;
 	children?: ReadonlyArray<TreeNode>;
-	/** A commit, on its branch's line. */
-	chained?: boolean;
 	/** A stack's caption: its branches sit on its line. */
 	stack?: boolean;
 };
 
 /** Lays the tree out as the flat list of rows it is drawn as, skipping what is folded, and gives
- * each row its guides from that list with `treeGuides`: a stack's branches and a branch's commits
- * `chained` on the line they hang from. */
+ * each row its guides from that list with `treeGuides`: a stack's branches `chained` on the line
+ * they hang from. */
 const layOut = (
 	nodes: ReadonlyArray<TreeNode>,
 	folded: ReadonlySet<string>,
@@ -497,9 +495,7 @@ const layOut = (
 		}
 	};
 	visit(nodes, 0, false);
-	const guides = treeGuides(
-		shown.map(({ node, depth, stacked }) => ({ depth, chained: node.chained === true || stacked })),
-	);
+	const guides = treeGuides(shown.map(({ depth, stacked }) => ({ depth, chained: stacked })));
 	return shown.map(({ node, depth }, index) => (
 		<Fragment key={node.id}>
 			{node.row(
@@ -517,7 +513,6 @@ const since = (value: string) => <MetaCount type="age">{value}</MetaCount>;
 const commits = (id: string, messages: ReadonlyArray<string>, unpushed = 0): Array<TreeNode> =>
 	messages.map((message, index) => ({
 		id: `${id}-${index}`,
-		chained: true,
 		row: (place) => <CommitItem {...place} message={message} pushed={index >= unpushed} />,
 	}));
 

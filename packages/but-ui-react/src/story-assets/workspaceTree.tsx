@@ -132,8 +132,8 @@ const rowTypes = new Set<unknown>([
 ]);
 
 /** Gives the rows in `children` their guides, worked out with `treeGuides` from the rows in the
- * order they draw, as a host does from the tree it shows: a stack's branches and every commit,
- * a branch's own or its remote's, are `chained` on the line they hang from. */
+ * order they draw, as a host does from the tree it shows: a stack's branches are `chained` on the
+ * line they hang from, and commits hang off their branch's guide with their own glyphs. */
 const guided = (children: ReactNode): ReactNode => {
 	const walk = (node: ReactNode, visit: (row: ReactElement) => ReactNode): ReactNode =>
 		Children.map(node, (child) => {
@@ -164,10 +164,7 @@ const guided = (children: ReactNode): ReactNode => {
 			found[parent]?.type === StackCaption
 		);
 	};
-	const rows = found.map(({ depth, type }, index) => ({
-		depth,
-		chained: type === CommitItem || inStack(index),
-	}));
+	const rows = found.map(({ depth }, index) => ({ depth, chained: inStack(index) }));
 	const guides = treeGuides(rows);
 	let next = 0;
 	return walk(children, (row) =>
