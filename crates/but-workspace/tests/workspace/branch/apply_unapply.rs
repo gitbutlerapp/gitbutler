@@ -2400,14 +2400,14 @@ fn new_workspace_exists_elsewhere_and_to_be_applied_branch_exists_there() -> any
         but_graph::init::Options::default(),
     )?
     .into_workspace()?;
-    // The existing workspace isn't projected without its ProjectMeta, but its ref stays visible.
+    // The existing workspace isn't projected without its ProjectMeta, but B's commit is in it.
     snapbox::assert_data_eq!(
         graph_workspace(&ws).to_string(),
         snapbox::str![[r#"
 ⌂:B <> ✓!
 └── ≡:B {1}
     └── :B
-        └── ·e5d0542 ►A, ►gitbutler/workspace[🌳], ►main
+        └── ·e5d0542 (🏘️) ►A, ►main
 
 "#]]
     );
