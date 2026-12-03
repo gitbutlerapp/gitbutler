@@ -136,19 +136,21 @@ pub(crate) fn graph(
         .collect();
     let cache = repo.commit_graph_if_enabled()?;
     let mut revision_graph = repo.revision_graph(cache.as_ref());
-    let is_ancestor =
-        |id, tip, graph: &mut _| repo.is_ancestor_with_graph(id, tip, graph).unwrap_or(false);
     let is_in_target = |id, graph: &mut _| {
-        Some(id) == target_commit_id || target_tips.iter().any(|&tip| is_ancestor(id, tip, graph))
+        Some(id) == target_commit_id
+            || target_tips
+                .iter()
+                .any(|&tip| repo.is_ancestor_with_graph(id, tip, graph).unwrap_or(false))
     };
     // Whether the workspace's lanes meet the target at the commit `id`: it's the target commit,
     // or the target and the managed workspace commit both have it.
     let is_workspace_base = |id, graph: &mut _| {
         Some(id) == target_commit_id
             || (is_in_target(id, graph)
-                && workspace_commit
-                    .as_ref()
-                    .is_some_and(|workspace_commit| is_ancestor(id, workspace_commit.id, graph)))
+                && workspace_commit.as_ref().is_some_and(|workspace_commit| {
+                    repo.is_ancestor_with_graph(id, workspace_commit.id, graph)
+                        .unwrap_or(false)
+                }))
     };
     let (stacks, unstacked_workspace_branches) = {
         let live_stack = |branches: Vec<FullName>, in_workspace: bool| {
