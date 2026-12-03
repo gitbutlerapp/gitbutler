@@ -1980,11 +1980,10 @@ fn refuse_buried_merges(repo: &gix::Repository, commits: &[CommitId]) -> Result<
         }
         Ok(false)
     };
-    let Ok(cache) = repo.commit_graph_if_enabled() else {
+    let Ok(mut graph) = repo.revision_graph() else {
         // Like a failed ancestry query, a failed cache setup can't establish that a merge is buried.
         return Ok(());
     };
-    let mut graph = repo.revision_graph(cache.as_ref());
     for merge in merges {
         let buried = (tips.iter().filter(|tip| **tip != merge.0))
             .filter(|tip| {

@@ -35,8 +35,7 @@ fn commit_ids_excluding_reachable_from_matches_hidden_walk_for_merge_history() -
     );
     let from = repo.rev_parse_single("merged")?.detach();
     let stop_before = repo.rev_parse_single("main")?.detach();
-    let cache = repo.commit_graph_if_enabled()?;
-    let mut graph = repo.revision_graph(cache.as_ref());
+    let mut graph = repo.revision_graph()?;
 
     let actual: HashSet<_> =
         commit_ids_excluding_reachable_from_with_graph(&repo, from, stop_before, &mut graph)?
@@ -62,7 +61,7 @@ fn hidden_walk_respects_shallow_boundaries_on_both_sides() -> Result<()> {
         repo.git_dir().join("shallow"),
         format!("{from}\n{hidden}\n"),
     )?;
-    let mut graph = repo.revision_graph(None);
+    let mut graph = repo.revision_graph_with_commit_graph(None)?;
 
     assert_eq!(
         commit_ids_excluding_reachable_from_with_graph(&repo, from, hidden, &mut graph)?,
@@ -82,13 +81,14 @@ fn hidden_walk_respects_replacements_with_a_cached_commit_graph() -> Result<()> 
     let from = repo.rev_parse_single("A")?.detach();
     let hidden = repo.rev_parse_single("merged")?.detach();
     let b = repo.rev_parse_single("B")?.detach();
-    let mut graph = repo.revision_graph(Some(&cache));
+    let mut graph = repo.revision_graph_with_commit_graph(Some(&cache))?;
     assert!(
         commit_ids_excluding_reachable_from_with_graph(&repo, from, hidden, &mut graph)?.is_empty(),
         "the original hidden tip contains A"
     );
     git(&repo).args(["replace", "merged", "D"]).run();
     let repo = open_repo(repo.git_dir())?;
+    let mut graph = repo.revision_graph()?;
 
     assert_eq!(
         commit_ids_excluding_reachable_from_with_graph(&repo, from, hidden, &mut graph)?,

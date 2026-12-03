@@ -934,8 +934,7 @@ fn prepare_snapshot_with_target_and_refs(
 
     let conflicts_tree_id = write_conflicts_tree(&repo)?;
 
-    let commit_graph_cache = repo.commit_graph_if_enabled()?;
-    let mut graph = repo.revision_graph(commit_graph_cache.as_ref());
+    let mut graph = repo.revision_graph()?;
 
     let index_trees = write_index_trees(ctx)?;
 

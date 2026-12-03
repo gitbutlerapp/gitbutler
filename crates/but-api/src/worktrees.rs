@@ -499,11 +499,10 @@ fn recyclable(
     if candidates.peek().is_none() {
         return Ok(None);
     }
-    let Ok(cache) = repo.commit_graph_if_enabled() else {
+    let Ok(mut graph) = repo.revision_graph() else {
         // Graph setup is best-effort too: without an ancestry result, don't recycle.
         return Ok(None);
     };
-    let mut graph = repo.revision_graph(cache.as_ref());
     for (listed, at) in candidates {
         if !repo
             .is_ancestor_with_graph(at, tip, &mut graph)

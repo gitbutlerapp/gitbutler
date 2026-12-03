@@ -348,7 +348,7 @@ mod file {
                     repo.clone().objects.into_arc()?,
                     &gix::progress::Discard,
                     &gix::progress::Discard,
-                    &gix::interrupt::IS_INTERRUPTED,
+                    &gix::interrupt::is_triggered,
                     opts,
                 )?;
                 tracing::debug!(directory = ?checkout_destination, outcome = ?out, "directory checkout result");
@@ -422,7 +422,7 @@ mod file {
             repo,
             &gix::progress::Discard,
             &gix::progress::Discard,
-            &gix::interrupt::IS_INTERRUPTED,
+            &gix::interrupt::is_triggered,
             opts,
         )?;
 

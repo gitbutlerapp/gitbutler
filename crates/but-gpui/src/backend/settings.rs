@@ -363,7 +363,7 @@ pub fn set_target(path: &Path, target: &super::FullName) -> Result<()> {
                 local.as_local_full_name_ref().shorten(),
                 gix::remote::Direction::Fetch,
             )
-            .map(|name| name.as_bstr().to_string());
+            .map(|name| name.to_string());
         let pushes_to = (ctx.project_meta().ok())
             .filter(|meta| meta.push_remote.is_none())
             .and_then(|meta| meta.try_push_remote_name(&repo).ok().flatten())

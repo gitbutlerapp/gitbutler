@@ -99,9 +99,9 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "adler32furious"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67753fa0e5e56fa79255f125be5bb94b2f3570537bd1c66e9b146858f53cd298"
+checksum = "5a7de6b57eacbfc41e2b56113b8ddc1e884ec7f65c10f8613d90923444f195bc"
 
 [[package]]
 name = "aes"
@@ -3136,9 +3136,9 @@ checksum = "217698eaf96b4a3f0bc4f3662aaa55bdf913cd54d7204591faa790070c6d0853"
 
 [[package]]
 name = "crc32fast"
-version = "1.5.0"
+version = "1.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9481c1c90cbf2ac953f07c8d4a58aa3945c425b7185c9154d67a65e4230da511"
+checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
 dependencies = [
  "cfg-if",
 ]
@@ -4176,9 +4176,9 @@ checksum = "dd2e7510819d6fbf51a5545c8f922716ecfb14df168a3242f7d33e0239efe6a1"
 
 [[package]]
 name = "faster-hex"
-version = "2.0.0"
+version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4ede54fe330383a5de28c0a1f06668ff9dbf06c8094e1c5150c39488a5e911d"
+checksum = "52094542d09210d54b87d1a7a13996182c8170cd84e7baa56b332b7ca0d7a7de"
 dependencies = [
  "defmt 0.3.100",
  "serde",
@@ -5272,15 +5272,13 @@ dependencies = [
 name = "gix-blame"
 version = "0.21.0"
 dependencies = [
- "gix-commitgraph",
  "gix-date",
  "gix-diff",
  "gix-error",
  "gix-hash",
  "gix-object",
- "gix-revwalk",
+ "gix-revision",
  "gix-trace 0.3.2",
- "gix-traverse",
  "gix-worktree",
  "smallvec",
 ]
@@ -5428,6 +5426,7 @@ dependencies = [
  "gix-path 0.14.2",
  "gix-ref",
  "gix-sec",
+ "gix-utils",
 ]
 
 [[package]]
@@ -5477,6 +5476,7 @@ dependencies = [
  "gix-utils",
  "libc",
  "walkdir",
+ "winapi-util",
 ]
 
 [[package]]
@@ -5531,7 +5531,7 @@ name = "gix-imara-diff"
 version = "0.3.4"
 dependencies = [
  "bstr",
- "hashbrown 0.15.5",
+ "hashbrown 0.17.1",
 ]
 
 [[package]]
@@ -5541,7 +5541,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23347fa4a29a440eebf045d0bc21da465c0dc70434c2a4bcdfcc658f16c9e27e"
 dependencies = [
  "bstr",
- "hashbrown 0.15.5",
+ "hashbrown 0.17.1",
 ]
 
 [[package]]
@@ -5600,6 +5600,7 @@ dependencies = [
  "gix-actor",
  "gix-date",
  "gix-error",
+ "gix-utils",
  "serde",
 ]
 
@@ -5914,7 +5915,6 @@ dependencies = [
 name = "gix-shallow"
 version = "0.16.0"
 dependencies = [
- "bstr",
  "gix-error",
  "gix-hash",
  "gix-lock",
@@ -11865,9 +11865,9 @@ checksum = "8ee5873ec9cce0195efcb7a4e9507a04cd49aec9c83d0389df45b1ef7ba2e649"
 
 [[package]]
 name = "sirocco"
-version = "0.3.1"
+version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10d7c47e1d59501b383fc09e6d00a26d72ceca841cf5c25458762f7006acb39f"
+checksum = "444375b554f6d8b8ab1cdd0df013dc5840b74027c33247e5b89e5c2fb3a0c7b2"
 dependencies = [
  "adler32furious",
  "crc32fast",

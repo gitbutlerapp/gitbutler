@@ -847,8 +847,7 @@ impl RefInfo {
             return Ok(behind);
         }
 
-        let cache = repo.commit_graph_if_enabled()?;
-        let mut graph = repo.revision_graph(cache.as_ref());
+        let mut graph = repo.revision_graph()?;
         for worktree in eligible_worktrees {
             if !repo.is_ancestor_with_graph(target_tip, worktree.head, &mut graph)? {
                 behind.push(worktree);

@@ -8,8 +8,8 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io;
+use std::path::Path;
 use std::path::PathBuf;
-use std::{path::Path, sync::atomic::AtomicBool};
 
 use anyhow::{Context as _, bail};
 use bstr::{BStr, BString};
@@ -160,10 +160,12 @@ pub fn remove(repo: &gix::Repository, name: &BStr, force: bool) -> anyhow::Resul
     worktree
         .set_lock(None)
         .context("Could not unlock the worktree")?;
-    remove().map_err(|err| match worktree.set_lock(Some(lock_reason.as_ref())) {
-        Ok(()) => err,
-        Err(relock_err) => err.context(relock_err),
-    })
+    remove().map_err(
+        |err| match worktree.set_lock(lock_reason.as_ref().map(AsRef::as_ref)) {
+            Ok(()) => err,
+            Err(relock_err) => err.context(relock_err),
+        },
+    )
 }
 
 /// Forget the linked worktrees that have `branch` checked out while their checkout is gone, the way
@@ -261,9 +263,9 @@ pub fn add(
     let prepared = source.prepare_add_worktree(
         path,
         gix::worktree::add::Head::Attached(branch.name().to_owned()),
-        &AtomicBool::default(),
+        &|| false,
     )?;
-    let (created, outcome) = prepared.checkout(gix::progress::Discard, &AtomicBool::default())?;
+    let (created, outcome) = prepared.checkout(gix::progress::Discard, &|| false)?;
     // Like Git, tolerate path collisions on case-insensitive filesystems.
     if !outcome.errors.is_empty()
         || !outcome.delayed_paths_unknown.is_empty()
