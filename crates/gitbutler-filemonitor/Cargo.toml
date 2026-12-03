@@ -16,7 +16,9 @@ gix = { workspace = true, features = ["excludes"] }
 but-project-handle = { workspace = true, features = ["legacy"] }
 
 backoff.workspace = true
+libc.workspace = true
 notify.workspace = true
+walkdir = "2.5.0"
 gitbutler-notify-debouncer.path = "vendor/debouncer"
 
 [lints]
