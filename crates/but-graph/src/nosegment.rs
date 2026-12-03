@@ -134,15 +134,10 @@ pub(crate) fn graph(
         .chain(target_upstream_ref)
         .filter_map(|name| ref_to_oid.get(name).copied())
         .collect();
-    let cache = repo.commit_graph_if_enabled().ok();
-    let mut revision_graph = cache
-        .as_ref()
-        .map(|cache| repo.revision_graph(cache.as_ref()));
-    let is_ancestor = |id, tip, graph: &mut Option<_>| {
-        graph
-            .as_mut()
-            .is_some_and(|graph| repo.is_ancestor_with_graph(id, tip, graph).unwrap_or(false))
-    };
+    let cache = repo.commit_graph_if_enabled()?;
+    let mut revision_graph = repo.revision_graph(cache.as_ref());
+    let is_ancestor =
+        |id, tip, graph: &mut _| repo.is_ancestor_with_graph(id, tip, graph).unwrap_or(false);
     let is_in_target = |id, graph: &mut _| {
         Some(id) == target_commit_id || target_tips.iter().any(|&tip| is_ancestor(id, tip, graph))
     };
