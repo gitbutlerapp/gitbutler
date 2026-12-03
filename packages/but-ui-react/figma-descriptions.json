@@ -195,6 +195,31 @@
 		"file": "Range.tsx",
 		"description": "A number the user finds by feel rather than by typing: an opacity, a scale, a limit on a bounded scale. The thumb rides a hairline track and the part below it fills in gray, so the value reads as a proportion before it reads as a number; the number itself sits in the header beside the label. Give it a pair of values and it grows a second thumb, for a span rather than a point, and give it `marks` for a scale under the track.\n\nThe thumb is inset so it sits inside the track at either end rather than hanging over it, the way 🍑 But UI draws it. Under the pointer it widens and grows a grip, and the drag cursor takes over while it is held.\n\nFor a number the user knows and would rather type or nudge — a font size, a tab width — reach for NumberField.\n\nRules: https://github.com/gitbutlerapp/gitbutler/blob/master/packages/but-ui/design/foundations/cursors.md\n\nCode: Range in @gitbutler/but-ui-react/Range.tsx"
 	},
+	"5756:3848": {
+		"component": "RankBar",
+		"file": "RankRow.tsx",
+		"description": "A row's share of the largest in its list, as a 72px track with its fill, in a RankRow's `end` before its figures. The figure beside it says the number, so the bar says nothing to a screen reader.\n\nIn Figma: `share` is in tenths, rounded; code draws it exactly. `state=selected` is how it reads in a row with the solid fill.\n\nRules: https://github.com/gitbutlerapp/gitbutler/blob/master/packages/but-ui/design/components/ranked-lists.md\n\nCode: RankBar in @gitbutler/but-ui-react/RankRow.tsx"
+	},
+	"5834:1152": {
+		"component": "RankCaption",
+		"file": "RankRow.tsx",
+		"description": "What one column of a ranked list counts, in a RankHeading's `end`: flush right over its column and as wide as the RankFigures under it, so it ends where they end. A caption for the whole list, as Releases' \"41 this month\", grows past its column.\n\nIn Figma: `column=time` is 48px, over a time; `count` is 40px.\n\nRules: https://github.com/gitbutlerapp/gitbutler/blob/master/packages/but-ui/design/components/ranked-lists.md\n\nCode: RankCaption in @gitbutler/but-ui-react/RankRow.tsx"
+	},
+	"5796:5216": {
+		"component": "RankFigure",
+		"file": "RankRow.tsx",
+		"description": "A figure at a RankRow's end, a count or a time, flush right in a column of its own so it lines up with the rows above and below and with the RankCaption over it.\n\nIn Figma: `column=time` is 48px, for a time; `count` is 40px. `state=selected` is how it reads in a row with the solid fill.\n\nRules: https://github.com/gitbutlerapp/gitbutler/blob/master/packages/but-ui/design/components/ranked-lists.md\n\nCode: RankFigure in @gitbutler/but-ui-react/RankRow.tsx"
+	},
+	"5808:5386": {
+		"component": "RankHeading",
+		"file": "RankRow.tsx",
+		"description": "The heading over a ranked list: the list's `title`, and in `end` what its columns hold, a RankCaption over each column of figures, in the rows' order and widths, so each caption ends where its figures end. Or one caption for the whole list, or a small ghost Clear `Button` while a filter on it is picked. It only names the list: no hover, no selection, no glyph.\n\nRules: https://github.com/gitbutlerapp/gitbutler/blob/master/packages/but-ui/design/components/ranked-lists.md\n\nCode: RankHeading in @gitbutler/but-ui-react/RankRow.tsx"
+	},
+	"5790:5030": {
+		"component": "RankRow",
+		"file": "RankRow.tsx",
+		"description": "A row of a ranked list, as an overview's People, Where it merged, Largest and Releases: its glyph in `lead`, its label, and in `end` what measures it, a RankBar for its share of the largest and a RankFigure per figure, in the order the RankHeading over the list captions them. Pressing it picks it as a filter on what the overview shows.\n\nSelected, it takes the quiet fill, or the solid one while its list holds the selection focus (`data-selection-focused=\"true\"` on an element around the rows, as for `FileList`), and its bar, figures and glyph turn with it. Its fill is only ever the selection or the hover, never its share. It is a button by default.\n\nIn Figma: `state=selected` is the fill a focused list shows; `selected-inactive` the quiet one.\n\nRules: https://github.com/gitbutlerapp/gitbutler/blob/master/packages/but-ui/design/components/ranked-lists.md\n\nCode: RankRow in @gitbutler/but-ui-react/RankRow.tsx"
+	},
 	"5377:207249": {
 		"component": "RowDivider",
 		"file": "SidebarRow.tsx",

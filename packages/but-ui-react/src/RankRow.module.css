@@ -1,0 +1,126 @@
+.row {
+	display: flex;
+	column-gap: var(--but-gap-icon-text);
+	align-items: center;
+	inline-size: 100%;
+	min-block-size: var(--but-size-control);
+	padding-inline: var(--but-space-lg);
+	border-radius: var(--but-radius-control);
+	color: var(--but-foreground);
+	text-decoration: none;
+	cursor: var(--control-cursor);
+
+	/* No transition: hover and selection share this ground, and selection moves with the arrow
+	   keys (design/foundations/states.md, "List rows snap"). */
+	&:hover {
+		background-color: var(--but-hover);
+	}
+
+	/* After hover, so a selected row reads the same under the pointer. */
+	&[data-selected] {
+		background-color: var(--but-selected-inactive);
+	}
+
+	&:focus-visible {
+		outline: var(--but-focus-ring);
+		outline-offset: -1px;
+	}
+}
+
+/* The solid fill and its turned parts are for the list holding the selection focus only, as in
+   FileList and the sidebar's rows. The parts read these, falling back to their own colours. */
+:where([data-selection-focused="true"]:not([data-selection-focus-styles="false"] *))
+	.row[data-selected] {
+	--rank-glyph: var(--but-selected-foreground);
+	--rank-figure: var(--but-selected-foreground);
+	--rank-track: var(--but-inverse-soft);
+	--rank-fill: var(--but-selected-foreground);
+
+	background-color: var(--but-selected);
+	color: var(--but-selected-foreground);
+}
+
+.lead {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	color: var(--rank-glyph, var(--but-muted-foreground));
+}
+
+.label {
+	flex: 1;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* The columns at the end, a row's and its heading's alike, so a caption ends where its figures
+   end. */
+.end {
+	display: flex;
+	column-gap: var(--but-gap-icon-text);
+	flex-shrink: 0;
+	align-items: center;
+}
+
+/* 28px with its row's: the room over the title is the gap between lists, under it the step to
+   the first row. As tall with a Clear button in its end as with captions: the button hangs into
+   the padding rather than pushing the rows down when a filter is picked. */
+.heading {
+	display: flex;
+	column-gap: var(--but-gap-icon-text);
+	align-items: center;
+	block-size: var(--but-size-control);
+	padding-inline: var(--but-space-lg);
+	padding-block: var(--but-space-lg) var(--but-space-md);
+}
+
+.title {
+	flex: 1;
+	min-inline-size: 0;
+	overflow: hidden;
+	color: var(--but-subtle-foreground);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.caption,
+.figure {
+	flex-shrink: 0;
+	min-inline-size: 40px;
+	text-align: end;
+	white-space: nowrap;
+
+	&.time {
+		min-inline-size: 48px;
+	}
+}
+
+.caption {
+	color: var(--but-subtle-foreground);
+}
+
+.figure {
+	inline-size: 40px;
+	color: var(--rank-figure, var(--but-muted-foreground));
+
+	&.time {
+		inline-size: 48px;
+	}
+}
+
+.bar {
+	display: flex;
+	flex-shrink: 0;
+	inline-size: 72px;
+	block-size: 6px;
+	overflow: hidden;
+	border-radius: var(--but-radius-full);
+	background-color: var(--rank-track, var(--but-muted));
+}
+
+.fill {
+	border-radius: var(--but-radius-full);
+	background-color: var(--rank-fill, var(--but-subtle-foreground));
+}

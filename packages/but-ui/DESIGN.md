@@ -59,6 +59,7 @@ Rules for one component that its docs don't carry yet.
 | [Fields](design/components/fields.md)                         | A form, a settings row, a search box           |
 | [Sidebar trees](design/components/sidebar-trees.md)           | The sidebar's rows, how they fold and nest     |
 | [What a sidebar row shows](design/components/sidebar-rows.md) | Checking what a row's end shows, and when      |
+| [Ranked lists](design/components/ranked-lists.md)             | A top-five list with figures and a share bar   |
 
 ## Patterns
 

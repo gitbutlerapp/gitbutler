@@ -17,6 +17,7 @@ const groups = [
 	"Overlays",
 	"Content & status",
 	"Files & diffs",
+	"Lists",
 	"Illustrations",
 	"Preview",
 	"Sidebar",
