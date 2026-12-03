@@ -164,10 +164,7 @@ pub(crate) fn graph(
         .chain(target_upstream_ref)
         .filter_map(|name| ref_to_oid.get(name).copied())
         .collect();
-    let cache = repo.commit_graph_if_enabled().ok();
-    let mut revision_graph = cache
-        .as_ref()
-        .map(|cache| repo.revision_graph(cache.as_ref()));
+    let mut revision_graph = repo.revision_graph().ok();
     let is_ancestor = |id, tip, graph: &mut Option<_>| {
         graph
             .as_mut()

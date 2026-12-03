@@ -56,8 +56,7 @@ pub fn branch_details(
     let meta = meta.branch(name)?;
     let meta: &but_core::ref_metadata::Branch = &meta;
 
-    let cache = repo.commit_graph_if_enabled()?;
-    let mut graph = repo.revision_graph(cache.as_ref());
+    let mut graph = repo.revision_graph()?;
     let base_commit = {
         let merge_bases = repo.merge_bases_many_with_graph(
             branch_id,

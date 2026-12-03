@@ -321,8 +321,7 @@ impl VirtualBranchesMetadata {
         let Some(target_sha) = project_meta.target_commit_id else {
             return Ok(());
         };
-        let cache = repo.commit_graph_if_enabled()?;
-        let mut graph = repo.revision_graph(cache.as_ref());
+        let mut graph = repo.revision_graph()?;
         let mut to_remove = Vec::new();
         for stack in self
             .data()

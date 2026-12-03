@@ -167,7 +167,7 @@ pub fn discard_workspace_changes(
     }
 
     if edit.finish() {
-        index.write(Default::default(), gix::fs::SharedPermissions::Umask)?;
+        index.write(Default::default(), repo.refs.shared_repository_permissions)?;
     }
     Ok(dropped)
 }
@@ -348,7 +348,7 @@ mod file {
                     repo.clone().objects.into_arc()?,
                     &gix::progress::Discard,
                     &gix::progress::Discard,
-                    &gix::interrupt::IS_INTERRUPTED,
+                    &gix::interrupt::is_triggered,
                     opts,
                 )?;
                 tracing::debug!(directory = ?checkout_destination, outcome = ?out, "directory checkout result");
@@ -422,7 +422,7 @@ mod file {
             repo,
             &gix::progress::Discard,
             &gix::progress::Discard,
-            &gix::interrupt::IS_INTERRUPTED,
+            &gix::interrupt::is_triggered,
             opts,
         )?;
 

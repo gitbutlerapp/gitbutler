@@ -740,14 +740,12 @@ fn collect_stacks<'ws, 'meta, M: RefMetadata>(
         .transpose()?;
 
     let repo = editor.repo();
-    let cache = std::cell::OnceCell::new();
     let mut graph = None;
     let mut target_contains = |remote_tip_id| {
         // Only open the cache if an empty branch reaches the ancestry check; failures are best-effort.
-        let Ok(cache) = cache.get_or_init(|| repo.commit_graph_if_enabled()) else {
+        let Ok(graph) = graph.get_or_insert_with(|| repo.revision_graph()) else {
             return false;
         };
-        let graph = graph.get_or_insert_with(|| repo.revision_graph(cache.as_ref()));
         repo.is_ancestor_with_graph(remote_tip_id, target_ref_commit, graph)
             .unwrap_or(false)
     };
