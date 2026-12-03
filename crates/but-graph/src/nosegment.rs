@@ -41,9 +41,6 @@ pub(crate) struct WorkspaceGraph {
     unclaimed_branches: BTreeSet<FullName>,
     /// The managed workspace commit the workspace reference points at, if any.
     workspace_commit: Option<gix::ObjectId>,
-    /// Whether the workspace reference, like after a traversal, is an ordinary branch: it has no
-    /// workspace metadata, and the graph isn't seen from it.
-    workspace_ref_is_plain: bool,
 }
 
 const UNKNOWN_PARENT_NODE_INDEX: NodeIndex = usize::MAX;
@@ -66,17 +63,9 @@ pub(crate) fn graph(
     target_commit_id: Option<gix::ObjectId>,
     commits_limit: Option<usize>,
 ) -> Result<WorkspaceGraph> {
-    let (
-        workspace_ref_name,
-        workspace_commit,
-        workspace_ref_is_plain,
-        heads_on_reaching,
-        mut oid_to_refs,
-        ref_to_oid,
-    ) = {
+    let (workspace_ref_name, workspace_commit, heads_on_reaching, mut oid_to_refs, ref_to_oid) = {
         let mut workspace_ref_name = None;
         let mut workspace_commit = None;
-        let mut workspace_ref_is_plain = false;
         let mut heads_on_reaching = HashMap::<gix::ObjectId, Vec<gix::ObjectId>>::new();
         let mut oid_to_refs = HashMap::<gix::ObjectId, Vec<FullName>>::new();
         let mut ref_to_oid = BTreeMap::<FullName, gix::ObjectId>::new();
@@ -86,12 +75,7 @@ pub(crate) fn graph(
                 continue;
             };
             let full_name = reference.name().to_owned();
-            if is_workspace_ref_name(full_name.as_ref())
-                && head_ref != Some(full_name.as_ref())
-                && overlay_meta.workspace_opt(full_name.as_ref())?.is_none()
-            {
-                workspace_ref_is_plain = true;
-            } else if is_workspace_ref_name(full_name.as_ref()) {
+            if is_workspace_ref_name(full_name.as_ref()) {
                 workspace_ref_name = Some(full_name.clone());
                 let commit = repo.find_commit(id)?;
                 workspace_commit = crate::workspace::commit::is_managed_workspace_by_message(
@@ -137,16 +121,10 @@ pub(crate) fn graph(
         (
             workspace_ref_name,
             workspace_commit,
-            workspace_ref_is_plain,
             heads_on_reaching,
             oid_to_refs,
             ref_to_oid,
         )
-    };
-    // Like after a traversal, a workspace reference without workspace metadata is an ordinary
-    // branch, unless the graph is seen from it.
-    let is_workspace_ref_name = |name: &FullNameRef| -> bool {
-        but_core::is_workspace_ref_name(name) && !workspace_ref_is_plain
     };
 
     /// The branches of a stack that exist, top first.
@@ -500,9 +478,7 @@ pub(crate) fn graph(
                     .is_some_and(|local_name| !ref_to_oid.contains_key(&local_name));
             let is_stackless_branch = match category {
                 Some(gix::refs::Category::LocalBranch) => {
-                    (!full_name.as_bstr().starts_with(b"refs/heads/gitbutler/")
-                        || (workspace_ref_is_plain
-                            && but_core::is_workspace_ref_name(full_name.as_ref())))
+                    !full_name.as_bstr().starts_with(b"refs/heads/gitbutler/")
                         && stack_of_branch(&stacks, full_name.as_ref()).is_empty()
                         && !is_checked_out_elsewhere
                 }
@@ -866,7 +842,6 @@ pub(crate) fn graph(
         nodes,
         unclaimed_branches,
         workspace_commit: workspace_commit.map(|commit| commit.id),
-        workspace_ref_is_plain,
     })
 }
 
@@ -973,11 +948,6 @@ impl WorkspaceGraph {
         seen_from_commit: Option<gix::ObjectId>,
         worktree_tips: &[crate::init::WorktreeTip],
     ) -> Result<crate::Graph> {
-        // Like after a traversal, a workspace reference without workspace metadata is an ordinary
-        // branch, unless the graph is seen from it.
-        let is_workspace_ref_name = |name: &FullNameRef| -> bool {
-            but_core::is_workspace_ref_name(name) && !self.workspace_ref_is_plain
-        };
         let mut inner_graph = crate::init::PetGraph::default();
         let shallow_commits = repo.shallow_commits()?;
         let mut node_index_to_predecessor_segment_info =
