@@ -2533,6 +2533,91 @@ fn single_branch_pull_update_worktrees_leaves_main_checked_out_for_later() {
     );
 }
 
+/// A linked-worktree branch created behind the target is rebased onto the target tip even
+/// when fetching finds no new upstream commits.
+#[test]
+fn pull_rebases_worktree_branch_onto_current_target_without_upstream_commits() {
+    let env = Sandbox::empty();
+    let remote_path = env.app_data_dir().join("origin.git").display().to_string();
+    let remote = shell_words::quote(&remote_path);
+    env.invoke_bash(format!(
+        r#"
+        git init -q -b dev .
+        git init -q --bare -b dev {remote}
+        git remote add origin {remote}
+        echo a >a.txt && git add a.txt && git commit -qm A
+        echo b >b.txt && git add b.txt && git commit -qm B
+        git push -q -u origin dev
+        "#
+    ));
+    env.but("config target origin/dev")
+        .env("NO_BG_TASKS", "1")
+        .assert()
+        .success();
+    env.but("worktree new task/old -A dev~1")
+        .env("NO_BG_TASKS", "1")
+        .assert()
+        .success();
+    let worktree = env.linked_worktree_root("task-old");
+    std::fs::write(worktree.join("a.txt"), "a\nold\n").unwrap();
+    let worktree_path = worktree.display().to_string();
+    let worktree_arg = shell_words::quote(&worktree_path);
+    env.but(format!("-C {worktree_arg} commit -m old a.txt"))
+        .env("NO_BG_TASKS", "1")
+        .assert()
+        .success();
+
+    env.but("pull --check")
+        .env("NO_BG_TASKS", "1")
+        .assert()
+        .success()
+        .stderr_eq(str![])
+        .stdout_eq(str![[r#"
+
+Base branch:	origin/dev
+Upstream:	0 new commits on origin/dev
+
+Branch Status
+  [ok] task/old
+
+Run `but pull` to update your branches
+
+"#]]);
+    env.but("pull")
+        .env("NO_BG_TASKS", "1")
+        .assert()
+        .success()
+        .stderr_eq(str![])
+        .stdout_eq(str![[r#"
+
+No new upstream commits found
+
+Updating 1 active branches...
+
+Rebase successful
+
+Summary
+────────
+  task/old - rebased
+
+To undo this operation:
+  Run `but undo`
+
+"#]]);
+
+    let target = env.invoke_git("rev-parse origin/dev");
+    assert_eq!(
+        env.invoke_git("rev-parse task/old^"),
+        target,
+        "the worktree branch commit is rewritten directly onto the target tip"
+    );
+    assert_eq!(
+        env.invoke_git("ls-tree -r --name-only task/old"),
+        "a.txt\nb.txt",
+        "the rewritten commit retains both the target's and its own files"
+    );
+}
+
 #[test]
 fn pull_check_previews_only_what_update_selects() {
     let env = worktrees_behind_target_scenario();
