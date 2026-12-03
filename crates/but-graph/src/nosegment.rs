@@ -63,8 +63,7 @@ pub(crate) fn graph(
     target_commit_id: Option<gix::ObjectId>,
     commits_limit: Option<usize>,
 ) -> Result<WorkspaceGraph> {
-    let (workspace_ref_name, workspace_commit, heads_on_reaching, mut oid_to_refs, ref_to_oid) = {
-        let mut workspace_ref_name = None;
+    let (workspace_commit, heads_on_reaching, mut oid_to_refs, ref_to_oid) = {
         let mut workspace_commit = None;
         let mut heads_on_reaching = HashMap::<gix::ObjectId, Vec<gix::ObjectId>>::new();
         let mut oid_to_refs = HashMap::<gix::ObjectId, Vec<FullName>>::new();
@@ -76,7 +75,6 @@ pub(crate) fn graph(
             };
             let full_name = reference.name().to_owned();
             if is_workspace_ref_name(full_name.as_ref()) {
-                workspace_ref_name = Some(full_name.clone());
                 let commit = repo.find_commit(id)?;
                 workspace_commit = crate::workspace::commit::is_managed_workspace_by_message(
                     commit.message_raw()?,
@@ -118,13 +116,7 @@ pub(crate) fn graph(
                 oid_to_refs.entry(commit.id).or_default().push(full_name);
             }
         }
-        (
-            workspace_ref_name,
-            workspace_commit,
-            heads_on_reaching,
-            oid_to_refs,
-            ref_to_oid,
-        )
+        (workspace_commit, heads_on_reaching, oid_to_refs, ref_to_oid)
     };
 
     /// The branches of a stack that exist, top first.
@@ -142,26 +134,23 @@ pub(crate) fn graph(
         .chain(target_upstream_ref)
         .filter_map(|name| ref_to_oid.get(name).copied())
         .collect();
-    let cache = repo.commit_graph_if_enabled().ok();
-    let mut revision_graph = cache
-        .as_ref()
-        .map(|cache| repo.revision_graph(cache.as_ref()));
-    let is_ancestor = |id, tip, graph: &mut Option<_>| {
-        graph
-            .as_mut()
-            .is_some_and(|graph| repo.is_ancestor_with_graph(id, tip, graph).unwrap_or(false))
-    };
+    let cache = repo.commit_graph_if_enabled()?;
+    let mut revision_graph = repo.revision_graph(cache.as_ref());
     let is_in_target = |id, graph: &mut _| {
-        Some(id) == target_commit_id || target_tips.iter().any(|&tip| is_ancestor(id, tip, graph))
+        Some(id) == target_commit_id
+            || target_tips
+                .iter()
+                .any(|&tip| repo.is_ancestor_with_graph(id, tip, graph).unwrap_or(false))
     };
     // Whether the workspace's lanes meet the target at the commit `id`: it's the target commit,
     // or the target and the managed workspace commit both have it.
     let is_workspace_base = |id, graph: &mut _| {
         Some(id) == target_commit_id
             || (is_in_target(id, graph)
-                && workspace_commit
-                    .as_ref()
-                    .is_some_and(|workspace_commit| is_ancestor(id, workspace_commit.id, graph)))
+                && workspace_commit.as_ref().is_some_and(|workspace_commit| {
+                    repo.is_ancestor_with_graph(id, workspace_commit.id, graph)
+                        .unwrap_or(false)
+                }))
     };
     let (stacks, unstacked_workspace_branches) = {
         let live_stack = |branches: Vec<FullName>, in_workspace: bool| {
@@ -179,9 +168,9 @@ pub(crate) fn graph(
 
         let mut stacks = Vec::<Stack>::new();
         let mut unstacked_workspace_branches = BTreeSet::<FullName>::new();
-        if let Some(workspace_ref_name) = &workspace_ref_name
-            && let Some(workspace_metadata) =
-                overlay_meta.workspace_opt(workspace_ref_name.as_ref())?
+        let workspace_ref_name: &FullNameRef = WORKSPACE_REF_NAME.try_into()?;
+        if ref_to_oid.contains_key(workspace_ref_name)
+            && let Some(workspace_metadata) = overlay_meta.workspace_opt(workspace_ref_name)?
         {
             let workspace_commit_parent_ids = workspace_commit
                 .as_ref()
