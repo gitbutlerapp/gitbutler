@@ -149,6 +149,112 @@ fn watch_backoff_policy() -> backoff::ExponentialBackoff {
         .build()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LegacyWatchClassification {
+    Complete,
+    WatchLimit { failed_path: Option<PathBuf> },
+}
+
+fn is_file_watch_limit_error(err: &notify::Error) -> bool {
+    if matches!(&err.kind, notify::ErrorKind::MaxFilesWatch) {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    if let notify::ErrorKind::Io(io_error) = &err.kind {
+        return io_error.raw_os_error() == Some(libc::ENOSPC);
+    }
+    false
+}
+
+fn classify_legacy_watch_result(
+    result: notify::Result<()>,
+) -> notify::Result<LegacyWatchClassification> {
+    match result {
+        Ok(()) => Ok(LegacyWatchClassification::Complete),
+        Err(err) if is_file_watch_limit_error(&err) => Ok(LegacyWatchClassification::WatchLimit {
+            failed_path: err.paths.first().cloned(),
+        }),
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn process_inotify_watch_count() -> Option<usize> {
+    // Each inotify watch descriptor is listed in the owning process's fdinfo.
+    let mut count = 0;
+    for entry in std::fs::read_dir("/proc/self/fdinfo").ok()?.flatten() {
+        if let Ok(contents) = std::fs::read_to_string(entry.path()) {
+            count += contents
+                .lines()
+                .filter(|line| line.starts_with("inotify wd:"))
+                .count();
+        }
+    }
+    Some(count)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn process_inotify_watch_count() -> Option<usize> {
+    None
+}
+
+fn inotify_watch_count_delta(before: Option<usize>) -> Option<usize> {
+    before
+        .and_then(|before| process_inotify_watch_count().map(|after| after.saturating_sub(before)))
+}
+
+#[cfg(target_os = "linux")]
+fn inotify_max_user_watches() -> Option<usize> {
+    std::fs::read_to_string("/proc/sys/fs/inotify/max_user_watches")
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn inotify_max_user_watches() -> Option<usize> {
+    None
+}
+
+fn count_directories_for_recursive_watch(root: &Path) -> usize {
+    walkdir::WalkDir::new(root)
+        .follow_links(true)
+        .into_iter()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            entry
+                .metadata()
+                .map(|metadata| metadata.is_dir())
+                .unwrap_or(false)
+        })
+        .count()
+}
+
+fn warn_legacy_watch_limit(
+    project_id: &ProjectHandleOrLegacyProjectId,
+    root: &Path,
+    failed_path: Option<&Path>,
+    added_watches: Option<usize>,
+) {
+    let needed_watches = count_directories_for_recursive_watch(root);
+    let added_watches =
+        added_watches.map_or_else(|| "unknown".to_owned(), |count| count.to_string());
+    let watch_limit =
+        inotify_max_user_watches().map_or_else(|| "unknown".to_owned(), |limit| limit.to_string());
+    let failed_path =
+        failed_path.map_or_else(|| "unknown".to_owned(), |path| path.display().to_string());
+    tracing::warn!(
+        %project_id,
+        root = %root.display(),
+        %failed_path,
+        needed_watches,
+        %added_watches,
+        %watch_limit,
+        "OS file watch limit reached; continuing with partial watches: needed {needed_watches} directory watches, added {added_watches}, per-user limit {watch_limit}. Monitoring coverage may be incomplete until restart. Remedy: run `sudo sysctl fs.inotify.max_user_watches=<new-limit>` or set `GITBUTLER_WATCH_MODE=modern`."
+    );
+}
+
 fn setup_watch_plan(
     debouncer: &mut Debouncer<RecommendedWatcher, NoCache>,
     project_id: ProjectHandleOrLegacyProjectId,
@@ -198,6 +304,7 @@ fn setup_watch_plan(
 
 fn setup_legacy_watch(
     debouncer: &mut Debouncer<RecommendedWatcher, NoCache>,
+    project_id: &ProjectHandleOrLegacyProjectId,
     worktree_path: &Path,
     git_dir: &Path,
 ) -> Result<()> {
@@ -212,19 +319,45 @@ fn setup_legacy_watch(
     };
 
     backoff::retry(watch_backoff_policy(), || {
-        debouncer
-            .watcher()
-            .watch(worktree_path, notify::RecursiveMode::Recursive)
-            .and_then(|()| {
-                if let Some(git_dir) = extra_git_dir_to_watch {
-                    debouncer
-                        .watcher()
-                        .watch(git_dir, notify::RecursiveMode::Recursive)
-                } else {
-                    Ok(())
+        let watch_count_before = process_inotify_watch_count();
+        match classify_legacy_watch_result(
+            debouncer
+                .watcher()
+                .watch(worktree_path, notify::RecursiveMode::Recursive),
+        ) {
+            Ok(LegacyWatchClassification::Complete) => {}
+            Ok(LegacyWatchClassification::WatchLimit { failed_path }) => {
+                warn_legacy_watch_limit(
+                    project_id,
+                    worktree_path,
+                    failed_path.as_deref(),
+                    inotify_watch_count_delta(watch_count_before),
+                );
+                return Ok(());
+            }
+            Err(err) => return Err(into_backoff_err(err, worktree_path)),
+        }
+
+        if let Some(git_dir) = extra_git_dir_to_watch {
+            let watch_count_before = process_inotify_watch_count();
+            match classify_legacy_watch_result(
+                debouncer
+                    .watcher()
+                    .watch(git_dir, notify::RecursiveMode::Recursive),
+            ) {
+                Ok(LegacyWatchClassification::Complete) => {}
+                Ok(LegacyWatchClassification::WatchLimit { failed_path }) => {
+                    warn_legacy_watch_limit(
+                        project_id,
+                        git_dir,
+                        failed_path.as_deref(),
+                        inotify_watch_count_delta(watch_count_before),
+                    );
                 }
-            })
-            .map_err(|err| into_backoff_err(err, worktree_path))
+                Err(err) => return Err(into_backoff_err(err, git_dir)),
+            }
+        }
+        Ok(())
     })
     .map_err(backoff_err_to_anyhow)
     .context("failed to start watcher")
@@ -290,7 +423,7 @@ pub fn spawn(
 
     match watch_mode {
         WatchMode::Legacy => {
-            setup_legacy_watch(&mut debouncer, &worktree_path, &git_dir)?;
+            setup_legacy_watch(&mut debouncer, &project_id, &worktree_path, &git_dir)?;
         }
         WatchMode::Modern => {
             if let Err(err) = setup_watch_plan(
@@ -307,7 +440,7 @@ pub fn spawn(
                     "watch-plan setup failed; falling back to legacy watch mode"
                 );
                 effective_watch_mode = WatchMode::Legacy;
-                setup_legacy_watch(&mut debouncer, &worktree_path, &git_dir)?;
+                setup_legacy_watch(&mut debouncer, &project_id, &worktree_path, &git_dir)?;
             }
         }
         WatchMode::Auto => {
@@ -330,12 +463,12 @@ pub fn spawn(
                             "watch-plan setup failed; falling back to legacy watch mode"
                         );
                         effective_watch_mode = WatchMode::Legacy;
-                        setup_legacy_watch(&mut debouncer, &worktree_path, &git_dir)?;
+                        setup_legacy_watch(&mut debouncer, &project_id, &worktree_path, &git_dir)?;
                     }
                 }
             } else {
                 effective_watch_mode = WatchMode::Legacy;
-                setup_legacy_watch(&mut debouncer, &worktree_path, &git_dir)?;
+                setup_legacy_watch(&mut debouncer, &project_id, &worktree_path, &git_dir)?;
             }
         }
     }
@@ -1032,6 +1165,52 @@ mod tests {
                 Path::new("/repo/.git/gitbutler/virtual_branches.toml")
             ),
             FileKind::GitUninteresting
+        );
+    }
+
+    #[test]
+    fn legacy_max_files_watch_error_degrades_to_partial_watches() {
+        let failed_path = PathBuf::from("/repo/big/deep/directory");
+        let classification = classify_legacy_watch_result(Err(notify::Error::new(
+            notify::ErrorKind::MaxFilesWatch,
+        )
+        .add_path(failed_path.clone())));
+        assert!(
+            matches!(
+                classification,
+                Ok(LegacyWatchClassification::WatchLimit {
+                    failed_path: Some(path)
+                }) if path == failed_path
+            ),
+            "notify's watch-limit error is downgraded to partial legacy watches"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn legacy_enospc_error_degrades_to_partial_watches() {
+        let classification = classify_legacy_watch_result(Err(notify::Error::io(
+            std::io::Error::from_raw_os_error(libc::ENOSPC),
+        )));
+        assert!(
+            matches!(
+                classification,
+                Ok(LegacyWatchClassification::WatchLimit { .. })
+            ),
+            "raw inotify ENOSPC errors are downgraded to partial legacy watches"
+        );
+    }
+
+    #[test]
+    fn legacy_other_watch_errors_remain_fatal() {
+        assert!(
+            classify_legacy_watch_result(Err(notify::Error::path_not_found())).is_err(),
+            "errors unrelated to the watch limit still abort legacy watcher setup"
+        );
+        assert_eq!(
+            classify_legacy_watch_result(Ok(())).ok(),
+            Some(LegacyWatchClassification::Complete),
+            "successful watch setup is not treated as a partial watch"
         );
     }
 }
