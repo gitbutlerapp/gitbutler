@@ -1849,6 +1849,7 @@ dependencies = [
  "gitbutler-reference",
  "gix",
  "itertools",
+ "nonempty",
  "petgraph",
  "sapling-renderdag",
  "smallvec",
