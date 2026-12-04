@@ -45,13 +45,14 @@
 	border: none;
 	border-radius: var(--but-radius-control);
 	background-color: transparent;
-	color: var(--but-muted-foreground);
+	color: var(--but-subtle-foreground);
 	white-space: nowrap;
 	cursor: var(--control-cursor);
 	transition: var(--transition-button);
 
 	&:hover {
 		background-color: var(--but-hover);
+		color: var(--but-muted-foreground);
 	}
 
 	&:focus-visible {
@@ -71,6 +72,7 @@
 
 	&:hover {
 		background-color: var(--but-warning-soft-hover);
+		color: var(--but-warning-soft-foreground);
 	}
 }
 
@@ -80,6 +82,7 @@
 
 	&:hover {
 		background-color: var(--but-danger-soft-hover);
+		color: var(--but-danger-soft-foreground);
 	}
 }
 
@@ -107,12 +110,12 @@
 	align-items: center;
 	height: var(--but-size-control-sm);
 	padding-inline: 6px;
-	color: var(--but-muted-foreground);
+	color: var(--but-subtle-foreground);
 	white-space: nowrap;
 }
 
 .text {
-	color: var(--but-muted-foreground);
+	color: var(--but-subtle-foreground);
 	white-space: nowrap;
 }
 
@@ -120,7 +123,7 @@
 	display: inline-flex;
 	column-gap: 8px;
 	align-items: center;
-	color: var(--but-muted-foreground);
+	color: var(--but-subtle-foreground);
 	white-space: nowrap;
 }
 
