@@ -507,8 +507,9 @@ export const BranchItem: FC<
  * commits to resolve stand out of the list. Its branch counts them in `conflicts` while folded;
  * open, the marks on its commits say it.
  *
- * Among `upstream` commits a `merge` takes the merge glyph and, with `folded`, opens to the commits
- * it brought in, one level deeper. Someone else pushed them, so give each its
+ * A `merge` takes the merge glyph, in its state's token as any commit's: amber among `upstream`
+ * commits, purple once `integrated`, as a target's history lists its merges. With `folded` it opens
+ * to the commits it brought in, one level deeper. Someone else pushed them, so give each its
  * `author`: their {@link Avatar} sits at the row's end, after any `meta`, where a count would, so
  * the glyphs down the list keep saying what each row is. A merge has no author of its own: folded,
  * it shows its commits' `authors` stacked, and open, its commits carry the faces. Name the author in the `tooltip`; the picture is decorative.
@@ -544,10 +545,10 @@ export const CommitItem: FC<
 }) => {
 	const tone = upstream
 		? styles.upstream
-		: merge
-			? undefined
-			: integrated
-				? styles.integrated
+		: integrated
+			? styles.integrated
+			: merge
+				? undefined
 				: pushed
 					? styles.remote
 					: styles.local;
@@ -807,6 +808,11 @@ export const RowDivider: FC<ComponentProps<"hr">> = ({ className, ...props }) =>
  * label and its pages sit in a card (`--but-background` in a `--but-border-subtle` ring at `--but-radius-card`),
  * never loose on a panel's ground.
  *
+ * `trailing` holds small Buttons that act on the whole group, at the label's end, as the
+ * history's Update over the commits not in the workspace yet. A label that folds takes none, as
+ * a button can't hold another.
+ *
+ * @figma `actions` shows the `trailing` slot.
  * @import import { GroupLabel } from "@gitbutler/but-ui-react/SidebarRow.tsx";
  */
 export const GroupLabel: FC<
@@ -816,8 +822,10 @@ export const GroupLabel: FC<
 		icon?: IconName | ReactElement;
 		folded?: boolean;
 		onToggleFolded?: () => void;
+		/** Small Buttons for the whole group, at the label's end; only on a label that doesn't fold. */
+		trailing?: ReactNode;
 	} & useRender.ComponentProps<"button">
-> = ({ name, icon, folded, onToggleFolded, render, ...props }) =>
+> = ({ name, icon, folded, onToggleFolded, trailing, render, ...props }) =>
 	useRender({
 		// oxlint-disable-next-line jsx_a11y/control-has-associated-label -- Labelled by its children.
 		render: render ?? (folded === undefined ? <div /> : <button type="button" />),
@@ -836,6 +844,9 @@ export const GroupLabel: FC<
 					<span className={classes("text-12", "text-semibold", styles.label, styles.name)}>
 						{name}
 					</span>
+					{folded === undefined && trailing !== undefined && (
+						<span className={styles.groupTrailing}>{trailing}</span>
+					)}
 				</>
 			),
 		}),
@@ -1151,4 +1162,25 @@ export const NoticeItem: FC<
 			</Name>
 		}
 	/>
+);
+
+/**
+ * A list's sticky header: the {@link GroupLabel} of the group the list is scrolled into, pinned
+ * over the list's top on a `--but-muted` band with a `--but-border` rule under it, so the rows
+ * read as passing under it, as the history's day headings do. Draw it only while that group's own
+ * label has scrolled away; at rest the label in the list stands in its place. A next group's label
+ * pushes it up and out as it arrives. It is as wide as the list, its label set in 8px, where the
+ * list's rows are; where it sits is the host's, and so is the line across the list's top edge
+ * while it's scrolled, which belongs to the section over the list and stays put as the band moves.
+ *
+ * @import import { ListStickyHeader } from "@gitbutler/but-ui-react/SidebarRow.tsx";
+ */
+export const ListStickyHeader: FC<{ children: ReactNode } & ComponentProps<"div">> = ({
+	className,
+	children,
+	...props
+}) => (
+	<div {...props} className={classes(styles.listStickyHeader, className)}>
+		{children}
+	</div>
 );

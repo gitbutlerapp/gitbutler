@@ -60,6 +60,8 @@ Rules for one component that its docs don't carry yet.
 | [Sidebar trees](design/components/sidebar-trees.md)           | The sidebar's rows, how they fold and nest     |
 | [What a sidebar row shows](design/components/sidebar-rows.md) | Checking what a row's end shows, and when      |
 | [Ranked lists](design/components/ranked-lists.md)             | A top-five list with figures and a share bar   |
+| [Activity charts](design/components/activity-charts.md)       | A bar a day, and picking days to filter        |
+| [Filter inputs](design/components/filter-inputs.md)           | Picks shown as tags under a filter field       |
 
 ## Patterns
 

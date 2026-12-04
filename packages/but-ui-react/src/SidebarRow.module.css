@@ -685,6 +685,15 @@ button.toggle {
 	}
 }
 
+/* What acts on a group, at its label's end, its buttons a little apart. */
+.groupTrailing {
+	display: flex;
+	column-gap: 4px;
+	flex-shrink: 0;
+	align-items: center;
+	margin-inline-start: auto;
+}
+
 /* A NavItem that is a button, reset as a GroupLabel's is, keeping the row's tint: a leading row with
    no page of its own, which folds its card, or a row that opens a picker. */
 button.nav {
@@ -804,4 +813,13 @@ button.nav {
 	&:hover {
 		background-color: transparent;
 	}
+}
+
+/* The band a list's sticky header pins over its top: the label of the group in view, the rows
+   passing under its rule. */
+.listStickyHeader {
+	display: flex;
+	padding-inline: 8px;
+	border-bottom: 1px solid var(--but-border);
+	background: var(--but-muted);
 }

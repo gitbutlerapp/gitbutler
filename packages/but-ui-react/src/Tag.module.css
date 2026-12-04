@@ -1,0 +1,61 @@
+/* An outline Button's edge and ink, with no hover: the body doesn't act. */
+.tag {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	max-inline-size: 100%;
+	border-radius: var(--but-radius-control);
+	outline: 1px solid var(--but-input);
+	outline-offset: -1px;
+	color: var(--but-foreground);
+	white-space: nowrap;
+}
+
+.small {
+	column-gap: 4px;
+	block-size: 20px;
+	padding-inline: 6px;
+
+	&.removable {
+		padding-inline-end: 1px;
+	}
+}
+
+.regular {
+	column-gap: 6px;
+	block-size: var(--but-size-control);
+	padding-inline: 10px;
+
+	/* A glyph stands nearer the edge than words do. */
+	&.glyphed {
+		padding-inline-start: 8px;
+	}
+
+	&.removable {
+		padding-inline-end: 4px;
+	}
+}
+
+/* An icon at 70%, as an outline Button's is; an Avatar keeps its colours. */
+.glyph {
+	display: flex;
+	flex-shrink: 0;
+
+	& > [data-icon] {
+		opacity: 0.7;
+	}
+}
+
+/* The label and its cross, nearer each other than the glyph is to the label. */
+.end {
+	display: flex;
+	column-gap: 4px;
+	align-items: center;
+	min-inline-size: 0;
+}
+
+.label {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
