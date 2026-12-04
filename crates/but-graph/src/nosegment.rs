@@ -125,6 +125,7 @@ pub(crate) fn graph(
         /// The commit the top branch points at.
         tip: gix::ObjectId,
     }
+    let workspace_ref_name: &FullNameRef = WORKSPACE_REF_NAME.try_into()?;
     let (mut stacks, mut workspace_stack_count, unstacked_workspace_branches) = {
         let live_stack = |branches: Vec<FullName>| {
             let branches: Vec<FullName> = branches
@@ -137,7 +138,6 @@ pub(crate) fn graph(
 
         let mut stacks = Vec::<Stack>::new();
         let mut unstacked_workspace_branches = BTreeSet::<FullName>::new();
-        let workspace_ref_name: &FullNameRef = WORKSPACE_REF_NAME.try_into()?;
         if ref_to_oid.contains_key(workspace_ref_name)
             && let Some(workspace_metadata) = overlay_meta.workspace_opt(workspace_ref_name)?
         {
@@ -240,27 +240,30 @@ pub(crate) fn graph(
     let flags_by_commit: HashMap<gix::ObjectId, Flags> = commits.iter().copied().collect();
     let flags_of = |id| flags_by_commit.get(&id).copied().unwrap_or_default();
 
-    if let Some(workspace_commit) = &workspace_commit {
-        let workspace_commit_parent_ids: Vec<gix::ObjectId> =
-            workspace_commit.parent_ids().map(gix::Id::detach).collect();
+    if let Some(workspace_ref_target_oid) = ref_to_oid.get(workspace_ref_name) {
+        let effective_workspace_parent_ids = match workspace_commit.as_ref() {
+            Some(commit) => commit.parent_ids().map(gix::Id::detach).collect::<Vec<_>>(),
+            None => vec![*workspace_ref_target_oid],
+        };
         // Only stacks in the workspace are left out. The others keep their place after them.
         let other_stacks = stacks.split_off(workspace_stack_count);
         let mut kept_stacks = Vec::<Stack>::new();
         for stack in stacks {
-            // A stack whose tip isn't a parent of the managed workspace commit
-            // has had another one stacked onto it in Git, unless it rests where the
-            // workspace's lanes meet the target as an empty lane of its own: on the target
-            // commit, or on a commit the target and the managed workspace commit both have. Its
-            // branches then belong to whichever stack reaches them.
+            // A stack whose tip isn't one the workspace rests on has had another one
+            // stacked onto it in Git, unless it rests where the workspace's lanes meet
+            // the target as an empty lane of its own: on the target commit, or on a commit the
+            // target and the managed workspace commit both have. Its branches then belong to
+            // whichever stack reaches them.
             // LEGACY
-            let is_stack_underneath_another = !workspace_commit_parent_ids.contains(&stack.tip)
+            let is_stack_underneath_another = !effective_workspace_parent_ids.contains(&stack.tip)
                 && Some(stack.tip) != target_commit_id
                 && !flags_of(stack.tip).contains(Flags::IN_TARGET | Flags::IN_WORKSPACE);
             // Like after a traversal, a parent of the managed workspace commit is one lane
             // however many stacks rest on it, that of the first of them, unless the target
             // already has it, where each is an empty lane. The branches of the others then
             // belong to that lane too.
-            let rests_on_another_stack = kept_stacks.iter().any(|other| other.tip == stack.tip)
+            let rests_on_another_stack = workspace_commit.is_some()
+                && kept_stacks.iter().any(|other| other.tip == stack.tip)
                 && Some(stack.tip) != target_commit_id
                 && !flags_of(stack.tip).contains(Flags::IN_TARGET);
             if !(is_stack_underneath_another || rests_on_another_stack) {
