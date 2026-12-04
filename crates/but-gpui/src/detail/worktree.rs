@@ -11,7 +11,7 @@ use gpui::{AnyElement, App, Context, Div, ElementId, ScrollHandle, div, prelude:
 use super::Detail;
 use super::panes::{
     and_more, clear_button, meta_item, meta_row, overview_column, overview_heading, page_title,
-    share_row, title_text,
+    title_text,
 };
 use crate::backend::{
     self, Branch, Checkout, Commit, CommitId, CommitState, FileChange, FullName, ReviewState,
@@ -27,8 +27,9 @@ use crate::ui::meta_path;
 use crate::ui::review::state_glyph;
 use crate::ui::scrollbar::{Scroll, scrollbar};
 use crate::ui::{
-    ButtonStyle, Icon, ROW_HEIGHT, Tooltip, button, commit_title, dp, faint, glow_once, h_flex,
-    list_row, relative_time, short_path, small_icon, unread_line, v_flex,
+    ButtonStyle, Icon, ROW_HEIGHT, RankColumn, Tooltip, button, commit_title, dp, faint, glow_once,
+    h_flex, list_row, rank_bar, rank_figure, rank_row, relative_time, short_path, small_icon,
+    unread_line, v_flex,
 };
 
 mod activity;
@@ -511,8 +512,12 @@ impl Detail {
             let on = picked == Some(path);
             let label = file_label(path, on, theme, cx);
             let path = path.clone();
-            let bar = div().flex_none().w(dp(48.));
-            share_row(("now-hot", ix), label, bar, (*n, most), (on, true), theme)
+            rank_row(("now-hot", ix), label)
+                .selected(on, true)
+                .end(rank_bar(*n as f32 / most.max(1) as f32 * 100., on, theme))
+                .end(rank_figure(n.to_string(), RankColumn::Count, on, theme))
+                .build(theme)
+                .mx(dp(6.))
                 // In full, as a long name can leave its folder no room.
                 .tooltip(Tooltip::text(path.to_string()))
                 .on_click(
@@ -523,7 +528,11 @@ impl Detail {
         let more = and_more(rest, theme).map(IntoElement::into_any_element);
         Some(
             v_flex()
-                .child(overview_heading("Hot files", div().children(clear), theme))
+                .child(overview_heading(
+                    "Hot files",
+                    clear.map(IntoElement::into_any_element),
+                    theme,
+                ))
                 .child(scrolling(
                     ("now-hot-rows", "now-hot-scrollbar"),
                     &hot_scroll,
@@ -788,7 +797,7 @@ impl Detail {
             v_flex()
                 .child(overview_heading(
                     "Commits",
-                    div().children(mark_read),
+                    mark_read.map(IntoElement::into_any_element),
                     theme,
                 ))
                 .children(said.map(|said| faint(said, theme).px(dp(14.)).py(dp(4.))))

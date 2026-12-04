@@ -562,6 +562,8 @@ pub struct Detail {
     /// at once, while it's read again.
     upstream: HashMap<ProjectId, upstream::Upstream>,
     upstream_scroll: ListState,
+    /// How far the history's picked filters are scrolled sideways.
+    filter_tags_scroll: ScrollHandle,
     _upstream_load: Task<()>,
     /// Each Branches page's branches, the same way, and the filter over them.
     branches: HashMap<ProjectId, branches::Branches>,
@@ -947,6 +949,7 @@ impl Detail {
             resolving: Default::default(),
             upstream: HashMap::new(),
             upstream_scroll: panes::side_list_state(),
+            filter_tags_scroll: ScrollHandle::new(),
             _upstream_load: Task::ready(()),
             branches: HashMap::new(),
             branch_filter,
@@ -4035,9 +4038,10 @@ impl Detail {
     ) -> Option<AnyElement> {
         match self.project_tab() {
             ProjectTab::Overview if self.showing_target_commit(project, cx) => {
+                let tabbed = self.has_page_tabs(cx);
                 let message = (self.shown_target_commit(project, cx))
                     .filter(|_| self.list_header_shown(project, cx))
-                    .map(|commit| self.render_target_message(commit, theme, cx));
+                    .map(|commit| self.render_opened_target(project, commit, tabbed, theme, cx));
                 Some(self.list_beside(project, message, theme, window, cx))
             }
             // A target several local branches track is picked where what shipped shows.

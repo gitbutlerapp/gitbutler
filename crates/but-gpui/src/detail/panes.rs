@@ -37,9 +37,10 @@ use crate::ui::person::{author_avatar, byline};
 use crate::ui::scrollbar::{Scroll, scrollbar, scrolled};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{
-    Button, ButtonStyle, Icon, ROW_HEIGHT, Tooltip, WINDOW_CONTROLS_WIDTH, above_drag, age_column,
-    button, commit_title, dp, empty_state, faint, field, fixed, fold_row, h_flex, icon, icon_at,
-    icon_button, list_row, plural, quiet, section_label, shortcut, side_row, small_icon, v_flex,
+    Button, ButtonStyle, Icon, ROW_HEIGHT, RankColumn, Tooltip, WINDOW_CONTROLS_WIDTH, above_drag,
+    age_column, button, commit_title, dp, empty_state, faint, field, fixed, fold_row, h_flex, icon,
+    icon_at, icon_button, list_row, plural, rank_bar, rank_caption, rank_figure, rank_heading,
+    rank_row, section_label, shortcut, small_icon, v_flex,
 };
 use crate::ui::{MetaPartTone, ago, meta_part};
 
@@ -1036,7 +1037,12 @@ impl Detail {
     }
 
     /// A commit's `title`, with a button that shows the rest of its message, `body`, if any.
-    fn message_title(&self, title: impl IntoElement, body: &str, cx: &Context<Self>) -> Div {
+    pub(super) fn message_title(
+        &self,
+        title: impl IntoElement,
+        body: &str,
+        cx: &Context<Self>,
+    ) -> Div {
         let open = self.message_open(cx);
         let toggle = (!body.is_empty()).then(|| {
             icon_button("full-message", Icon::TextBlock)
@@ -1643,7 +1649,11 @@ pub(super) fn worktree_lanes(
     let said = format!("commits a day, last {ACTIVITY_DAYS} days · last change");
     v_flex()
         .gap(dp(6.))
-        .child(overview_heading("Worktrees", faint(said, theme), theme))
+        .child(overview_heading(
+            "Worktrees",
+            [rank_caption(said, RankColumn::Count, theme).into_any_element()],
+            theme,
+        ))
         .children(rows)
         .children(and_more(total.saturating_sub(LANES_SHOWN), theme))
 }
@@ -1809,8 +1819,9 @@ pub(super) fn side_list(
             let Some(row) = row(this, ix, theme, window, cx) else {
                 return div().into_any_element();
             };
-            // A list item is as wide as its content unless something stretches it.
-            let slot = div().w_full().h(dp(theme.sizes.control)).child(row);
+            // A list item is as wide as its content unless something stretches it. A row is a
+            // control tall, and one with more to hold, as a button standing under rows, taller.
+            let slot = div().w_full().min_h(dp(theme.sizes.control)).child(row);
             match moved.zip(shown) {
                 Some((moved, height)) => clipped(slot, dp(height), moved.closing)
                     .w_full()
@@ -2024,7 +2035,15 @@ impl Detail {
             .map(|(ix, (key, name, email, n))| {
                 let pick = pick.clone();
                 let on = (Some(ix) == picked, solid);
-                person_row(("person", ix), (&name, &email), (n, most), on, theme)
+                let (picked, solid) = on;
+                let on = picked && solid;
+                rank_row(("person", ix), name.clone())
+                    .lead(author_avatar(&name, &email, 16., theme))
+                    .selected(picked, solid)
+                    .end(rank_bar(n as f32 / most as f32 * 100., on, theme))
+                    .end(rank_figure(n.to_string(), RankColumn::Count, on, theme))
+                    .build(theme)
+                    .mx(dp(6.))
                     .on_click(cx.listener(move |this, _, _, cx| pick(this, Some(key.clone()), cx)))
             })
             .collect();
@@ -2170,16 +2189,23 @@ pub(super) fn overview_page(id: &'static str, body: Div) -> Stateful<Div> {
 }
 
 pub(super) fn overview_body(title: &'static str, scope: String, theme: &Theme) -> Div {
+    overview_body_with(title, faint(scope, theme).truncate())
+}
+
+/// [`overview_body`] with `end` at its title's end in place of the words saying over what, as
+/// a control that picks it.
+pub(super) fn overview_body_with(title: &'static str, end: impl IntoElement) -> Div {
     v_flex()
         .w_full()
         .px(dp(14.))
         .py(dp(16.))
         .gap(dp(6.))
-        .child(overview_title(title, scope, theme))
+        .child(overview_title(title, end))
 }
 
-/// An overview's title, beside a list until something's opened: what it shows, and over what.
-pub(super) fn overview_title(title: &'static str, scope: String, theme: &Theme) -> Div {
+/// An overview's title, beside a list until something's opened: what it shows, and over what,
+/// `end`.
+pub(super) fn overview_title(title: &'static str, end: impl IntoElement) -> Div {
     h_flex()
         .px(dp(14.))
         .pb(dp(4.))
@@ -2194,7 +2220,7 @@ pub(super) fn overview_title(title: &'static str, scope: String, theme: &Theme) 
                 .semibold()
                 .child(title),
         )
-        .child(faint(scope, theme).flex_shrink(1000.).min_w_0().truncate())
+        .child(div().flex_shrink(1000.).min_w_0().child(end))
 }
 
 /// An overview's headline numbers, a tile each: what it counts, the number, and more of what
@@ -2294,49 +2320,13 @@ pub(super) fn keyed_tiles(
         )
 }
 
-/// How wide an overview row's columns on the right are, so they line up from one section to
-/// the next: a count and what it counts, then a short time or a bare number.
-pub(super) const OVERVIEW_COUNT_WIDTH: f32 = 110.;
+/// How wide an overview row's time column is, so the times line up from one section to the
+/// next.
 pub(super) const OVERVIEW_TIME_WIDTH: f32 = 40.;
 
 /// One of an overview row's columns on the right: `text`, faint and flush right, `width` wide.
 pub(super) fn overview_column(text: String, width: f32, theme: &Theme) -> Div {
     faint(text, theme).flex_none().w(dp(width)).text_right()
-}
-
-/// A row of an overview's counted list, as the files committed most or the areas merged in:
-/// its `label`, a bar of its `n` against the `most` any has in `bar`'s box, then `n`. Picked,
-/// it's a filter on, its selection `solid` while its list has the focus.
-pub(super) fn share_row(
-    id: impl Into<gpui::ElementId>,
-    label: impl IntoElement,
-    bar: Div,
-    (n, most): (usize, usize),
-    (picked, solid): (bool, bool),
-    theme: &Theme,
-) -> Stateful<Div> {
-    let on = picked && solid;
-    let (track, fill) = match on {
-        true => (theme.inverse_soft, theme.inverse_muted_foreground),
-        false => (theme.border_subtle, theme.primary),
-    };
-    let share = n as f32 / most.max(1) as f32;
-    side_row(id, picked, solid, theme)
-        .child(label)
-        .child(
-            bar.h(dp(6.)).rounded(dp(theme.shape.xs)).bg(track).child(
-                div()
-                    .h_full()
-                    .rounded(dp(theme.shape.xs))
-                    .w(gpui::relative(share))
-                    .bg(fill),
-            ),
-        )
-        .child(quiet(
-            overview_column(n.to_string(), OVERVIEW_TIME_WIDTH, theme),
-            on,
-            theme,
-        ))
 }
 
 /// The Clear that lets go of what's picked off an overview.
@@ -2378,21 +2368,14 @@ pub(super) fn overview_sections(
         }))
 }
 
-/// A section of an overview's heading: `title`, and what its numbers count. Each is as tall as
-/// one with a Clear, so sections side by side start their rows level.
+/// A section of an overview's heading, a [`rank_heading`] set in as far as the rows under it:
+/// `title`, and in `end` what its numbers count or a Clear.
 pub(super) fn overview_heading(
     title: &'static str,
-    detail: impl IntoElement,
+    end: impl IntoIterator<Item = AnyElement>,
     theme: &Theme,
 ) -> Div {
-    h_flex()
-        .h(dp(28.))
-        .mt(dp(14.))
-        .px(dp(14.))
-        .pb(dp(2.))
-        .gap(dp(8.))
-        .child(section_label(title, theme).flex_grow(1.))
-        .child(detail)
+    rank_heading(title, end, theme).mt(dp(12.)).mx(dp(6.))
 }
 
 /// Under a list cut short, how many it left out, when it left any.
@@ -2466,47 +2449,6 @@ pub(super) const LIST_MIN_HEIGHT: f32 = ROW_HEIGHT * 4.;
 
 /// How many people a People card lists, the most active first, before N more.
 const PEOPLE_SHOWN: usize = 5;
-
-/// A row of a People card: who, and a bar of their `n` against the `most` anyone has. Picked,
-/// it's a filter on, its selection `solid` while its card has the focus.
-fn person_row(
-    id: impl Into<gpui::ElementId>,
-    (name, email): (&str, &str),
-    (n, most): (usize, usize),
-    (picked, solid): (bool, bool),
-    theme: &Theme,
-) -> Stateful<Div> {
-    let on = picked && solid;
-    let (track, bar) = match on {
-        true => (theme.inverse_soft, theme.inverse_muted_foreground),
-        false => (theme.border_subtle, theme.subtle_foreground),
-    };
-    side_row(id, picked, solid, theme)
-        .h_auto()
-        .py(dp(5.))
-        .child(author_avatar(name, email, 20., theme))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(dp(3.))
-                .child(
-                    h_flex()
-                        .gap(dp(8.))
-                        .child(div().flex_1().min_w_0().truncate().child(name.to_owned()))
-                        .child(quiet(faint(n.to_string(), theme), on, theme)),
-                )
-                .child(
-                    div().h(dp(4.)).rounded(dp(theme.shape.xs)).bg(track).child(
-                        div()
-                            .h_full()
-                            .rounded(dp(theme.shape.xs))
-                            .w(gpui::relative(n as f32 / most.max(1) as f32))
-                            .bg(bar),
-                    ),
-                ),
-        )
-}
 
 /// The box editing a commit's or a pull request's message, with how to save or leave it, and
 /// while `saving`, that the forge has yet to take it.

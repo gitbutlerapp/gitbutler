@@ -1,0 +1,67 @@
+.filterInput {
+	display: flex;
+	row-gap: 10px;
+	flex-direction: column;
+	min-inline-size: 0;
+}
+
+/* How far the tags fade out at each of the field's edges while more of them are past it, nothing
+   at the edge they're scrolled to or when they fit. */
+@property --filter-input-fade-start {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+
+@property --filter-input-fade-end {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+
+/* The tags in one line, the bin right after the last, scrolling sideways together past the
+   field's width and fading out at either edge while there's more past it: in over the first
+   stretch of a scroll, out over the last. Where the line doesn't overflow its scroll timeline
+   is inactive, and nothing fades. */
+.tags {
+	display: flex;
+	column-gap: 6px;
+	align-items: center;
+	min-inline-size: 0;
+	overflow-x: auto;
+	animation:
+		filter-input-fade-start linear both,
+		filter-input-fade-end linear both;
+	animation-timeline: scroll(self inline), scroll(self inline);
+	animation-range:
+		0 27px,
+		calc(100% - 27px) 100%;
+	mask-image: linear-gradient(
+		to right,
+		transparent,
+		#000 var(--filter-input-fade-start),
+		#000 calc(100% - var(--filter-input-fade-end)),
+		transparent
+	);
+	scrollbar-width: none;
+}
+
+@keyframes filter-input-fade-start {
+	from {
+		--filter-input-fade-start: 0px;
+	}
+
+	to {
+		--filter-input-fade-start: 27px;
+	}
+}
+
+@keyframes filter-input-fade-end {
+	from {
+		--filter-input-fade-end: 27px;
+	}
+
+	to {
+		--filter-input-fade-end: 0px;
+	}
+}

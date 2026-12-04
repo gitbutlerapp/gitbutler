@@ -4083,30 +4083,29 @@ impl Navigator {
         };
         // Who it's from at its end; a folded merge, who the commits it brought in are from, once
         // they're read. Open, its commits carry the faces.
-        let end = match merge {
-            false => {
-                Some(crate::ui::person::author_avatar(&author, &email, 14., style.theme).mx(dp(3.)))
-            }
-            true if !merge_open => store.merged.get(commit_id).and_then(|read| {
+        let row = match merge {
+            false => row.author(crate::ui::person::author_avatar(
+                &author,
+                &email,
+                14.,
+                style.theme,
+            )),
+            true if !merge_open => match store.merged.get(commit_id).and_then(|read| {
                 let (merged, _) = read.as_ref()?;
                 let people = merged.iter().map(|c| (c.author.as_str(), c.email.as_str()));
                 authors_stack(people, style.theme)
-            }),
-            true => None,
+            }) {
+                Some(stack) => row.meta(stack),
+                None => row,
+            },
+            true => row,
         };
         Some(
-            (style.commit_drawn(
-                match end {
-                    Some(end) => row.meta(end),
-                    None => row,
-                },
-                by,
-                title,
-            ))
-            .map(|el| self.selectable(el, item, cx))
-            .map(|el| self.page_drag(el, item, cx))
-            .when_some(toggle, |el, toggle| el.on_click(double_click(toggle, cx)))
-            .into_any_element(),
+            (style.commit_drawn(row, by, title))
+                .map(|el| self.selectable(el, item, cx))
+                .map(|el| self.page_drag(el, item, cx))
+                .when_some(toggle, |el, toggle| el.on_click(double_click(toggle, cx)))
+                .into_any_element(),
         )
     }
 

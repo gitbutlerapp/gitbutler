@@ -58,6 +58,8 @@ pub struct Button {
     /// Which half of a [`dropdown_button`] it is.
     half: Option<Half>,
     shrinks: bool,
+    /// As wide as the row it's in, its label centred.
+    fill: bool,
     /// Colours a host restates for its own ground, text and hover, as React's `--button-fg`
     /// and `--button-hover-bg`.
     ink: Option<(Hsla, Hsla)>,
@@ -97,6 +99,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
         tooltip_action: None,
         half: None,
         shrinks: false,
+        fill: false,
         ink: None,
         square: None,
     }
@@ -177,6 +180,14 @@ impl Button {
     /// Buttons that shrink share what the row lacks; the rest keep their width.
     pub fn shrinks(mut self) -> Self {
         self.shrinks = true;
+        self
+    }
+
+    /// As wide as the row it's in, its label centred, as a React host sets a Button's width to
+    /// the whole of its row: the one next step under a list, as Update under the commits not in
+    /// the workspace yet.
+    pub fn fill(mut self) -> Self {
+        self.fill = true;
         self
     }
 
@@ -408,6 +419,7 @@ impl RenderOnce for Button {
                 el.w(dp(width)).justify_center()
             })
             .when_some(self.min_width, |el, width| el.min_w(width).justify_center())
+            .when(self.fill, |el| el.w_full().justify_center())
             .map(|el| {
                 if self.small || self.medium {
                     el.text_12()

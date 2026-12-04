@@ -7,26 +7,77 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use gpui::{AnyElement, Context, MouseButton, Window, div, prelude::*};
 
-use super::{Upstream, days_said, noon};
+use super::{Upstream, noon};
 use crate::backend::CommitId;
-use crate::backend::upstream::{ACTIVITY_DAYS, Merge, Overview};
+use crate::backend::upstream::{Merge, Overview};
 use crate::detail::Detail;
-use crate::detail::panes::{
-    OVERVIEW_COUNT_WIDTH, OVERVIEW_TIME_WIDTH, and_more, back_to_list, clear_button, grouped,
-    overview_body, overview_column, overview_heading, overview_page, overview_sections,
-    overview_tiles, share_row,
-};
+use crate::detail::panes::{back_to_list, clear_button, grouped, overview_page, overview_sections};
 use crate::overlays::has_keys;
 use crate::state::ProjectId;
 use crate::theme::Theme;
 use crate::ui::person::author_avatar;
 use crate::ui::relative_time;
-use crate::ui::{Icon, dp, faint, keep_focus_on_press, list_row, plural, small_icon, v_flex};
+use crate::ui::{
+    Icon, RankColumn, Text, dp, faint, icon_at, keep_focus_on_press, more_item, rank_bar,
+    rank_caption, rank_figure, rank_heading, rank_row, row_divider, v_flex,
+};
 
-/// How many of the newest releases are listed.
+/// How many of the newest releases are listed, until Show all.
 const RELEASES_SHOWN: usize = 3;
-/// How many of the areas most merged in are listed.
-const AREAS_SHOWN: usize = 6;
+/// How many of the areas most merged in are listed, until Show all.
+const AREAS_SHOWN: usize = 5;
+/// How many of those who merged most are listed, until Show all.
+const PEOPLE_SHOWN: usize = 5;
+
+/// A list on the Shipped overview that Show all lists in full.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum ShippedList {
+    People,
+    Areas,
+    Releases,
+}
+
+/// `n` of something, its thousands set apart: "1,127 commits".
+fn counted(n: usize, one: &str, many: &str) -> String {
+    format!("{} {}", grouped(n), if n == 1 { one } else { many })
+}
+
+/// How long half of the pull requests took to merge, at most, as the headline says it.
+fn half_merged_within(seconds: i64) -> String {
+    const HOUR: u64 = 3600;
+    const DAY: u64 = 24 * HOUR;
+    let seconds = seconds.max(0) as u64;
+    let within = match seconds {
+        0..HOUR => "an hour".to_owned(),
+        HOUR..DAY => counted(seconds.div_ceil(HOUR) as usize, "hour", "hours"),
+        DAY.. => counted(seconds.div_ceil(DAY) as usize, "day", "days"),
+    };
+    format!("Half of them merged within {within}")
+}
+
+/// `text` with its first letter a capital, as the comparison when it stands alone.
+fn sentence(text: String) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => text,
+    }
+}
+
+/// How `pulls` pull requests merged in the last `days` days compare with `before` in as many
+/// days before them, as the Shipped headline says it: "18% more than the 30 days before".
+/// Nothing to say with none before, as a share of nothing isn't one.
+fn more_than_before(pulls: usize, before: u32, days: usize) -> Option<String> {
+    let before = before as f64;
+    let change = ((pulls as f64 - before) / before * 100.).round();
+    let than = format!("than the {days} days before");
+    match change {
+        _ if before == 0. => None,
+        0. => Some(format!("as many as the {days} days before")),
+        more if more > 0. => Some(format!("{more}% more {than}")),
+        fewer => Some(format!("{}% fewer {than}", -fewer)),
+    }
+}
 /// How many of the largest merges are listed.
 const LARGEST_SHOWN: usize = 5;
 
@@ -144,74 +195,183 @@ impl Detail {
             .filter(|l| area.is_none_or(|area| l.areas.contains(area)))
             .collect();
         let kept_ids: HashSet<CommitId> = kept.iter().map(|l| l.id).collect();
-        let people = (summary.people.iter())
-            .filter(|p| !p.merged.is_disjoint(&kept_ids))
-            .count();
-        let tiles = [
-            (
-                "Pull requests",
-                grouped(kept.iter().filter(|l| l.pull).count()),
-                "Pull requests that merged then",
-            ),
-            (
-                "Commits",
-                grouped(kept.iter().map(|l| l.commits as usize).sum()),
-                "The commits they brought in, merges left out",
-            ),
-            ("People", grouped(people), "Who wrote them"),
-            (
-                "Time to merge",
-                median_took(&kept).map_or("–".to_owned(), took_said),
-                "The middle time from a pull request's first commit being written to it merging",
-            ),
-        ];
-        let scope = [
-            Some(
-                days.and_then(days_said)
-                    .unwrap_or(format!("Last {ACTIVITY_DAYS} days")),
-            ),
-            person.map(|p| p.name.clone()),
-            area.cloned(),
-        ];
+        let pulls = kept.iter().filter(|l| l.pull).count();
+        let commits = kept.iter().map(|l| l.commits as usize).sum();
         let filtered = days.is_some() || who.is_some() || area.is_some();
+        // How fast, and against as long before, unless filtered, which that has no count of.
+        let compared = (summary.before)
+            .filter(|_| !filtered)
+            .and_then(|before| more_than_before(pulls, before, summary.daily.len()));
+        let said = [median_took(&kept).map(half_merged_within), compared]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
+        // What merged, in a sentence, and how fast under it.
+        let headline = v_flex()
+            .gap(dp(2.))
+            .child(div().text_15().semibold().child(format!(
+                "{}, {} brought in",
+                counted(pulls, "pull request", "pull requests"),
+                counted(commits, "commit", "commits"),
+            )))
+            .when(!said.is_empty(), |el| {
+                el.child(
+                    div()
+                        .text_13()
+                        .text_color(theme.muted_foreground)
+                        .child(sentence(said.join(" · "))),
+                )
+            });
         let solid = has_keys(&self.shipped_focus, window, cx);
         overview_page(
             "shipped",
-            overview_body(
-                "Shipped",
-                scope.into_iter().flatten().collect::<Vec<_>>().join(" · "),
-                theme,
-            )
-            .child(overview_tiles(tiles, theme))
-            .when(kept.is_empty(), |el| {
-                el.child(
-                    faint(
-                        match filtered {
-                            true => "Nothing merged that the filters keep".to_owned(),
-                            false => {
-                                format!("Nothing merged in the last {ACTIVITY_DAYS} days")
-                            }
-                        },
-                        theme,
+            // No title: the headline says what the page is.
+            // One column, its blocks a gap apart, as the frame has them.
+            v_flex()
+                .w_full()
+                .p(dp(24.))
+                .gap(dp(10.))
+                .when(!kept.is_empty(), |el| el.child(headline))
+                .children(self.render_activity(project, upstream, theme, cx))
+                .when(kept.is_empty(), |el| {
+                    el.child(
+                        faint(
+                            match filtered {
+                                true => "Nothing merged that the filters keep".to_owned(),
+                                false => {
+                                    let days = summary.daily.len();
+                                    format!("Nothing merged in the last {days} days")
+                                }
+                            },
+                            theme,
+                        )
+                        .py(dp(8.)),
                     )
-                    .px(dp(14.))
-                    .py(dp(8.)),
+                })
+                // Who and where side by side, as one filters the other, under a line, as the
+                // rest are.
+                .child(row_divider(theme))
+                .child(
+                    overview_sections([
+                        (self.people(project, upstream, solid, cx), 300.),
+                        (
+                            self.areas(project, upstream, &by_who, area, solid, cx),
+                            300.,
+                        ),
+                    ])
+                    .gap_x(dp(24.))
+                    .gap_y(dp(10.)),
                 )
-            })
-            // Largest's titles want the most room, so it's the first to go under.
-            .child(overview_sections([
-                (self.releases(project, upstream, &kept_ids, theme, cx), 320.),
-                (self.areas(project, &by_who, area, solid, cx), 420.),
-                (self.largest(project, summary, &kept, theme, cx), 560.),
-            ])),
+                .children(
+                    [
+                        self.largest(project, summary, &kept, theme, cx),
+                        self.releases(project, upstream, &kept_ids, theme, cx),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|section| [row_divider(theme).into_any_element(), section]),
+                ),
         )
         .track_focus(&self.shipped_focus)
         .on_mouse_down_out(back_to_list(&self.shipped_focus, cx))
         .into_any_element()
     }
 
+    /// Under a list of `total` cut short, Show all, which lists the rest in place; or, once it
+    /// has, Show fewer. Nothing when there's nothing more to show.
+    fn show_all(
+        &self,
+        project: &ProjectId,
+        list: ShippedList,
+        (shown, total): (usize, usize),
+        open: bool,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let theme = Theme::get(cx);
+        if !open && total <= shown {
+            return None;
+        }
+        let label = match open {
+            true => "Show fewer".to_owned(),
+            false => format!("Show all {}", grouped(total)),
+        };
+        let project = project.clone();
+        Some(
+            more_item(("show-all", list as usize), label, open, theme)
+                .build(theme)
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_list(&project, list, cx)))
+                .into_any_element(),
+        )
+    }
+
+    /// Whose commits merged, the most merges first, each with a bar of how many. Clicking one
+    /// filters the history and the rest of this to theirs, shown as a selection, solid while
+    /// this has the focus; Clear lets go of them.
+    fn people(
+        &self,
+        project: &ProjectId,
+        upstream: &Upstream,
+        solid: bool,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let theme = Theme::get(cx);
+        let people = Self::people_counts(upstream);
+        let who = upstream.view.person.as_ref();
+        if people.is_empty() && who.is_none() {
+            return None;
+        }
+        let open = upstream.view.open_lists.contains(&ShippedList::People);
+        let (most, total) = (
+            people.first().map_or(1, |(.., n)| (*n).max(1)),
+            people.len(),
+        );
+        // The one picked stays listed, however few they merged.
+        let listed = |ix: usize, email: &String| open || ix < PEOPLE_SHOWN || who == Some(email);
+        let rows = (people.into_iter().enumerate())
+            .filter(|(ix, (email, ..))| listed(*ix, email))
+            .map(|(ix, (email, name, n))| {
+                let project = project.clone();
+                let on = who == Some(&email);
+                let turned = on && solid;
+                rank_row(("person", ix), name.clone())
+                    .lead(author_avatar(&name, &email, 16., theme))
+                    .selected(on, solid)
+                    .end(rank_bar(n as f32 / most as f32 * 100., turned, theme))
+                    .end(rank_figure(n.to_string(), RankColumn::Count, turned, theme))
+                    .build(theme)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.filter_merged(&project, Some(email.clone()), cx)
+                    }))
+            });
+        let detail = match who {
+            Some(_) => {
+                let project = project.clone();
+                clear_button("people-clear")
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.filter_merged(&project, None, cx)),
+                    )
+                    .into_any_element()
+            }
+            None => rank_caption("merges", RankColumn::Count, theme).into_any_element(),
+        };
+        let more = self.show_all(
+            project,
+            ShippedList::People,
+            (PEOPLE_SHOWN, total),
+            open,
+            cx,
+        );
+        Some(
+            v_flex()
+                .child(rank_heading("People", [detail], theme))
+                .children(rows)
+                .children(more)
+                .into_any_element(),
+        )
+    }
+
     /// The newest releases of those in the days picked, each with how many pull requests it
-    /// carried, and how many more there were.
+    /// carried, and Show all for the rest.
     fn releases(
         &self,
         project: &ProjectId,
@@ -227,49 +387,59 @@ impl Detail {
             .filter(|(r, _)| days.is_none_or(|days| days.contains(&r.day)))
             .collect();
         let first = releases.first()?.0.id;
-        let rest = releases.len().saturating_sub(RELEASES_SHOWN);
-        let rows = (releases.iter().take(RELEASES_SHOWN).enumerate()).map(|(ix, (release, n))| {
+        let open = upstream.view.open_lists.contains(&ShippedList::Releases);
+        let shown = match open {
+            true => releases.len(),
+            false => RELEASES_SHOWN,
+        };
+        let more = self.show_all(
+            project,
+            ShippedList::Releases,
+            (RELEASES_SHOWN, releases.len()),
+            open,
+            cx,
+        );
+        let rows = (releases.iter().take(shown).enumerate()).map(|(ix, (release, n))| {
             let (project, id) = (project.clone(), release.id);
-            list_row(("release", ix), false, theme)
-                .child(small_icon(Icon::Tag).text_color(match release.id == first {
-                    true => theme.primary_text,
-                    false => theme.subtle_foreground,
-                }))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(release.name.clone()),
-                )
-                // At least, when the release before it merged before the days read.
-                .child(overview_column(
-                    match n {
-                        (n, true) => plural(*n, "pull request"),
-                        (n, false) => format!("{n}+ pull requests"),
-                    },
-                    OVERVIEW_COUNT_WIDTH,
-                    theme,
-                ))
-                .child(overview_column(
-                    relative_time(noon(release.day)),
-                    OVERVIEW_TIME_WIDTH,
-                    theme,
-                ))
-                .on_mouse_down(MouseButton::Left, keep_focus_on_press)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_merged(&project, id, window, cx)
-                }))
+            let row = rank_row(("release", ix), release.name.clone());
+            match release.id == first {
+                true => row.lead(icon_at(Icon::Tag, 16.).text_color(theme.primary_text)),
+                false => row.icon(Icon::Tag),
+            }
+            // At least, when the release before it merged before the days read.
+            .end(rank_figure(
+                match n {
+                    (n, true) => n.to_string(),
+                    (n, false) => format!("{n}+"),
+                },
+                RankColumn::Count,
+                false,
+                theme,
+            ))
+            .end(rank_figure(
+                relative_time(noon(release.day)),
+                RankColumn::Time,
+                false,
+                theme,
+            ))
+            .build(theme)
+            .on_mouse_down(MouseButton::Left, keep_focus_on_press)
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.open_merged(&project, id, window, cx)),
+            )
         });
         Some(
             v_flex()
-                .child(overview_heading(
+                .child(rank_heading(
                     "Releases",
-                    faint(plural(releases.len(), "release"), theme),
+                    [
+                        rank_caption("pull requests", RankColumn::Count, theme).into_any_element(),
+                        rank_caption("released", RankColumn::Time, theme).into_any_element(),
+                    ],
                     theme,
                 ))
                 .children(rows)
-                .children(and_more(rest, theme))
+                .children(more)
                 .into_any_element(),
         )
     }
@@ -280,6 +450,7 @@ impl Detail {
     fn areas(
         &self,
         project: &ProjectId,
+        upstream: &Upstream,
         merged: &[&Merge],
         picked: Option<&String>,
         solid: bool,
@@ -292,21 +463,31 @@ impl Detail {
             return None;
         }
         let most = counts.first().map_or(1, |(_, n)| (*n).max(1));
+        let open = upstream.view.open_lists.contains(&ShippedList::Areas);
         // The one picked stays listed, however little merged there.
-        let listed = |ix: usize, area: &String| ix < AREAS_SHOWN || picked == Some(area);
-        let rest = (counts.iter().enumerate())
-            .filter(|(ix, (area, _))| !listed(*ix, area))
-            .count();
+        let listed = |ix: usize, area: &String| open || ix < AREAS_SHOWN || picked == Some(area);
+        let more = self.show_all(
+            project,
+            ShippedList::Areas,
+            (AREAS_SHOWN, counts.len()),
+            open,
+            cx,
+        );
         let rows = (counts.into_iter().enumerate())
             .filter(|(ix, (area, _))| listed(*ix, area))
             .map(|(ix, (area, n))| {
                 let project = project.clone();
-                let label = div().flex_1().min_w_0().truncate().child(area.clone());
-                let bar = div().flex_1().max_w(dp(360.));
-                let on = (picked == Some(&area), solid);
-                share_row(("area", ix), label, bar, (n, most), on, theme).on_click(cx.listener(
-                    move |this, _, _, cx| this.filter_area(&project, Some(area.clone()), cx),
-                ))
+                let on = picked == Some(&area);
+                let turned = on && solid;
+                rank_row(("area", ix), area.clone())
+                    .icon(Icon::Folder)
+                    .selected(on, solid)
+                    .end(rank_bar(n as f32 / most as f32 * 100., turned, theme))
+                    .end(rank_figure(n.to_string(), RankColumn::Count, turned, theme))
+                    .build(theme)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.filter_area(&project, Some(area.clone()), cx)
+                    }))
             });
         let detail = match picked {
             Some(_) => {
@@ -317,13 +498,13 @@ impl Detail {
                     )
                     .into_any_element()
             }
-            None => faint("how many merged there", theme).into_any_element(),
+            None => rank_caption("merges", RankColumn::Count, theme).into_any_element(),
         };
         Some(
             v_flex()
-                .child(overview_heading("Where it merged", detail, theme))
+                .child(rank_heading("Where it merged", [detail], theme))
                 .children(rows)
-                .children(and_more(rest, theme))
+                .children(more)
                 .into_any_element(),
         )
     }
@@ -345,26 +526,24 @@ impl Detail {
             let by = (merge.by.as_ref())
                 .and_then(|email| summary.people.iter().find(|p| p.email == *email));
             let (project, id) = (project.clone(), merge.id);
-            list_row(("largest", ix), false, theme)
-                .child(small_icon(Icon::BranchMerge).text_color(theme.done_text))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(merge.title.clone()),
-                )
-                .children(by.map(|p| author_avatar(&p.name, &p.email, 16., theme).flex_none()))
-                .child(overview_column(
-                    plural(merge.commits as usize, "commit"),
-                    OVERVIEW_COUNT_WIDTH,
+            rank_row(("largest", ix), merge.title.clone())
+                .icon(Icon::Pr)
+                .when_some(by, |row, p| {
+                    row.end(author_avatar(&p.name, &p.email, 16., theme))
+                })
+                .end(rank_figure(
+                    merge.commits.to_string(),
+                    RankColumn::Count,
+                    false,
                     theme,
                 ))
-                .child(overview_column(
+                .end(rank_figure(
                     merge.took.map_or(String::new(), took_said),
-                    OVERVIEW_TIME_WIDTH,
+                    RankColumn::Time,
+                    false,
                     theme,
                 ))
+                .build(theme)
                 .on_mouse_down(MouseButton::Left, keep_focus_on_press)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.open_merged(&project, id, window, cx)
@@ -372,9 +551,12 @@ impl Detail {
         });
         Some(
             v_flex()
-                .child(overview_heading(
+                .child(rank_heading(
                     "Largest",
-                    faint("commits · time to merge", theme),
+                    [
+                        rank_caption("commits", RankColumn::Count, theme).into_any_element(),
+                        rank_caption("to merge", RankColumn::Time, theme).into_any_element(),
+                    ],
                     theme,
                 ))
                 .children(rows)
@@ -387,7 +569,9 @@ impl Detail {
 mod tests {
     use std::collections::{BTreeSet, HashSet};
 
-    use super::{area_counts, carried, median_took, merged_then};
+    use super::{
+        area_counts, carried, half_merged_within, median_took, merged_then, more_than_before,
+    };
     use crate::backend::CommitId;
     use crate::backend::upstream::Merge;
 
@@ -459,6 +643,50 @@ mod tests {
             carried(&[id(1), id(3)], &merges, &crates),
             [(1, true), (0, false)],
             "only those the filters keep"
+        );
+    }
+
+    #[test]
+    fn the_headline_rounds_how_fast_half_merged_up() {
+        let said: Vec<String> = [0, 3599, 3600, 3601, 86_400, 86_401]
+            .into_iter()
+            .map(half_merged_within)
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "Half of them merged within an hour",
+                "Half of them merged within an hour",
+                "Half of them merged within 1 hour",
+                "Half of them merged within 2 hours",
+                "Half of them merged within 1 day",
+                "Half of them merged within 2 days",
+            ],
+            "within means at most, so a part of an hour or a day counts as a whole one"
+        );
+    }
+
+    #[test]
+    fn the_headline_compares_with_as_long_before() {
+        assert_eq!(
+            more_than_before(118, 100, 30).as_deref(),
+            Some("18% more than the 30 days before"),
+            "a rise, rounded to a whole share"
+        );
+        assert_eq!(
+            more_than_before(5, 10, 7).as_deref(),
+            Some("50% fewer than the 7 days before"),
+            "a fall says fewer, not a negative share"
+        );
+        assert_eq!(
+            more_than_before(10, 10, 90).as_deref(),
+            Some("as many as the 90 days before"),
+            "no change says so"
+        );
+        assert_eq!(
+            more_than_before(3, 0, 30),
+            None,
+            "nothing merged before, so there's no share of it to say"
         );
     }
 }

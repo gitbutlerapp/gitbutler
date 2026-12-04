@@ -98,6 +98,31 @@ const PARITY = [
 		values: { end: ["fn meta_part", "fn meta_words"], middle: ["fn meta_path"] },
 	},
 	{
+		component: "RankRow",
+		react: "RankRow.tsx",
+		type: "RankColumn",
+		gpui: "rank_row.rs",
+		values: { count: ["RankColumn::Count"], time: ["RankColumn::Time"] },
+	},
+	{
+		component: "Tag",
+		react: "Tag.tsx",
+		type: "TagSize",
+		gpui: "tag.rs",
+		values: { small: ["TagSize::Small"], regular: ["TagSize::Regular"] },
+	},
+	{
+		component: "ActivityDay",
+		react: "ActivityChart.tsx",
+		type: "ActivityDayVariant",
+		gpui: "activity_chart.rs",
+		values: {
+			solid: ["ActivityDayVariant::Solid"],
+			faint: ["ActivityDayVariant::Faint"],
+			quiet: ["ActivityDayVariant::Quiet"],
+		},
+	},
+	{
 		component: "MetaCount",
 		react: "MetaCount.tsx",
 		type: "MetaCountType",

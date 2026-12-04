@@ -275,7 +275,7 @@ impl Detail {
             .gap(dp(6.))
             // As tall without Clear as with it, a small button's height and the row's foot.
             .child(
-                overview_title("Activity in this worktree", range, theme)
+                overview_title("Activity in this worktree", faint(range, theme).truncate())
                     .min_h(dp(24.))
                     .children(clear),
             )

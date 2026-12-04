@@ -2,23 +2,20 @@
 //! page's filter, or a file or folder's from its menu.
 
 use bstr::ByteSlice;
-use gpui::{AnyElement, Context, div, prelude::*};
+use gpui::Context;
 
-use super::{Picked, Upstream, View, clear_button};
+use super::{Picked, Upstream, View};
 use crate::backend::upstream::PathQuery;
 use crate::detail::Detail;
 use crate::detail::file_list::At;
 use crate::overlays::MenuItem;
 use crate::state::{CodePlace, ProjectId, ProjectTab};
-use crate::theme::Theme;
-use crate::ui::Text;
-use crate::ui::{dp, faint, h_flex};
 
 impl Detail {
     /// Filter the history to the commits that changed the paths of `query`, and nothing else,
     /// or let go of them. What's read so far may hold none of them, so the list starts again
     /// from the target's tip.
-    fn filter_path(
+    pub(super) fn filter_path(
         &mut self,
         project: &ProjectId,
         query: Option<PathQuery>,
@@ -113,41 +110,5 @@ impl Detail {
         if let Some(path) = file {
             self.pending_file = Some(CodePlace::File { path, line: None }.into());
         }
-    }
-
-    /// What the history says while it's filtered to the commits that changed a path, and how to
-    /// let go of that.
-    pub(super) fn render_path_filter(
-        &self,
-        project: &ProjectId,
-        upstream: &Upstream,
-        theme: &Theme,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        let path = match upstream.view.path.as_ref()? {
-            PathQuery::Whole(path) => path.to_str_lossy().into_owned(),
-            PathQuery::Letters(letters) => letters.clone(),
-        };
-        let project = project.clone();
-        Some(
-            h_flex()
-                .flex_none()
-                .mx(dp(14.))
-                .mb(dp(6.))
-                .gap(dp(6.))
-                .child(faint("Changed", theme).flex_none())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_12()
-                        .text_ellipsis_middle()
-                        .child(path),
-                )
-                .child(clear_button("path-filter-clear").on_click(
-                    cx.listener(move |this, _, _, cx| this.filter_path(&project, None, cx)),
-                ))
-                .into_any_element(),
-        )
     }
 }

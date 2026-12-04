@@ -1,0 +1,72 @@
+.chart {
+	display: flex;
+	row-gap: var(--but-space-md);
+	flex-direction: column;
+}
+
+/* The days fill the column's width, so the heading over them starts where they do. Inside the
+   chart, so it wins over RankHeading's own padding whichever stylesheet loads last. */
+.chart .heading {
+	padding-inline: 0;
+}
+
+/* A fieldset, for the days are one control; without its own border and room. A fieldset lays its
+   children out in an anonymous box whose height a percentage can't reach, so each day's column
+   takes the strip's height by name. */
+.days {
+	--days-height: 56px;
+
+	display: flex;
+	column-gap: 3px;
+	min-inline-size: 0;
+	block-size: var(--days-height);
+	margin: 0;
+	padding: 0;
+	border: 0;
+	cursor: var(--control-cursor);
+	touch-action: none;
+	user-select: none;
+}
+
+/* A day's whole column takes the press, so a short bar is as easy to hit as a tall one. */
+.slot {
+	display: flex;
+	flex: 1;
+	align-items: flex-end;
+	min-inline-size: 0;
+	block-size: var(--days-height);
+	cursor: inherit;
+
+	&:focus-visible {
+		border-radius: var(--but-radius-sm);
+		outline: var(--but-focus-ring);
+	}
+}
+
+.day {
+	display: block;
+	flex: 1;
+	border-start-start-radius: var(--but-radius-xs);
+	border-start-end-radius: var(--but-radius-xs);
+}
+
+.solid {
+	background-color: var(--but-primary);
+}
+
+.faint {
+	background-color: var(--but-primary-wash-strong);
+}
+
+.quiet {
+	block-size: 2px;
+	border-start-start-radius: calc(var(--but-radius-xs) / 2);
+	border-start-end-radius: calc(var(--but-radius-xs) / 2);
+	background-color: var(--but-border);
+}
+
+.axis {
+	display: flex;
+	justify-content: space-between;
+	color: var(--but-subtle-foreground);
+}

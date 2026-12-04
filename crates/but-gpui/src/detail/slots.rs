@@ -96,13 +96,25 @@ pub(super) fn picks_slot(
     gesture: impl Fn(&mut Detail, SlotGesture, &mut Context<Detail>) + Clone + 'static,
     cx: &Context<Detail>,
 ) -> Stateful<Div> {
-    let drag = gesture.clone();
     let joined = |next: i64| picked.contains(&slot) && picked.contains(&next);
-    column
+    let column = column
         .when(!joined(slot - 1), |el| el.rounded_l(dp(theme.shape.xs)))
         .when(!joined(slot + 1), |el| el.rounded_r(dp(theme.shape.xs)))
         .when(picked.contains(&slot), |el| el.bg(theme.selected_inactive))
-        .hover(|el| el.bg(theme.hover))
+        .hover(|el| el.bg(theme.hover));
+    slot_gestures(column, slot, gesture, cx)
+}
+
+/// `slot`'s column of a strip, handing `gesture` what the pointer does on it: pressed, ⌘- or
+/// shift-pressed, or moved onto while pressed.
+pub(super) fn slot_gestures(
+    column: Stateful<Div>,
+    slot: i64,
+    gesture: impl Fn(&mut Detail, SlotGesture, &mut Context<Detail>) + Clone + 'static,
+    cx: &Context<Detail>,
+) -> Stateful<Div> {
+    let drag = gesture.clone();
+    column
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
