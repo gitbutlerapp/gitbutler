@@ -2451,6 +2451,10 @@ impl Detail {
                                     .icon(Icon::ArrowDown)
                                     .style(ButtonStyle::Warning)
                                     .fill()
+                                    .busy(
+                                        (this.store.read(cx).updating(&shown))
+                                            .then_some("Updating"),
+                                    )
                                     .dispatch(&crate::app::UpdateFromTarget),
                                 )
                                 .into_any_element(),
