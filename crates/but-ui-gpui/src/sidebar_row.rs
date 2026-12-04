@@ -319,6 +319,15 @@ impl SidebarRow {
         self
     }
 
+    /// Who wrote the commit, as React's `CommitItem` `author`: their picture, 14px, at the row's
+    /// end after its counts, set in 3px either side, so the pictures and a folded merge's stack
+    /// of them line up down the list. Name them in a tooltip on the picture; it's decorative.
+    pub fn author(mut self, picture: impl IntoElement) -> Self {
+        let picture = h_flex().flex_none().px(dp(3.)).child(picture);
+        self.meta.push(Meta::Element(picture.into_any_element()));
+        self
+    }
+
     /// A `MetaCount` of `kind`, saying `tip` under the pointer, drawn as the row is built so it
     /// takes the solid selection's colours.
     pub fn count(
@@ -934,12 +943,13 @@ pub fn branch_item(
 }
 
 /// A commit's glyph and its ink: the hollow glyph while it's only here, the solid one once
-/// pushed, each in its commit token; a merge's glyph; or the warning in amber when it's
+/// pushed, each in its commit token; a merge's glyph, amber upstream and purple integrated, as React's; or the warning in amber when it's
 /// conflicted.
 fn commit_glyph(place: CommitPlace, merge: bool, conflicted: bool) -> (Icon, Ink) {
     match (conflicted, merge, place) {
         (true, _, _) => (Icon::Warning, Ink::Warning),
         (false, true, CommitPlace::Upstream) => (Icon::BranchMerge, Ink::CommitUpstream),
+        (false, true, CommitPlace::Integrated) => (Icon::BranchMerge, Ink::CommitIntegrated),
         (false, true, _) => (Icon::BranchMerge, Ink::Muted),
         (false, false, CommitPlace::Local) => (Icon::Commit, Ink::CommitLocal),
         (false, false, CommitPlace::Pushed) => (Icon::CommitFill, Ink::CommitRemote),
@@ -949,7 +959,7 @@ fn commit_glyph(place: CommitPlace, merge: bool, conflicted: bool) -> (Icon, Ink
 }
 
 /// A commit under its branch: the hollow glyph while it's only here, the solid one once pushed,
-/// each in its commit token; a merge's glyph; or the warning in amber when it's conflicted. It
+/// each in its commit token; a merge's glyph, amber upstream and purple integrated, as React's; or the warning in amber when it's conflicted. It
 /// hangs off its branch's guide, never on its line.
 pub fn commit_item(
     id: impl Into<ElementId>,
@@ -1059,6 +1069,23 @@ pub fn more_item(
         .label(div().min_w_0().truncate().text_13().child(label.into()))
 }
 
+/// A list's sticky header, as but-ui-react's `ListStickyHeader`: the [`group_label`] of the group
+/// the list is scrolled into, `label`, pinned over the list's top on the `muted` band with a
+/// `border` rule under it, so the rows read as passing under it. The line across the list's top
+/// edge while it's scrolled is the host's, and stays put as the band is pushed. Its host draws it only while that
+/// group's own label has scrolled away, and places it, as wide as the list, its label set in 8px
+/// where the list's rows are.
+pub fn list_sticky_header(label: impl IntoElement, theme: &Theme) -> Div {
+    h_flex()
+        .w_full()
+        .flex_none()
+        .px(dp(8.))
+        .bg(theme.muted)
+        .border_b_1()
+        .border_color(theme.border)
+        .child(div().flex_grow(1.).min_w_0().child(label))
+}
+
 /// How tall a [`row_divider`] is.
 pub const ROW_DIVIDER: f32 = 14.;
 
@@ -1074,7 +1101,10 @@ pub fn row_divider(theme: &Theme) -> Div {
     )
 }
 
-/// The label over a group of pages: its name, small and quiet, so the pages under it read first.
+/// The label over a group of pages, as but-ui-react's `GroupLabel`: its name, small and quiet, so
+/// the pages under it read first. With `folded` it is the button that folds them; without, it only
+/// names them, and takes no ground under the pointer. [`SidebarRow::action`] puts small buttons for
+/// the whole group at its end, as React's `trailing`.
 pub fn group_label(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -1086,7 +1116,7 @@ pub fn group_label(
     let row = match folded {
         Some(true) => row.fold(Fold::Folded),
         Some(false) => row.fold(Fold::Open),
-        None => row,
+        None => row.quiet(),
     };
     let row = match icon {
         Some(icon) => row.icon(icon, theme),

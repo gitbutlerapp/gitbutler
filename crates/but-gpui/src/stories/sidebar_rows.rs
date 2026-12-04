@@ -371,7 +371,7 @@ fn upstream(heading_open: bool, branch_open: bool, theme: &Theme) -> Div {
     let card_ix = usize::from(heading_open) + 2 * usize::from(branch_open);
     let pavel = ("Pavel Laptev", "pavel@example.com");
     let kiril = ("Kiril Videlov", "kiril@example.com");
-    let face = |(name, email): (&str, &str)| author_avatar(name, email, 14., theme).mx(dp(3.));
+    let face = |(name, email): (&str, &str)| author_avatar(name, email, 14., theme);
     let fold = |open: bool| match open {
         true => Fold::Open,
         false => Fold::Folded,
@@ -434,11 +434,11 @@ fn upstream(heading_open: bool, branch_open: bool, theme: &Theme) -> Div {
                 ),
                 (
                     4,
-                    upstream("fix", "fix: retry on timeout", false).meta(face(kiril)),
+                    upstream("fix", "fix: retry on timeout", false).author(face(kiril)),
                 ),
                 (
                     3,
-                    upstream("test", "test: cover a stalled transfer", false).meta(face(pavel)),
+                    upstream("test", "test: cover a stalled transfer", false).author(face(pavel)),
                 ),
             ]);
         }

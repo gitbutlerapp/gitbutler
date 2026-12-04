@@ -12,6 +12,7 @@
 //! how `apps/but-ui-pantry/scripts/gpui-shots.mjs` shoots it for the pantry.
 
 mod activity;
+mod activity_chart;
 mod avatar;
 mod badge;
 mod button;
@@ -32,6 +33,7 @@ mod meta_count;
 mod meta_part;
 mod popover;
 mod radio;
+mod rank;
 mod review;
 mod rows;
 mod segmented;
@@ -43,6 +45,7 @@ mod status_bar;
 mod switch;
 mod switch_button;
 mod tabs;
+mod tag;
 mod toasts;
 mod toggle_group;
 
@@ -144,7 +147,8 @@ struct Example {
 
 /// Every story's examples.
 fn examples() -> impl Iterator<Item = Example> {
-    (avatar::EXAMPLES.into_iter())
+    (activity_chart::EXAMPLES.into_iter())
+        .chain(avatar::EXAMPLES)
         .chain(badge::EXAMPLES)
         .chain(button::EXAMPLES)
         .chain(byline::EXAMPLES)
@@ -158,12 +162,14 @@ fn examples() -> impl Iterator<Item = Example> {
         .chain(meta_count::COUNT_EXAMPLES)
         .chain(meta_count::STATUS_EXAMPLES)
         .chain(meta_part::EXAMPLES)
+        .chain(rank::EXAMPLES)
         .chain(sidebar_rows::EXAMPLES)
         .chain(sidebar_rows::BRANCH_EXAMPLES)
         .chain(sidebar_rows::TERMINAL_EXAMPLES)
         .chain(split_preview::EXAMPLES)
         .chain(status_bar::EXAMPLES)
         .chain(tabs::EXAMPLES)
+        .chain(tag::EXAMPLES)
         .chain(toasts::EXAMPLES)
 }
 
@@ -218,6 +224,11 @@ impl Gallery {
         }
         let stories = vec![
             story("Activity", activity::ActivityStory::default(), cx),
+            story(
+                "Activity chart",
+                activity_chart::ActivityChartStory::default(),
+                cx,
+            ),
             story("Avatar", avatar::AvatarStory, cx),
             story("Badge", badge::BadgeStory, cx),
             story("Button", button::ButtonStory, cx),
@@ -241,6 +252,7 @@ impl Gallery {
             story("Popover and modal", popover::PopoverStory, cx),
             story("Pull request state", review::ReviewStory, cx),
             story("Radio", radio::RadioStory::default(), cx),
+            story("Ranked lists", rank::RankStory, cx),
             story("Segmented", segmented::SegmentedStory::default(), cx),
             story("Select", select::SelectStory, cx),
             story("Sidebar rows", sidebar_rows::SidebarRowsStory, cx),
@@ -254,6 +266,7 @@ impl Gallery {
                 cx,
             ),
             story("Tabs", tabs::TabsStory::default(), cx),
+            story("Tags and filters", tag::TagStory, cx),
             story("Toasts", toasts::ToastsStory, cx),
             story(
                 "Toggle group",
@@ -563,7 +576,7 @@ fn solo(example: Example, theme: &Theme, dark: bool) -> Div {
 
 /// The docs site's ground under an example, `.docs-page-canvas` in but-ui-react's
 /// `docs/site.css`: `--but-disabled`, and in dark 65% `--but-background` mixed into it.
-fn docs_ground(dark: bool) -> Hsla {
+pub(super) fn docs_ground(dark: bool) -> Hsla {
     use crate::theme::tokens::{BACKGROUND, DISABLED};
     // One of a token's red, green and blue, in this appearance; tokens are RGBA.
     let channel = |[light, dark_value]: [u32; 2], shift: u32| {
