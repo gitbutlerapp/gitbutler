@@ -15,6 +15,10 @@ icon its own color; to change it in a state, change its container's.
 **Sizing.** Size is owned by CSS (`--icon-size`, default 16px), not the asset.
 Don't size an icon by editing the SVG.
 
+**A glyph in a row is 14.** A sidebar row's, a ranked row's, a file's: the row
+sets it, so a caller passes a plain `Icon` and never sizes it. Headers,
+buttons and fields keep 16.
+
 **A glyph means one thing.** Where a glyph has a job, use it for that job and
 nothing else, so it reads the same everywhere:
 
@@ -22,6 +26,13 @@ nothing else, so it reads the same everywhere:
   as a project's or a branch's overview.
 - `history` is the operations history: the list of what was done that can be
   taken back. A plain time, as when a commit was made, takes `clock`.
+- `filter` is narrowing the list on screen by typing: it leads every list's
+  filter field, and it's the button that opens one, as a file list's header.
+- `mixer` is a menu of what a list shows: whose branches, how recent, how it's
+  grouped or sorted. Beside a filter field it's the field's menu, never a
+  second `filter`.
+- `search` is finding what isn't on screen, as a popup's or the command
+  palette's field. A field that only narrows the list under it takes `filter`.
 
 **The exception: file icons.** `packages/but-ui-react/src/file-icons/` holds
 language/filetype glyphs in their brand colors (the Rust gear, the TypeScript

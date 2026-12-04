@@ -1108,6 +1108,76 @@ export const NavItem: FC<
 	);
 };
 
+/** What an operation did, as the history's filter menu sorts operations: its glyph's tint. */
+export type OperationKind =
+	| "commit"
+	| "rewrite"
+	| "discard"
+	| "take-back"
+	| "branch"
+	| "update"
+	| "snapshot"
+	| "other";
+
+/**
+ * One operation in a project's history, the list of what was done that can be taken back: what
+ * it did as a glyph (`icon`, named by `iconTooltip` on hover) and what it was done to (`title`),
+ * under its day's {@link GroupLabel}. Who did it and when are its page's, in the header beside
+ * the list: the row stays its glyph and its name, so the names run as far as the list is wide.
+ *
+ * `kind` tints the glyph by what the operation did, as the filter menu sorts them: green for a
+ * commit or an update from upstream, blue for a rewrite (an amend, a squash, a moved commit), red
+ * for a discard (an undone commit too), amber for a take-back (a restore, or a step back with
+ * ⌘Z), muted for a branch or a snapshot, subtle for the rest: each its hue's mark, which a solid
+ * selection takes in the other scheme, as a pull request's glyph does.
+ *
+ * When nothing says what an operation was done to, `title` is its name ("Discarded changes") and
+ * `said={false}` quiets it, so the operations that name their target read first. It sits in a
+ * side list's rows, never loose; a press selects it, and a right-click opens its menu.
+ *
+ * @figma `state=selected` is the fill a focused list shows; `selected-inactive` the quiet one, as
+ * on every sidebar row. `kind` tints the glyph and draws its usual one; swap the glyph for what
+ * the operation did, as an undone commit's `undo` under `kind=discard`. Set the title in
+ * `subtle-foreground` for `said={false}`.
+ * @import import { OperationItem } from "@gitbutler/but-ui-react/SidebarRow.tsx";
+ */
+export const OperationItem: FC<
+	{
+		title: string;
+		icon: IconName;
+		kind: OperationKind;
+		/** Names what the operation did, over its glyph: "Amended a commit". */
+		iconTooltip?: ReactNode;
+		/** `false` while `title` only names the operation, quieted under the ones that name a target. */
+		said?: boolean;
+	} & Omit<
+		RowProps,
+		"depth" | "guides" | "folded" | "onToggleFolded" | "meta" | "actions" | "busy" | "glyphAction"
+	>
+> = ({ title, icon, kind, iconTooltip, said = true, tooltip, ...props }) => {
+	const glyph = (
+		<span className={styles.operationGlyph} data-kind={kind}>
+			<Icon name={icon} />
+		</span>
+	);
+	return (
+		<Row
+			{...props}
+			name={title}
+			rowClassName={styles.operation}
+			icon={iconTooltip === undefined ? glyph : <Tooltip content={iconTooltip}>{glyph}</Tooltip>}
+			label={
+				<Name
+					tooltip={tooltip}
+					className={classes("text-13", styles.name, !said && styles.operationUnsaid)}
+				>
+					{title}
+				</Name>
+			}
+		/>
+	);
+};
+
 /**
  * A row still loading, in its place: a bone where its glyph goes and one for its name (`width`),
  * at a row's height, so the card holds its shape and nothing moves as the rows land. Draw a few, of

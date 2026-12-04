@@ -21,3 +21,10 @@ more are past it, so the list under them never moves down.
 **A tag names the pick, with its glyph.** The area's folder, the person's
 `Avatar`, the activity's chart for days: the same glyph the pick has where it
 was made, and its name as there ("crates/but-gpui", "10 – 14 Nov").
+
+**What the list shows is the menu after the field.** Picks that aren't words,
+such as whose branches or how recent, go in a `Menu` behind a ghost button
+with the `mixer` glyph after the field. While they leave some of the list out
+the button stays pressed, so the list says it's narrowed even with the menu
+shut. The field keeps `filter`; two `filter` glyphs side by side would mean two
+things with one mark (Icons note).

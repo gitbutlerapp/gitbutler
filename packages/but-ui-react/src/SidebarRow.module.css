@@ -60,10 +60,15 @@
 		color: var(--but-inverse-subtle-foreground);
 	}
 
+	.operationUnsaid {
+		color: var(--but-inverse-muted-foreground);
+	}
+
 	/* A pull request's state colours its glyph and a merged title. The opposite scheme makes those
 	   light-dark() colours resolve to their inverted values, as Badge and MetaCount do. */
 	.branchGlyph,
 	.missingGlyph,
+	.operationGlyph,
 	.conflicted,
 	.unread,
 	.local,
@@ -822,4 +827,37 @@ button.nav {
 	padding-inline: 8px;
 	border-bottom: 1px solid var(--but-border);
 	background: var(--but-muted);
+}
+
+/* An operation's glyph, in the mark of what it did, as the history's filter menu sorts them. */
+.operationGlyph {
+	display: flex;
+	color: var(--but-subtle-foreground);
+
+	&[data-kind="commit"],
+	&[data-kind="update"] {
+		color: var(--but-success-mark);
+	}
+
+	&[data-kind="rewrite"] {
+		color: var(--but-info-mark);
+	}
+
+	&[data-kind="discard"] {
+		color: var(--but-danger-mark);
+	}
+
+	&[data-kind="take-back"] {
+		color: var(--but-warning-mark);
+	}
+
+	&[data-kind="branch"],
+	&[data-kind="snapshot"] {
+		color: var(--but-muted-foreground);
+	}
+}
+
+/* Its name alone, when nothing says what it was done to, two steps under the rest. */
+.operationUnsaid {
+	color: var(--but-subtle-foreground);
 }

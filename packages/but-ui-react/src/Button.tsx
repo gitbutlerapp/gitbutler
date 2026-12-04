@@ -113,7 +113,8 @@ const useOnFor = (on: boolean, delay: number) => {
  * `getButtonClassName` instead; to make a Base UI trigger one, pass this as its `render`.
  *
  * @figma `state` is the drawing's only: hover is the button under the pointer, which the code
- * draws from CSS rather than a prop.
+ * draws from CSS rather than a prop. `state=pressed`, on the regular ghost, is a toggle that's on,
+ * as a list's filter menu while its picks narrow the list: `data-pressed` in the code.
  * @see packages/but-ui/design/components/buttons.md
  * @see packages/but-ui/design/foundations/emphasis.md
  * @import import { Button } from "@gitbutler/but-ui-react/Button.tsx";

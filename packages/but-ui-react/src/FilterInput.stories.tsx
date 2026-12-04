@@ -2,6 +2,7 @@ import { useState, type FC } from "react";
 import { stories } from "../stories/stories.ts";
 import { FilterInput } from "./FilterInput.tsx";
 import type { IconName } from "./iconNames.ts";
+import { MenuRadioGroup, MenuRadioItem } from "./Menu.tsx";
 import { Tag } from "./Tag.tsx";
 
 const core = (node: string) =>
@@ -73,4 +74,49 @@ export const Overflowing = meta.story({
 			]}
 		/>
 	),
+});
+
+const BranchFilters: FC<{ whose?: string; recency?: string }> = (initial) => {
+	const [whose, setWhose] = useState(initial.whose ?? "everyone");
+	const [recency, setRecency] = useState(initial.recency ?? "any");
+	// On the list's own ground, 10 in as over the branches, where the pressed button shows.
+	return (
+		<div style={{ padding: 10, background: "var(--but-background)" }}>
+			<FilterInput
+				placeholder="Filter branches"
+				aria-label="Filter branches"
+				menuLabel="Branch filters"
+				narrowed={whose !== "everyone" || recency !== "any"}
+				menu={
+					<>
+						<MenuRadioGroup label="Whose" value={whose} onValueChange={setWhose}>
+							<MenuRadioItem value="everyone">Everyone's</MenuRadioItem>
+							<MenuRadioItem value="mine">Mine</MenuRadioItem>
+						</MenuRadioGroup>
+						<MenuRadioGroup label="How recent" value={recency} onValueChange={setRecency}>
+							<MenuRadioItem value="any">Any time</MenuRadioItem>
+							<MenuRadioItem value="week">This week</MenuRadioItem>
+							<MenuRadioItem value="month">Last 30 days</MenuRadioItem>
+						</MenuRadioGroup>
+					</>
+				}
+			/>
+		</div>
+	);
+};
+
+/**
+ * The branches list's field: the words typed narrow it, and the mixer's menu after it picks whose
+ * branches and how recent. Pick something other than everyone's, any time, and the button stays
+ * pressed.
+ */
+export const WithMenu = meta.story({
+	parameters: { design: { type: "figma", url: core("5888-98151") }, width: 393 },
+	render: () => <BranchFilters />,
+});
+
+/** The menu's picks leave some branches out, so its button stays pressed. */
+export const Narrowed = meta.story({
+	parameters: { design: { type: "figma", url: core("5888-98151") }, width: 393 },
+	render: () => <BranchFilters whose="mine" />,
 });

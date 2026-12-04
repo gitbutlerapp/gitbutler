@@ -497,7 +497,7 @@ const found = (text: string, query: string): Array<[number, number]> => {
 };
 
 /**
- * The search button turns the header into the filter field in place, so narrowing the list costs
+ * The filter button turns the header into the filter field in place, so narrowing the list costs
  * no height; the cross or Escape brings the header back. Each row underlines what the query found
  * in its name or folder, so it's clear why it's listed, and the field's end says how many it kept.
  */
