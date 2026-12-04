@@ -305,8 +305,14 @@ pub(super) fn target_commit(
     })
 }
 
-/// How many days back the project's page counts the target's activity.
+/// How many days back the project's page counts the target's activity, unless it's asked
+/// for another period.
 pub const ACTIVITY_DAYS: usize = 30;
+
+/// A walk of first parents only ignores a time cutoff, so it stops itself rather than reading
+/// the whole history. One commit from before where it stops doesn't stop it, as a test's fixed
+/// clock can date one wrong with the window going on past it, but a run of `OLD_RUN` does.
+const OLD_RUN: usize = 64;
 
 const DAY: i64 = 24 * 60 * 60;
 
@@ -337,7 +343,7 @@ fn offset_at(seconds: i64) -> i64 {
 #[derive(Debug, Clone, Default)]
 pub struct Overview {
     /// How many commits merged into the target's own line, as its history lists them, each of
-    /// the last [`ACTIVITY_DAYS`] days here, oldest first.
+    /// the days asked for, up to today here, oldest first.
     pub daily: Vec<u32>,
     /// Whose commits merged into it in those days, merge commits left out, the most merges
     /// first.
@@ -348,6 +354,9 @@ pub struct Overview {
     pub releases: Vec<Release>,
     /// The day the first of `daily` counts, as [`day_of`] numbers days.
     pub first_day: i64,
+    /// How many pull requests merged in as many days before those, as [`Merge::pull`] counts
+    /// them; nothing when the target's history doesn't reach back that far.
+    pub before: Option<u32>,
 }
 
 /// A commit merged into the target's own line: one of its own, or a merge bringing others
@@ -395,9 +404,10 @@ pub struct Person {
     pub merged: HashSet<CommitId>,
 }
 
-/// The target summed up as of `now`, in seconds since the epoch, or nothing without one. A
-/// commit that can't be read is left out rather than failing the rest.
-pub fn overview(path: &Path, now: i64) -> Result<Option<Overview>> {
+/// The target summed up over the last `days` days as of `now`, in seconds since the epoch, or
+/// nothing without one. A commit that can't be read is left out rather than failing the rest.
+pub fn overview(path: &Path, now: i64, days: usize) -> Result<Option<Overview>> {
+    let days = days.max(1);
     let ctx = open(path)?;
     let repo = ctx.repo.get()?;
     // By its full name, as a tag or a branch can have its short one.
@@ -408,20 +418,16 @@ pub fn overview(path: &Path, now: i64) -> Result<Option<Overview>> {
         return Ok(None);
     };
     let tip = repo.find_commit(tip)?;
-    let first_day = day_of(now) - (ACTIVITY_DAYS as i64 - 1);
+    let first_day = day_of(now) - (days as i64 - 1);
     let since = day_start(first_day);
-    let mut daily = vec![0; ACTIVITY_DAYS];
+    let mut daily = vec![0; days];
     let mut people: Vec<Person> = Vec::new();
     let mut merges = Vec::new();
     // People go by the names and emails `.mailmap` gives them, as one with a work and a
     // personal email is one person.
     let mailmap = repo.open_mailmap();
-    // A walk of first parents only ignores a time cutoff, so it stops itself rather than
-    // reading the whole history. One commit from before the window doesn't stop it, as a
-    // test's fixed clock can date one wrong with the window going on past it, but a run of
-    // `OLD_RUN` does. One with a commit from the window after it stays in the line, so a later
-    // merge doesn't take what it brought.
-    const OLD_RUN: usize = 64;
+    // The walk stops after a run of `OLD_RUN` from before the window. One with a commit from
+    // the window after it stays in the line, so a later merge doesn't take what it brought.
     let mut line = Vec::new();
     let mut old = 0;
     for commit in (repo.rev_walk([tip.id]).first_parent_only().all()?)
@@ -438,12 +444,12 @@ pub fn overview(path: &Path, now: i64) -> Result<Option<Overview>> {
     let mut brought = brought_in(&repo, tip.id, &line)?;
     // One dated before the window, or with no date to read, counts on the day the commit
     // after it merged, as it was on the line by then.
-    let mut later = ACTIVITY_DAYS - 1;
+    let mut later = days - 1;
     for merged in &line {
         let day = (merged.time().ok())
             .and_then(|time| usize::try_from(day_of(time.seconds) - first_day).ok())
             // A clock ahead of this one counts as today.
-            .map_or(later, |day| day.min(ACTIVITY_DAYS - 1));
+            .map_or(later, |day| day.min(days - 1));
         later = day;
         if let Some(count) = daily.get_mut(day) {
             *count += 1;
@@ -462,7 +468,7 @@ pub fn overview(path: &Path, now: i64) -> Result<Option<Overview>> {
             let at = match people.iter().position(|person| person.email == email) {
                 Some(at) => at,
                 None => {
-                    let daily = vec![0; ACTIVITY_DAYS];
+                    let daily = vec![0; days];
                     let merged = HashSet::new();
                     people.push(Person {
                         name,
@@ -492,6 +498,13 @@ pub fn overview(path: &Path, now: i64) -> Result<Option<Overview>> {
         ));
     }
     let releases = releases(&repo, &merges);
+    let before = pulls_between(
+        &repo,
+        tip.id,
+        line.len(),
+        day_start(first_day - days as i64),
+        since,
+    );
     people.sort_by_key(|person| std::cmp::Reverse(person.daily.iter().sum::<u32>()));
     Ok(Some(Overview {
         daily,
@@ -499,7 +512,46 @@ pub fn overview(path: &Path, now: i64) -> Result<Option<Overview>> {
         merges,
         releases,
         first_day,
+        before,
     }))
+}
+
+/// How many pull requests merged into the target's own line from `since` until `until`, in
+/// seconds since the epoch, past the newest `skip` of its commits: merges, and commits whose
+/// message names the one they merged, as [`Merge::pull`] counts them. Nothing when its history
+/// starts after `since`, or can't be read.
+fn pulls_between(
+    repo: &gix::Repository,
+    tip: gix::ObjectId,
+    skip: usize,
+    since: i64,
+    until: i64,
+) -> Option<u32> {
+    let walk = repo.rev_walk([tip]).first_parent_only().all().ok()?;
+    let (mut pulls, mut old) = (0, 0);
+    for commit in walk.filter_map(|info| info.ok()?.object().ok()).skip(skip) {
+        let Ok(time) = commit.time().map(|time| time.seconds) else {
+            continue;
+        };
+        if time < since {
+            old += 1;
+            if old == OLD_RUN {
+                return Some(pulls);
+            }
+            continue;
+        }
+        old = 0;
+        let message =
+            (commit.message_raw().ok()).map_or(String::new(), |m| m.to_str_lossy().into());
+        let named = || {
+            but_forge::merged_review_from_message(&but_forge::ForgeName::GitHub, &message).is_some()
+        };
+        if time < until && (commit.parent_ids().count() > 1 || named()) {
+            pulls += 1;
+        }
+    }
+    // The history ended: it reaches back far enough when what ended it was older.
+    (old > 0).then_some(pulls)
 }
 
 /// What each merge of `line`, the target's own commits from `tip` back, newest first, brought
@@ -1967,7 +2019,9 @@ refs/heads/wt
             commit(now - 5 * DAY);
 
             crate::backend::settings::set_target(path, &full("refs/heads/main")).unwrap();
-            let summed = overview(path, now).unwrap().expect("a target");
+            let summed = overview(path, now, ACTIVITY_DAYS)
+                .unwrap()
+                .expect("a target");
             let counted: Vec<(usize, u32)> = (summed.daily.iter().copied().enumerate())
                 .filter(|(_, n)| *n > 0)
                 .collect();
@@ -2063,7 +2117,9 @@ refs/heads/wt
             commit("Ann", now - 60);
 
             crate::backend::settings::set_target(path, &full("refs/heads/main")).unwrap();
-            let summed = overview(path, now).unwrap().expect("a target");
+            let summed = overview(path, now, ACTIVITY_DAYS)
+                .unwrap()
+                .expect("a target");
             assert_eq!(summed.daily.len(), ACTIVITY_DAYS, "a bar a day");
             assert_eq!(
                 summed.daily.iter().sum::<u32>(),
@@ -2072,6 +2128,24 @@ refs/heads/wt
                  they brought, and not the commit from before the window"
             );
             assert_eq!(summed.daily[ACTIVITY_DAYS - 1], 1, "the last day is today");
+            assert_eq!(
+                summed.before, None,
+                "the history starts in the 30 days before, so there's nothing to compare with"
+            );
+            let week = overview(path, now, 7).unwrap().expect("a target");
+            assert_eq!(week.daily.len(), 7, "a bar a day of the period asked for");
+            assert_eq!(
+                week.before,
+                Some(0),
+                "nothing merged in the week before, and the history reaches back past it"
+            );
+            let repo = gix::open(path).unwrap();
+            let tip = repo.rev_parse_single("main").unwrap().detach();
+            assert_eq!(
+                super::pulls_between(&repo, tip, 0, now - DAY, now),
+                Some(2),
+                "both merges of the last day count, and the commits beside them don't"
+            );
             let people: Vec<(&str, &str, u32)> = (summed.people.iter())
                 .map(|p| (p.name.as_str(), p.email.as_str(), p.daily.iter().sum()))
                 .collect();
@@ -2143,7 +2217,9 @@ refs/heads/wt
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_secs() as i64;
-            let summed = overview(path, now).unwrap().expect("a target");
+            let summed = overview(path, now, ACTIVITY_DAYS)
+                .unwrap()
+                .expect("a target");
             let people: Vec<(&str, u32)> = (summed.people.iter())
                 .map(|p| (p.email.as_str(), p.daily.iter().sum()))
                 .collect();

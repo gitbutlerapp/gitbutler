@@ -345,7 +345,7 @@ impl Detail {
                 .child(age_column(commit.created_at, theme))
         });
         let commits_section = v_flex()
-            .child(overview_heading("Recent commits", div(), theme))
+            .child(overview_heading("Recent commits", [], theme))
             .when(recent.is_empty(), |el| {
                 el.child(nothing("No commits there", theme))
             })
@@ -370,7 +370,7 @@ impl Detail {
                 ))
         });
         let files_section = v_flex()
-            .child(overview_heading("Uncommitted", div(), theme))
+            .child(overview_heading("Uncommitted", [], theme))
             .when(changed.is_empty(), |el| {
                 el.child(nothing("Nothing uncommitted there", theme))
             })

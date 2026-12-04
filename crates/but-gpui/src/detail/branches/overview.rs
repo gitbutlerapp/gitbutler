@@ -21,7 +21,10 @@ use crate::state::{BranchStatus, ProjectId, Selection};
 use crate::theme::Theme;
 use crate::ui::Text;
 use crate::ui::person::author_avatar;
-use crate::ui::{Icon, Tooltip, dp, faint, h_flex, list_row, plural, review, small_icon, v_flex};
+use crate::ui::{
+    Icon, RankColumn, Tooltip, dp, faint, h_flex, list_row, plural, rank_caption, review,
+    small_icon, v_flex,
+};
 
 /// How many of the busiest branches get a lane.
 const LANES: usize = 7;
@@ -205,7 +208,7 @@ impl Detail {
             .gap(dp(6.))
             .child(overview_heading(
                 "Cooking",
-                faint("commits a day", theme),
+                [rank_caption("commits a day", RankColumn::Count, theme).into_any_element()],
                 theme,
             ))
             .when(cooking_lanes.is_empty(), |el| {
@@ -217,7 +220,10 @@ impl Detail {
                 .gap(dp(6.))
                 .child(overview_heading(
                     "Gone quiet",
-                    faint("no commits for a week", theme),
+                    [
+                        rank_caption("no commits for a week", RankColumn::Count, theme)
+                            .into_any_element(),
+                    ],
                     theme,
                 ))
                 .children(quiet_lanes)

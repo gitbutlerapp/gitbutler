@@ -15,12 +15,12 @@ mod changed_path;
 mod shipped;
 
 use super::panes::{
-    Crumb, CrumbTo, LIST_MIN_HEIGHT, clear_button, list_heading, measured, message_body, meta_item,
-    meta_row, not_found, reveal_side_row, rows_under, side_header, side_list, step_from,
-    title_text, unfinished_banner,
+    Crumb, CrumbTo, LIST_MIN_HEIGHT, measured, message_body, meta_item, meta_row, not_found,
+    page_title, reveal_side_row, rows_under, side_header, side_list, step_from, title_text,
+    unfinished_banner,
 };
 use super::pull_request::{TABS_HEIGHT, tabs_id};
-use super::slots::{SlotGesture, SlotPick, ends_drag, picks_slot};
+use super::slots::{SlotGesture, SlotPick, ends_drag, slot_gestures};
 use super::{Detail, PageFold};
 use crate::app::{CopyCommitId, OpenPullRequest};
 use crate::backend::upstream::{self, ACTIVITY_DAYS, Overview, PathQuery, Person, TargetCommit};
@@ -36,16 +36,14 @@ use crate::ui::emoji::ProjectIcon;
 use crate::ui::fold::inert;
 use crate::ui::markdown;
 use crate::ui::meta_path;
-use crate::ui::person::{byline, byline_avatar};
+use crate::ui::person::{author_avatar, byline, byline_avatar};
 use crate::ui::{
-    ButtonStyle, Icon, Tab, Tooltip, age_column, button, dp, error_summary, faint, fixed,
-    fold_button, guide, h_flex, icon, list_row, muted, plural, quiet, resize_handle, resize_pane,
-    section_label, shortcut, shown_row, side_row, small_icon, tab, tabs, v_flex,
+    ButtonStyle, CommitPlace, Fold, Guide, Icon, SidebarRow, Tab, Tooltip, activity_chart,
+    age_column, button, commit_item, dp, error_summary, field_leading, filter_input, fixed,
+    group_label, h_flex, icon, icon_button, list_row, list_sticky_header, loading_item, more_item,
+    muted, plural, quiet, resize_handle, resize_pane, row_divider, shortcut, shown_row,
+    sidebar_row, small_icon, tab, tabs, tag, v_flex,
 };
-
-/// Where the middle of a merge's chevron sits in its row: the row's padding and half the
-/// chevron's step.
-const FOLD_MIDDLE: f32 = 8. + 7.;
 
 /// What the page opens on: what merged lately, even when nothing did, once the target's
 /// summed up, else the newest commit.
@@ -81,6 +79,32 @@ fn target_text(commit: &TargetCommit) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     shown.trim().to_owned()
+}
+
+/// The branch a merge brought in: its pull request's, else as its message names it, as
+/// "Merge pull request #1 from owner/branch" or "Merge branch 'branch'".
+fn merged_branch(commit: &TargetCommit) -> Option<String> {
+    if !commit.merge {
+        return None;
+    }
+    if let Some(review) = &commit.review
+        && !review.source_branch.is_empty()
+    {
+        return Some(review.source_branch.clone());
+    }
+    named_in(&commit.title).map(str::to_owned)
+}
+
+/// The branch a merge's `title` names, as Git and GitHub write it.
+fn named_in(title: &str) -> Option<&str> {
+    let title = title.trim();
+    if let Some(rest) = title.strip_prefix("Merge pull request #") {
+        let from = rest.split_once(" from ")?.1.split_whitespace().next()?;
+        // The owner, then the branch, whose own name can hold slashes.
+        return Some(from.split_once('/').map_or(from, |(_, branch)| branch));
+    }
+    let rest = title.strip_prefix("Merge branch '")?;
+    Some(rest.split_once('\'')?.0)
 }
 
 /// What a target commit is called: the pull request it merged, by its title,
@@ -178,6 +202,8 @@ struct View {
     /// Only the commits that changed these paths are read.
     path: Option<PathQuery>,
     open_merges: HashSet<CommitId>,
+    /// The Shipped lists Show all has listed in full.
+    open_lists: HashSet<shipped::ShippedList>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -190,6 +216,12 @@ enum Paging {
 
 enum Row {
     Heading(String),
+    /// Over the commits not in the workspace yet, with Update.
+    Incoming,
+    /// Under those, the button that brings them in, with how many.
+    Update(usize),
+    /// Between those and the rest.
+    Divider,
     Commit(usize),
     /// A merge's commit, by the merge's index and its own among those it merged.
     Merged(usize, usize),
@@ -270,7 +302,8 @@ impl Detail {
                 // What merged lately takes longest, so it's read beside the page rather than
                 // after it.
                 std::thread::scope(|scope| {
-                    let summary = newest.then(|| scope.spawn(|| upstream::overview(&path, now)));
+                    let summary = newest
+                        .then(|| scope.spawn(|| upstream::overview(&path, now, ACTIVITY_DAYS)));
                     let (mut commits, mut more) = match &changing {
                         Some(query) => {
                             upstream::target_commits_changing(&path, query, after, limit)?
@@ -817,6 +850,117 @@ impl Detail {
             .into_any_element()
     }
 
+    /// A target commit opened on the project's page, over its tabs and diff, as but-ui-react's
+    /// `ViewHeader` led by a back button: a merge by the branch it brought in, else by its
+    /// title, with the rest of its message behind a button; then how many commits a merge
+    /// brought in, who wrote it and when, and its ID. With `tabbed`, the tabs under it close
+    /// it, so it draws no rule of its own.
+    pub(super) fn render_opened_target(
+        &self,
+        project: &ProjectId,
+        commit: &TargetCommit,
+        tabbed: bool,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        // Folded, it's as tall whatever the commit, so picking another moves nothing below.
+        const LINE: f32 = 20.;
+        let upstream = self.upstream_for(project);
+        let merge = self.selected_target_commit(project).map(|c| c.id);
+        let merged = upstream.and_then(|u| u.merged_pick);
+        // Back where Esc goes, while there's a Shipped to go back to: its arrow on the header's
+        // edge, as the button's inset pulls it out.
+        let back = (upstream.is_some_and(|u| u.summary.is_some())).then(|| {
+            div().h(dp(22.)).ml(dp(-6.)).flex().items_center().child(
+                icon_button("target-back", Icon::ArrowLeft)
+                    .tooltip_with_key("Back to Shipped", Some("Esc".into()))
+                    .on_click(cx.listener(|this, _, _, cx| _ = this.close_opened_target(cx))),
+            )
+        });
+        let menu = merge.map(|merge| {
+            let project = project.clone();
+            icon_button("target-menu", Icon::Kebab).on_click(cx.listener(
+                move |this, event: &gpui::ClickEvent, _, cx| {
+                    this.target_commit_menu(&project, merge, merged, event.position(), cx)
+                },
+            ))
+        });
+        let (glyph, name) = match merged_branch(commit) {
+            Some(branch) => (Icon::Branch, SharedString::from(branch)),
+            None => (Icon::Commit, label(commit)),
+        };
+        let shown = target_text(commit);
+        let title = self.message_title(title_text(name).truncate(), &shown, cx);
+        // The back arrow leads the title in place of its glyph.
+        let title = match back.is_some() {
+            true => h_flex().min_w_0().flex_1().items_start().child(title),
+            false => page_title(glyph, theme).flex_1().child(title),
+        };
+        let body = (self.message_open(cx) && !shown.is_empty()).then(|| {
+            div()
+                .id("target-message-body")
+                .text_13()
+                .line_height(dp(LINE))
+                .text_color(theme.muted_foreground)
+                .whitespace_normal()
+                // A long one scrolls rather than push the diff out of the window.
+                .max_h(dp(LINE * 12.))
+                .overflow_y_scroll()
+                .child(SharedString::from(shown))
+        });
+        // A merge counts what it brought in once that's read.
+        let brought = (commit.merge)
+            .then(|| self.store.read(cx).merged.get(&commit.id)?.as_ref())
+            .flatten()
+            .map(|(commits, _)| {
+                meta_item(Icon::Commit, theme).child(plural(commits.len(), "commit"))
+            });
+        let meta = meta_row(theme)
+            .children(brought)
+            .child(byline(
+                &commit.author,
+                &commit.email,
+                commit.agent.as_ref(),
+                commit.time,
+                theme,
+            ))
+            .child(self.sha_chip(commit.id, theme));
+        // And the rule along its bottom, where it draws one.
+        let rule = if tabbed { 0. } else { 1. };
+        let height = measured(&self.target_message_height, &self.app, move |bounds| {
+            f32::from(bounds.size.height) + rule
+        });
+        v_flex()
+            .relative()
+            .flex_none()
+            .gap(dp(10.))
+            .px(dp(16.))
+            .pt(dp(16.))
+            .pb(dp(if tabbed { 12. } else { 16. }))
+            .when(!tabbed, |el| {
+                el.border_b_1().border_color(theme.border_subtle)
+            })
+            .child(
+                h_flex()
+                    .items_start()
+                    .gap(dp(16.))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_start()
+                            .gap(dp(8.))
+                            .children(back)
+                            .child(title),
+                    )
+                    .children(menu),
+            )
+            .children(body)
+            .child(meta)
+            .child(height)
+            .into_any_element()
+    }
+
     /// Whether the project's page shows what merged lately, in place of a diff.
     pub fn showing_shipped(&self, cx: &gpui::App) -> bool {
         (self.on_tab(ProjectTab::Overview)).is_some_and(|project| {
@@ -883,14 +1027,24 @@ impl Detail {
                 && found(commit)
         };
         let mut rows = Vec::new();
-        // The navigator lists the new ones on their own, so here they're only marked.
+        // The commits not in the workspace yet under a group of their own, newest first, then
+        // each day's under a heading of its own: Today, Yesterday, then its date.
+        let mut group: Option<Option<i64>> = None;
+        let incoming = (upstream.commits.iter())
+            .filter(|c| c.incoming && shown(c))
+            .count();
         for (ix, commit) in (upstream.commits.iter().enumerate()).filter(|(_, c)| shown(c)) {
-            if rows.is_empty() {
-                // The area picked says so here too, as what picks it hides behind a commit.
-                rows.push(Row::Heading(match area {
-                    Some(area) => format!("On {target} · {area}"),
-                    None => format!("On {target}"),
-                }));
+            let its_group = (!commit.incoming).then(|| upstream::day_of(commit.time));
+            if group != Some(its_group) {
+                if group == Some(None) {
+                    rows.push(Row::Update(incoming));
+                    rows.push(Row::Divider);
+                }
+                group = Some(its_group);
+                rows.push(match its_group {
+                    None => Row::Incoming,
+                    Some(_) => Row::Heading(crate::ui::day_label(commit.time)),
+                });
             }
             rows.push(Row::Commit(ix));
             // An open merge lists the commits it brought in under it, till it's shut.
@@ -911,6 +1065,10 @@ impl Detail {
                     }
                 }
             }
+        }
+        // With only commits not in the workspace yet listed, Update under them all the same.
+        if group == Some(None) {
+            rows.push(Row::Update(incoming));
         }
         // Read further back only while the picked days may have more, or the activity's
         // days, which all of a person's are on; a filter by words reads that far on its own,
@@ -1146,19 +1304,13 @@ impl Detail {
 
     /// Whose commits merged into the target, the most merges first, counted on the days
     /// picked or all the activity's, and only those that changed the area picked; the one picked
-    /// stays, however few they have then. Clicking one filters the history to what merged theirs.
-    fn render_people(
-        &self,
-        project: &ProjectId,
-        upstream: &Upstream,
-        window: &gpui::Window,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        let summary = upstream.summary.as_ref()?;
+    /// stays, however few they have then. Each is their email, name and how many merges, as a
+    /// merge commit bringing in several of someone's commits counts once.
+    fn people_counts(upstream: &Upstream) -> Vec<(String, String, usize)> {
+        let Some(summary) = upstream.summary.as_ref() else {
+            return Vec::new();
+        };
         let (days, who) = (upstream.picked_days(), upstream.view.person.as_ref());
-        if summary.people.is_empty() && who.is_none() {
-            return None;
-        }
         // What merged in the area picked on those days, while one is.
         let in_area: Option<HashSet<CommitId>> = (upstream.view.area.as_ref()).map(|area| {
             (summary.merges.iter())
@@ -1180,23 +1332,112 @@ impl Detail {
         let mut people: Vec<_> = (summary.people.iter())
             .map(|person| (person, on_days(person)))
             .filter(|(person, n)| *n > 0 || who == Some(&person.email))
-            .map(|(p, n)| (p.email.clone(), p.name.clone(), p.email.clone(), n))
+            .map(|(p, n)| (p.email.clone(), p.name.clone(), n))
             .collect();
         people.sort_by_key(|(.., n)| std::cmp::Reverse(*n));
-        // Merges, as a merge commit bringing in several of someone's commits counts once.
-        let counted = match days {
-            None => format!("merges · {ACTIVITY_DAYS} days"),
-            Some(_) => "merges · days picked".to_owned(),
+        people
+    }
+
+    /// The history's field, and under it a tag for each filter picked elsewhere: the days off
+    /// the activity, the person and the area off the overview, and the path whose commits it
+    /// lists. Each tag's cross lets go of its filter; with two or more, the bin lets go of all.
+    fn history_filters(
+        &self,
+        project: &ProjectId,
+        upstream: &Upstream,
+        window: &gpui::Window,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let theme = Theme::get(cx);
+        let input = &self.target_filter;
+        let focused = gpui::Focusable::focus_handle(input, cx).is_focused(window);
+        let field = field_leading(input, Icon::Filter, focused, theme.sizes.control, theme);
+        let let_go = |id: &'static str,
+                      label: String,
+                      clear: fn(&mut Self, &ProjectId, &mut Context<Self>)| {
+            let project = project.clone();
+            tag(id, label).on_remove(cx.listener(move |this, _, _, cx| clear(this, &project, cx)))
         };
-        let project = project.clone();
-        Some(self.people_card(
-            people,
-            who.map(String::as_str),
-            (counted, "No commits merged then"),
-            move |this, email, cx| this.filter_merged(&project, email, cx),
-            window,
-            cx,
+        let days = days_said(&upstream.view.days.slots).map(|days| {
+            let_go("filter-days", days, |this, project, cx| {
+                this.clear_days(project, cx)
+            })
+            .icon(Icon::Calendar)
+        });
+        let person = upstream.picked_person().map(|person| {
+            let_go("filter-person", person.name.clone(), |this, project, cx| {
+                this.filter_merged(project, None, cx)
+            })
+            .lead(author_avatar(&person.name, &person.email, 16., theme))
+        });
+        let area = upstream.view.area.clone().map(|area| {
+            let_go("filter-area", area, |this, project, cx| {
+                this.filter_area(project, None, cx)
+            })
+            .icon(Icon::Folder)
+        });
+        let path = upstream.view.path.as_ref().map(|path| {
+            let path = match path {
+                PathQuery::Whole(path) => {
+                    bstr::ByteSlice::to_str_lossy(path.as_slice()).into_owned()
+                }
+                PathQuery::Letters(letters) => letters.clone(),
+            };
+            let_go("filter-path", path, |this, project, cx| {
+                this.filter_path(project, None, cx)
+            })
+            .icon(Icon::FileDiff)
+        });
+        let tags: Vec<AnyElement> = [days, person, area, path]
+            .into_iter()
+            .flatten()
+            .map(|tag| tag.build(theme).into_any_element())
+            .collect();
+        let clear_all = (tags.len() > 1).then(|| {
+            let project = project.clone();
+            cx.listener(move |this, _, _, cx| this.clear_filters(&project, cx))
+        });
+        div().flex_none().m(dp(10.)).child(filter_input(
+            "history-filters",
+            field,
+            tags,
+            &self.filter_tags_scroll,
+            clear_all,
+            // The history's ground, which the list under it sits on too.
+            theme.background,
         ))
+    }
+
+    /// Let go of every filter picked off the overview and the path, keeping the words typed.
+    fn clear_filters(&mut self, project: &ProjectId, cx: &mut Context<Self>) {
+        let mut had_path = false;
+        if let Some(upstream) = self.upstream.get_mut(project) {
+            upstream.view.days = SlotPick::default();
+            upstream.view.person = None;
+            upstream.view.area = None;
+            had_path = upstream.view.path.is_some();
+        }
+        // Only a path filter reads the history again, and its letting go shows the overview.
+        if had_path {
+            self.filter_path(project, None, cx);
+        }
+        self.show_newest_kept(cx);
+        cx.notify();
+    }
+
+    /// Show all of a Shipped list, or only its first few again.
+    fn toggle_list(
+        &mut self,
+        project: &ProjectId,
+        list: shipped::ShippedList,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(upstream) = self.upstream.get_mut(project)
+            && !upstream.view.open_lists.remove(&list)
+        {
+            upstream.view.open_lists.insert(list);
+        }
+        cx.notify();
     }
 
     /// The page's crumbs after the project's: the target and the commit of it selected.
@@ -2032,6 +2273,29 @@ impl Detail {
                 );
                 let shown = project.clone();
                 self.restore_side_top(&self.upstream_scroll, rows.len(), cx);
+                // The label of the group scrolled into, pinned over the list's top once its own
+                // has scrolled away; at rest, none.
+                let top = self.upstream_scroll.logical_scroll_top();
+                let heads = |row: &Row| matches!(row, Row::Heading(_) | Row::Incoming);
+                let at_rest =
+                    top.offset_in_item <= Pixels::ZERO && rows.get(top.item_ix).is_some_and(heads);
+                // Scrolled at all, however it rests.
+                let scrolled = top.item_ix > 0 || top.offset_in_item > Pixels::ZERO;
+                // The next group's label pushes it up and out as it arrives, rather than taking
+                // its place at once: the band is a row and its rule.
+                let control = theme.sizes.control;
+                let push = (rows.iter().skip(top.item_ix + 1).position(heads)).map_or(0., |n| {
+                    let scrolled = f32::from(top.offset_in_item) / theme.scale;
+                    let above: f32 = (rows.iter().skip(top.item_ix).take(n + 1))
+                        .map(|row| row_height(row, theme))
+                        .sum();
+                    (above - scrolled - (control + 1.)).min(0.)
+                });
+                let sticky = (!at_rest)
+                    .then(|| rows.get(..=top.item_ix)?.iter().rposition(heads))
+                    .flatten()
+                    .and_then(|ix| heading_label(rows.get(ix)?, "target-sticky", theme))
+                    .map(|label| list_sticky_header(label.build(theme), theme));
                 let list = side_list(
                     rows.len(),
                     &self.upstream_scroll,
@@ -2044,8 +2308,8 @@ impl Detail {
                     move |this, ix, theme, window, cx| {
                         let upstream = this.upstream_for(&shown)?;
                         let solid = has_keys(&this.side_focus, window, cx);
-                        // A commit, or one that merge `under` brought in. A click picks it and
-                        // a right-click opens its menu.
+                        // A commit, or one that merge `under` brought in, as but-ui's
+                        // `commit_item`. A click picks it and a right-click opens its menu.
                         let commit_row = |commit: &TargetCommit, under: Option<&TargetCommit>| {
                             let id = commit.id;
                             let (merge, merged) = under.map_or((id, None), |m| (m.id, Some(id)));
@@ -2053,72 +2317,111 @@ impl Detail {
                             let incoming = under.map_or(commit.incoming, |m| m.incoming);
                             let selected = upstream.selected == Some(Picked::Commit(merge))
                                 && upstream.merged_pick == merged;
-                            let on = selected && solid;
-                            // Integrated, as everything here is, once the workspace has it;
-                            // upstream while it doesn't yet.
-                            let glyph = match (on, incoming) {
-                                (true, _) => theme.inverse_foreground,
-                                (false, true) => theme.commit_upstream,
-                                (false, false) => theme.commit_integrated,
+                            // Upstream while the workspace doesn't have it yet; integrated,
+                            // as everything else here is.
+                            let place = match incoming {
+                                true => CommitPlace::Upstream,
+                                false => CommitPlace::Integrated,
                             };
-                            // One that merged a pull request by the request,
-                            // its number, merge commit and ID on hover.
+                            // One that merged a pull request by the request, its number, merge
+                            // commit and ID on hover.
                             let tip = (commit.review.as_ref()).map(|review| {
                                 let short = id.short();
                                 format!("#{} · {} · {short}", review.number, commit.title)
                             });
-                            let mark = match commit.review {
-                                Some(_) => Icon::BranchMerge,
-                                None => Icon::CommitFill,
-                            };
-                            // A merge's chevron folds the commits it brought in, by hand; the
-                            // others keep its room, so the titles line up.
-                            let fold = match commit.merge && under.is_none() {
-                                false => div().flex_none().w(dp(14.)).into_any_element(),
-                                true => {
-                                    let project = shown.clone();
+                            let row = commit_item(
+                                ("target-commit", ix),
+                                label(commit),
+                                place,
+                                commit.merge,
+                                false,
+                                theme,
+                            )
+                            .selected(selected, solid);
+                            let row = match under {
+                                // Under its merge, one level in, the guide running on while
+                                // more of its commits follow.
+                                Some(_) => {
+                                    let more = matches!(
+                                        rows.get(ix + 1),
+                                        Some(Row::Merged(..) | Row::Note(_))
+                                    );
+                                    let guide = if more { Guide::Line } else { Guide::Last };
+                                    row.depth(1, vec![guide])
+                                }
+                                // A merge's chevron folds the commits it brought in, by hand.
+                                None if commit.merge => {
                                     let open = upstream.view.open_merges.contains(&id);
-                                    let ink = match on {
-                                        true => theme.inverse_foreground,
-                                        false => theme.subtle_foreground,
+                                    let (detail, project) =
+                                        (cx.entity().downgrade(), shown.clone());
+                                    row.fold(if open { Fold::Open } else { Fold::Folded })
+                                        .on_toggle(move |_, cx| {
+                                            (detail.update(cx, |this, cx| {
+                                                this.toggle_merge(&project, id, cx)
+                                            }))
+                                            .ok();
+                                        })
+                                }
+                                // The others keep a chevron's room, so the titles line up.
+                                None => row.fold_room(),
+                            };
+                            // Who it's from at its end, as the navigator has it: a commit's
+                            // author; a folded merge, who the commits it brought in are from,
+                            // once read, or else who wrote the newest of them.
+                            let row = match commit.merge && under.is_none() {
+                                false => {
+                                    let by = match &commit.agent {
+                                        Some(agent) => format!(
+                                            "Committed by {}, written by {}",
+                                            commit.author, agent.name
+                                        ),
+                                        None => format!("Authored by {}", commit.author),
                                     };
-                                    fold_button(
-                                        ("target-commit-fold", ix),
-                                        Some(open),
-                                        ink,
-                                        &this.side_focus,
-                                        cx,
-                                        move |this, _, cx| this.toggle_merge(&project, id, cx),
+                                    row.author(
+                                        div()
+                                            .id(("target-commit-author", ix))
+                                            .child(byline_avatar(
+                                                &commit.author,
+                                                &commit.email,
+                                                commit.agent.as_ref(),
+                                                14.,
+                                                theme,
+                                            ))
+                                            .tooltip(Tooltip::text(by)),
                                     )
-                                    .into_any_element()
+                                }
+                                true if upstream.view.open_merges.contains(&id) => row,
+                                true => {
+                                    let read = (this.store.read(cx).merged.get(&id))
+                                        .and_then(|read| read.as_ref())
+                                        .map(|(merged, _)| {
+                                            (merged.iter())
+                                                .map(|c| (c.author.clone(), c.email.clone()))
+                                                .collect::<Vec<_>>()
+                                        });
+                                    let newest = || {
+                                        let summary = upstream.summary.as_ref()?;
+                                        let by = (summary.merges.iter())
+                                            .find(|m| m.id == id)?
+                                            .by
+                                            .as_ref()?;
+                                        let person =
+                                            summary.people.iter().find(|p| p.email == *by)?;
+                                        Some(vec![(person.name.clone(), person.email.clone())])
+                                    };
+                                    let people = read.or_else(newest).unwrap_or_default();
+                                    let people =
+                                        people.iter().map(|(n, e)| (n.as_str(), e.as_str()));
+                                    match crate::navigator::authors_stack(people, theme) {
+                                        Some(stack) => row.meta(stack),
+                                        None => row,
+                                    }
                                 }
                             };
                             let (project, menu_project) = (shown.clone(), shown.clone());
-                            side_row(("target-commit", ix), selected, solid, theme)
-                                // One a merge brought in, as a branch's commits are under it: a
-                                // line down from the merge's chevron.
-                                .when(under.is_some(), |el| el.child(guide(FOLD_MIDDLE, theme)))
-                                .child(fold)
-                                .child(small_icon(mark).text_color(glyph))
-                                .child(
-                                    div()
-                                        .id(("target-commit-title", ix))
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .when(!incoming && !on, |el| {
-                                            el.text_color(theme.muted_foreground)
-                                        })
-                                        .child(label(commit))
-                                        .when_some(tip, |el, tip| el.tooltip(Tooltip::text(tip))),
-                                )
-                                // Who wrote it, as on the Branches page.
-                                .child(commit_author(
-                                    ("target-commit-author", ix),
-                                    commit,
-                                    on,
-                                    theme,
-                                ))
+                            row.build(theme)
+                                .mx(dp(8.))
+                                .when_some(tip, |el, tip| el.tooltip(Tooltip::text(tip)))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.pick_on_page(&project, Picked::Commit(merge), merged, cx)
                                 }))
@@ -2132,14 +2435,36 @@ impl Detail {
                                 .into_any_element()
                         };
                         Some(match rows.get(ix)? {
-                            Row::Heading(heading) => list_heading(heading.clone(), theme),
-                            // Under a merge's commits' titles.
-                            Row::Note(note) => h_flex()
-                                .h(dp(theme.sizes.control))
-                                .mx(dp(6.))
-                                .pl(dp(8. + 14. + 8. + 12. + 8.))
-                                .child(guide(FOLD_MIDDLE, theme))
-                                .child(faint(*note, theme))
+                            row @ (Row::Heading(_) | Row::Incoming) => {
+                                heading_label(row, ("target-heading", ix), theme)?
+                                    .build(theme)
+                                    .mx(dp(8.))
+                                    .into_any_element()
+                            }
+                            Row::Update(n) => div()
+                                .px(dp(8. + 6.))
+                                .pt(dp(10.))
+                                .pb(dp(6.))
+                                .child(
+                                    button(
+                                        "target-update",
+                                        format!("Update with {}", plural(*n, "commit")),
+                                    )
+                                    .icon(Icon::ArrowDown)
+                                    .style(ButtonStyle::Warning)
+                                    .fill()
+                                    .dispatch(&crate::app::UpdateFromTarget),
+                                )
+                                .into_any_element(),
+                            Row::Divider => row_divider(theme).mx(dp(8.)).into_any_element(),
+                            // Under a merge's commits, the last thing under it.
+                            Row::Note(note) => sidebar_row(("target-note", ix))
+                                .depth(1, vec![Guide::Last])
+                                .quiet()
+                                .muted_text()
+                                .label(div().min_w_0().truncate().text_13().child(*note))
+                                .build(theme)
+                                .mx(dp(8.))
                                 .into_any_element(),
                             Row::Merged(merge_ix, merged_ix) => {
                                 let merge = upstream.commits.get(*merge_ix)?;
@@ -2152,9 +2477,9 @@ impl Detail {
                             }
                             // A page at a time, on a click, saying so while it reads.
                             Row::Older if upstream.paging.get() == Paging::Loading => {
-                                list_row("target-older", false, theme)
-                                    .text_color(theme.subtle_foreground)
-                                    .child("Loading…")
+                                loading_item("target-older", 160.)
+                                    .build(theme)
+                                    .mx(dp(8.))
                                     .into_any_element()
                             }
                             // Saying how far back it has read, as a filter can find nothing
@@ -2165,9 +2490,9 @@ impl Detail {
                                     || "Show older".to_owned(),
                                     |c| format!("Show older than {}", crate::ui::day_label(c.time)),
                                 );
-                                list_row("target-older", false, theme)
-                                    .text_color(theme.muted_foreground)
-                                    .child(read_to)
+                                more_item("target-older", read_to, false, theme)
+                                    .build(theme)
+                                    .mx(dp(8.))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.load_upstream(&project, true, false, cx);
                                         cx.notify();
@@ -2176,13 +2501,18 @@ impl Detail {
                             }
                             Row::ChangedPath => {
                                 let project = shown.clone();
-                                list_row("target-changed-path", false, theme)
-                                    .text_color(theme.muted_foreground)
-                                    .child("Search changed paths")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.search_paths(&project, cx)
-                                    }))
-                                    .into_any_element()
+                                more_item(
+                                    "target-changed-path",
+                                    "Search changed paths",
+                                    false,
+                                    theme,
+                                )
+                                .build(theme)
+                                .mx(dp(8.))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.search_paths(&project, cx)
+                                }))
+                                .into_any_element()
                             }
                             // Drawn once it scrolls into view, which reads the next page.
                             Row::More => {
@@ -2199,16 +2529,18 @@ impl Detail {
                                     .detach();
                                 }
                                 match upstream.paging.get() {
-                                    Paging::Failed => list_row("target-more", false, theme)
-                                        .text_color(theme.muted_foreground)
-                                        .child("Show older")
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.load_upstream(&project, true, false, cx)
-                                        }))
-                                        .into_any_element(),
-                                    _ => list_row("target-more", false, theme)
-                                        .text_color(theme.subtle_foreground)
-                                        .child("Loading…")
+                                    Paging::Failed => {
+                                        more_item("target-more", "Show older", false, theme)
+                                            .build(theme)
+                                            .mx(dp(8.))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.load_upstream(&project, true, false, cx)
+                                            }))
+                                            .into_any_element()
+                                    }
+                                    _ => loading_item("target-more", 160.)
+                                        .build(theme)
+                                        .mx(dp(8.))
                                         .into_any_element(),
                                 }
                             }
@@ -2223,11 +2555,32 @@ impl Detail {
                     None,
                     cx,
                 )
-                .child(self.filter_field(&self.target_filter, window, cx))
-                .children(self.render_path_filter(project, upstream, theme, cx))
-                .children(self.render_activity(project, upstream, theme, cx))
-                .child(list.flex_1().min_h(dp(LIST_MIN_HEIGHT)))
-                .children(self.render_people(project, upstream, window, cx))
+                .child(self.history_filters(project, upstream, window, cx))
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h(dp(LIST_MIN_HEIGHT))
+                        // A band pushed up goes under the list's top edge, not over the filters.
+                        .overflow_hidden()
+                        .child(list.size_full())
+                        .children(
+                            sticky.map(|sticky| sticky.absolute().top(dp(push)).left_0().right_0()),
+                        )
+                        // Under the section over the list, a line whenever the list is scrolled,
+                        // which stays put as the band is pushed.
+                        .when(scrolled, |el| {
+                            el.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .right_0()
+                                    .h(fixed(1.))
+                                    .bg(theme.border),
+                            )
+                        }),
+                )
                 .into_any_element()
             }
         };
@@ -2273,6 +2626,26 @@ pub(super) fn commit_author(
         .child(quiet(age_column(Some(commit.time), theme), on, theme))
 }
 
+/// The label over a group of the history's rows, `row` a heading: a day, or the commits not in the
+/// workspace yet, whose Update stands under them.
+fn heading_label(row: &Row, id: impl Into<gpui::ElementId>, theme: &Theme) -> Option<SidebarRow> {
+    let label = match row {
+        Row::Heading(heading) => heading.clone(),
+        Row::Incoming => "Not in your workspace yet".to_owned(),
+        _ => return None,
+    };
+    Some(group_label(id, label, None, None, theme))
+}
+
+/// How tall a history row is drawn, in design pixels: a control, but for Update, which stands
+/// 10px under the commits it brings in and 6px over the line after them.
+fn row_height(row: &Row, theme: &Theme) -> f32 {
+    match row {
+        Row::Update(_) => theme.sizes.control + 16.,
+        _ => theme.sizes.control,
+    }
+}
+
 /// The days picked, said short: one by its date, a span by its ends, days apart by how
 /// many; `None` while none is.
 fn days_said(picked: &BTreeSet<i64>) -> Option<String> {
@@ -2298,10 +2671,9 @@ pub(super) fn noon(day: i64) -> i64 {
     upstream::day_start(day) + DAY / 2
 }
 
-/// How busy the target has been: a bar for each day of `daily`, from `first_day`, the last
-/// week's stronger. Pressing a day, shift-pressing another or dragging across them hands
-/// `gesture` what the pointer did, for a [`SlotPick`]; Clear, beside the days picked, calls
-/// `clear`.
+/// How busy the target has been, an [`activity_chart`] of a bar for each day of `daily`, from
+/// `first_day`. Pressing a day, shift-pressing another or dragging across them hands `gesture`
+/// what the pointer did, for a [`SlotPick`]; Clear, beside the days picked, calls `clear`.
 fn activity_strip(
     daily: &[u32],
     first_day: i64,
@@ -2311,95 +2683,39 @@ fn activity_strip(
     gesture: impl Fn(&mut Detail, SlotGesture, &mut Context<Detail>) + Clone + 'static,
     clear: impl Fn(&mut Detail, &mut Context<Detail>) + 'static,
 ) -> AnyElement {
-    const HEIGHT: f32 = 36.;
-    let total: u32 = daily.iter().sum();
     let week: u32 = daily.iter().rev().take(7).sum();
-    let most = daily.iter().copied().max().unwrap_or(0).max(1);
-    let today = first_day + daily.len() as i64 - 1;
-    let bars: Vec<_> = daily
-        .iter()
-        .enumerate()
-        .map(|(ix, &n)| {
-            let day = first_day + ix as i64;
-            let recent = today - day < 7;
-            let inside = picked.is_empty() || picked.contains(&day);
-            let said = match n {
-                0 => "quiet".to_owned(),
-                n => plural(n as usize, "commit"),
-            };
-            let tip = format!("{} · {said}", crate::ui::local_weekday(noon(day)));
-            // Room under the bars, so a band of days picked holds them as the quarters' does.
-            let column = div()
-                .id(("activity-day", ix))
-                .flex_1()
-                .h(dp(HEIGHT + 4.))
-                .px(dp(1.))
-                .pb(dp(4.))
-                .flex()
-                .items_end()
-                .tooltip(Tooltip::text(tip));
-            picks_slot(column, day, picked, theme, gesture.clone(), cx).child(
-                div()
-                    .w_full()
-                    .h(dp((n as f32 / most as f32 * HEIGHT).max(2.)))
-                    .rounded_t(fixed(1.))
-                    .map(|el| match (n, picked.is_empty(), inside, recent) {
-                        (0, ..) => el.bg(theme.border),
-                        (_, false, true, _) | (_, true, _, true) => el.bg(theme.primary_text),
-                        (_, false, false, _) => el.bg(theme.primary_text).opacity(0.2),
-                        (_, true, _, false) => el.bg(theme.primary_text).opacity(0.4),
-                    }),
-            )
-        })
-        .collect();
-    let said = match days_said(picked) {
+    let caption = match days_said(picked) {
         Some(days) => {
             let n: u32 = (daily.iter().enumerate())
                 .filter(|(ix, _)| picked.contains(&(first_day + *ix as i64)))
                 .map(|(_, n)| n)
                 .sum();
-            h_flex()
-                .gap(dp(6.))
-                .child(faint(
-                    format!("{days}: {}", plural(n as usize, "commit")),
-                    theme,
-                ))
-                .child(
-                    clear_button("activity-clear")
-                        .on_click(cx.listener(move |this, _, _, cx| clear(this, cx))),
-                )
-                .into_any_element()
+            format!("{days} · {}", plural(n as usize, "commit"))
         }
-        None => faint(
-            format!(
-                "{}, {week} in the last week",
-                plural(total as usize, "commit")
-            ),
-            theme,
-        )
-        .into_any_element(),
+        None => format!("{week} in the last 7 days"),
     };
-    v_flex()
-        .px(dp(14.))
-        .pt(dp(14.))
-        .pb(dp(6.))
-        .gap(dp(6.))
-        // As tall with Clear as without, so picking a day moves nothing under it.
-        .child(
-            h_flex()
-                .h(dp(20.))
-                .gap(dp(8.))
-                .child(section_label("Activity", theme).flex_grow(1.))
-                .child(said),
+    let label = |ix: usize| {
+        let day = first_day + ix as i64;
+        let said = match daily.get(ix).copied().unwrap_or(0) {
+            0 => "quiet".to_owned(),
+            n => plural(n as usize, "commit"),
+        };
+        format!("{} · {said}", crate::ui::local_weekday(noon(day)))
+    };
+    let drag = gesture.clone();
+    let chart = activity_chart(daily.to_vec(), caption)
+        .picked(
+            (picked.iter())
+                .filter_map(|day| usize::try_from(day - first_day).ok())
+                .filter(|ix| *ix < daily.len()),
         )
-        .child(ends_drag(h_flex().children(bars), gesture, cx))
-        .child(
-            h_flex()
-                .text_11()
-                .child(faint(format!("{ACTIVITY_DAYS} days ago"), theme).flex_grow(1.))
-                .child(faint("Today", theme)),
-        )
-        .into_any_element()
+        .day_label(label)
+        .axis(format!("{} days ago", daily.len()), "Today")
+        .slot(|ix, column| slot_gestures(column, first_day + ix as i64, gesture.clone(), cx))
+        .strip(|strip| ends_drag(strip, drag, cx))
+        .on_clear(cx.listener(move |this, _, _, cx| clear(this, cx)))
+        .build(theme);
+    chart.into_any_element()
 }
 
 /// What Git said, as sentences: its lines without `fatal:` or `error:`, each capitalised and
@@ -2423,4 +2739,33 @@ fn git_said(err: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::named_in;
+
+    #[test]
+    fn a_merge_is_named_by_the_branch_it_brought_in() {
+        assert_eq!(
+            named_in("Merge pull request #17525 from gitbutlerapp/gpui-toasts"),
+            Some("gpui-toasts"),
+            "the owner goes, the branch stays"
+        );
+        assert_eq!(
+            named_in("Merge pull request #12 from someone/pavel/rank-rows"),
+            Some("pavel/rank-rows"),
+            "a branch keeps the slashes in its own name"
+        );
+        assert_eq!(
+            named_in("Merge branch 'master' into topic"),
+            Some("master"),
+            "Git's own merge names the branch it merged"
+        );
+        assert_eq!(
+            named_in("Fix the toasts"),
+            None,
+            "a plain title names no branch"
+        );
+    }
 }
