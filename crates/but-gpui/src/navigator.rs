@@ -1440,15 +1440,15 @@ impl Navigator {
         .into_any_element()
     }
 
-    /// The filter opened in the header, as but-ui-react's field leading with an icon: the search
-    /// glyph, then the field, and after it a button that empties it and closes it, where the
-    /// button that opened it was.
+    /// The filter opened in the header, as but-ui-react's field leading with an icon: the filter
+    /// glyph of the button that opened it, then the field, and after it a button that empties it
+    /// and closes it, where the button that opened it was.
     fn header_filter(&self, window: &Window, theme: &Theme, cx: &Context<Self>) -> Div {
         let focused = self.filter.focus_handle(cx).is_focused(window);
         let field = above_drag(
             field_leading(
                 &self.filter,
-                Icon::Search,
+                Icon::Filter,
                 focused,
                 theme.sizes.control,
                 theme,

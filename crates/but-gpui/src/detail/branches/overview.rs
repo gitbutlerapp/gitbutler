@@ -5,29 +5,28 @@
 
 use std::collections::HashSet;
 
-use gpui::{AnyElement, Context, div, prelude::*, relative};
+use gpui::{AnyElement, Context, Div, div, prelude::*};
 
 use super::{Branches, Recency, email_of, title};
 use crate::backend::ReviewState;
 use crate::backend::branches::OtherBranch;
 use crate::backend::upstream::{self, ACTIVITY_DAYS};
 use crate::detail::Detail;
-use crate::detail::panes::{
-    OVERVIEW_TIME_WIDTH, grouped, overview_body, overview_heading, overview_page,
-    overview_sections, overview_split, overview_tiles,
-};
+use crate::detail::panes::{and_more, clear_button, grouped, overview_page, overview_sections};
 use crate::detail::upstream::noon;
 use crate::state::{BranchStatus, ProjectId, Selection};
 use crate::theme::Theme;
 use crate::ui::Text;
 use crate::ui::person::author_avatar;
 use crate::ui::{
-    Icon, RankColumn, Tooltip, dp, faint, h_flex, list_row, plural, rank_caption, review,
-    small_icon, v_flex,
+    Icon, RankColumn, activity_chart, dp, faint, more_item, plural, rank_bar, rank_caption,
+    rank_figure, rank_heading, rank_row, review, row_divider, v_flex,
 };
 
-/// How many of the busiest branches get a lane.
-const LANES: usize = 7;
+/// How many of the busiest branches are listed as cooking.
+const LANES: usize = 5;
+/// How many of those who wrote the most are listed, until Show all.
+const PEOPLE_SHOWN: usize = 5;
 /// How many of the others that went quiet are listed.
 const QUIET_SHOWN: usize = 5;
 /// How many days without a commit make a branch quiet.
@@ -122,9 +121,11 @@ fn sum_up<'a>(kept: &[&'a OtherBranch], who: Option<&str>, since: i64, today: i6
 }
 
 impl Detail {
-    /// Beside the list until a branch is opened: how many branches moved and how; those
-    /// still moving, with a commit in the last week, the busiest first, each a lane of its
-    /// days; and those that went quiet since. Clicking one opens it.
+    /// Beside the list until a branch is opened, as the project's Shipped page has it: how much
+    /// moved, and how busy it's been, then who wrote it beside the branches by their pull
+    /// request, those still cooking, with a commit in the last week, the busiest first, and
+    /// those that went quiet since. Clicking a person or a kind of pull request filters the
+    /// list; clicking a branch opens it.
     pub(in crate::detail) fn render_branches_overview(
         &self,
         project: &ProjectId,
@@ -143,57 +144,16 @@ impl Detail {
             .collect();
         let since = branches.recency.since(today);
         let summary = sum_up(&kept, branches.who.as_deref(), since, today);
-        // What the list keeps, by its pull request, so it reads as work under way at rest.
-        let listed = match self.store.read(cx).prefs.branches_status {
-            BranchStatus::NotMerged => "In progress",
-            BranchStatus::Open => "Open pull requests",
-            BranchStatus::Draft => "Draft pull requests",
-            BranchStatus::Closed => "Closed pull requests",
-            BranchStatus::NoPullRequest => "Without a pull request",
-            BranchStatus::Any => "All branches",
-        };
-        let when = match branches.recency {
-            Recency::Any => format!("Last {ACTIVITY_DAYS} days"),
-            recency => recency.label().to_owned(),
-        };
-        let scope = [Some(when), branches.who.clone()];
-        let tiles = [
-            (
-                "Branches",
-                grouped(summary.lanes.len()),
-                "Branches with commits then",
-            ),
-            ("Commits", grouped(summary.commits), "Their commits then"),
-            (
-                "Started",
-                grouped(summary.started),
-                "Of those, how many had their first commit then",
-            ),
-            ("People", grouped(summary.people), "Who wrote them"),
-        ];
         // Each branch that moved is still cooking, with a commit in the last week, or has
         // gone quiet since; one whose pull request merged or closed is done, not quiet.
         let (cooking, quiet): (Vec<&Lane>, Vec<&Lane>) =
             (summary.lanes.iter()).partition(|lane| today - lane.latest < QUIET_DAYS);
-        let quiet = quiet.into_iter().filter(|lane| {
-            let review = lane.branch.review.as_ref();
-            review.is_none_or(|r| matches!(r.state, ReviewState::Open | ReviewState::Draft))
-        });
-        let shown: Vec<_> = (cooking.iter().copied().take(LANES))
-            .map(|lane| ("cooking-lane", lane))
-            .chain(quiet.take(QUIET_SHOWN).map(|lane| ("quiet-lane", lane)))
+        let quiet: Vec<&Lane> = (quiet.into_iter())
+            .filter(|lane| {
+                let review = lane.branch.review.as_ref();
+                review.is_none_or(|r| matches!(r.state, ReviewState::Open | ReviewState::Draft))
+            })
             .collect();
-        let most = (shown.iter())
-            .flat_map(|(_, lane)| lane.daily.iter().copied())
-            .max()
-            .unwrap_or(1)
-            .max(1);
-        let lanes = |section: &str| -> Vec<AnyElement> {
-            (shown.iter().filter(|(id, _)| *id == section).enumerate())
-                .map(|(ix, (id, lane))| lane_row((id, ix), lane, branches, most, today, theme, cx))
-                .collect()
-        };
-        let (cooking_lanes, quiet_lanes) = (lanes("cooking-lane"), lanes("quiet-lane"));
         let narrowed = self.menu_narrows(branches, cx)
             || !self.branch_filter.read(cx).text().trim().is_empty();
         let nothing = match (kept.is_empty() && narrowed, summary.lanes.is_empty()) {
@@ -204,91 +164,332 @@ impl Detail {
             },
             (false, false) => "No commits in the last week".to_owned(),
         };
-        let cooking = v_flex()
-            .gap(dp(6.))
-            .child(overview_heading(
-                "Cooking",
-                [rank_caption("commits a day", RankColumn::Count, theme).into_any_element()],
-                theme,
-            ))
-            .when(cooking_lanes.is_empty(), |el| {
-                el.child(faint(nothing, theme).px(dp(14.)).py(dp(4.)))
-            })
-            .children(cooking_lanes);
-        let quiet = (!quiet_lanes.is_empty()).then(|| {
-            v_flex()
-                .gap(dp(6.))
-                .child(overview_heading(
-                    "Gone quiet",
-                    [
-                        rank_caption("no commits for a week", RankColumn::Count, theme)
-                            .into_any_element(),
-                    ],
-                    theme,
-                ))
-                .children(quiet_lanes)
-        });
+        let sections = [
+            self.cooking(branches, &cooking, today, theme, cx),
+            self.gone_quiet(branches, &quiet, today, theme, cx),
+        ];
         overview_page(
             "branches-overview",
-            overview_body(
-                listed,
-                scope.into_iter().flatten().collect::<Vec<_>>().join(" · "),
-                theme,
-            )
-            .child(overview_tiles(tiles, theme))
-            .children(review_split(&summary, theme))
-            // Side by side only where a lane has room for a cell a day and its name.
-            .child(overview_sections([
-                (Some(cooking.into_any_element()), 880.),
-                (quiet.map(IntoElement::into_any_element), 880.),
-            ])),
+            // One column, its blocks a gap apart, as Shipped's.
+            v_flex()
+                .w_full()
+                .p(dp(24.))
+                .gap(dp(10.))
+                .when(!summary.lanes.is_empty(), |el| {
+                    el.child(headline(&summary, branches, theme))
+                })
+                .child(self.branch_activity(branches, &summary, today, theme, cx))
+                .when(summary.lanes.is_empty(), |el| {
+                    el.child(faint(nothing.clone(), theme).py(dp(8.)))
+                })
+                .child(row_divider(theme))
+                .child(
+                    overview_sections([
+                        (self.branch_people_ranked(branches, theme, cx), 300.),
+                        (self.pull_requests(&summary, theme, cx), 300.),
+                    ])
+                    .gap_x(dp(24.))
+                    .gap_y(dp(10.)),
+                )
+                .children(
+                    sections
+                        .into_iter()
+                        .flatten()
+                        .flat_map(|section| [row_divider(theme).into_any_element(), section]),
+                ),
         )
         .into_any_element()
     }
-}
 
-/// The moving branches by their pull request, as a bar of each kind's share over what each
-/// is and how many.
-fn review_split(summary: &Summary, theme: &Theme) -> Option<AnyElement> {
-    let kinds = [
-        Some(ReviewState::Open),
-        Some(ReviewState::Draft),
-        None,
-        Some(ReviewState::Closed),
-        Some(ReviewState::Merged),
-    ];
-    // Draft and none share a gray, a step apart, so the bar reads as how far along.
-    let parts = kinds.into_iter().map(|kind| {
-        let n = (summary.lanes.iter())
-            .filter(|lane| lane.branch.review.as_ref().map(|r| r.state) == kind)
-            .count();
-        match kind {
-            Some(state) => {
-                let (glyph, color) = review::state_glyph(state, theme);
-                let said = review::state_label(state).to_lowercase();
-                (glyph, color, color, said, n)
+    /// How busy the branches the filters keep have been, a bar a day; the days the list keeps,
+    /// when it keeps only today's or the last week's, picked, with Clear to keep any.
+    fn branch_activity(
+        &self,
+        branches: &Branches,
+        summary: &Summary,
+        today: i64,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let mut daily = vec![0u32; ACTIVITY_DAYS];
+        for lane in &summary.lanes {
+            for (day, n) in daily.iter_mut().zip(&lane.daily) {
+                *day += n;
             }
-            None => (
-                Icon::Branch,
-                theme.subtle_foreground,
-                theme.border_hover,
-                "no pull request".to_owned(),
-                n,
-            ),
         }
-    });
-    overview_split(parts, theme)
+        let first_day = today - (ACTIVITY_DAYS as i64 - 1);
+        let week: u32 = daily.iter().rev().take(7).sum();
+        let picked = match branches.recency {
+            Recency::Today | Recency::Week => branches.recency.days() as usize,
+            Recency::Any | Recency::Month => 0,
+        };
+        let caption = match branches.recency {
+            Recency::Today => plural(daily.last().copied().unwrap_or(0) as usize, "commit"),
+            _ => format!("{week} in the last 7 days"),
+        };
+        let label = |ix: usize| {
+            let said = match daily.get(ix).copied().unwrap_or(0) {
+                0 => "quiet".to_owned(),
+                n => plural(n as usize, "commit"),
+            };
+            let day = crate::ui::local_weekday(noon(first_day + ix as i64));
+            format!("{day} · {said}")
+        };
+        activity_chart(daily.clone(), caption)
+            .day_label(label)
+            .picked((ACTIVITY_DAYS - picked)..ACTIVITY_DAYS)
+            .on_clear(cx.listener(|this, _, _, cx| this.filter_recency(Recency::Any, cx)))
+            .build(theme)
+            .into_any_element()
+    }
+
+    /// Who wrote the branches the filters keep, most first, each with a bar of how many.
+    /// Clicking one lists only theirs, shown as a selection; Clear lets go of them.
+    fn branch_people_ranked(
+        &self,
+        branches: &Branches,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let people = self.branch_people(branches, cx);
+        let who = branches.who.as_ref();
+        if people.is_empty() && who.is_none() {
+            return None;
+        }
+        let open = branches.people_open;
+        let (most, total) = (people.first().map_or(1, |p| p.2.max(1)), people.len());
+        // The one picked stays listed, however few they have.
+        let listed = |ix: usize, name: &String| open || ix < PEOPLE_SHOWN || who == Some(name);
+        let rows =
+            (people.into_iter().enumerate())
+                .filter(|(ix, (name, ..))| listed(*ix, name))
+                .map(|(ix, (name, email, n))| {
+                    let on = who == Some(&name);
+                    rank_row(("branch-person", ix), name.clone())
+                        .lead(author_avatar(&name, &email, 16., theme))
+                        .selected(on, false)
+                        .end(rank_bar(n as f32 / most as f32 * 100., false, theme))
+                        .end(rank_figure(n.to_string(), RankColumn::Count, false, theme))
+                        .build(theme)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.filter_person(Some(name.clone()), cx)
+                        }))
+                });
+        let detail = match who {
+            Some(_) => clear_button("branch-people-clear")
+                .on_click(cx.listener(|this, _, _, cx| this.filter_person(None, cx)))
+                .into_any_element(),
+            None => rank_caption("branches", RankColumn::Count, theme).into_any_element(),
+        };
+        let more = (total > PEOPLE_SHOWN || open).then(|| {
+            let label = match open {
+                true => "Show fewer".to_owned(),
+                false => format!("Show all {}", grouped(total)),
+            };
+            more_item("branch-people-more", label, open, theme)
+                .build(theme)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(branches) = this.page_branches_mut() {
+                        branches.people_open = !branches.people_open;
+                    }
+                    cx.notify();
+                }))
+        });
+        Some(
+            v_flex()
+                .child(rank_heading("People", [detail], theme))
+                .children(rows)
+                .children(more)
+                .into_any_element(),
+        )
+    }
+
+    /// The branches that moved by their pull request, each kind with a bar of its share.
+    /// Clicking one lists only those; Clear goes back to all in progress.
+    fn pull_requests(
+        &self,
+        summary: &Summary,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let status = self.store.read(cx).prefs.branches_status;
+        let kinds = [
+            (Some(ReviewState::Open), BranchStatus::Open),
+            (Some(ReviewState::Draft), BranchStatus::Draft),
+            (None, BranchStatus::NoPullRequest),
+            (Some(ReviewState::Closed), BranchStatus::Closed),
+        ];
+        let counts: Vec<_> = (kinds.into_iter())
+            .map(|(kind, status)| {
+                let n = (summary.lanes.iter())
+                    .filter(|lane| lane.branch.review.as_ref().map(|r| r.state) == kind)
+                    .count();
+                (kind, status, n)
+            })
+            .filter(|(.., n)| *n > 0)
+            .collect();
+        if counts.is_empty() {
+            return None;
+        }
+        let most = counts.iter().map(|(.., n)| *n).max().unwrap_or(1).max(1);
+        let rows = (counts.into_iter().enumerate()).map(|(ix, (kind, picks, n))| {
+            let (glyph, color, said) = match kind {
+                Some(state) => {
+                    let (glyph, color) = review::state_glyph(state, theme);
+                    (glyph, color, review::state_label(state).to_owned())
+                }
+                None => (
+                    Icon::Branch,
+                    theme.muted_foreground,
+                    "No pull request".to_owned(),
+                ),
+            };
+            rank_row(("branch-kind", ix), said)
+                .icon_ink(glyph, color)
+                .selected(status == picks, false)
+                .end(rank_bar(n as f32 / most as f32 * 100., false, theme))
+                .end(rank_figure(n.to_string(), RankColumn::Count, false, theme))
+                .build(theme)
+                .on_click(cx.listener(move |this, _, _, cx| this.filter_status(picks, cx)))
+        });
+        let detail = match status {
+            BranchStatus::NotMerged => {
+                rank_caption("branches", RankColumn::Count, theme).into_any_element()
+            }
+            _ => clear_button("branch-kinds-clear")
+                .on_click(
+                    cx.listener(|this, _, _, cx| this.filter_status(BranchStatus::NotMerged, cx)),
+                )
+                .into_any_element(),
+        };
+        Some(
+            v_flex()
+                .child(rank_heading("Pull requests", [detail], theme))
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
+    /// The busiest of the branches with a commit in the last week: who wrote them, how many
+    /// commits, and how long since the last.
+    fn cooking(
+        &self,
+        branches: &Branches,
+        lanes: &[&Lane],
+        today: i64,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        lanes.first()?;
+        let rows = (lanes.iter().take(LANES).enumerate()).map(|(ix, lane)| {
+            branch_rank_row(("cooking", ix), lane, branches, lane.n, today, theme, cx)
+        });
+        Some(
+            v_flex()
+                .child(rank_heading(
+                    "Cooking",
+                    [
+                        rank_caption("commits", RankColumn::Count, theme).into_any_element(),
+                        rank_caption("last", RankColumn::Time, theme).into_any_element(),
+                    ],
+                    theme,
+                ))
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
+    /// The branches with no commit for a week whose pull request is still open, or that have
+    /// none: how many commits, and how long they've been quiet.
+    fn gone_quiet(
+        &self,
+        branches: &Branches,
+        lanes: &[&Lane],
+        today: i64,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        lanes.first()?;
+        let rows = (lanes.iter().take(QUIET_SHOWN).enumerate()).map(|(ix, lane)| {
+            branch_rank_row(("quiet", ix), lane, branches, lane.n, today, theme, cx)
+        });
+        Some(
+            v_flex()
+                .child(rank_heading(
+                    "Gone quiet",
+                    [
+                        rank_caption("commits", RankColumn::Count, theme).into_any_element(),
+                        rank_caption("quiet for", RankColumn::Time, theme).into_any_element(),
+                    ],
+                    theme,
+                ))
+                .children(rows)
+                .children(and_more(lanes.len().saturating_sub(QUIET_SHOWN), theme))
+                .into_any_element(),
+        )
+    }
 }
 
-/// A branch that moved: its pull request's state, its title, that it's applied and how
-/// long it's been quiet when it is or has, whose commits they are, a cell for each of
-/// the activity's days shaded by how many it had (those outside the last activity picked
-/// dimmed), and how many in those days. Clicking it opens it, an applied one in the navigator.
-fn lane_row(
+/// How much moved, said as the Shipped page says what merged: the branches and their commits
+/// over the days the list keeps, and under it how many started then and who wrote them.
+fn headline(summary: &Summary, branches: &Branches, theme: &Theme) -> Div {
+    let when = match branches.recency {
+        Recency::Today => "today".to_owned(),
+        recency => format!("in the last {} days", recency.days()),
+    };
+    let lanes = summary.lanes.len();
+    let started = match summary.started {
+        0 => None,
+        n if n == lanes => Some("All of them started then".to_owned()),
+        n => Some(format!("{} of them started then", grouped(n))),
+    };
+    let wrote = match &branches.who {
+        Some(who) => Some(format!("Only {who}'s commits")),
+        None => Some(format!(
+            "{} wrote them",
+            counted(summary.people, "person", "people")
+        )),
+    };
+    let said: Vec<String> = [started, wrote].into_iter().flatten().collect();
+    v_flex()
+        .gap(dp(2.))
+        .child(div().text_15().semibold().child(format!(
+            "{} with {} {when}",
+            counted(lanes, "branch", "branches"),
+            counted(summary.commits, "commit", "commits"),
+        )))
+        .when(!said.is_empty(), |el| {
+            el.child(
+                div()
+                    .text_13()
+                    .text_color(theme.muted_foreground)
+                    .child(said.join(" · ")),
+            )
+        })
+}
+
+/// `n` of something, its thousands set apart: "1,127 commits".
+fn counted(n: usize, one: &str, many: &str) -> String {
+    format!("{} {}", grouped(n), if n == 1 { one } else { many })
+}
+
+/// How long ago a day was, short, as a figure: "today", "3d", "2w".
+fn days_ago(days: i64) -> String {
+    match days.max(0) {
+        0 => "today".to_owned(),
+        days if days < 14 => format!("{days}d"),
+        days => format!("{}w", days / 7),
+    }
+}
+
+/// A branch that moved, as a [`rank_row`]: its pull request's glyph in its state's colour, its
+/// title, who wrote its commits then, how many, and how long since its last. Clicking it opens
+/// it, an applied one in the navigator.
+fn branch_rank_row(
     id: (&'static str, usize),
     lane: &Lane,
     branches: &Branches,
-    most: u32,
+    n: usize,
     today: i64,
     theme: &Theme,
     cx: &Context<Detail>,
@@ -298,97 +499,30 @@ fn lane_row(
         Some(review) => review::state_glyph(review.state, theme),
         None => (Icon::Branch, theme.muted_foreground),
     };
-    let quiet = Some(today - lane.latest).filter(|days| *days >= QUIET_DAYS);
-    let since = branches.recency.since(today);
     let names = (lane.people.iter()).filter_map(|person| branch.people.get(*person));
-    let avatars = names.take(3).enumerate().map(|(at, name)| {
-        author_avatar(name, &email_of(branches, name), 16., theme)
-            .flex_none()
-            .when(at > 0, |el| el.ml(dp(-4.)))
-    });
-    let first_day = today - (ACTIVITY_DAYS as i64 - 1);
-    let days = lane.daily.len() as f32;
-    // Each cell is placed at its share of the strip rather than laid out in a flex row, which
-    // halves what the cells cost the page's layout, and its tip is worded only on hover.
-    let cells = lane.daily.iter().enumerate().map(|(day_ix, &n)| {
-        let day = first_day + day_ix as i64;
-        let dim = day < since;
-        let shade = (n as f32 / most as f32).sqrt();
-        // A day without commits is a faint rule; the busier a day, the more of pop, and all
-        // of it fainter before what's picked.
-        let (color, strength) = match n {
-            0 => (theme.border_subtle, 0.6),
-            _ => (theme.primary_text, 0.3 + 0.7 * shade),
-        };
-        div()
-            .id(("lane-day", day_ix))
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left(relative(day_ix as f32 / days))
-            .right(relative((days - 1. - day_ix as f32) / days))
-            .mx(dp(1.))
-            .rounded(dp(theme.shape.xs))
-            .bg(color)
-            .opacity(if dim { strength * 0.3 } else { strength })
-            .tooltip(move |window, cx| {
-                let day = crate::ui::local_weekday(noon(day));
-                Tooltip::text(format!("{day}: {}", plural(n as usize, "commit")))(window, cx)
-            })
-    });
+    let people = names
+        .map(|name| (name.clone(), email_of(branches, name)))
+        .collect::<Vec<_>>();
+    let authors = crate::navigator::authors_stack(
+        people
+            .iter()
+            .map(|(name, email)| (name.as_str(), email.as_str())),
+        theme,
+    );
     let ref_name = branch.ref_name.clone();
     let applied = (branch.applied)
         .then(|| Selection::Branch(branches.project.clone(), Some(ref_name.clone())));
-    // The title and the cells share the room, the title most of it when it's tight, giving
-    // up "applied" before its name, the cells no wider than a cell a day needs.
-    list_row(id, false, theme)
-        .h_auto()
-        .py(dp(4.))
-        .child(small_icon(glyph).text_color(color))
-        .child(
-            h_flex()
-                .flex_1()
-                .flex_grow(2.)
-                .min_w_0()
-                .overflow_hidden()
-                .gap(dp(6.))
-                .child(
-                    div()
-                        .min_w(dp(40.))
-                        .truncate()
-                        .child(title(branch).into_owned()),
-                )
-                // Whole, as a cut-off tag reads as a stray glyph; the title gives way.
-                .when(branch.applied, |el| {
-                    el.child(faint("applied", theme).flex_none())
-                })
-                // Short, as the list's ages are, to leave the title room.
-                .children(quiet.map(|days| {
-                    div()
-                        .id("quiet-days")
-                        .flex_none()
-                        .text_11()
-                        .text_color(theme.warning_text)
-                        .tooltip(Tooltip::text(format!("No commits for {days} days")))
-                        .child(format!("{days}d"))
-                })),
-        )
-        .child(h_flex().flex_none().w(dp(40.)).children(avatars))
-        .child(
-            div()
-                .relative()
-                .flex_1()
-                .min_w_0()
-                .max_w(dp(360.))
-                .h(dp(14.))
-                .children(cells),
-        )
-        .child(
-            faint(grouped(lane.n), theme)
-                .flex_none()
-                .w(dp(OVERVIEW_TIME_WIDTH))
-                .text_right(),
-        )
+    rank_row(id, title(branch).into_owned())
+        .icon_ink(glyph, color)
+        .when_some(authors, |row, authors| row.end(authors))
+        .end(rank_figure(grouped(n), RankColumn::Count, false, theme))
+        .end(rank_figure(
+            days_ago(today - lane.latest),
+            RankColumn::Time,
+            false,
+            theme,
+        ))
+        .build(theme)
         .on_click(
             cx.listener(move |this, _, window, cx| match applied.clone() {
                 Some(selection) => this.app.update_later(window, cx, move |app, window, cx| {

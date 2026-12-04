@@ -36,6 +36,8 @@ pub enum Ink {
     Warning,
     Success,
     Danger,
+    /// The info hue's mark, as a rewritten commit's glyph in the operations history.
+    Info,
     /// The done hue's mark, as a merged pull request's glyph.
     Done,
     /// The done hue's text, as a merged branch's title.
@@ -54,6 +56,7 @@ impl Ink {
             Ink::Warning => theme.warning_mark,
             Ink::Success => theme.success_mark,
             Ink::Danger => theme.danger_mark,
+            Ink::Info => theme.info_mark,
             Ink::Done => theme.done_mark,
             Ink::DoneText => theme.done_text,
         }
@@ -101,6 +104,7 @@ pub struct SidebarRow {
     quiet: bool,
     glyph: Option<AnyElement>,
     glyph_action: Option<AnyElement>,
+    glyph_tooltip: Option<SharedString>,
     icon: Option<(Icon, f32, Ink)>,
     fold_room: bool,
     muted_text: bool,
@@ -132,6 +136,7 @@ pub fn sidebar_row(id: impl Into<ElementId>) -> SidebarRow {
         quiet: false,
         glyph: None,
         glyph_action: None,
+        glyph_tooltip: None,
         icon: None,
         fold_room: false,
         muted_text: false,
@@ -259,6 +264,12 @@ impl SidebarRow {
     /// nothing on the row moves when it comes. The clock while `busy` keeps its place.
     pub fn glyph_action(mut self, action: impl IntoElement) -> Self {
         self.glyph_action = Some(action.into_any_element());
+        self
+    }
+
+    /// What the glyph means, said over it on hover, as React's `iconTooltip`.
+    pub fn glyph_tooltip(mut self, tip: impl Into<SharedString>) -> Self {
+        self.glyph_tooltip = Some(tip.into());
         self
     }
 
@@ -489,7 +500,7 @@ impl SidebarRow {
                 .into_any_element(),
         })
         .map(|glyph| {
-            div()
+            let cell = div()
                 .relative()
                 .flex_none()
                 .size(dp(14.))
@@ -500,7 +511,14 @@ impl SidebarRow {
                 // padding at the top level, 2 on under a row a host steps it in under.
                 .when(unstepped && inset == 0., |el| el.ml(dp(-1.)))
                 .when(unstepped && inset > 0., |el| el.ml(dp(2.)))
-                .child(glyph)
+                .child(glyph);
+            match self.glyph_tooltip {
+                Some(tip) => cell
+                    .id((self.id.clone(), "glyph-tooltip"))
+                    .tooltip(Tooltip::text(tip))
+                    .into_any_element(),
+                None => cell.into_any_element(),
+            }
         });
         let gives_way = self.meta_gives_way;
         let solid = self.solid;
@@ -1067,6 +1085,56 @@ pub fn more_item(
         .inked_icon(glyph, 12., Ink::Subtle)
         .muted_text()
         .label(div().min_w_0().truncate().text_13().child(label.into()))
+}
+
+/// What an operation did, as but-ui-react's `OperationKind` and the history's filter menu sorts
+/// operations: the mark its glyph takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OperationKind {
+    Commit,
+    Rewrite,
+    Discard,
+    TakeBack,
+    Branch,
+    Update,
+    Snapshot,
+    Other,
+}
+
+impl OperationKind {
+    /// Green for a commit or an update from upstream, blue for a rewrite, red for a discard (an
+    /// undone commit too), amber for a take-back, muted for a branch or a snapshot, subtle for the
+    /// rest: each its hue's mark, which a solid selection takes in the other scheme.
+    pub fn ink(self) -> Ink {
+        match self {
+            OperationKind::Commit | OperationKind::Update => Ink::Success,
+            OperationKind::Rewrite => Ink::Info,
+            OperationKind::Discard => Ink::Danger,
+            OperationKind::TakeBack => Ink::Warning,
+            OperationKind::Branch | OperationKind::Snapshot => Ink::Muted,
+            OperationKind::Other => Ink::Subtle,
+        }
+    }
+}
+
+/// One operation in a project's history, as but-ui-react's `OperationItem`: what it did as a
+/// glyph, `icon` in `kind`'s mark, and what it was done to, `title`. Who did it and when are its
+/// page's, in the header beside the list, so the row is its glyph and its name. When nothing says
+/// what it was done to, `title` is its name and `said` is false, quieting it. Name the glyph with
+/// [`SidebarRow::glyph_tooltip`].
+pub fn operation_item(
+    id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
+    icon: Icon,
+    kind: OperationKind,
+    said: bool,
+) -> SidebarRow {
+    let words = div().min_w_0().truncate().text_13().child(title.into());
+    let row = sidebar_row(id).inked_icon(icon, 14., kind.ink());
+    match said {
+        true => row.label(words),
+        false => row.inked_label(words, Ink::Subtle),
+    }
 }
 
 /// A list's sticky header, as but-ui-react's `ListStickyHeader`: the [`group_label`] of the group

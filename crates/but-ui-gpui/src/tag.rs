@@ -130,15 +130,32 @@ impl Tag {
     }
 }
 
-/// The field over a list that narrows it, as React's `FilterInput`: the app's `field`, and under
-/// it the filters picked elsewhere, a [`tag`] each, then right after the last an outline button
-/// that clears them all with `on_clear_all`. With no tags, the field alone. Past the field's
-/// width the tags and the button scroll sideways together in `scroll`, which the host keeps,
-/// fading out at either edge while there's more past it. React fades them with a mask;
-/// here the fade is drawn over them in `ground`, the colour the field sits on.
+/// The button after a [`filter_input`]'s field whose menu picks what the list shows, as the
+/// `menu` of React's `FilterInput`: whose branches, how recent, which kinds of operation. A ghost
+/// icon button with the mixer glyph, named by `label`, pressed while `narrowed`, those picks
+/// leaving some of the list out. The field leads with the filter glyph, for words typed, so the
+/// two never show one glyph for two things. The host opens the menu `on_click`.
+pub fn filter_menu(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    narrowed: bool,
+) -> Button {
+    icon_button(id, Icon::Mixer)
+        .selected(narrowed)
+        .tooltip(label)
+}
+
+/// The field over a list that narrows it, as React's `FilterInput`: the app's `field`, then
+/// `menu`, a [`filter_menu`], 4 after it, and under them the filters picked elsewhere, a [`tag`]
+/// each, then right after the last an outline button that clears them all with `on_clear_all`.
+/// With no tags, the field alone. Past the field's width the tags and the button scroll sideways
+/// together in `scroll`, which the host keeps, fading out at either edge while there's more past
+/// it. React fades them with a mask; here the fade is drawn over them in `ground`, the colour the
+/// field sits on.
 pub fn filter_input(
     id: impl Into<ElementId>,
     field: impl IntoElement,
+    menu: Option<Button>,
     tags: Vec<AnyElement>,
     scroll: &ScrollHandle,
     on_clear_all: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
@@ -164,7 +181,14 @@ pub fn filter_input(
     v_flex()
         .min_w_0()
         .gap(dp(10.))
-        .child(field)
+        .child(match menu {
+            None => field.into_any_element(),
+            Some(menu) => h_flex()
+                .gap(dp(4.))
+                .child(div().flex_1().min_w_0().child(field))
+                .child(menu)
+                .into_any_element(),
+        })
         .when(filtered, |el| {
             el.child(
                 h_flex()

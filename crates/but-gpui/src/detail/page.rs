@@ -340,8 +340,6 @@ pub(super) struct SideState {
     pub(super) filter: String,
     /// How far it was scrolled as the page was left, for when its rows are next drawn.
     pub(super) top: Cell<Option<ListOffset>>,
-    /// The People card lists everyone, scrolling within it, rather than the busiest few.
-    pub(super) people_open: bool,
 }
 
 impl Default for SideState {
@@ -350,7 +348,6 @@ impl Default for SideState {
         SideState {
             filter: String::new(),
             top: Cell::new(Some(ListOffset::default())),
-            people_open: false,
         }
     }
 }

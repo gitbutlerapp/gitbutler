@@ -3,8 +3,8 @@ use gpui::{AnyElement, App, ClickEvent, Context, Div, ScrollHandle, Window, div,
 use super::{Example, docs_ground, example, page};
 use crate::theme::Theme;
 use crate::ui::{
-    ButtonStyle, Icon, TagSize, Text, avatar, button, dp, filter_input, group_label, h_flex,
-    icon_at, list_sticky_header, tag, v_flex,
+    ButtonStyle, Icon, TagSize, Text, avatar, button, dp, filter_input, filter_menu, group_label,
+    h_flex, icon_at, list_sticky_header, tag, v_flex,
 };
 
 fn nothing(_: &ClickEvent, _: &mut Window, _: &mut App) {}
@@ -12,6 +12,11 @@ fn nothing(_: &ClickEvent, _: &mut Window, _: &mut App) {}
 /// A field's look with nothing typed, as `field_leading` draws one: its examples are drawn
 /// without a live field to type in.
 fn empty_field(theme: &Theme) -> Div {
+    placeholder_field("Filter commits", theme)
+}
+
+/// [`empty_field`] saying what it filters with `placeholder`.
+fn placeholder_field(placeholder: &'static str, theme: &Theme) -> Div {
     h_flex()
         .h(dp(theme.sizes.control))
         .px(dp(8.))
@@ -23,7 +28,26 @@ fn empty_field(theme: &Theme) -> Div {
         .text_13()
         .text_color(theme.subtle_foreground)
         .child(icon_at(Icon::Filter, 16.).text_color(theme.subtle_foreground))
-        .child("Filter commits")
+        .child(placeholder)
+}
+
+/// The branches list's field and its menu, pressed while `narrowed`, as React's `BranchFilters`:
+/// on the list's own ground, 10 in as over the branches, where the pressed button shows.
+fn branch_filters(narrowed: bool, theme: &Theme) -> AnyElement {
+    div()
+        .w(dp(393.))
+        .p(dp(10.))
+        .bg(theme.background)
+        .child(filter_input(
+            "branch-filters",
+            placeholder_field("Filter branches", theme),
+            Some(filter_menu("menu", "Branch filters", narrowed)),
+            Vec::new(),
+            &ScrollHandle::new(),
+            None::<fn(&ClickEvent, &mut Window, &mut App)>,
+            theme.background,
+        ))
+        .into_any_element()
 }
 
 /// The docs site's ground the examples are drawn on, which the tags fade into; a story knows
@@ -54,6 +78,7 @@ fn filtering(ix: usize, picks: &[(Icon, &'static str)], theme: &Theme) -> AnyEle
         .child(filter_input(
             ("filters", ix),
             empty_field(theme),
+            None,
             tags,
             &scroll,
             Some(nothing),
@@ -64,7 +89,7 @@ fn filtering(ix: usize, picks: &[(Icon, &'static str)], theme: &Theme) -> AnyEle
 
 /// The stories of `Tag.stories.tsx`, `FilterInput.stories.tsx`, `GroupLabel.stories.tsx` and
 /// `ListStickyHeader.stories.tsx`.
-pub(super) const EXAMPLES: [Example; 11] = [
+pub(super) const EXAMPLES: [Example; 13] = [
     Example {
         id: "components-tag--default",
         name: "Default",
@@ -120,6 +145,7 @@ pub(super) const EXAMPLES: [Example; 11] = [
                 .child(filter_input(
                     "filter",
                     empty_field(theme),
+                    None,
                     Vec::new(),
                     &ScrollHandle::new(),
                     None::<fn(&ClickEvent, &mut Window, &mut App)>,
@@ -156,6 +182,16 @@ pub(super) const EXAMPLES: [Example; 11] = [
                 theme,
             )
         },
+    },
+    Example {
+        id: "components-filterinput--with-menu",
+        name: "With Menu",
+        draw: |theme| branch_filters(false, theme),
+    },
+    Example {
+        id: "components-filterinput--narrowed",
+        name: "Narrowed",
+        draw: |theme| branch_filters(true, theme),
     },
     Example {
         id: "components-grouplabel--default",

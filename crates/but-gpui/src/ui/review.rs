@@ -29,19 +29,17 @@ pub fn state_hue(state: ReviewState) -> Hue {
 
 /// A pull request's title where it names its branch: plain while open or a draft, fainter once
 /// merged or closed.
+#[cfg_attr(
+    not(feature = "stories"),
+    expect(
+        dead_code,
+        reason = "only the stories name a title by it, since the Branches list became rows"
+    )
+)]
 pub fn title_color(state: ReviewState, theme: &Theme) -> Hsla {
     match state {
         ReviewState::Open | ReviewState::Draft => theme.foreground,
         ReviewState::Merged | ReviewState::Closed => theme.subtle_foreground,
-    }
-}
-
-/// The purple of a merged branch's glyph, which stays when its row is the `solid` selection, so
-/// the row still says it merged.
-pub fn merged_color(solid: bool, theme: &Theme) -> Hsla {
-    match solid {
-        true => theme.derived.inverse_done_mark,
-        false => theme.done_mark,
     }
 }
 
