@@ -2,6 +2,17 @@ use anyhow::Context;
 use smallvec::SmallVec;
 use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet, VecDeque};
 
+bitflags::bitflags! {
+    /// The marks of [`walk()`] that reach a commit it returns.
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Flags: u8 {
+        /// A tip of the target reaches the commit.
+        const IN_TARGET = 1 << 0;
+        /// The managed workspace commit reaches it.
+        const IN_WORKSPACE = 1 << 1;
+    }
+}
+
 #[derive(Eq, PartialEq, Ord, PartialOrd)]
 struct Untraversed {
     // The latest untraversed commit will be popped from the BinaryHeap.
@@ -53,14 +64,18 @@ fn insert_untraversed(
 ///
 /// If `limit` is set, the walk stops after that many commits, the most recent first, except that
 /// it still walks each head it hasn't reached yet, but none of their parents.
+///
+/// Each commit comes with the flags of the `marks` that reach it through walked commits, its own
+/// included, so a mark on a commit the walk doesn't reach is ignored.
 pub fn walk(
     repo: &gix::Repository,
     heads: impl IntoIterator<Item = gix::ObjectId>,
     heads_on_reaching: &HashMap<gix::ObjectId, Vec<gix::ObjectId>>,
     excludes: impl IntoIterator<Item = gix::ObjectId>,
+    marks: impl IntoIterator<Item = (gix::ObjectId, Flags)>,
     limit: Option<usize>,
     shallow_boundary: Option<&gix::shallow::Commits>,
-) -> anyhow::Result<Vec<gix::ObjectId>> {
+) -> anyhow::Result<Vec<(gix::ObjectId, Flags)>> {
     // Invariants, unless the limit left an id out:
     //  - if an id appears in `excluded`, it appears in either `untraversed`
     //    or `id_to_traversed`
@@ -86,6 +101,12 @@ pub fn walk(
     let mut below_undecided = HashSet::<gix::ObjectId>::new();
 
     let mut id_to_child_count = HashMap::<gix::ObjectId, u64>::new();
+
+    // The flags of the marks known to reach each commit, walked or not.
+    let mut id_to_flags = HashMap::<gix::ObjectId, Flags>::new();
+    for (id, flags) in marks {
+        *id_to_flags.entry(id).or_default() |= flags;
+    }
 
     let mut pushed_to_heads = HashSet::<gix::ObjectId>::new();
     let mut heads: VecDeque<gix::ObjectId> = {
@@ -141,6 +162,7 @@ pub fn walk(
             traversed_orphans.insert(id);
         }
         let is_below_undecided = !excluded.contains(&id) || below_undecided.contains(&id);
+        let flags = id_to_flags.get(&id).copied().unwrap_or_default();
         for parent_id in &parents_cache {
             *id_to_child_count.entry(*parent_id).or_default() += 1;
             if !id_to_traversed.contains_key(parent_id) {
@@ -172,6 +194,19 @@ pub fn walk(
                         && let Some(traversed) = id_to_traversed.get(&ancestor_id)
                     {
                         ancestor_ids.extend(traversed.parents.iter().cloned());
+                    }
+                }
+            }
+            if !flags.is_empty() {
+                // Propagate to all known ancestors (untraversed or traversed)
+                let mut ancestor_ids = vec![*parent_id];
+                while let Some(ancestor_id) = ancestor_ids.pop() {
+                    let ancestor_flags = id_to_flags.entry(ancestor_id).or_default();
+                    if !ancestor_flags.contains(flags) {
+                        *ancestor_flags |= flags;
+                        if let Some(traversed) = id_to_traversed.get(&ancestor_id) {
+                            ancestor_ids.extend(traversed.parents.iter().cloned());
+                        }
                     }
                 }
             }
@@ -231,7 +266,7 @@ pub fn walk(
                 }
             }
         }
-        outcome.push(id);
+        outcome.push((id, id_to_flags.get(&id).copied().unwrap_or_default()));
     }
     Ok(outcome)
 }
@@ -249,9 +284,12 @@ mod tests {
         )?)
     }
 
-    fn summaries(repo: &gix::Repository, ids: Vec<gix::ObjectId>) -> anyhow::Result<Vec<String>> {
+    fn summaries(
+        repo: &gix::Repository,
+        ids: Vec<(gix::ObjectId, super::Flags)>,
+    ) -> anyhow::Result<Vec<String>> {
         ids.into_iter()
-            .map(|id| Ok(repo.find_commit(id)?.message()?.summary().to_string()))
+            .map(|(id, _flags)| Ok(repo.find_commit(id)?.message()?.summary().to_string()))
             .collect()
     }
 
@@ -259,7 +297,7 @@ mod tests {
     fn limit_stops_the_walk() -> anyhow::Result<()> {
         let repo = scenario("history-below-target")?;
         let head = repo.rev_parse_single("A")?.detach();
-        let ids = super::walk(&repo, [head], &HashMap::new(), [], Some(2), None)?;
+        let ids = super::walk(&repo, [head], &HashMap::new(), [], [], Some(2), None)?;
         assert_eq!(
             summaries(&repo, ids)?,
             ["A", "M"],
@@ -275,7 +313,7 @@ mod tests {
             repo.rev_parse_single("A")?.detach(),
             repo.rev_parse_single("A~3")?.detach(),
         ];
-        let ids = super::walk(&repo, heads, &HashMap::new(), [], Some(1), None)?;
+        let ids = super::walk(&repo, heads, &HashMap::new(), [], [], Some(1), None)?;
         assert_eq!(
             summaries(&repo, ids)?,
             ["A", "old-1"],
@@ -294,11 +332,52 @@ mod tests {
             repo.rev_parse_single("A")?.detach(),
             repo.rev_parse_single("B")?.detach(),
         ];
-        let ids = super::walk(&repo, heads, &HashMap::new(), [target], None, None)?;
+        let ids = super::walk(&repo, heads, &HashMap::new(), [target], [], None, None)?;
         assert_eq!(
             summaries(&repo, ids)?,
             ["upstream", "merge B", "merge A", "A", "B", "init"],
             "the walk goes on to \"merge A\", which is no older than A, to learn that A is merged too"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn marks_reach_commits_walked_before_them() -> anyhow::Result<()> {
+        use super::Flags;
+        let repo = scenario("branches-merged-into-target")?;
+        let target = repo.rev_parse_single("main")?.detach();
+        let a = repo.rev_parse_single("A")?.detach();
+        let heads = [a, repo.rev_parse_single("B")?.detach(), target];
+        let walked = super::walk(
+            &repo,
+            heads,
+            &HashMap::new(),
+            [],
+            [(target, Flags::IN_TARGET), (a, Flags::IN_WORKSPACE)],
+            None,
+            None,
+        )?;
+        let flags: Vec<_> = walked
+            .iter()
+            .map(|&(id, flags)| {
+                Ok((
+                    repo.find_commit(id)?.message()?.summary().to_string(),
+                    flags,
+                ))
+            })
+            .collect::<anyhow::Result<_>>()?;
+        assert_eq!(
+            flags,
+            [
+                ("upstream".into(), Flags::IN_TARGET),
+                ("merge B".into(), Flags::IN_TARGET),
+                ("merge A".into(), Flags::IN_TARGET),
+                ("A".into(), Flags::IN_TARGET | Flags::IN_WORKSPACE),
+                ("B".into(), Flags::IN_TARGET),
+                ("init".into(), Flags::IN_TARGET | Flags::IN_WORKSPACE),
+            ],
+            "A, B and init are walked before the merges above them, yet still learn that the \
+             target reaches them, and init that A does too"
         );
         Ok(())
     }
