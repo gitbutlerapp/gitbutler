@@ -63,12 +63,11 @@ pub(crate) fn graph(
     target_commit_id: Option<gix::ObjectId>,
     commits_limit: Option<usize>,
 ) -> Result<WorkspaceGraph> {
-    let (workspace_commit, heads_on_reaching, mut oid_to_refs, ref_to_oid) = {
+    let (workspace_commit, local_tip_to_remote_tips, mut oid_to_refs, ref_to_oid) = {
         let mut workspace_commit = None;
-        let mut heads_on_reaching = HashMap::<gix::ObjectId, Vec<gix::ObjectId>>::new();
+        let mut local_tip_to_remote_tips = HashMap::<gix::ObjectId, Vec<gix::ObjectId>>::new();
         let mut oid_to_refs = HashMap::<gix::ObjectId, Vec<FullName>>::new();
         let mut ref_to_oid = BTreeMap::<FullName, gix::ObjectId>::new();
-        // The references are those the overlay sees, which may amend the repository's.
         for reference in overlay_repo.references_with_prefix("refs/heads/")? {
             let Some(id) = reference.try_id() else {
                 continue;
@@ -89,8 +88,6 @@ pub(crate) fn graph(
                 continue;
             };
             let full_name = reference.name().to_owned();
-            // Like a traversal, the walk leaves out the remote-tracking branch of a workspace
-            // reference, as it would bring in a stale workspace commit.
             if let Some((_remote, short_name)) =
                 but_core::extract_remote_name_and_short_name(full_name.as_ref(), remote_names)
                 && let local_name =
@@ -98,7 +95,7 @@ pub(crate) fn graph(
                 && !is_workspace_ref_name(local_name.as_ref())
                 && let Some(local_id) = ref_to_oid.get(&local_name)
             {
-                heads_on_reaching
+                local_tip_to_remote_tips
                     .entry(*local_id)
                     .or_default()
                     .push(id.detach());
@@ -116,7 +113,12 @@ pub(crate) fn graph(
                 oid_to_refs.entry(commit.id).or_default().push(full_name);
             }
         }
-        (workspace_commit, heads_on_reaching, oid_to_refs, ref_to_oid)
+        (
+            workspace_commit,
+            local_tip_to_remote_tips,
+            oid_to_refs,
+            ref_to_oid,
+        )
     };
 
     /// The branches of a stack that exist, top first.
@@ -223,7 +225,7 @@ pub(crate) fn graph(
     let commits = crate::topowalk::walk(
         repo,
         heads,
-        &heads_on_reaching,
+        &local_tip_to_remote_tips,
         target_commit_id,
         std::iter::once(target_ref)
             .chain(target_upstream_ref)
