@@ -40,7 +40,10 @@
 	color: var(--but-selected-foreground);
 }
 
+/* A row's glyph is drawn at 14, as the sidebar's rows draw theirs; an Icon is 16 unless told. */
 .lead {
+	--icon-size: 14px;
+
 	display: flex;
 	flex-shrink: 0;
 	align-items: center;

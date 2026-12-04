@@ -15,9 +15,9 @@ mod changed_path;
 mod shipped;
 
 use super::panes::{
-    Crumb, CrumbTo, LIST_MIN_HEIGHT, measured, message_body, meta_item, meta_row, not_found,
-    page_title, reveal_side_row, rows_under, side_header, side_list, step_from, title_text,
-    unfinished_banner,
+    Crumb, CrumbTo, GROUP_GAP, SIDE_INSET, measured, message_body, meta_item, meta_row, not_found,
+    page_title, pinned_label, reveal_side_row, rows_under, side_filters, side_header, side_list,
+    step_from, title_text, unfinished_banner, with_pinned_label,
 };
 use super::pull_request::{TABS_HEIGHT, tabs_id};
 use super::slots::{SlotGesture, SlotPick, ends_drag, slot_gestures};
@@ -38,11 +38,11 @@ use crate::ui::markdown;
 use crate::ui::meta_path;
 use crate::ui::person::{author_avatar, byline, byline_avatar};
 use crate::ui::{
-    ButtonStyle, CommitPlace, Fold, Guide, Icon, SidebarRow, Tab, Tooltip, activity_chart,
-    age_column, button, commit_item, dp, error_summary, field_leading, filter_input, fixed,
-    group_label, h_flex, icon, icon_button, list_row, list_sticky_header, loading_item, more_item,
-    muted, plural, quiet, resize_handle, resize_pane, row_divider, shortcut, shown_row,
-    sidebar_row, small_icon, tab, tabs, tag, v_flex,
+    ButtonStyle, CommitPlace, Fold, Guide, Icon, SidebarRow, Tab, Tooltip, activity_chart, button,
+    commit_item, dp, error_summary, field_leading, filter_input, group_label, h_flex, icon,
+    icon_button, list_row, list_sticky_header, loading_item, more_item, muted, plural,
+    resize_handle, resize_pane, shortcut, shown_row, sidebar_row, small_icon, tab, tabs, tag,
+    v_flex,
 };
 
 /// What the page opens on: what merged lately, even when nothing did, once the target's
@@ -215,13 +215,12 @@ enum Paging {
 }
 
 enum Row {
-    Heading(String),
+    /// A day's label, and whether a group goes before it, so a gap goes over it.
+    Heading(String, bool),
     /// Over the commits not in the workspace yet, with Update.
     Incoming,
     /// Under those, the button that brings them in, with how many.
     Update(usize),
-    /// Between those and the rest.
-    Divider,
     Commit(usize),
     /// A merge's commit, by the merge's index and its own among those it merged.
     Merged(usize, usize),
@@ -1038,12 +1037,12 @@ impl Detail {
             if group != Some(its_group) {
                 if group == Some(None) {
                     rows.push(Row::Update(incoming));
-                    rows.push(Row::Divider);
                 }
+                let after = group.is_some();
                 group = Some(its_group);
                 rows.push(match its_group {
                     None => Row::Incoming,
-                    Some(_) => Row::Heading(crate::ui::day_label(commit.time)),
+                    Some(_) => Row::Heading(crate::ui::day_label(commit.time), after),
                 });
             }
             rows.push(Row::Commit(ix));
@@ -1089,9 +1088,9 @@ impl Detail {
         if upstream.more && !past {
             rows.push(Row::More);
         } else if rows.is_empty() && picked.is_some() {
-            rows.push(Row::Heading(format!("No commits on {target} then")));
+            rows.push(Row::Heading(format!("No commits on {target} then"), false));
         } else if rows.is_empty() && (bounded || upstream.view.path.is_some()) {
-            rows.push(Row::Heading(format!("No commits on {target} match")));
+            rows.push(Row::Heading(format!("No commits on {target} match"), false));
         }
         if upstream.more && past && filtered && picked.is_none() && who.is_none() && area.is_none()
         {
@@ -1397,9 +1396,10 @@ impl Detail {
             let project = project.clone();
             cx.listener(move |this, _, _, cx| this.clear_filters(&project, cx))
         });
-        div().flex_none().m(dp(10.)).child(filter_input(
+        side_filters().child(filter_input(
             "history-filters",
             field,
+            None,
             tags,
             &self.filter_tags_scroll,
             clear_all,
@@ -2275,25 +2275,19 @@ impl Detail {
                 self.restore_side_top(&self.upstream_scroll, rows.len(), cx);
                 // The label of the group scrolled into, pinned over the list's top once its own
                 // has scrolled away; at rest, none.
-                let top = self.upstream_scroll.logical_scroll_top();
-                let heads = |row: &Row| matches!(row, Row::Heading(_) | Row::Incoming);
-                let at_rest =
-                    top.offset_in_item <= Pixels::ZERO && rows.get(top.item_ix).is_some_and(heads);
-                // Scrolled at all, however it rests.
-                let scrolled = top.item_ix > 0 || top.offset_in_item > Pixels::ZERO;
-                // The next group's label pushes it up and out as it arrives, rather than taking
-                // its place at once: the band is a row and its rule.
-                let control = theme.sizes.control;
-                let push = (rows.iter().skip(top.item_ix + 1).position(heads)).map_or(0., |n| {
-                    let scrolled = f32::from(top.offset_in_item) / theme.scale;
-                    let above: f32 = (rows.iter().skip(top.item_ix).take(n + 1))
-                        .map(|row| row_height(row, theme))
-                        .sum();
-                    (above - scrolled - (control + 1.)).min(0.)
-                });
-                let sticky = (!at_rest)
-                    .then(|| rows.get(..=top.item_ix)?.iter().rposition(heads))
-                    .flatten()
+                let heads = |row: &Row| matches!(row, Row::Heading(..) | Row::Incoming);
+                let (pinned, push, scrolled) = pinned_label(
+                    &self.upstream_scroll,
+                    &rows,
+                    heads,
+                    |row| row_height(row, theme),
+                    |row| match row {
+                        Row::Heading(_, true) => GROUP_GAP,
+                        _ => 0.,
+                    },
+                    theme,
+                );
+                let sticky = pinned
                     .and_then(|ix| heading_label(rows.get(ix)?, "target-sticky", theme))
                     .map(|label| list_sticky_header(label.build(theme), theme));
                 let list = side_list(
@@ -2420,7 +2414,7 @@ impl Detail {
                             };
                             let (project, menu_project) = (shown.clone(), shown.clone());
                             row.build(theme)
-                                .mx(dp(8.))
+                                .mx(dp(SIDE_INSET))
                                 .when_some(tip, |el, tip| el.tooltip(Tooltip::text(tip)))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.pick_on_page(&project, Picked::Commit(merge), merged, cx)
@@ -2435,12 +2429,16 @@ impl Detail {
                                 .into_any_element()
                         };
                         Some(match rows.get(ix)? {
-                            row @ (Row::Heading(_) | Row::Incoming) => {
-                                heading_label(row, ("target-heading", ix), theme)?
-                                    .build(theme)
-                                    .mx(dp(8.))
-                                    .into_any_element()
-                            }
+                            // Each group after the first opens on a gap, as the branches' days do.
+                            row @ (Row::Heading(..) | Row::Incoming) => v_flex()
+                                .mx(dp(SIDE_INSET))
+                                .when(matches!(row, Row::Heading(_, true)), |el| {
+                                    el.pt(dp(GROUP_GAP))
+                                })
+                                .child(
+                                    heading_label(row, ("target-heading", ix), theme)?.build(theme),
+                                )
+                                .into_any_element(),
                             Row::Update(n) => div()
                                 .px(dp(8. + 6.))
                                 .pt(dp(10.))
@@ -2456,7 +2454,6 @@ impl Detail {
                                     .dispatch(&crate::app::UpdateFromTarget),
                                 )
                                 .into_any_element(),
-                            Row::Divider => row_divider(theme).mx(dp(8.)).into_any_element(),
                             // Under a merge's commits, the last thing under it.
                             Row::Note(note) => sidebar_row(("target-note", ix))
                                 .depth(1, vec![Guide::Last])
@@ -2464,7 +2461,7 @@ impl Detail {
                                 .muted_text()
                                 .label(div().min_w_0().truncate().text_13().child(*note))
                                 .build(theme)
-                                .mx(dp(8.))
+                                .mx(dp(SIDE_INSET))
                                 .into_any_element(),
                             Row::Merged(merge_ix, merged_ix) => {
                                 let merge = upstream.commits.get(*merge_ix)?;
@@ -2479,7 +2476,7 @@ impl Detail {
                             Row::Older if upstream.paging.get() == Paging::Loading => {
                                 loading_item("target-older", 160.)
                                     .build(theme)
-                                    .mx(dp(8.))
+                                    .mx(dp(SIDE_INSET))
                                     .into_any_element()
                             }
                             // Saying how far back it has read, as a filter can find nothing
@@ -2492,7 +2489,7 @@ impl Detail {
                                 );
                                 more_item("target-older", read_to, false, theme)
                                     .build(theme)
-                                    .mx(dp(8.))
+                                    .mx(dp(SIDE_INSET))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.load_upstream(&project, true, false, cx);
                                         cx.notify();
@@ -2508,7 +2505,7 @@ impl Detail {
                                     theme,
                                 )
                                 .build(theme)
-                                .mx(dp(8.))
+                                .mx(dp(SIDE_INSET))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.search_paths(&project, cx)
                                 }))
@@ -2532,7 +2529,7 @@ impl Detail {
                                     Paging::Failed => {
                                         more_item("target-more", "Show older", false, theme)
                                             .build(theme)
-                                            .mx(dp(8.))
+                                            .mx(dp(SIDE_INSET))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.load_upstream(&project, true, false, cx)
                                             }))
@@ -2540,7 +2537,7 @@ impl Detail {
                                     }
                                     _ => loading_item("target-more", 160.)
                                         .build(theme)
-                                        .mx(dp(8.))
+                                        .mx(dp(SIDE_INSET))
                                         .into_any_element(),
                                 }
                             }
@@ -2556,31 +2553,13 @@ impl Detail {
                     cx,
                 )
                 .child(self.history_filters(project, upstream, window, cx))
-                .child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_h(dp(LIST_MIN_HEIGHT))
-                        // A band pushed up goes under the list's top edge, not over the filters.
-                        .overflow_hidden()
-                        .child(list.size_full())
-                        .children(
-                            sticky.map(|sticky| sticky.absolute().top(dp(push)).left_0().right_0()),
-                        )
-                        // Under the section over the list, a line whenever the list is scrolled,
-                        // which stays put as the band is pushed.
-                        .when(scrolled, |el| {
-                            el.child(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .left_0()
-                                    .right_0()
-                                    .h(fixed(1.))
-                                    .bg(theme.border),
-                            )
-                        }),
-                )
+                .child(with_pinned_label(
+                    list.size_full(),
+                    sticky,
+                    push,
+                    scrolled,
+                    theme,
+                ))
                 .into_any_element()
             }
         };
@@ -2595,42 +2574,11 @@ impl Detail {
     }
 }
 
-/// Who wrote a commit listed beside the diff, their name on hover, and how long ago, in a row's
-/// last columns, which a branch row's line up with.
-pub(super) fn commit_author(
-    id: impl Into<gpui::ElementId>,
-    commit: &TargetCommit,
-    on: bool,
-    theme: &Theme,
-) -> gpui::Div {
-    let by = match &commit.agent {
-        Some(agent) => format!("Committed by {}, written by {}", commit.author, agent.name),
-        None => format!("Authored by {}", commit.author),
-    };
-    h_flex()
-        .flex_none()
-        .gap(dp(8.))
-        .child(
-            div()
-                .id(id)
-                .flex_none()
-                .child(byline_avatar(
-                    &commit.author,
-                    &commit.email,
-                    commit.agent.as_ref(),
-                    14.,
-                    theme,
-                ))
-                .tooltip(Tooltip::text(by)),
-        )
-        .child(quiet(age_column(Some(commit.time), theme), on, theme))
-}
-
 /// The label over a group of the history's rows, `row` a heading: a day, or the commits not in the
 /// workspace yet, whose Update stands under them.
 fn heading_label(row: &Row, id: impl Into<gpui::ElementId>, theme: &Theme) -> Option<SidebarRow> {
     let label = match row {
-        Row::Heading(heading) => heading.clone(),
+        Row::Heading(heading, _) => heading.clone(),
         Row::Incoming => "Not in your workspace yet".to_owned(),
         _ => return None,
     };
@@ -2638,10 +2586,12 @@ fn heading_label(row: &Row, id: impl Into<gpui::ElementId>, theme: &Theme) -> Op
 }
 
 /// How tall a history row is drawn, in design pixels: a control, but for Update, which stands
-/// 10px under the commits it brings in and 6px over the line after them.
+/// 10px under the commits it brings in and 6px over the gap after them, and a group's label after
+/// the first, under its gap.
 fn row_height(row: &Row, theme: &Theme) -> f32 {
     match row {
         Row::Update(_) => theme.sizes.control + 16.,
+        Row::Heading(_, true) => theme.sizes.control + GROUP_GAP,
         _ => theme.sizes.control,
     }
 }

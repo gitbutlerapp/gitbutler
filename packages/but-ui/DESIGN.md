@@ -75,3 +75,4 @@ Rules for one component that its docs don't carry yet.
 | [Toasts and snackbars](design/patterns/toasts-and-snackbars.md) | Telling the user something happened              |
 | [Markdown](design/patterns/markdown.md)                         | Rendering a description or a comment             |
 | [Work under way](design/patterns/work-under-way.md)             | Showing that something runs: which spinner       |
+| [Side lists](design/patterns/side-lists.md)                     | A filtered list beside a page, and its scrolling |

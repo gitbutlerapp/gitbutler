@@ -17,7 +17,11 @@ export type RankColumn = "count" | "time";
  * bar, figures and glyph turn with it. Its fill is only ever the selection or the hover, never
  * its share. It is a button by default.
  *
- * @figma `state=selected` is the fill a focused list shows; `selected-inactive` the quiet one.
+ * An `Icon` in `lead` is drawn at 14, as the sidebar's rows draw theirs, whatever it's given; an
+ * `Avatar` keeps its own size.
+ *
+ * @figma `state=selected` is the fill a focused list shows; `selected-inactive` the quiet one. An
+ * icon put in the `lead` slot is resized to 14 by hand, as a slot can't size what goes in it.
  * @see packages/but-ui/design/components/ranked-lists.md
  * @import import { RankRow } from "@gitbutler/but-ui-react/RankRow.tsx";
  */

@@ -404,6 +404,13 @@ pub fn keep_focus_on_press(_: &MouseDownEvent, window: &mut Window, _: &mut App)
 
 /// For a press on part of a row that acts on its own, without selecting or dragging the row:
 /// stopped there, it never reaches `pane`, the focusable parent that would take the keys.
+#[cfg_attr(
+    not(feature = "stories"),
+    expect(
+        dead_code,
+        reason = "only the stories draw it, since the Branches list became rows"
+    )
+)]
 pub fn press_in_pane(
     pane: &FocusHandle,
 ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
@@ -416,6 +423,13 @@ pub fn press_in_pane(
 
 /// A row's fold: [`fold_glyph`] that runs `toggle` on a click without selecting the row,
 /// or just the dot when there's nothing to fold (`None`). A press gives `pane` the keys.
+#[cfg_attr(
+    not(feature = "stories"),
+    expect(
+        dead_code,
+        reason = "only the stories draw it, since the Branches list became rows"
+    )
+)]
 pub fn fold_button<V: 'static>(
     id: impl Into<ElementId>,
     open: Option<bool>,

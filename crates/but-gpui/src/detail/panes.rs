@@ -6,12 +6,12 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Focusable as _,
-    ListAlignment, ListOffset, ListState, MouseDownEvent, Pixels, Point, Role, SharedString,
-    Stateful, WeakEntity, Window, div, list, prelude::*,
+    ListAlignment, ListOffset, ListState, MouseDownEvent, Pixels, Role, SharedString, Stateful,
+    WeakEntity, Window, div, list, prelude::*,
 };
 
 use super::upstream::noon;
-use super::{Detail, Messages, PageFold, machine};
+use super::{Detail, Messages, machine};
 use crate::app::{
     AppHandle, Collapse, Expand, SelectNext, SelectPrevious, StartCommit, ToggleFold,
 };
@@ -26,21 +26,21 @@ use crate::layout_menu::{
     HoverHandler, Layout, PEEK_DELAY, bar_rule, layout_control, layout_items,
 };
 use crate::navigator::{SelectFirst, SelectLast, account_button, settings_items, upstream_label};
-use crate::overlays::{MenuItem, has_keys};
+use crate::overlays::MenuItem;
 use crate::state::{Part, ProjectId, ProjectTab, Section, Selection, Side};
-use crate::theme::Theme;
+use crate::theme::{Theme, tokens};
 use crate::ui::Text;
 use crate::ui::fold::{MOVING_ROWS, Moved, clipped};
 use crate::ui::illustration::Illustration;
 use crate::ui::message_editor::MessageEditor;
-use crate::ui::person::{author_avatar, byline};
-use crate::ui::scrollbar::{Scroll, scrollbar, scrolled};
+use crate::ui::person::byline;
+use crate::ui::scrollbar::{Scroll, scrolled};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{
     Button, ButtonStyle, Icon, ROW_HEIGHT, RankColumn, Tooltip, WINDOW_CONTROLS_WIDTH, above_drag,
-    age_column, button, commit_title, dp, empty_state, faint, field, fixed, fold_row, h_flex, icon,
-    icon_at, icon_button, list_row, plural, rank_bar, rank_caption, rank_figure, rank_heading,
-    rank_row, section_label, shortcut, small_icon, v_flex,
+    age_column, button, commit_title, dp, empty_state, faint, field_leading, filter_menu, fixed,
+    h_flex, icon, icon_at, icon_button, list_row, plural, rank_caption, rank_heading, shortcut,
+    small_icon, v_flex,
 };
 use crate::ui::{MetaPartTone, ago, meta_part};
 
@@ -376,7 +376,7 @@ impl Detail {
             )
     }
 
-    /// A list's filter field, over the list.
+    /// A list's filter field, over the list, leading with the filter glyph for the words typed.
     pub(super) fn filter_field(
         &self,
         input: &Entity<TextInput>,
@@ -384,15 +384,17 @@ impl Detail {
         cx: &Context<Self>,
     ) -> Div {
         let focused = input.focus_handle(cx).is_focused(window);
-        h_flex()
-            .flex_none()
-            .m(dp(10.))
+        let theme = Theme::get(cx);
+        side_filters()
+            .flex()
+            .flex_row()
+            .items_center()
             .gap(dp(4.))
-            .child(field(input, focused, Theme::get(cx)).flex_1())
+            .child(field_leading(input, Icon::Filter, focused, theme.sizes.control, theme).flex_1())
     }
 
-    /// A side list's filter field, then the button whose menu of `items` picks what the list
-    /// shows, lit while that leaves some out.
+    /// A side list's filter field, then its [`filter_menu`], whose menu of `items` picks what the
+    /// list shows, pressed while that leaves some out.
     pub(super) fn filter_bar(
         &self,
         input: &Entity<TextInput>,
@@ -403,12 +405,11 @@ impl Detail {
         cx: &Context<Self>,
     ) -> Div {
         self.filter_field(input, window, cx).child(
-            icon_button("list-filters", Icon::Filter)
-                .selected(narrowed)
-                .tooltip(tooltip)
-                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            filter_menu("list-filters", tooltip, narrowed).on_click(cx.listener(
+                move |this, event: &ClickEvent, _, cx| {
                     this.open_menu(event.position(), move |this, cx| items(this, cx), cx)
-                })),
+                },
+            )),
         )
     }
 
@@ -1877,21 +1878,100 @@ pub(super) fn reveal_side_row(
     }
 }
 
+/// How far a side list's filters and rows stand in from its edges, as the file list's do: one
+/// inset for the Overview's, the Branches' and the history's alike.
+pub(super) const SIDE_INSET: f32 = tokens::PADDING_PANEL;
+
+/// What holds a side list's filters over its rows, [`SIDE_INSET`] in from its edges and 10 over
+/// the rows, as 🍑 But UI's `SideList` holds them.
+pub(super) fn side_filters() -> Div {
+    div()
+        .flex_none()
+        .mt(dp(SIDE_INSET))
+        .mx(dp(SIDE_INSET))
+        .mb(dp(10.))
+}
+
+/// The gap over a side list's group label after the first, 🍑 But UI's `divider / Variant=Empty`:
+/// groups part by space, not a line.
+pub(super) const GROUP_GAP: f32 = 8.;
+
+/// Where a side list's group label is pinned over its top, from where `state` is scrolled to
+/// in `rows`, `heads` the labels and `height` each row's height in design pixels, `lead` how far
+/// into a label's row its label starts, past a divider over it: which row's label it is, the
+/// group's scrolled into, none while a label shows as itself at the top; how far the next label
+/// pushes it up as it arrives, rather than taking its place at once, the band being a row and its
+/// rule; and whether the list is scrolled at all, however it rests. A divider over a label passes
+/// under the band, so the label itself takes over from it, where it reaches the top.
+pub(super) fn pinned_label<R>(
+    state: &ListState,
+    rows: &[R],
+    heads: impl Fn(&R) -> bool,
+    height: impl Fn(&R) -> f32,
+    lead: impl Fn(&R) -> f32,
+    theme: &Theme,
+) -> (Option<usize>, f32, bool) {
+    let top = state.logical_scroll_top();
+    let into = f32::from(top.offset_in_item) / theme.scale;
+    let scrolled = top.item_ix > 0 || top.offset_in_item > Pixels::ZERO;
+    let band = theme.sizes.control + 1.;
+    // A label at the top that hasn't gone under it yet shows as itself, pushing the band of the
+    // group before it.
+    let here = rows.get(top.item_ix);
+    let showing = here.is_some_and(|row| heads(row) && into <= lead(row));
+    let push = match (showing, here) {
+        (true, Some(row)) => (lead(row) - into - band).min(0.),
+        _ => (rows.iter().skip(top.item_ix + 1).position(&heads)).map_or(0., |n| {
+            let above: f32 = (rows.iter().skip(top.item_ix).take(n + 1))
+                .map(&height)
+                .sum();
+            let next = rows.get(top.item_ix + 1 + n).map_or(0., &lead);
+            (above + next - into - band).min(0.)
+        }),
+    };
+    let label = match showing {
+        true => (push > -band)
+            .then(|| rows.get(..top.item_ix)?.iter().rposition(&heads))
+            .flatten(),
+        false => (rows.get(..=top.item_ix)).and_then(|rows| rows.iter().rposition(&heads)),
+    };
+    (label, push, scrolled)
+}
+
+/// A side list under the section over it, with its group's label pinned `push` from its top,
+/// as [`pinned_label`] works out, and a line under that section whenever it's `scrolled`, which
+/// stays put as the band is pushed.
+pub(super) fn with_pinned_label(
+    list: impl IntoElement,
+    label: Option<Div>,
+    push: f32,
+    scrolled: bool,
+    theme: &Theme,
+) -> Div {
+    div()
+        .relative()
+        .flex_1()
+        .min_h(dp(LIST_MIN_HEIGHT))
+        // A band pushed up goes under the list's top edge, not over the section above it.
+        .overflow_hidden()
+        .child(list)
+        .children(label.map(|label| label.absolute().top(dp(push)).left_0().right_0()))
+        .when(scrolled, |el| {
+            el.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(fixed(1.))
+                    .bg(theme.border),
+            )
+        })
+}
+
 /// A new side list's state, scrolled to its top.
 pub(super) fn side_list_state() -> ListState {
     ListState::new(0, ListAlignment::Top, fixed(ROW_HEIGHT * 2.))
-}
-
-/// A group's heading in a side list, sitting on the rows under it.
-pub(super) fn list_heading(text: impl IntoElement, theme: &Theme) -> AnyElement {
-    section_label(text, theme)
-        .w_full()
-        .h(dp(theme.sizes.control))
-        .flex()
-        .items_end()
-        .px(dp(14.))
-        .pb(dp(4.))
-        .into_any_element()
 }
 
 /// The page for a selection that's gone, as `title` says.
@@ -2006,175 +2086,6 @@ impl Detail {
                     (None, None) => {}
                 }
             }))
-    }
-
-    /// A People card, under a list, with a focus of its own: a click in it takes the focus,
-    /// and a click anywhere else gives it back to the list. Its `people` are everyone, most
-    /// first, each with what picks them, their name, email and how many: it lists the busiest
-    /// few and the one `picked`, then how many more, which a click lists too, scrolling within
-    /// the card, until Show fewer. `counted` says what they count and `empty` stands in for
-    /// none. A click on someone, ↑ and ↓ while the card has the focus, or Clear (with `None`)
-    /// hands `pick` who to filter the list to; ⇧→ and ⇧← list everyone and fold them again.
-    pub(super) fn people_card(
-        &self,
-        people: Vec<(String, String, String, usize)>,
-        picked: Option<&str>,
-        (counted, empty): (String, &'static str),
-        pick: impl Fn(&mut Self, Option<String>, &mut Context<Self>) + Clone + 'static,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let theme = Theme::get(cx);
-        let solid = has_keys(&self.people_focus, window, cx);
-        let most = people.first().map_or(1, |(.., n)| (*n).max(1));
-        let keys: Vec<String> = people.iter().map(|(key, ..)| key.clone()).collect();
-        // Clear shows while someone's picked, listed or not.
-        let anyone_picked = picked.is_some();
-        let picked = (keys.iter()).position(|key| Some(key.as_str()) == picked);
-        let rows: Vec<_> = (people.into_iter().enumerate())
-            .map(|(ix, (key, name, email, n))| {
-                let pick = pick.clone();
-                let on = (Some(ix) == picked, solid);
-                let (picked, solid) = on;
-                let on = picked && solid;
-                rank_row(("person", ix), name.clone())
-                    .lead(author_avatar(&name, &email, 16., theme))
-                    .selected(picked, solid)
-                    .end(rank_bar(n as f32 / most as f32 * 100., on, theme))
-                    .end(rank_figure(n.to_string(), RankColumn::Count, on, theme))
-                    .build(theme)
-                    .mx(dp(6.))
-                    .on_click(cx.listener(move |this, _, _, cx| pick(this, Some(key.clone()), cx)))
-            })
-            .collect();
-        // The arrows step through everyone from the one picked, rather than the list over
-        // the card.
-        let step = {
-            let pick = pick.clone();
-            move |this: &mut Self, by: isize, cx: &mut Context<Self>| {
-                let last = keys.len().saturating_sub(1);
-                let to = picked.map_or(0, |ix| ix.saturating_add_signed(by).min(last));
-                if let Some(key) = keys.get(to) {
-                    // Folded, one past the busiest few shows right after them.
-                    let row = match this.people_open() {
-                        true => to,
-                        false => to.min(PEOPLE_SHOWN),
-                    };
-                    this.people_scroll.scroll_to_item(row);
-                    pick(this, Some(key.clone()), cx);
-                }
-            }
-        };
-        let fold_to = |this: &mut Self, open: bool, cx: &mut Context<Self>| {
-            if this.people_open() != open {
-                this.page_folds.start(PageFold::People, open, cx);
-            }
-            this.set_people_open(open);
-            cx.notify();
-        };
-        let everyone = rows.len();
-        let open = self.people_open() && everyone > PEOPLE_SHOWN;
-        // Folded, the busiest few and whoever's picked; the rest open under them, and while
-        // they open or close, they do so after them, as one.
-        let moving = self.page_folds.openness(&PageFold::People).is_some();
-        let (rows, held): (Vec<_>, Vec<_>) = (rows.into_iter().enumerate())
-            .partition(|(ix, _)| (open && !moving) || *ix < PEOPLE_SHOWN || Some(*ix) == picked);
-        let rows: Vec<_> = rows.into_iter().map(|(_, row)| row).collect();
-        let rest = everyone - rows.len();
-        let shows = self.page_folds.shows(&PageFold::People, open);
-        let held = (shows && !held.is_empty()).then(|| {
-            let held = v_flex()
-                .gap(dp(2.))
-                .pt(dp(2.))
-                .children(held.into_iter().map(|(_, row)| row));
-            self.page_folds.reveal(&PageFold::People, held)
-        });
-        let open_height =
-            (window.viewport_size().height * 0.3).clamp(theme.scaled(190.), theme.scaled(380.));
-        let clear = anyone_picked.then(|| {
-            clear_button("people-clear")
-                .on_click(cx.listener(move |this, _, _, cx| pick(this, None, cx)))
-        });
-        // Its glyph under the pictures, its words under the names, as the navigator's are.
-        let fold = |open: bool| {
-            let (id, glyph) = match open {
-                true => ("people-fewer", Icon::ChevronUp),
-                false => ("people-more", Icon::Kebab),
-            };
-            fold_row(id, glyph, 18., 42., theme).on_click(cx.listener(move |this, _, _, cx| {
-                this.set_people_open(!open);
-                this.page_folds.start(PageFold::People, !open, cx);
-                this.people_scroll.set_offset(Point::default());
-                cx.notify();
-            }))
-        };
-        // It gives way to the list over it in a short window, down to its heading, a row
-        // and its fold, its rows scrolling within it; one or two people need no more room.
-        v_flex()
-            .when(everyone > 2, |el| el.min_h(dp(120.)))
-            .m(dp(12.))
-            .py(dp(8.))
-            .gap(dp(2.))
-            .border_1()
-            .border_color(theme.border_subtle)
-            .rounded(dp(theme.shape.popup))
-            .track_focus(&self.people_focus)
-            .on_action(cx.listener({
-                let step = step.clone();
-                move |this, _: &SelectNext, _, cx| step(this, 1, cx)
-            }))
-            .on_action(cx.listener(move |this, _: &SelectPrevious, _, cx| step(this, -1, cx)))
-            .on_action(cx.listener(move |this, _: &Expand, _, cx| fold_to(this, true, cx)))
-            .on_action(cx.listener(move |this, _: &Collapse, _, cx| fold_to(this, false, cx)))
-            .on_action(cx.listener(move |this, _: &ToggleFold, _, cx| {
-                fold_to(this, !this.people_open(), cx)
-            }))
-            .on_mouse_down_out(back_to_list(&self.people_focus, cx))
-            // As tall with Clear as without, so picking someone moves no row.
-            .child(
-                h_flex()
-                    .flex_none()
-                    .h(dp(22.))
-                    .px(dp(14.))
-                    .gap(dp(8.))
-                    .child(section_label("People", theme).flex_grow(1.))
-                    .child(faint(counted, theme))
-                    .children(clear),
-            )
-            .when(everyone == 0, |el| {
-                el.child(faint(empty, theme).px(dp(14.)).py(dp(4.)))
-            })
-            // Open, a third of the window tall or so, leaving the list over it room, the rest
-            // a scroll away; it sits at the bottom of its column, so its fold stays under the
-            // pointer as it opens and closes.
-            .child(
-                v_flex()
-                    .relative()
-                    .min_h_0()
-                    .child(
-                        v_flex()
-                            .id("people-rows")
-                            .min_h_0()
-                            .gap(dp(2.))
-                            .when(shows, |el| el.max_h(open_height))
-                            .overflow_y_scroll()
-                            .track_scroll(&self.people_scroll)
-                            .children(rows)
-                            .children(held),
-                    )
-                    .children(scrollbar(
-                        "people-scrollbar",
-                        Scroll::Div(self.people_scroll.clone()),
-                        theme,
-                    )),
-            )
-            .when(rest > 0 && !open, |el| {
-                el.child(fold(false).flex_none().child(format!("{rest} more")))
-            })
-            .when(open, |el| {
-                el.child(fold(true).flex_none().child("Show fewer"))
-            })
-            .into_any_element()
     }
 }
 
@@ -2320,10 +2231,6 @@ pub(super) fn keyed_tiles(
         )
 }
 
-/// How wide an overview row's time column is, so the times line up from one section to the
-/// next.
-pub(super) const OVERVIEW_TIME_WIDTH: f32 = 40.;
-
 /// One of an overview row's columns on the right: `text`, faint and flush right, `width` wide.
 pub(super) fn overview_column(text: String, width: f32, theme: &Theme) -> Div {
     faint(text, theme).flex_none().w(dp(width)).text_right()
@@ -2446,9 +2353,6 @@ fn conflicted_note(n: usize, theme: &Theme) -> Option<Div> {
 /// How tall a side list stays however much else its column holds, as a short window's
 /// would otherwise give it all to the cards under it.
 pub(super) const LIST_MIN_HEIGHT: f32 = ROW_HEIGHT * 4.;
-
-/// How many people a People card lists, the most active first, before N more.
-const PEOPLE_SHOWN: usize = 5;
 
 /// The box editing a commit's or a pull request's message, with how to save or leave it, and
 /// while `saving`, that the forge has yet to take it.

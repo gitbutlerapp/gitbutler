@@ -25,10 +25,10 @@ actions!(
 );
 
 use super::panes::{
-    Crumb, CrumbTo, LIST_MIN_HEIGHT, list_empty, list_filtered_out, list_heading, measured,
-    meta_item, meta_row, page_title, reveal_side_row, rows_under, side_list, step_from, title_text,
+    Crumb, CrumbTo, GROUP_GAP, SIDE_INSET, list_empty, list_filtered_out, measured, meta_item,
+    meta_row, page_title, pinned_label, reveal_side_row, rows_under, side_filters, side_list,
+    step_from, title_text, with_pinned_label,
 };
-use super::upstream::commit_author;
 use super::{Detail, PageFold};
 
 use crate::app::AppView;
@@ -45,12 +45,13 @@ use crate::theme::Theme;
 use crate::transfer::Moving;
 use crate::ui::Text;
 use crate::ui::illustration::Illustration;
-use crate::ui::person::{byline, byline_avatar};
+use crate::ui::person::{author_avatar, byline, byline_avatar};
 use crate::ui::text_input::TextInput;
 use crate::ui::{
-    ButtonStyle, Icon, Tooltip, age_column, button, dp, error_summary, faint, fold_button, guide,
-    h_flex, icon_button, loading_state, plural, quiet, review, shown_row, side_row, small_icon,
-    v_flex,
+    CommitPlace, Fold, Icon, PullRequestState, Tooltip, branch_item, button, chain_guides,
+    commit_item, dp, error_summary, field_leading, filter_input, filter_menu, group_label, h_flex,
+    icon_button, list_sticky_header, loading_state, plural, review, shown_row, small_icon,
+    stack_caption, tag, v_flex,
 };
 use crate::ui::{MetaPartTone, meta_part};
 
@@ -84,6 +85,8 @@ pub(super) struct Branches {
     who: Option<String>,
     /// How recently the branches the list keeps changed.
     recency: Recency,
+    /// The overview lists everyone who wrote them, not only those who wrote the most.
+    people_open: bool,
     /// Why reading the branches failed, shown in place of the list.
     failed: Option<String>,
 }
@@ -146,8 +149,8 @@ impl Branches {
         // Which branches were open and their commits, of those still listed, and the
         // selected commit while its branch stays selected.
         let listed = |ref_name: &FullName| list.iter().any(|b| b.ref_name == *ref_name);
-        let (who, recency) = (previous.as_ref())
-            .map(|b| (b.who.clone(), b.recency))
+        let (who, recency, people_open) = (previous.as_ref())
+            .map(|b| (b.who.clone(), b.recency, b.people_open))
             .unwrap_or_default();
         let (open, folded, commits, commit, picked, stack) = match previous {
             Some(b) => {
@@ -177,6 +180,7 @@ impl Branches {
             picked,
             who,
             recency,
+            people_open,
             failed: None,
         }
     }
@@ -185,12 +189,6 @@ impl Branches {
 /// A branch's tip and how many commits it has that the target doesn't: a fetch can land
 /// some of its commits on the target without moving its tip.
 type Loaded = (CommitId, Option<usize>);
-
-/// Where the middle of a stack's chevron sits in its row, and an unstacked branch's: the
-/// row's left padding and half the chevron's step.
-const STACK_CHEVRON: f32 = 2. + 7.;
-/// Where a stacked branch's sits.
-const STACKED_CHEVRON: f32 = 16. + 7.;
 
 /// How many people the filter menu offers, the most active first.
 const PEOPLE_IN_MENU: usize = 10;
@@ -262,13 +260,14 @@ const STATUSES: [(BranchStatus, &str); 6] = [
     (BranchStatus::Any, "Any"),
 ];
 
-/// A row of the list: a heading over the branches changed today, this week, in the last 30
-/// days or before; a stack's caption, by its top branch's index, with how many of its
+/// A row of the list: a heading over the branches last changed on a day, as the project's
+/// history heads its commits; a stack's caption, by its top branch's index, with how many of its
 /// branches show and whether they're folded away; a branch by index into the list; or a
 /// commit of an open one, by the branch's index and its own. A branch in a stack shown with
 /// others, and its commits, sit a step in (`stacked`).
 enum Row {
-    Heading(&'static str),
+    /// A day's label, and whether a day goes before it, so a gap goes over it.
+    Heading(String, bool),
     Stack(usize, usize, bool),
     Branch(usize, bool),
     Commit(usize, usize, bool),
@@ -573,25 +572,20 @@ impl Detail {
                 *at = (*at).max(time);
             }
         }
-        let today = upstream::day_of(crate::ui::now());
         let mut rows = Vec::new();
-        let mut group = None;
+        let mut group: Option<String> = None;
         for stack in shown.chunk_by(|(_, a), (_, b)| a.stack == b.stack) {
             let Some(&(first_ix, first)) = stack.first() else {
                 continue;
             };
-            // A day ahead, from a machine whose clock runs fast, counts as today, as the
-            // activity strip has it.
-            let ago =
-                (newest.get(&first.stack)).map(|time| (today - upstream::day_of(*time)).max(0));
-            let heading = match ago {
-                Some(0) => "Today",
-                Some(days) if days < 7 => "This week",
-                Some(days) if days < ACTIVITY_DAYS as i64 => "Last 30 days",
-                _ => "Older",
+            // By the day its newest commit landed, as the project's history heads its commits;
+            // one never read goes last.
+            let heading = match newest.get(&first.stack) {
+                Some(time) => crate::ui::day_label((*time).min(crate::ui::now())),
+                None => "Older".to_owned(),
             };
-            if group != Some(heading) {
-                rows.push(Row::Heading(heading));
+            if group.as_ref() != Some(&heading) {
+                rows.push(Row::Heading(heading.clone(), group.is_some()));
                 group = Some(heading);
             }
             let stacked = stack.len() > 1;
@@ -871,7 +865,7 @@ impl Detail {
         let rows = self.branch_rows(branches, cx);
         // Over the headings, which aren't selected.
         let selectable: Vec<(usize, &Row)> = (rows.iter().enumerate())
-            .filter(|(_, row)| !matches!(row, Row::Heading(_)))
+            .filter(|(_, row)| !matches!(row, Row::Heading(..)))
             .collect();
         // A selected branch folded away in its stack steps from the stack's row.
         let in_stack = |top: usize| {
@@ -969,7 +963,7 @@ impl Detail {
             return;
         };
         match *row {
-            Row::Heading(_) => {}
+            Row::Heading(..) => {}
             Row::Stack(..) => self.select_stack(ref_name, cx),
             Row::Branch(..) => self.select_other_branch(Some(ref_name), cx),
             Row::Commit(_, commit, _) => {
@@ -1282,8 +1276,7 @@ impl Detail {
             let title = "Couldn't list the branches".to_owned();
             return list_empty(Illustration::Papers, title, error_summary(err), theme, cx);
         }
-        let filter = self.branch_filter_bar(project, window, cx);
-        let chips = self.branch_filter_chips(cx);
+        let filters = self.branch_filters(project, branches, window, cx);
         let rows = self.branch_rows(branches, cx);
         let ref_at = |ix: usize| branches.list.get(ix).map(|b| b.ref_name.clone());
         let (rows, places) = self.page_folds.place(
@@ -1291,7 +1284,7 @@ impl Detail {
             |row| match *row {
                 Row::Stack(top, ..) => ref_at(top).map(PageFold::Stack),
                 Row::Branch(ix, _) => ref_at(ix).map(PageFold::Branch),
-                Row::Heading(_) | Row::Commit(..) => None,
+                Row::Heading(..) | Row::Commit(..) => None,
             },
             |head, row| match (head, row) {
                 (Row::Stack(..), Row::Branch(_, stacked) | Row::Commit(_, _, stacked)) => *stacked,
@@ -1300,10 +1293,17 @@ impl Detail {
             },
             |head| rows_under(&self.branches_scroll, head, theme),
         );
-        let people = self.branch_people_card(branches, window, cx);
-        let target = (self.store.read(cx).workspace(project))
-            .and_then(|ws| ws.target.as_ref())
-            .map(|target| target.name.clone());
+        // The tree's guides: a stack's branches on its line, as they build on each other, and
+        // each branch's commits a level under it. A heading starts the tree again.
+        let guides = chain_guides(
+            &(rows.iter())
+                .map(|row| match *row {
+                    Row::Heading(..) | Row::Stack(..) => (0, false),
+                    Row::Branch(_, stacked) => (usize::from(stacked), stacked),
+                    Row::Commit(_, _, stacked) => (1 + usize::from(stacked), false),
+                })
+                .collect::<Vec<_>>(),
+        );
         let brief_titles: HashMap<String, String> = (branches.list.iter())
             .filter(|_| self.branches_with_brief.as_ref() == Some(project))
             .filter_map(|branch| {
@@ -1320,12 +1320,41 @@ impl Detail {
             })
             .map(|branch| branch.name.clone())
             .collect();
+        // The label of the day scrolled into, pinned over the list's top once its own has
+        // scrolled away, as the project's history has it.
+        let heads = |row: &Row| matches!(row, Row::Heading(..));
+        let (pinned, push, scrolled) = pinned_label(
+            &self.branches_scroll,
+            &rows,
+            heads,
+            |row| match row {
+                Row::Heading(_, true) => theme.sizes.control + GROUP_GAP,
+                _ => theme.sizes.control,
+            },
+            |row| match row {
+                Row::Heading(_, true) => GROUP_GAP,
+                _ => 0.,
+            },
+            theme,
+        );
+        let sticky = pinned
+            .and_then(|ix| match rows.get(ix)? {
+                Row::Heading(day, _) => Some(group_label(
+                    "branches-sticky",
+                    day.clone(),
+                    None,
+                    None,
+                    theme,
+                )),
+                _ => None,
+            })
+            .map(|label| list_sticky_header(label.build(theme), theme));
         let list = if rows.is_empty() {
             self.no_branches(branches, theme, cx)
         } else {
             let shown = project.clone();
             self.restore_side_top(&self.branches_scroll, rows.len(), cx);
-            side_list(
+            let list = side_list(
                 rows.len(),
                 &self.branches_scroll,
                 "branches-scrollbar",
@@ -1334,51 +1363,53 @@ impl Detail {
                 move |this, ix, theme, window, cx| {
                     let branches = this.branches_for(&shown)?;
                     let solid = has_keys(&this.side_focus, window, cx);
+                    let (depth, guides) = guides
+                        .get(ix)
+                        .map_or((0, Vec::new()), |guides| (guides.len(), guides.clone()));
+                    let detail = cx.entity().downgrade();
                     Some(match rows.get(ix)? {
-                        Row::Heading(heading) => list_heading(*heading, theme),
-                        // As the navigator's caption, its branches a step in under it: a
+                        // Each day after the first opens on a gap, 🍑 But UI's empty divider.
+                        Row::Heading(day, divided) => v_flex()
+                            .mx(dp(SIDE_INSET))
+                            .when(*divided, |el| el.pt(dp(GROUP_GAP)))
+                            .child(
+                                group_label(
+                                    ("branches-heading", ix),
+                                    day.clone(),
+                                    None,
+                                    None,
+                                    theme,
+                                )
+                                .build(theme),
+                            )
+                            .into_any_element(),
+                        // As the navigator's caption, its branches on its line under it: a
                         // click selects it and its chevron folds them away; folded, it names
                         // its top branch.
                         row @ Row::Stack(top, count, folded) => {
                             let selected = is_selected(branches, row);
-                            let on = selected && solid;
-                            let ink = |color| if on { theme.inverse_foreground } else { color };
                             let top_branch = branches.list.get(*top)?;
                             let top_ref = top_branch.ref_name.clone();
                             let fold = top_ref.clone();
-                            let step = fold_button(
-                                ("stack-fold", ix),
-                                Some(!*folded),
-                                ink(theme.subtle_foreground),
-                                &this.side_focus,
-                                cx,
-                                move |this, _, cx| this.toggle_stack(&fold, cx),
-                            );
-                            side_row(("stack-caption", ix), selected, solid, theme)
-                                .pl(dp(2.))
-                                .text_12()
-                                .text_color(ink(theme.muted_foreground))
-                                .child(step)
-                                .child(
-                                    small_icon(Icon::Stack)
-                                        .text_color(ink(theme.subtle_foreground)),
-                                )
-                                .child(div().flex_none().child(format!("Stack of {count}")))
-                                .when(*folded, |el| {
-                                    el.child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_color(ink(theme.foreground))
-                                            .child(title(top_branch).into_owned()),
-                                    )
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.select_stack(top_ref.clone(), cx)
-                                }))
-                                .into_any_element()
+                            stack_caption(
+                                ("stack-caption", ix),
+                                *count,
+                                title(top_branch).into_owned(),
+                                Some(*folded),
+                                theme,
+                            )
+                            .selected(selected, solid)
+                            .on_toggle(move |_, cx| {
+                                (detail.update(cx, |this, cx| this.toggle_stack(&fold, cx))).ok();
+                            })
+                            .build(theme)
+                            .mx(dp(SIDE_INSET))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.select_stack(top_ref.clone(), cx)
+                            }))
+                            .into_any_element()
                         }
-                        row @ Row::Commit(branch_ix, commit_ix, stacked) => {
+                        row @ Row::Commit(branch_ix, commit_ix, _) => {
                             let ref_name = branches.list.get(*branch_ix)?.ref_name.clone();
                             let (_, commits) = branches.commits.get(&ref_name)?;
                             let commit = commits.get(*commit_ix)?;
@@ -1395,35 +1426,39 @@ impl Detail {
                                 }
                                 false => (false, false),
                             };
-                            let on = selected && solid;
+                            let by = match &commit.agent {
+                                Some(agent) => format!(
+                                    "Committed by {}, written by {}",
+                                    commit.author, agent.name
+                                ),
+                                None => format!("Authored by {}", commit.author),
+                            };
                             let menu_ref = ref_name.clone();
-                            side_row(("other-commit", ix), selected, solid, theme)
-                                .map(|el| crate::ui::joined(el, joined, solid, theme))
-                                // Its glyph under its branch's, its title under the name.
-                                .pl(dp(if *stacked { 38. } else { 24. }))
-                                // Lines down from its stack's chevron and its branch's.
-                                .children(stacked.then(|| guide(STACK_CHEVRON, theme)))
-                                .child(guide(
-                                    match stacked {
-                                        true => STACKED_CHEVRON,
-                                        false => STACK_CHEVRON,
-                                    },
-                                    theme,
-                                ))
-                                .aria_label(label.clone())
-                                .child(small_icon(Icon::Commit).text_color(match on {
-                                    true => theme.inverse_foreground,
-                                    false => theme.subtle_foreground,
-                                }))
-                                .child(div().flex_1().min_w_0().truncate().child(label))
-                                // Who wrote it and when, in the branch rows' columns, so the
-                                // two line up.
-                                .child(commit_author(
-                                    ("other-commit-author", ix),
-                                    commit,
-                                    on,
-                                    theme,
-                                ))
+                            let row = commit_item(
+                                ("other-commit", ix),
+                                label.clone(),
+                                CommitPlace::Pushed,
+                                commit.merge,
+                                false,
+                                theme,
+                            )
+                            .depth(depth, guides)
+                            .selected(selected, solid)
+                            .author(
+                                div()
+                                    .id(("other-commit-author", ix))
+                                    .child(byline_avatar(
+                                        &commit.author,
+                                        &commit.email,
+                                        commit.agent.as_ref(),
+                                        14.,
+                                        theme,
+                                    ))
+                                    .tooltip(Tooltip::text(by)),
+                            );
+                            crate::ui::joined(row.build(theme), joined, solid, theme)
+                                .mx(dp(SIDE_INSET))
+                                .aria_label(label)
                                 .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                                     let held = event.modifiers();
                                     match held.secondary() || held.shift {
@@ -1442,96 +1477,90 @@ impl Detail {
                                 )
                                 .into_any_element()
                         }
-                        row @ Row::Branch(branch_ix, stacked) => {
+                        row @ Row::Branch(branch_ix, _) => {
                             let branch = branches.list.get(*branch_ix)?;
                             let selected = is_selected(branches, row);
                             let ref_name = branch.ref_name.clone();
-                            // The target has it all: merged, as a merged pull request shows.
-                            let is_merged = match &branch.review {
+                            // As the navigator's branch_item: its pull request's glyph and
+                            // number before its title; merged, as a merged request shows, once
+                            // the target has it all.
+                            let pr = (branch.review.as_ref()).map(|review| {
+                                let state = match review.state {
+                                    ReviewState::Draft => PullRequestState::Draft,
+                                    ReviewState::Open => PullRequestState::Open,
+                                    ReviewState::Closed => PullRequestState::Closed,
+                                    ReviewState::Merged => PullRequestState::Merged,
+                                };
+                                (review.number, state)
+                            });
+                            let merged = match &branch.review {
                                 Some(review) => review.state == ReviewState::Merged,
                                 None => branch.ahead == Some(0),
                             };
-                            let (glyph, glyph_color) = match &branch.review {
-                                Some(review) => review::state_glyph(review.state, theme),
-                                None if is_merged => (Icon::BranchMerge, theme.done_text),
-                                None => (Icon::Branch, theme.muted_foreground),
-                            };
-                            let on = selected && solid;
-                            let ink = |color| if on { theme.inverse_foreground } else { color };
-                            // As in the navigator: a chevron folds its commits away, without
-                            // selecting it, and a branch with none to show has a dot there.
-                            let open = (branch.own_commits != Some(0))
-                                .then(|| branches.open.contains(&ref_name));
-                            let fold = ref_name.clone();
-                            let step = fold_button(
-                                ("other-branch-fold", ix),
-                                open,
-                                ink(theme.subtle_foreground),
-                                &this.side_focus,
-                                cx,
-                                move |this, _, cx| this.toggle_branch(&fold, cx),
-                            );
-                            // As the navigator colours a pull request's title; fainter once
-                            // the target has it.
-                            let title_color = match &branch.review {
-                                Some(review) => review::title_color(review.state, theme),
-                                None if branch.ahead == Some(0) => theme.muted_foreground,
-                                None => theme.foreground,
-                            };
                             // What's asked for is what's been explained, by what it's called.
                             let shown = (brief_titles.get(&branch.name))
-                                .map(|title| Cow::Borrowed(title.as_str()))
-                                .unwrap_or_else(|| title(branch));
-                            let name = div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                // A branch's name is cut in the middle, as many share a start
-                                // (origin/hotfix/…) and differ at the end; a title at its end.
-                                .when(shown == shown_name(branch), |el| el.text_ellipsis_middle())
-                                .semibold()
-                                .text_color(ink(title_color))
-                                .child(shown.into_owned());
-                            // The target has it all: said, as the navigator says it of a branch
-                            // that merged.
-                            let merged = (branch.ahead == Some(0)).then(|| {
-                                format!("in {}", target.as_deref().unwrap_or("the target"))
-                            });
-                            let (project, menu_ref) = (branches.project.clone(), ref_name.clone());
+                                .cloned()
+                                .unwrap_or_else(|| title(branch).into_owned());
+                            let row = branch_item(
+                                ("other-branch", ix),
+                                shown,
+                                pr,
+                                merged,
+                                selected,
+                                theme,
+                            )
+                            .depth(depth, guides)
+                            .selected(selected, solid);
+                            // As in the navigator: a chevron folds its commits away, without
+                            // selecting it, and a branch with none to show has a dash there.
+                            let row = match branch.own_commits != Some(0) {
+                                true => {
+                                    let fold = ref_name.clone();
+                                    row.fold(match branches.open.contains(&ref_name) {
+                                        true => Fold::Open,
+                                        false => Fold::Folded,
+                                    })
+                                    .on_toggle(
+                                        move |_, cx| {
+                                            (detail.update(cx, |this, cx| {
+                                                this.toggle_branch(&fold, cx)
+                                            }))
+                                            .ok();
+                                        },
+                                    )
+                                }
+                                false => row.fold(Fold::Empty),
+                            };
                             // That someone wrote a brief for it, quietly, as nothing else here
                             // would say.
-                            let brief_mark = briefed.contains(&branch.name).then(|| {
-                                let ref_name = ref_name.clone();
-                                div()
-                                    .id(("other-branch-brief", ix))
-                                    .flex_none()
-                                    .child(
-                                        small_icon(Icon::Docs)
-                                            .text_color(ink(theme.subtle_foreground)),
+                            let row = match briefed.contains(&branch.name) {
+                                true => {
+                                    let ref_name = ref_name.clone();
+                                    row.meta(
+                                        div()
+                                            .id(("other-branch-brief", ix))
+                                            .flex_none()
+                                            .child(
+                                                small_icon(Icon::Docs)
+                                                    .text_color(theme.subtle_foreground),
+                                            )
+                                            .tooltip(Tooltip::text("Read the brief"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                this.brief.first = true;
+                                                this.select_other_branch(
+                                                    Some(ref_name.clone()),
+                                                    cx,
+                                                );
+                                            })),
                                     )
-                                    .tooltip(Tooltip::text("Read the brief"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.brief.first = true;
-                                        this.select_other_branch(Some(ref_name.clone()), cx);
-                                    }))
-                            });
-                            side_row(("other-branch", ix), selected, solid, theme)
-                                .pl(dp(if *stacked { 16. } else { 2. }))
-                                .children(stacked.then(|| guide(STACK_CHEVRON, theme)))
-                                .child(step)
-                                .child(small_icon(glyph).text_color(match is_merged {
-                                    true => review::merged_color(on, theme),
-                                    false => ink(glyph_color),
-                                }))
-                                .child(name)
-                                .children(brief_mark)
-                                .when_some(merged, |el, merged| {
-                                    el.child(quiet(faint(merged, theme), on, theme))
-                                })
-                                // Who made its newest commit, to pick out a teammate's at a
-                                // glance; a click lists only theirs.
-                                .when_some(branch.author.clone(), |el, author| {
+                                }
+                                false => row,
+                            };
+                            // Who made its newest commit, to pick out a teammate's at a glance;
+                            // a click lists only theirs.
+                            let row = match branch.author.clone() {
+                                Some(author) => {
                                     let tip = match &branch.agent {
                                         Some(agent) => format!(
                                             "Last commit by {author}, written by {}. Click \
@@ -1542,10 +1571,9 @@ impl Detail {
                                             "Last commit by {author}. Click to list only theirs."
                                         ),
                                     };
-                                    el.child(
+                                    row.author(
                                         div()
                                             .id(("other-branch-author", ix))
-                                            .flex_none()
                                             .child(byline_avatar(
                                                 &author,
                                                 branch.email.as_deref().unwrap_or_default(),
@@ -1559,14 +1587,14 @@ impl Detail {
                                                 this.filter_person(Some(author.clone()), cx)
                                             })),
                                     )
-                                })
-                                // Its slot kept for an author without a time, so the
-                                // avatars line up.
-                                .when(branch.time.is_some() || branch.author.is_some(), |el| {
-                                    el.child(quiet(age_column(branch.time, theme), on, theme))
-                                })
-                                // A click selects it; only the chevron, ⇧← and ⇧→ fold its commits,
-                                // which are often not what's wanted.
+                                }
+                                None => row,
+                            };
+                            let (project, menu_ref) = (branches.project.clone(), ref_name.clone());
+                            row.build(theme)
+                                .mx(dp(SIDE_INSET))
+                                // A click selects it; only the chevron, ⇧← and ⇧→ fold its
+                                // commits, which are often not what's wanted.
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.select_other_branch(Some(ref_name.clone()), cx)
                                 }))
@@ -1581,10 +1609,8 @@ impl Detail {
                         }
                     })
                 },
-            )
-            .flex_1()
-            .min_h(dp(LIST_MIN_HEIGHT))
-            .into_any_element()
+            );
+            with_pinned_label(list.size_full(), sticky, push, scrolled, theme).into_any_element()
         };
         self.list_column(
             Self::step_branches,
@@ -1593,10 +1619,8 @@ impl Detail {
             Some(Self::apply_selected_branch),
             cx,
         )
-        .child(filter)
-        .children(chips)
+        .child(filters)
         .child(list)
-        .child(people)
         .into_any_element()
     }
 
@@ -1696,73 +1720,112 @@ impl Detail {
         cx.notify();
     }
 
-    /// The filter bar over the list, with a fetch button.
-    fn branch_filter_bar(
+    /// The field over the list, as the project's history has it: the words typed, then the
+    /// button whose menu picks whose branches, how recent and by their pull request, and Fetch;
+    /// under them a tag for each filter picked, which takes it away, and a bin for them all.
+    fn branch_filters(
         &self,
         project: &ProjectId,
+        branches: &Branches,
         window: &Window,
         cx: &Context<Self>,
     ) -> gpui::Div {
+        let theme = Theme::get(cx);
+        let input = &self.branch_filter;
+        let focused = gpui::Focusable::focus_handle(input, cx).is_focused(window);
         // Lit while the filters aren't as they are at rest.
-        let narrowed = (self.branches_for(project)).is_some_and(|b| self.menu_narrows(b, cx));
-        self.filter_bar(
-            &self.branch_filter,
-            "Branch filters",
-            Self::branch_filter_items,
-            narrowed,
-            window,
-            cx,
-        )
-        .children(self.fetch_button(project, cx))
-    }
-
-    /// The filters narrowing the list, a chip each that lets go of it; none at rest.
-    fn branch_filter_chips(&self, cx: &Context<Self>) -> Option<gpui::Div> {
+        let narrowed = self.menu_narrows(branches, cx);
+        let field = h_flex()
+            .gap(dp(4.))
+            .child(field_leading(input, Icon::Filter, focused, theme.sizes.control, theme).flex_1())
+            .child(
+                filter_menu("list-filters", "Branch filters", narrowed).on_click(cx.listener(
+                    |this, event: &ClickEvent, _, cx| {
+                        this.open_menu(
+                            event.position(),
+                            |this, cx| this.branch_filter_items(cx),
+                            cx,
+                        )
+                    },
+                )),
+            )
+            .children(self.fetch_button(project, cx));
         let prefs = &self.store.read(cx).prefs;
-        let chip = |id: &'static str, label: String| {
-            button(id, label)
-                .small()
-                .icon(Icon::Cross)
-                .style(ButtonStyle::Outline)
-                .tooltip("Stop filtering by this")
-        };
+        let person = branches.who.clone().map(|who| {
+            tag("branches-who", who.clone())
+                .lead(author_avatar(&who, &email_of(branches, &who), 16., theme))
+                .on_remove(cx.listener(|this, _, _, cx| this.filter_person(None, cx)))
+        });
+        let recency = (branches.recency != Recency::Any).then(|| {
+            tag("branches-recency", branches.recency.label())
+                .icon(Icon::Calendar)
+                .on_remove(cx.listener(|this, _, _, cx| this.filter_recency(Recency::Any, cx)))
+        });
         let status = (STATUSES.iter())
             .find(|(status, _)| *status == prefs.branches_status)
             .filter(|(status, _)| *status != BranchStatus::NotMerged)
             .map(|(_, name)| {
-                chip("branches-status", (*name).to_owned()).on_click(
+                tag("branches-status", *name).icon(Icon::Pr).on_remove(
                     cx.listener(|this, _, _, cx| this.filter_status(BranchStatus::NotMerged, cx)),
                 )
             });
-        let page_project = self
-            .page_branches()
-            .map(|branches| branches.project.clone());
-        let filtering =
-            self.branches_with_brief.is_some() && self.branches_with_brief == page_project;
-        let with_brief = filtering.then(|| {
-            chip("branches-with-brief", "With a brief".to_owned())
-                .on_click(cx.listener(|this, _, _, cx| this.filter_with_brief(None, cx)))
-        });
         let local = prefs.branches_local_only.then(|| {
-            chip("branches-local", "Only local".to_owned()).on_click(cx.listener(
-                |this, _, _, cx| {
-                    (this.store).update(cx, |store, cx| {
-                        store.set_prefs(|prefs| prefs.branches_local_only = false, cx)
-                    });
-                    cx.notify();
-                },
-            ))
+            tag("branches-local", "Only local")
+                .icon(Icon::Branch)
+                .on_remove(cx.listener(|this, _, _, cx| this.only_local(false, cx)))
         });
-        // Not the person picked, whom the People card's Clear lets go of.
-        let chips: Vec<_> = [with_brief, status, local].into_iter().flatten().collect();
-        (!chips.is_empty()).then(|| {
-            h_flex()
-                .flex_none()
-                .flex_wrap()
-                .gap(dp(4.))
-                .px(dp(10.))
-                .children(chips)
-        })
+        let with_brief =
+            (self.branches_with_brief.as_ref() == Some(&branches.project)).then(|| {
+                tag("branches-with-brief", "With a brief")
+                    .icon(Icon::Docs)
+                    .on_remove(cx.listener(|this, _, _, cx| this.filter_with_brief(None, cx)))
+            });
+        let tags: Vec<AnyElement> = [person, recency, status, local, with_brief]
+            .into_iter()
+            .flatten()
+            .map(|tag| tag.build(theme).into_any_element())
+            .collect();
+        let clear_all =
+            (tags.len() > 1).then(|| cx.listener(|this, _, _, cx| this.clear_branch_filters(cx)));
+        side_filters().child(filter_input(
+            "branch-filters",
+            field,
+            None,
+            tags,
+            &self.branch_tags_scroll,
+            clear_all,
+            // The list's ground, which the tags fade into.
+            theme.background,
+        ))
+    }
+
+    /// List only the local branches, or every one.
+    fn only_local(&mut self, on: bool, cx: &mut Context<Self>) {
+        (self.store).update(cx, |store, cx| {
+            store.set_prefs(|prefs| prefs.branches_local_only = on, cx)
+        });
+        self.select_shown_branch(cx);
+        cx.notify();
+    }
+
+    /// Let go of every filter the tags show, keeping the words typed.
+    fn clear_branch_filters(&mut self, cx: &mut Context<Self>) {
+        if let Some(branches) = self.page_branches_mut() {
+            branches.who = None;
+            branches.recency = Recency::Any;
+        }
+        self.branches_with_brief = None;
+        (self.store).update(cx, |store, cx| {
+            store.set_prefs(
+                |prefs| {
+                    prefs.branches_status = BranchStatus::NotMerged;
+                    prefs.branches_local_only = false;
+                },
+                cx,
+            )
+        });
+        self.select_shown_branch(cx);
+        cx.notify();
     }
 
     /// What the list shows without a branch to list: that every one is applied, or that the
@@ -1863,31 +1926,6 @@ impl Detail {
             );
         }
         items
-    }
-
-    /// Under the list, as the project's page has its own: whose the branches the filters keep
-    /// are, most first, each a filter of its own.
-    fn branch_people_card(
-        &self,
-        branches: &Branches,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let people = (self.branch_people(branches, cx).into_iter())
-            .map(|(name, email, n)| (name.clone(), name, email, n))
-            .collect();
-        let counted = match branches.recency.days() {
-            1 => "branches · today".to_owned(),
-            days => format!("branches · {days} days"),
-        };
-        self.people_card(
-            people,
-            branches.who.as_deref(),
-            (counted, "No branches changed then"),
-            |this, who, cx| this.filter_person(who, cx),
-            window,
-            cx,
-        )
     }
 
     /// The opened branch's header, beside the list over its diff where a picked commit's
@@ -2118,7 +2156,7 @@ fn is_selected(branches: &Branches, row: &Row) -> bool {
         (branches.list.get(ix)).is_some_and(|b| branches.selected.as_ref() == Some(&b.ref_name))
     };
     match *row {
-        Row::Heading(_) => false,
+        Row::Heading(..) => false,
         Row::Stack(top, ..) => selected(top) && branches.stack,
         Row::Branch(ix, _) => selected(ix) && !branches.stack && branches.commit.is_none(),
         Row::Commit(ix, commit, _) => {

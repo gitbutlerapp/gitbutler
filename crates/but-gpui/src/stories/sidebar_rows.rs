@@ -5,11 +5,11 @@ use crate::navigator::authors_stack;
 use crate::theme::Theme;
 use crate::ui::person::author_avatar;
 use crate::ui::{
-    ButtonStyle, CommitPlace, Fold, Icon, MetaCountType, MetaStatusVariant, PullRequestState,
-    SidebarRow, branch_item, button, chain_guides, commit_item, dp, empty_state_tidy, icon_at,
-    loading_item, machine_item, machine_status, meta_count, meta_status, missing_repo_item,
-    more_item, repo_item, row_divider, stack_caption, terminal_item, uncommitted_item,
-    upstream_item, v_flex, worktree_item,
+    ButtonStyle, CommitPlace, Fold, Icon, MetaCountType, MetaStatusVariant, OperationKind,
+    PullRequestState, SidebarRow, branch_item, button, chain_guides, commit_item, dp,
+    empty_state_tidy, group_label, icon_at, loading_item, machine_item, machine_status, meta_count,
+    meta_status, missing_repo_item, more_item, operation_item, repo_item, row_divider,
+    stack_caption, terminal_item, uncommitted_item, upstream_item, v_flex, worktree_item,
 };
 
 /// A sidebar card, as the Workspace tree stories' `Card`: a machine's header over its
@@ -894,6 +894,152 @@ pub(super) const TERMINAL_EXAMPLES: [Example; 2] = [
         id: "components-sidebarrow-terminal--statuses",
         name: "Statuses",
         draw: |theme| statuses(theme).into_any_element(),
+    },
+];
+
+/// An operation as the story lists it: its glyph, its kind, its words, and whether they say
+/// what it was done to.
+type Operation = (Icon, OperationKind, &'static str, bool);
+
+/// The `OperationsHistory` story's days.
+const OPERATION_DAYS: [(&str, &[Operation]); 3] = [
+    (
+        "Today",
+        &[
+            (
+                Icon::Absorb,
+                OperationKind::Rewrite,
+                "feat(but-ui-gpui): Tag, FilterInput, ActivityChart and RankRow",
+                true,
+            ),
+            (
+                Icon::Commit,
+                OperationKind::Commit,
+                "feat(but-gpui): the project's Shipped overview, in GPUI",
+                true,
+            ),
+            (
+                Icon::ArrowLineDown,
+                OperationKind::Update,
+                "9 commits from origin/master, 3 commits in your branches",
+                true,
+            ),
+            (
+                Icon::Undo,
+                OperationKind::Discard,
+                "feat(but-gpui): the project's Shipped overview, in GPUI",
+                true,
+            ),
+        ],
+    ),
+    (
+        "Yesterday",
+        &[
+            (
+                Icon::Commit,
+                OperationKind::Commit,
+                "feat(but-ui-react): RankRow and its parts, for ranked lists",
+                true,
+            ),
+            (
+                Icon::Branch,
+                OperationKind::Branch,
+                "but-ui-react-rank",
+                true,
+            ),
+        ],
+    ),
+    (
+        "Wed, 2 Dec",
+        &[
+            (
+                Icon::Commit,
+                OperationKind::Commit,
+                "docs(but-ui-react): give RowDivider a pantry page",
+                true,
+            ),
+            (
+                Icon::Bin,
+                OperationKind::Discard,
+                "Discarded changes",
+                false,
+            ),
+            (Icon::Camera, OperationKind::Snapshot, "Snapshot", false),
+        ],
+    ),
+];
+
+/// A day's operations under its label, each day after the first 8 under the last, the first row
+/// selected while the list has the keys, as React's `History`.
+fn operations_history(theme: &Theme) -> Div {
+    v_flex()
+        .w(dp(376.))
+        .gap(dp(2.))
+        .children(
+            OPERATION_DAYS
+                .iter()
+                .enumerate()
+                .map(|(day_ix, (day, operations))| {
+                    v_flex()
+                        .gap(dp(2.))
+                        .when(day_ix > 0, |el| el.pt(dp(8.)))
+                        .child(group_label(("day", day_ix), *day, None, None, theme).build(theme))
+                        .children(operations.iter().enumerate().map(
+                            |(ix, (icon, kind, title, said))| {
+                                operation_item(
+                                    ("operation", day_ix * 10 + ix),
+                                    *title,
+                                    *icon,
+                                    *kind,
+                                    *said,
+                                )
+                                .selected(day_ix == 0 && ix == 0, true)
+                                .build(theme)
+                            },
+                        ))
+                }),
+        )
+}
+
+/// The stories of `OperationItem.stories.tsx`.
+pub(super) const OPERATION_EXAMPLES: [Example; 3] = [
+    Example {
+        id: "components-operationitem--default",
+        name: "Default",
+        draw: |theme| {
+            column([operation_item(
+                "operation",
+                "feat(but-gpui): the project's Shipped overview, in GPUI",
+                Icon::Commit,
+                OperationKind::Commit,
+                true,
+            )
+            .glyph_tooltip("Created a commit")
+            .build(theme)])
+            .into_any_element()
+        },
+    },
+    Example {
+        id: "components-operationitem--selected",
+        name: "Selected",
+        draw: |theme| {
+            column([operation_item(
+                "operation",
+                "feat(but-ui-gpui): Tag, FilterInput, ActivityChart and RankRow, as React's",
+                Icon::Absorb,
+                OperationKind::Rewrite,
+                true,
+            )
+            .glyph_tooltip("Amended a commit")
+            .selected(true, false)
+            .build(theme)])
+            .into_any_element()
+        },
+    },
+    Example {
+        id: "components-operationitem--operations-history",
+        name: "Operations History",
+        draw: |theme| operations_history(theme).into_any_element(),
     },
 ];
 

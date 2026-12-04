@@ -2,7 +2,7 @@
 //! `RankCaption`, `RankFigure` and `RankBar`: an overview's People, Where it merged, Largest and
 //! Releases.
 
-use gpui::{AnyElement, Div, ElementId, Role, SharedString, Stateful, div, prelude::*};
+use gpui::{AnyElement, Div, ElementId, Hsla, Role, SharedString, Stateful, div, prelude::*};
 
 use crate::theme::{Theme, tokens};
 use crate::*;
@@ -31,6 +31,7 @@ pub struct RankRow {
     label: AnyElement,
     lead: Option<AnyElement>,
     glyph: Option<Icon>,
+    glyph_ink: Option<Hsla>,
     end: Vec<AnyElement>,
     selected: bool,
     solid: bool,
@@ -52,6 +53,7 @@ pub fn rank_row(id: impl Into<ElementId>, label: impl IntoElement) -> RankRow {
             .into_any_element(),
         lead: None,
         glyph: None,
+        glyph_ink: None,
         end: Vec::new(),
         selected: false,
         solid: false,
@@ -67,7 +69,17 @@ impl RankRow {
         self
     }
 
-    /// A glyph of the row's own, as a person's [`avatar`], which keeps its colours.
+    /// The row's glyph in an ink of its own, as a pull request's state colour, turned on a solid
+    /// selection as [`RankRow::icon`] is. Either way the row draws it at 14, as the sidebar's rows
+    /// draw theirs.
+    pub fn icon_ink(mut self, glyph: Icon, ink: Hsla) -> Self {
+        self.glyph = Some(glyph);
+        self.glyph_ink = Some(ink);
+        self
+    }
+
+    /// A glyph of the row's own, as a person's [`avatar`], which keeps its colours. An icon goes in
+    /// [`RankRow::icon`], which sizes it.
     pub fn lead(mut self, lead: impl IntoElement) -> Self {
         self.lead = Some(lead.into_any_element());
         self
@@ -91,9 +103,9 @@ impl RankRow {
     pub fn build(self, theme: &Theme) -> Stateful<Div> {
         let glyph_ink = match self.solid {
             true => theme.inverse_foreground,
-            false => theme.muted_foreground,
+            false => self.glyph_ink.unwrap_or(theme.muted_foreground),
         };
-        let glyph = (self.glyph).map(|glyph| icon_at(glyph, 16.).text_color(glyph_ink));
+        let glyph = (self.glyph).map(|glyph| icon_at(glyph, 14.).text_color(glyph_ink));
         h_flex()
             .id(self.id)
             .role(Role::ListItem)

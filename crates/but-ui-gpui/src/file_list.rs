@@ -235,11 +235,11 @@ impl RenderOnce for FileList {
 /// many files there are (`count`) and the lines they add and remove.
 ///
 /// - [`FileListHeader::lead`] goes before the title, as a checkbox for every file.
-/// - [`FileListHeader::actions`] sit at its end, after the search button that
+/// - [`FileListHeader::actions`] sit at its end, after the filter button that
 ///   [`FileListHeader::on_open_filter`] adds while there are files, its tooltip showing the keys
 ///   of [`FileListHeader::filter_keys`].
 /// - With [`FileListHeader::filter`] given, the header is the filter field instead, over the
-///   title, and the search button is the button that closes it. The field holds the host's
+///   title, and the filter button is the button that closes it. The field holds the host's
 ///   input, which takes Escape to close it, and ends on [`FileListHeader::found`], how many of
 ///   the `count` files the filter keeps, as "2 of 7".
 #[derive(IntoElement)]
@@ -286,7 +286,7 @@ impl FileListHeader {
         self
     }
 
-    /// The search button, which opens the filter.
+    /// The filter button, which opens the filter.
     pub fn on_open_filter(
         mut self,
         on_open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -295,7 +295,7 @@ impl FileListHeader {
         self
     }
 
-    /// The action that opens the filter too, whose keys the search button's tooltip shows.
+    /// The action that opens the filter too, whose keys the filter button's tooltip shows.
     pub fn filter_keys(mut self, action: &dyn Action) -> Self {
         self.filter_keys = Some(action.boxed_clone());
         self
@@ -382,7 +382,7 @@ impl RenderOnce for FileListHeader {
             None => (
                 None,
                 (self.on_open_filter.filter(|_| self.count > 0)).map(|on_open| {
-                    let button = icon_button("filter-toggle", Icon::Search);
+                    let button = icon_button("filter-toggle", Icon::Filter);
                     match &self.filter_keys {
                         Some(action) => button.tooltip_for("Filter files", action.as_ref()),
                         None => button.tooltip("Filter files"),
@@ -413,7 +413,7 @@ impl RenderOnce for FileListHeader {
 }
 
 /// The filter field over the header: the panel's 12px in from the start, up to 4px before the
-/// button that closes it, with the search glyph inside its start and `found` at its end.
+/// button that closes it, with the filter glyph inside its start and `found` at its end.
 fn filter_field(field: AnyElement, found: Option<String>, focused: bool, theme: &Theme) -> Div {
     let control = theme.sizes.control;
     h_flex()
@@ -441,7 +441,7 @@ fn filter_field(field: AnyElement, found: Option<String>, focused: bool, theme: 
                 .bottom_0()
                 .flex()
                 .items_center()
-                .child(icon(Icon::Search).text_color(theme.subtle_foreground)),
+                .child(icon(Icon::Filter).text_color(theme.subtle_foreground)),
         )
         .gap(dp(8.))
         .child(div().flex_1().min_w_0().child(field))

@@ -112,6 +112,22 @@ const PARITY = [
 		values: { small: ["TagSize::Small"], regular: ["TagSize::Regular"] },
 	},
 	{
+		component: "OperationItem",
+		react: "SidebarRow.tsx",
+		type: "OperationKind",
+		gpui: "sidebar_row.rs",
+		values: {
+			commit: ["OperationKind::Commit"],
+			rewrite: ["OperationKind::Rewrite"],
+			discard: ["OperationKind::Discard"],
+			"take-back": ["OperationKind::TakeBack"],
+			branch: ["OperationKind::Branch"],
+			update: ["OperationKind::Update"],
+			snapshot: ["OperationKind::Snapshot"],
+			other: ["OperationKind::Other"],
+		},
+	},
+	{
 		component: "ActivityDay",
 		react: "ActivityChart.tsx",
 		type: "ActivityDayVariant",

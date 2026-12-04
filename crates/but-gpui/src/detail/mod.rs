@@ -283,7 +283,6 @@ enum PageFold {
     Stack(FullName),
     Branch(FullName),
     Merge(CommitId),
-    People,
     Thread(String),
     Checks,
 }
@@ -405,7 +404,6 @@ pub struct Detail {
     /// A People card's, which a click on it takes and a click anywhere else gives back to the
     /// list it's under: its person picked shows as a focused selection only then.
     people_focus: FocusHandle,
-    people_scroll: ScrollHandle,
     /// Where the diff is gliding to, a step each frame, after the keys moved its cursor.
     glide: Option<Glide>,
     /// The entry the diff was scrolled to past the cursor, which the file list marks as the
@@ -564,6 +562,8 @@ pub struct Detail {
     upstream_scroll: ListState,
     /// How far the history's picked filters are scrolled sideways.
     filter_tags_scroll: ScrollHandle,
+    /// How far the Branches list's picked filters are scrolled sideways.
+    branch_tags_scroll: ScrollHandle,
     _upstream_load: Task<()>,
     /// Each Branches page's branches, the same way, and the filter over them.
     branches: HashMap<ProjectId, branches::Branches>,
@@ -875,7 +875,6 @@ impl Detail {
             tabs_focus: cx.focus_handle(),
             project_tabs_focus: cx.focus_handle(),
             people_focus: cx.focus_handle(),
-            people_scroll: ScrollHandle::new(),
             glide: None,
             reading: None,
             diff: None,
@@ -950,6 +949,7 @@ impl Detail {
             upstream: HashMap::new(),
             upstream_scroll: panes::side_list_state(),
             filter_tags_scroll: ScrollHandle::new(),
+            branch_tags_scroll: ScrollHandle::new(),
             _upstream_load: Task::ready(()),
             branches: HashMap::new(),
             branch_filter,
@@ -1454,16 +1454,6 @@ impl Detail {
     fn forget_side_top(&self) {
         if let Some(side) = self.page.side() {
             side.top.set(None);
-        }
-    }
-
-    fn people_open(&self) -> bool {
-        self.page.side().is_some_and(|side| side.people_open)
-    }
-
-    fn set_people_open(&mut self, open: bool) {
-        if let Some(side) = self.page.side_mut() {
-            side.people_open = open;
         }
     }
 

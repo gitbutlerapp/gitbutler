@@ -9,8 +9,8 @@ use gpui::{
 
 use super::Detail;
 use super::panes::{
-    list_empty, list_filtered_out, list_heading, meta_item, meta_row, page_title, reveal_side_row,
-    side_list, step_from, title_text,
+    GROUP_GAP, SIDE_INSET, list_empty, list_filtered_out, meta_item, meta_row, page_title,
+    pinned_label, reveal_side_row, side_list, step_from, title_text, with_pinned_label,
 };
 use crate::app::CopySnapshotId;
 
@@ -27,9 +27,9 @@ use but_oplog::legacy::OperationKind;
 
 use crate::ui::Text;
 use crate::ui::{
-    Icon, Tooltip, commit_title, day_label, dp, error_summary, faint, h_flex, icon, icon_button,
-    list_row, loading_state, local_clock, local_day, plural, shown_row, side_row, small_icon,
-    v_flex,
+    Icon, Tooltip, commit_title, day_label, dp, error_summary, faint, group_label, h_flex,
+    icon_button, list_row, list_sticky_header, loading_state, local_clock, local_day,
+    operation_item, plural, shown_row, small_icon, v_flex,
 };
 
 /// How many of an operation's changes its header lists; the rest it counts.
@@ -45,7 +45,8 @@ const READ_FOR_FILTER: usize = 10 * PAGE;
 /// A row of the list: a day's heading over its operations, an operation by index, or the
 /// button for older ones.
 enum Row {
-    Day(i64),
+    /// A day's label, by a time in it, and whether a day goes before it, so a gap goes over it.
+    Day(i64, bool),
     Operation(usize),
     More,
 }
@@ -61,7 +62,7 @@ fn rows(history: &History, shown: &[usize]) -> Vec<Row> {
         };
         let this = local_day(operation.time);
         if day.as_ref() != Some(&this) {
-            rows.push(Row::Day(operation.time));
+            rows.push(Row::Day(operation.time, day.is_some()));
             day = Some(this);
         }
         rows.push(Row::Operation(ix));
@@ -172,16 +173,17 @@ impl Group {
         }
     }
 
-    /// Green for what it added, blue for what it rewrote, red for what it threw away, amber
-    /// for what it took back, and quiet for the rest.
-    fn tint(self, theme: &Theme) -> gpui::Hsla {
+    /// The kind its rows' glyphs take their mark from, as but-ui's `OperationKind`.
+    fn kind(self) -> crate::ui::OperationKind {
         match self {
-            Group::Commits | Group::Updates => theme.success_text,
-            Group::Rewrites => theme.info_text,
-            Group::Discards => theme.danger_text,
-            Group::TakeBacks => theme.warning_text,
-            Group::Branches | Group::Snapshots => theme.muted_foreground,
-            Group::Other => theme.subtle_foreground,
+            Group::Commits => crate::ui::OperationKind::Commit,
+            Group::Rewrites => crate::ui::OperationKind::Rewrite,
+            Group::Discards => crate::ui::OperationKind::Discard,
+            Group::Branches => crate::ui::OperationKind::Branch,
+            Group::Updates => crate::ui::OperationKind::Update,
+            Group::TakeBacks => crate::ui::OperationKind::TakeBack,
+            Group::Snapshots => crate::ui::OperationKind::Snapshot,
+            Group::Other => crate::ui::OperationKind::Other,
         }
     }
 }
@@ -932,7 +934,35 @@ impl Detail {
             let rows = rows(history, &shown);
             let project = project.clone();
             self.restore_side_top(&self.history_scroll, rows.len(), cx);
-            side_list(
+            // The day scrolled into, pinned under the filters once its own label has gone,
+            // and the line over the list while it's scrolled, as the other side lists have them.
+            let (pinned, push, scrolled) = pinned_label(
+                &self.history_scroll,
+                &rows,
+                |row| matches!(row, Row::Day(..)),
+                |row| match row {
+                    Row::Day(_, true) => theme.sizes.control + GROUP_GAP,
+                    _ => theme.sizes.control,
+                },
+                |row| match row {
+                    Row::Day(_, true) => GROUP_GAP,
+                    _ => 0.,
+                },
+                theme,
+            );
+            let sticky = pinned
+                .and_then(|ix| match rows.get(ix)? {
+                    Row::Day(time, _) => Some(group_label(
+                        "history-sticky",
+                        day_label(*time),
+                        None,
+                        None,
+                        theme,
+                    )),
+                    _ => None,
+                })
+                .map(|label| list_sticky_header(label.build(theme), theme));
+            let list = side_list(
                 rows.len(),
                 &self.history_scroll,
                 "history-scrollbar",
@@ -940,92 +970,74 @@ impl Detail {
                 |_, _| None,
                 move |this, ix, theme, window, cx| {
                     let history = this.history_for(&project)?;
-                    let row = match rows.get(ix)? {
-                        Row::Day(time) => return Some(list_heading(day_label(*time), theme)),
-                        Row::Operation(op) => {
-                            let operation = history.operations.get(*op)?;
-                            let selected = history.selected == Some(operation.id);
-                            let on = selected && has_keys(&this.side_focus, window, cx);
-                            let quiet = |color: gpui::Hsla| match on {
-                                true => theme.inverse_muted_foreground,
-                                false => color,
-                            };
-                            let id = operation.id;
-                            // What it did as a glyph, named on hover, then what it was done
-                            // to, or its name, faint, when nothing says; then whether an
-                            // agent did it, named on hover, and when.
-                            let (text, said) = match summary(operation) {
-                                Some(text) => (text, true),
-                                None => (operation.title.clone(), false),
-                            };
-                            let (glyph, group) = describe(operation.kind);
-                            side_row(("operation", ix), selected, on, theme)
-                                .child(
-                                    div()
-                                        .id(("operation-glyph", ix))
-                                        .flex_none()
-                                        .tooltip(Tooltip::text(glyph_tooltip(operation)))
-                                        .child(icon(glyph).text_color(quiet(group.tint(theme)))),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .when(!said, |el| {
-                                            el.text_color(quiet(theme.subtle_foreground))
-                                        })
-                                        .child(text),
-                                )
-                                .when_some(operation.agent.clone(), |el, agent| {
-                                    el.child(
-                                        div()
-                                            .id(("operation-agent", ix))
-                                            .flex_none()
-                                            .tooltip(Tooltip::text(format!(
-                                                "Done by an AI agent: {agent}"
-                                            )))
-                                            .child(
-                                                icon(Icon::Ai)
-                                                    .text_color(quiet(theme.subtle_foreground)),
-                                            ),
-                                    )
-                                })
-                                .child(
-                                    faint(local_clock(operation.time), theme)
-                                        .flex_none()
-                                        .text_color(quiet(theme.subtle_foreground)),
-                                )
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| {
+                    let row =
+                        match rows.get(ix)? {
+                            // As the other side lists' days: each after the first opens on a gap.
+                            Row::Day(time, after) => {
+                                return Some(
+                                    v_flex()
+                                        .mx(dp(SIDE_INSET))
+                                        .when(*after, |el| el.pt(dp(GROUP_GAP)))
+                                        .child(
+                                            group_label(
+                                                ("history-day", ix),
+                                                day_label(*time),
+                                                None,
+                                                None,
+                                                theme,
+                                            )
+                                            .build(theme),
+                                        )
+                                        .into_any_element(),
+                                );
+                            }
+                            Row::Operation(op) => {
+                                let operation = history.operations.get(*op)?;
+                                let selected = history.selected == Some(operation.id);
+                                let on = selected && has_keys(&this.side_focus, window, cx);
+                                let id = operation.id;
+                                // What it did as a glyph, named on hover, then what it was done
+                                // to, or its name, quieter, when nothing says. Who did it and when
+                                // are its page's.
+                                let (text, said) = match summary(operation) {
+                                    Some(text) => (text, true),
+                                    None => (operation.title.clone(), false),
+                                };
+                                let (glyph, group) = describe(operation.kind);
+                                operation_item(("operation", ix), text, glyph, group.kind(), said)
+                                    .glyph_tooltip(glyph_tooltip(operation))
+                                    .selected(selected, on)
+                                    .build(theme)
+                                    .mx(dp(SIDE_INSET))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
                                         this.select_operation(id, cx)
-                                    }),
-                                )
-                                .on_mouse_down(
-                                    MouseButton::Right,
-                                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                        this.operation_menu(id, event.position, cx)
-                                    }),
-                                )
-                        }
-                        Row::More => {
-                            let project = project.clone();
-                            list_row("history-more", false, theme)
-                                .text_color(theme.muted_foreground)
-                                .child(if history.loading {
-                                    "Loading…"
-                                } else {
-                                    "Show older"
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.load_history(&project, true, cx)
-                                }))
-                        }
-                    };
+                                    }))
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                            this.operation_menu(id, event.position, cx)
+                                        }),
+                                    )
+                            }
+                            Row::More => {
+                                let project = project.clone();
+                                list_row("history-more", false, theme)
+                                    .mx(dp(SIDE_INSET))
+                                    .text_color(theme.muted_foreground)
+                                    .child(if history.loading {
+                                        "Loading…"
+                                    } else {
+                                        "Show older"
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.load_history(&project, true, cx)
+                                    }))
+                            }
+                        };
                     Some(row.into_any_element())
                 },
-            )
-            .into_any_element()
+            );
+            with_pinned_label(list.size_full(), sticky, push, scrolled, theme).into_any_element()
         };
         self.list_column(
             Self::step_history,

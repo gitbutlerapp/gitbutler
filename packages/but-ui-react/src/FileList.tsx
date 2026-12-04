@@ -30,11 +30,11 @@ const plural = (count: number, word: string) =>
  * A panel of changed files: a header naming them, with their count and line totals, over the
  * {@link FileListItem}s, which scroll under it inset from the panel's edges and a pixel apart.
  *
- * - `actions` sit at the header's end, after the search button that `onOpenFilter` adds. With
+ * - `actions` sit at the header's end, after the filter button that `onOpenFilter` adds. With
  *   `filter` given, the header is the filter field instead: typing narrows the list, Escape closes
  *   it and the down arrow hands over to the list through `onEnterList`. Its `found`, how many of
  *   the `count` files it keeps, shows at the field's end as "2 of 7" once something is typed. Opening it, the title
- *   steps aside, the field widens in, and the search button slides into the actions' place to
+ *   steps aside, the field widens in, and the filter button slides into the actions' place to
  *   become the close button; closing plays it back.
  * - The rows scroll in a {@link ScrollArea}, a hairline under the header once they move. Give a
  *   virtualizer `viewportRef`; a virtualised list positions its rows itself, so it takes the pixel
@@ -133,7 +133,7 @@ export const FileList: FC<
 									? undefined
 									: { paddingInlineEnd: `calc(${found.length}ch + 8px)` }
 							}
-							icon={<Icon name="search" />}
+							icon={<Icon name="filter" />}
 							aria-label="Filter files"
 							placeholder="Filter files"
 							value={shownValue}
@@ -163,11 +163,11 @@ export const FileList: FC<
 								aria-label={filter ? "Close files filter" : "Filter files"}
 								onClick={filter ? filter.onClose : onOpenFilter}
 							>
-								{/* The magnifier becomes the cross: the icon crossfade from motion.md. */}
+								{/* The filter glyph becomes the cross: the icon crossfade from motion.md. */}
 								<span className={styles.toggleIcons}>
 									{/* Wrapped, so the fade isn't overruled by the button's own icon opacity. */}
 									<span className={classes(styles.toggleIcon, filtering && styles.toggleIconGone)}>
-										<Icon name="search" />
+										<Icon name="filter" />
 									</span>
 									<span className={classes(styles.toggleIcon, !filtering && styles.toggleIconGone)}>
 										<Icon name="cross" />

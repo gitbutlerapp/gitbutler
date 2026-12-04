@@ -18,7 +18,7 @@
 }
 
 /* The header's two faces trade places when the filter opens: the title steps aside, the field
-   widens in from where the search button was, and the search button slides into the actions'
+   widens in from where the filter button was, and the filter button slides into the actions'
    place as the actions fold away. Closing plays it back. */
 .label {
 	display: flex;
@@ -84,7 +84,7 @@
 	margin-inline-start: auto;
 }
 
-/* Folds to nothing while filtering, drawing the search button along to the end. */
+/* Folds to nothing while filtering, drawing the filter button along to the end. */
 .headerActions {
 	display: grid;
 	grid-template-columns: 1fr;

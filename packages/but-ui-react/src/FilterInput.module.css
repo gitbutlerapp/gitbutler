@@ -5,6 +5,18 @@
 	min-inline-size: 0;
 }
 
+/* The field and, after it, the menu's button. */
+.field {
+	display: flex;
+	column-gap: 4px;
+	align-items: center;
+
+	& > :first-child {
+		flex: 1;
+		min-inline-size: 0;
+	}
+}
+
 /* How far the tags fade out at each of the field's edges while more of them are past it, nothing
    at the edge they're scrolled to or when they fit. */
 @property --filter-input-fade-start {

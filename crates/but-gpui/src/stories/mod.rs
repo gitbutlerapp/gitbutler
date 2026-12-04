@@ -166,6 +166,7 @@ fn examples() -> impl Iterator<Item = Example> {
         .chain(sidebar_rows::EXAMPLES)
         .chain(sidebar_rows::BRANCH_EXAMPLES)
         .chain(sidebar_rows::TERMINAL_EXAMPLES)
+        .chain(sidebar_rows::OPERATION_EXAMPLES)
         .chain(split_preview::EXAMPLES)
         .chain(status_bar::EXAMPLES)
         .chain(tabs::EXAMPLES)
