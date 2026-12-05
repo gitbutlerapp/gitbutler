@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use anyhow::{Context as _, Result};
 use but_core::{RefMetadata, WORKSPACE_REF_NAME, is_workspace_ref_name};
 use gix::refs::{FullName, FullNameRef};
+use nonempty::NonEmpty;
 use petgraph::visit::EdgeRef as _;
 
 use crate::{CommitFlags, SegmentMetadata, init::Overlay, topowalk::Flags};
@@ -63,12 +64,11 @@ pub(crate) fn graph(
     target_commit_id: Option<gix::ObjectId>,
     commits_limit: Option<usize>,
 ) -> Result<WorkspaceGraph> {
-    let (workspace_commit, heads_on_reaching, mut oid_to_refs, ref_to_oid) = {
+    let (workspace_commit, local_tip_to_remote_tips, mut oid_to_refs, ref_to_oid) = {
         let mut workspace_commit = None;
-        let mut heads_on_reaching = HashMap::<gix::ObjectId, Vec<gix::ObjectId>>::new();
+        let mut local_tip_to_remote_tips = HashMap::<gix::ObjectId, Vec<gix::ObjectId>>::new();
         let mut oid_to_refs = HashMap::<gix::ObjectId, Vec<FullName>>::new();
         let mut ref_to_oid = BTreeMap::<FullName, gix::ObjectId>::new();
-        // The references are those the overlay sees, which may amend the repository's.
         for reference in overlay_repo.references_with_prefix("refs/heads/")? {
             let Some(id) = reference.try_id() else {
                 continue;
@@ -89,8 +89,6 @@ pub(crate) fn graph(
                 continue;
             };
             let full_name = reference.name().to_owned();
-            // Like a traversal, the walk leaves out the remote-tracking branch of a workspace
-            // reference, as it would bring in a stale workspace commit.
             if let Some((_remote, short_name)) =
                 but_core::extract_remote_name_and_short_name(full_name.as_ref(), remote_names)
                 && let local_name =
@@ -98,7 +96,7 @@ pub(crate) fn graph(
                 && !is_workspace_ref_name(local_name.as_ref())
                 && let Some(local_id) = ref_to_oid.get(&local_name)
             {
-                heads_on_reaching
+                local_tip_to_remote_tips
                     .entry(*local_id)
                     .or_default()
                     .push(id.detach());
@@ -116,35 +114,33 @@ pub(crate) fn graph(
                 oid_to_refs.entry(commit.id).or_default().push(full_name);
             }
         }
-        (workspace_commit, heads_on_reaching, oid_to_refs, ref_to_oid)
+        (
+            workspace_commit,
+            local_tip_to_remote_tips,
+            oid_to_refs,
+            ref_to_oid,
+        )
     };
 
-    /// The branches of a stack that exist, top first.
     struct Stack {
-        branches: Vec<FullName>,
-        /// The commit the top branch points at.
+        branches: NonEmpty<FullName>,
         tip: gix::ObjectId,
-        /// Whether the stack is in the workspace, making it a parent of the
-        /// workspace commit.
-        in_workspace: bool,
     }
-    let (mut stacks, unstacked_workspace_branches) = {
-        let live_stack = |branches: Vec<FullName>, in_workspace: bool| {
-            let branches: Vec<FullName> = branches
-                .into_iter()
-                .filter(|name| ref_to_oid.contains_key(name))
-                .collect();
-            let tip = *ref_to_oid.get(branches.first()?)?;
-            Some(Stack {
-                branches,
-                tip,
-                in_workspace,
-            })
+    let workspace_ref_name: &FullNameRef = WORKSPACE_REF_NAME.try_into()?;
+    let (mut workspace_stacks, other_stacks, unstacked_workspace_branches) = {
+        let live_stack = |branches: Vec<FullName>| {
+            let branches = NonEmpty::collect(
+                branches
+                    .into_iter()
+                    .filter(|name| ref_to_oid.contains_key(name)),
+            )?;
+            let tip = ref_to_oid[branches.first()];
+            Some(Stack { branches, tip })
         };
 
-        let mut stacks = Vec::<Stack>::new();
+        let mut workspace_stacks = Vec::<Stack>::new();
+        let mut other_stacks = Vec::<Stack>::new();
         let mut unstacked_workspace_branches = BTreeSet::<FullName>::new();
-        let workspace_ref_name: &FullNameRef = WORKSPACE_REF_NAME.try_into()?;
         if ref_to_oid.contains_key(workspace_ref_name)
             && let Some(workspace_metadata) = overlay_meta.workspace_opt(workspace_ref_name)?
         {
@@ -155,21 +151,25 @@ pub(crate) fn graph(
                     .into_iter()
                     .map(|branch| branch.ref_name)
                     .collect();
-                let Some(stack) = live_stack(branches, in_workspace) else {
+                let Some(stack) = live_stack(branches) else {
                     continue;
                 };
                 // Seen from the workspace, a stack outside of it is no lane, so like after a
                 // traversal its branches belong to whichever lane reaches them.
                 let is_outside_seen_from_workspace =
-                    !stack.in_workspace && head_ref.is_some_and(is_workspace_ref_name);
+                    !in_workspace && head_ref.is_some_and(is_workspace_ref_name);
                 // Seen from anything but the workspace, a stack in it is no lane either, as a
                 // traversal only splits the workspace into its stacks when seen from the workspace.
                 let is_inside_seen_from_elsewhere =
-                    stack.in_workspace && !head_ref.is_some_and(is_workspace_ref_name);
+                    in_workspace && !head_ref.is_some_and(is_workspace_ref_name);
                 // Stacks in the workspace that are no lanes of their own either are left out
                 // after the walk, which tells where they are.
                 if !is_outside_seen_from_workspace && !is_inside_seen_from_elsewhere {
-                    stacks.push(stack);
+                    if in_workspace {
+                        workspace_stacks.push(stack);
+                    } else {
+                        other_stacks.push(stack);
+                    }
                 } else {
                     unstacked_workspace_branches.extend(stack.branches);
                 }
@@ -185,33 +185,27 @@ pub(crate) fn graph(
             if full_name.category() != Some(gix::refs::Category::LocalBranch)
                 || (unstacked_workspace_branches.contains(full_name)
                     && head_ref.is_some_and(is_workspace_ref_name))
-                || stacks
+                || workspace_stacks
                     .iter()
+                    .chain(&other_stacks)
                     .any(|stack| stack.branches.contains(full_name))
             {
                 continue;
             }
             if let Some(branches) = overlay_meta.branch_stack_order(full_name.as_ref())? {
-                stacks.extend(live_stack(branches, false));
+                other_stacks.extend(live_stack(branches));
             }
         }
-        (stacks, unstacked_workspace_branches)
+        (workspace_stacks, other_stacks, unstacked_workspace_branches)
     };
-
-    /// The branches of the stack containing `branch`, or none if no stack does.
-    fn stack_of_branch<'a>(stacks: &'a [Stack], branch: &FullNameRef) -> &'a [FullName] {
-        stacks
-            .iter()
-            .find(|stack| stack.branches.iter().any(|name| name.as_ref() == branch))
-            .map_or(&[], |stack| stack.branches.as_slice())
-    }
 
     // Like a traversal, the branches of every stack the workspace has are walked, even those of
     // a stack left out above or below, so they're in the graph however far from the workspace
     // commit.
     heads.extend(
-        stacks
+        workspace_stacks
             .iter()
+            .chain(&other_stacks)
             .flat_map(|stack| &stack.branches)
             .chain(&unstacked_workspace_branches)
             .filter_map(|name| ref_to_oid.get(name)),
@@ -223,7 +217,7 @@ pub(crate) fn graph(
     let commits = crate::topowalk::walk(
         repo,
         heads,
-        &heads_on_reaching,
+        &local_tip_to_remote_tips,
         target_commit_id,
         std::iter::once(target_ref)
             .chain(target_upstream_ref)
@@ -240,38 +234,45 @@ pub(crate) fn graph(
     let flags_by_commit: HashMap<gix::ObjectId, Flags> = commits.iter().copied().collect();
     let flags_of = |id| flags_by_commit.get(&id).copied().unwrap_or_default();
 
-    if let Some(workspace_commit) = &workspace_commit {
-        let workspace_commit_parent_ids: Vec<gix::ObjectId> =
-            workspace_commit.parent_ids().map(gix::Id::detach).collect();
+    if let Some(workspace_ref_target_oid) = ref_to_oid.get(workspace_ref_name) {
+        let effective_workspace_parent_ids = match workspace_commit.as_ref() {
+            Some(commit) => commit.parent_ids().map(gix::Id::detach).collect::<Vec<_>>(),
+            None => vec![*workspace_ref_target_oid],
+        };
         let mut kept_stacks = Vec::<Stack>::new();
-        for stack in std::mem::take(&mut stacks) {
-            // A stack whose tip isn't a parent of the managed workspace commit
-            // has had another one stacked onto it in Git, unless it rests where the
-            // workspace's lanes meet the target as an empty lane of its own: on the target
-            // commit, or on a commit the target and the managed workspace commit both have. Its
-            // branches then belong to whichever stack reaches them.
+        for stack in workspace_stacks {
+            // A stack whose tip isn't one the workspace rests on has had another one
+            // stacked onto it in Git, unless it rests where the workspace's lanes meet
+            // the target as an empty lane of its own: on the target commit, or on a commit the
+            // target and the managed workspace commit both have. Its branches then belong to
+            // whichever stack reaches them.
             // LEGACY
-            let is_stack_underneath_another = !workspace_commit_parent_ids.contains(&stack.tip)
+            let is_stack_underneath_another = !effective_workspace_parent_ids.contains(&stack.tip)
                 && Some(stack.tip) != target_commit_id
                 && !flags_of(stack.tip).contains(Flags::IN_TARGET | Flags::IN_WORKSPACE);
             // Like after a traversal, a parent of the managed workspace commit is one lane
             // however many stacks rest on it, that of the first of them, unless the target
             // already has it, where each is an empty lane. The branches of the others then
             // belong to that lane too.
-            let rests_on_another_stack = kept_stacks
-                .iter()
-                .any(|other| other.in_workspace && other.tip == stack.tip)
+            let rests_on_another_stack = workspace_commit.is_some()
+                && kept_stacks.iter().any(|other| other.tip == stack.tip)
                 && Some(stack.tip) != target_commit_id
                 && !flags_of(stack.tip).contains(Flags::IN_TARGET);
-            if !(stack.in_workspace && (is_stack_underneath_another || rests_on_another_stack)) {
+            if !(is_stack_underneath_another || rests_on_another_stack) {
                 kept_stacks.push(stack);
             }
         }
-        stacks = kept_stacks;
+        workspace_stacks = kept_stacks;
     }
+    let find_stack = |branch: &FullNameRef| {
+        workspace_stacks
+            .iter()
+            .chain(&other_stacks)
+            .find(|stack| stack.branches.iter().any(|name| name.as_ref() == branch))
+    };
 
     // Sort the values of oid_to_refs for consistency and compatibility with the old implementation.
-    let head_stack = head_ref.map_or(&[][..], |head_ref| stack_of_branch(&stacks, head_ref));
+    let head_stack = head_ref.and_then(&find_stack);
     for refs in oid_to_refs.values_mut() {
         // Like after a traversal, of the branches no stack claims on a commit, one with metadata
         // names its segment, unless another branch does anyway.
@@ -279,7 +280,7 @@ pub(crate) fn graph(
             is_workspace_ref_name(reference.as_ref())
                 || Some(reference.as_ref()) == head_ref
                 || reference.as_ref() == target_ref
-                || !stack_of_branch(&stacks, reference.as_ref()).is_empty()
+                || find_stack(reference.as_ref()).is_some()
         });
         refs.sort_by_cached_key(|reference| {
             if is_workspace_ref_name(reference.as_ref()) {
@@ -287,7 +288,9 @@ pub(crate) fn graph(
             }
             // The branch the graph is seen from comes first, but with the branches of its stack
             // in their order, as a traversal keeps the branches above it out of its lane.
-            if let Some(position) = head_stack.iter().position(|r| r == reference) {
+            if let Some(position) =
+                head_stack.and_then(|stack| stack.branches.iter().position(|r| r == reference))
+            {
                 return (0, position + 1);
             }
             // Without a stack it still comes right after the workspace ref, whatever its name, so
@@ -320,7 +323,7 @@ pub(crate) fn graph(
                     // the branches no stack claims, so it names the segment of a commit they share,
                     // unless it's a branch of a stack, which keeps its place in the stack.
                     _ if reference.as_ref() == target_ref
-                        && stack_of_branch(&stacks, reference.as_ref()).is_empty() =>
+                        && find_stack(reference.as_ref()).is_none() =>
                     {
                         if target_ref_is_configured {
                             usize::MAX - 3
@@ -328,15 +331,14 @@ pub(crate) fn graph(
                             usize::MAX - 1
                         }
                     }
-                    _ => stack_of_branch(&stacks, reference.as_ref())
-                        .iter()
-                        .position(|r| r == reference)
+                    _ => find_stack(reference.as_ref())
+                        .and_then(|stack| stack.branches.iter().position(|r| r == reference))
                         .map_or(usize::MAX - 2, |position| position + 2),
                 },
                 usize::from(
                     metadata_names_segment
                         && reference.category() == Some(gix::refs::Category::LocalBranch)
-                        && stack_of_branch(&stacks, reference.as_ref()).is_empty()
+                        && find_stack(reference.as_ref()).is_none()
                         && crate::init::walk::extract_local_branch_metadata(
                             reference.as_ref(),
                             overlay_meta,
@@ -439,8 +441,8 @@ pub(crate) fn graph(
                 .chain(target_upstream_ref)
                 .any(|name| ref_to_oid.get(name) == Some(&commit_id));
         let mut workspace_took_in_branch = false;
-        // The branches of the stack whose branch on this commit a lane ran into, if any.
-        let mut stack_run_into: Option<&[FullName]> = None;
+        // The stack whose branch on this commit a lane ran into, if any.
+        let mut stack_run_into: Option<&Stack> = None;
         let mut worktree_lane_lands = false;
 
         for full_name in oid_to_refs.remove(&commit_id).unwrap_or_default() {
@@ -466,7 +468,7 @@ pub(crate) fn graph(
             let is_stackless_branch = match category {
                 Some(gix::refs::Category::LocalBranch) => {
                     !full_name.as_bstr().starts_with(b"refs/heads/gitbutler/")
-                        && stack_of_branch(&stacks, full_name.as_ref()).is_empty()
+                        && find_stack(full_name.as_ref()).is_none()
                         && !is_checked_out_elsewhere
                 }
                 Some(gix::refs::Category::RemoteBranch) => is_remote_only_branch,
@@ -479,9 +481,9 @@ pub(crate) fn graph(
             // Without a workspace commit to give it an edge of its own, a branch of a
             // stack in the workspace is still a lane of the workspace there.
             let is_workspace_lane_without_commit = workspace_commit.is_none()
-                && stacks
+                && workspace_stacks
                     .iter()
-                    .any(|stack| stack.in_workspace && stack.branches.contains(&full_name));
+                    .any(|stack| stack.branches.contains(&full_name));
             let rests_beside = (rests_on_target
                 && matches!(
                     category,
@@ -514,18 +516,17 @@ pub(crate) fn graph(
             // every lane reaching it, the lanes of the workspace that reach a branch of a stack in
             // the workspace whose own lane reaches it too run into that branch.
             let is_workspace_lane = |stack_lineage: &StackLineage| {
-                stacks.iter().any(|stack| {
-                    stack.in_workspace
-                        && stack
-                            .branches
-                            .iter()
-                            .any(|name| stack_lineage.branches_in_lineage.contains(name))
+                workspace_stacks.iter().any(|stack| {
+                    stack
+                        .branches
+                        .iter()
+                        .any(|name| stack_lineage.branches_in_lineage.contains(name))
                 })
             };
             let own_lane_reaches_it = workspace_commit.is_some()
-                && stacks
+                && workspace_stacks
                     .iter()
-                    .any(|stack| stack.in_workspace && stack.branches.contains(&full_name))
+                    .any(|stack| stack.branches.contains(&full_name))
                 && unassigned_oid_map.get(&commit_id).is_some_and(|lineages| {
                     lineages
                         .keys()
@@ -581,13 +582,13 @@ pub(crate) fn graph(
                     && own_lane_reaches_it
                     && !stack_lineage.branches_in_lineage.contains(&full_name)
                 {
-                    stack_run_into = Some(stack_of_branch(&stacks, full_name.as_ref()));
+                    stack_run_into = find_stack(full_name.as_ref());
                 }
                 // Like after a traversal, a branch of a lane that ran into the branch of another
                 // stack on this commit is recorded on that commit, like one no stack claims.
                 if in_lineage
                     && category == Some(gix::refs::Category::LocalBranch)
-                    && stack_run_into.is_some_and(|branches| !branches.contains(&full_name))
+                    && stack_run_into.is_some_and(|stack| !stack.branches.contains(&full_name))
                     && !is_checked_out_elsewhere
                 {
                     unclaimed_branches.insert(full_name.clone());
@@ -619,9 +620,12 @@ pub(crate) fn graph(
                         .insert(gix::refs::Category::LocalBranch.to_full_name(&short_name[..])?);
                 }
             } else {
-                new_stack_lineage
-                    .branches_in_lineage
-                    .extend(stack_of_branch(&stacks, full_name.as_ref()).iter().cloned());
+                new_stack_lineage.branches_in_lineage.extend(
+                    find_stack(full_name.as_ref())
+                        .into_iter()
+                        .flat_map(|stack| &stack.branches)
+                        .cloned(),
+                );
             }
             // Without a workspace commit, the workspace reference sits on top
             // of the branches on its commit, whichever stack they belong to,
@@ -629,9 +633,9 @@ pub(crate) fn graph(
             // like the parents of a workspace commit, it leads to each of them.
             let stacks_resting_here: Vec<&Stack> =
                 if is_workspace_ref_name(full_name.as_ref()) && workspace_commit.is_none() {
-                    stacks
+                    workspace_stacks
                         .iter()
-                        .filter(|stack| stack.in_workspace && stack.tip == commit_id)
+                        .filter(|stack| stack.tip == commit_id)
                         .collect()
                 } else {
                     Vec::new()
@@ -667,19 +671,16 @@ pub(crate) fn graph(
             // Like the edges of a workspace commit, it also leads to each stack of the workspace
             // resting where the workspace's lanes meet the target, which without a workspace
             // commit is the target commit, as an empty lane of its own.
-            let stacks_on_workspace_base: Vec<&Stack> =
-                if is_workspace_ref_name(full_name.as_ref()) && workspace_commit.is_none() {
-                    stacks
-                        .iter()
-                        .filter(|stack| {
-                            stack.in_workspace
-                                && stack.tip != commit_id
-                                && Some(stack.tip) == target_commit_id
-                        })
-                        .collect()
-                } else {
-                    Vec::new()
-                };
+            let stacks_on_workspace_base: Vec<&Stack> = if is_workspace_ref_name(full_name.as_ref())
+                && workspace_commit.is_none()
+            {
+                workspace_stacks
+                    .iter()
+                    .filter(|stack| stack.tip != commit_id && Some(stack.tip) == target_commit_id)
+                    .collect()
+            } else {
+                Vec::new()
+            };
             for (offset, stack) in stacks_on_workspace_base.iter().enumerate() {
                 unassigned_oid_map
                     .entry(stack.tip)
@@ -746,7 +747,7 @@ pub(crate) fn graph(
             .is_some_and(|commit| commit.id == commit_id);
         let mut stack_edges = Vec::<(gix::ObjectId, StackLineage)>::new();
         if is_managed_workspace_commit {
-            for stack in stacks.iter().filter(|stack| stack.in_workspace) {
+            for stack in &workspace_stacks {
                 if parent_ids.contains(&stack.tip)
                     || Some(stack.tip) == target_commit_id
                     || flags_of(stack.tip).contains(Flags::IN_TARGET | Flags::IN_WORKSPACE)

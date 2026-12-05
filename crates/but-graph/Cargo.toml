@@ -29,6 +29,7 @@ boolean-enums.workspace = true
 tracing.workspace = true
 itertools.workspace = true
 smallvec.workspace = true
+nonempty.workspace = true
 
 [dev-dependencies]
 but-meta = { workspace = true, features = ["legacy"] }
