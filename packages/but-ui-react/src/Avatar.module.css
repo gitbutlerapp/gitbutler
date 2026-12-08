@@ -12,7 +12,7 @@
 
 .initial {
 	font-weight: var(--but-font-weight-semibold);
-	/* stylelint-disable-next-line declaration-property-value-allowed-list -- a letter inside a 14–18px circle, scaled with it; 11px would fill the 14px one */
+	/* stylelint-disable-next-line declaration-property-value-allowed-list -- a letter inside a 14–28px circle, scaled with it; 11px would fill the 14px one */
 	font-size: calc(var(--avatar-size) * 0.56);
 	line-height: 1;
 	user-select: none;

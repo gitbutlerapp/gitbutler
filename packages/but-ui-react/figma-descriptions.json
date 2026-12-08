@@ -13,7 +13,7 @@
 	"2159:1542": {
 		"component": "Avatar",
 		"file": "Avatar.tsx",
-		"description": "A person's picture in a circle. Without one, or when it fails to load, the real Gravatar photo for an email `seed`; failing that, the person's initial on a colour picked from `seed` (a login or an email), which also shows while a picture loads and is the colour `ProfileImage` draws. Never a generated face, a blank or a broken image. Decorative by default: the name beside it is what a screen reader reads, so give `alt` only where it stands alone.\n\nsize: The sizes a person's picture is drawn at: 14 in a compact row, 16 inline, 18 heading a card, and 10 at another's corner, as an agent's on a `Byline`.\n\nIn Figma: The sample is the login \"tj\": purple, T.\n\nCode: Avatar in @gitbutler/but-ui-react/Avatar.tsx"
+		"description": "A person's picture in a circle. Without one, or when it fails to load, the real Gravatar photo for an email `seed`; failing that, the person's initial on a colour picked from `seed` (a login or an email), which also shows while a picture loads and is the colour `ProfileImage` draws. Never a generated face, a blank or a broken image. Decorative by default: the name beside it is what a screen reader reads, so give `alt` only where it stands alone.\n\nsize: The sizes a person's picture is drawn at: 14 in a compact row, 16 inline, 18 heading a card, 28 leading a `Cell`, as the account in Settings, and 10 at another's corner, as an agent's on a `Byline`.\n\nIn Figma: The sample is the login \"tj\": purple, T.\n\nCode: Avatar in @gitbutler/but-ui-react/Avatar.tsx"
 	},
 	"706:478": {
 		"component": "Badge",

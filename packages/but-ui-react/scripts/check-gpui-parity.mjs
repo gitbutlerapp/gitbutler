@@ -179,6 +179,17 @@ const PARITY = [
 		},
 	},
 	{
+		component: "StatusLed",
+		react: "StatusLed.tsx",
+		type: "StatusLedVariant",
+		gpui: "status_led.rs",
+		values: {
+			safe: ["StatusLedVariant::Safe"],
+			warning: ["StatusLedVariant::Warning"],
+			gray: ["StatusLedVariant::Gray"],
+		},
+	},
+	{
 		component: "BranchItem",
 		react: "SidebarRow.tsx",
 		type: "PullRequestState",
