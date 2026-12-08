@@ -15,9 +15,14 @@ export const ToggleGroupStyles: FC<ComponentProps<"div">> = (props) => (
 	<div {...props} className={classes(props.className, styles.group)} />
 );
 
-/** @public */
+/**
+ * One toggle of a `ToggleGroupStyles`, at a button's regular or medium height: a toggle is never
+ * small, as it sits in a toolbar or a header rather than inside a row.
+ *
+ * @public
+ */
 export const ToggleStyles: FC<
-	ComponentProps<"button"> & { iconOnly?: boolean; size?: ButtonSize }
+	ComponentProps<"button"> & { iconOnly?: boolean; size?: Exclude<ButtonSize, "small"> }
 > = ({ iconOnly, size, ...props }) => (
 	<button
 		{...props}

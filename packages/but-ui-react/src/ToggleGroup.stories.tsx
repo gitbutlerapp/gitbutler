@@ -30,7 +30,7 @@ export const Default = meta.story({
 	),
 });
 
-export const Small = meta.story({
+export const Medium = meta.story({
 	parameters: {
 		design: {
 			type: "figma",
@@ -43,10 +43,10 @@ export const Small = meta.story({
 			defaultValue={["humans"]}
 			aria-label="Notification type"
 		>
-			<Toggle render={<ToggleStyles size="small" />} value="humans">
+			<Toggle render={<ToggleStyles size="medium" />} value="humans">
 				Humans
 			</Toggle>
-			<Toggle render={<ToggleStyles size="small" />} value="agents">
+			<Toggle render={<ToggleStyles size="medium" />} value="agents">
 				Agents
 			</Toggle>
 		</ToggleGroup>
