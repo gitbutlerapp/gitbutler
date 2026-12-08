@@ -38,6 +38,7 @@ mod review;
 mod rows;
 mod segmented;
 mod select;
+mod selectable_card;
 mod sidebar_rows;
 mod snackbar;
 mod split_preview;
@@ -164,6 +165,7 @@ fn examples() -> impl Iterator<Item = Example> {
         .chain(meta_count::STATUS_EXAMPLES)
         .chain(meta_part::EXAMPLES)
         .chain(rank::EXAMPLES)
+        .chain(selectable_card::EXAMPLES)
         .chain(sidebar_rows::EXAMPLES)
         .chain(sidebar_rows::BRANCH_EXAMPLES)
         .chain(sidebar_rows::TERMINAL_EXAMPLES)
@@ -258,6 +260,7 @@ impl Gallery {
             story("Ranked lists", rank::RankStory, cx),
             story("Segmented", segmented::SegmentedStory::default(), cx),
             story("Select", select::SelectStory, cx),
+            story("SelectableCard", selectable_card::SelectableCardStory, cx),
             story("Sidebar rows", sidebar_rows::SidebarRowsStory, cx),
             story("Snackbar", snackbar::SnackbarStory, cx),
             story("Splits", split_preview::SplitPreviewStory, cx),

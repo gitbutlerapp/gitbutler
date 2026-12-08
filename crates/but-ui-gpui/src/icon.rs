@@ -64,8 +64,10 @@ icons! {
     ChevronUp => "chevron-up",
     ChevronUpDown => "chevron-up-down",
     ChevronRight => "chevron-right",
+    Claude => "claude",
     Clock => "clock",
     Cloud => "cloud",
+    Codex => "codex",
     Contrast => "contrast",
     Copy => "copy",
     Cpu => "cpu",
@@ -147,6 +149,7 @@ icons! {
     TerminalCopy => "terminal-copy",
     Tick => "tick",
     TickCircle => "tick-circle",
+    TickCircleFill => "tick-circle-fill",
     Undo => "undo",
     Warning => "warning",
 }
