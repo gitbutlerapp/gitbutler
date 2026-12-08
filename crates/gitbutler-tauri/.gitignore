@@ -4,3 +4,5 @@ gen/
 # Extra binaries, figure out why they end up in this directory on build.
 gitbutler-git-*
 but-*
+# `but.exe` staged for the Windows installer, see `inject-git-binaries.sh`.
+bin/

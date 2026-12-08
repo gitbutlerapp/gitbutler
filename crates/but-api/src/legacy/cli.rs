@@ -71,8 +71,45 @@ pub fn get_cli_path() -> anyhow::Result<std::path::PathBuf> {
         // This is expected to be `tauri`, which also is expected to have `but` capabilities.
         cli_path
     } else {
-        cli_path.with_file_name(if cfg!(windows) { "but.exe" } else { "but" })
+        standalone_cli_path(&cli_path, cfg!(windows))
     })
+}
+
+/// The standalone `but` executable that is installed alongside the GUI executable at `gui_exe`.
+///
+/// On Windows it lives in a `bin` subdirectory of the installation directory, so that this
+/// directory can be added to `PATH` without also exposing the GUI and the uninstaller.
+fn standalone_cli_path(gui_exe: &std::path::Path, windows: bool) -> std::path::PathBuf {
+    if windows {
+        gui_exe.with_file_name("bin").join("but.exe")
+    } else {
+        gui_exe.with_file_name("but")
+    }
+}
+
+#[cfg(test)]
+mod standalone_cli_path_tests {
+    use super::standalone_cli_path;
+    use std::path::Path;
+
+    #[test]
+    fn windows_cli_is_in_bin_subdirectory_of_the_install_dir() {
+        assert_eq!(
+            standalone_cli_path(
+                Path::new("C:/Program Files/GitButler/gitbutler-tauri.exe"),
+                true
+            ),
+            Path::new("C:/Program Files/GitButler/bin/but.exe")
+        );
+    }
+
+    #[test]
+    fn unix_cli_is_next_to_the_gui_executable() {
+        assert_eq!(
+            standalone_cli_path(Path::new("/opt/gitbutler/gitbutler-tauri"), false),
+            Path::new("/opt/gitbutler/but")
+        );
+    }
 }
 
 #[cfg(all(test, unix))]
