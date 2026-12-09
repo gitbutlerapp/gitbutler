@@ -99,7 +99,8 @@ mod standalone_cli_path_tests {
                 Path::new("C:/Program Files/GitButler/gitbutler-tauri.exe"),
                 true
             ),
-            Path::new("C:/Program Files/GitButler/bin/but.exe")
+            Path::new("C:/Program Files/GitButler/bin/but.exe"),
+            "on Windows only bin/ should go on PATH, not the GUI and the uninstaller"
         );
     }
 
@@ -107,7 +108,8 @@ mod standalone_cli_path_tests {
     fn unix_cli_is_next_to_the_gui_executable() {
         assert_eq!(
             standalone_cli_path(Path::new("/opt/gitbutler/gitbutler-tauri"), false),
-            Path::new("/opt/gitbutler/but")
+            Path::new("/opt/gitbutler/but"),
+            "elsewhere the CLI is installed next to the GUI executable"
         );
     }
 }
