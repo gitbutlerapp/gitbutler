@@ -1,7 +1,7 @@
 import { stories } from "../stories/stories.ts";
 import { Avatar, type AvatarSize } from "./Avatar.tsx";
 
-const sizes: Array<AvatarSize> = [14, 16, 18];
+const sizes: Array<AvatarSize> = [14, 16, 18, 28];
 
 const meta = stories({
 	title: "Content & status/Avatar",

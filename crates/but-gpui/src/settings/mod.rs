@@ -210,6 +210,10 @@ struct Row {
     title: SharedString,
     description: SharedString,
     control: AnyElement,
+    /// What leads it at 28px, as Cell's `leading`: the account's picture, a machine's glyph.
+    leading: Option<AnyElement>,
+    /// A light after its title, as Cell's `online`: a machine's, while it's connected.
+    light: Option<AnyElement>,
     /// What shows under its description, as a command to copy.
     below: Option<AnyElement>,
     /// More that a search finds it by, as a command's keys.
@@ -226,9 +230,21 @@ impl Row {
             title: title.into(),
             description: description.into(),
             control: control.into_any_element(),
+            leading: None,
+            light: None,
             below: None,
             keywords: SharedString::default(),
         }
+    }
+
+    fn with_leading(mut self, leading: impl IntoElement) -> Self {
+        self.leading = Some(leading.into_any_element());
+        self
+    }
+
+    fn with_light(mut self, light: impl IntoElement) -> Self {
+        self.light = Some(light.into_any_element());
+        self
     }
 
     fn with_below(mut self, below: impl IntoElement) -> Self {
@@ -1823,17 +1839,29 @@ impl SettingsView {
             .when(divided, |el| {
                 el.border_t_1().border_color(theme.border_subtle)
             })
+            .children(row.leading.map(|leading| {
+                div()
+                    .flex_none()
+                    .text_color(theme.muted_foreground)
+                    .child(leading)
+            }))
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .gap(dp(6.))
                     .child(
-                        div()
-                            .text_15()
-                            .semibold()
-                            .text_color(theme.foreground)
-                            .child(row.title),
+                        h_flex()
+                            .gap(dp(crate::theme::tokens::SPACE_SM))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_15()
+                                    .semibold()
+                                    .text_color(theme.foreground)
+                                    .child(row.title),
+                            )
+                            .children(row.light),
                     )
                     .when(hint, |el| {
                         el.child(

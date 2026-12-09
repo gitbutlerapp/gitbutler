@@ -29,7 +29,7 @@ pub(super) const EXAMPLES: [Example; 1] = [Example {
             .children(LOGINS.map(|login| {
                 h_flex()
                     .gap(dp(8.))
-                    .children([14., 16., 18.].map(|size| avatar(login, size, None, theme)))
+                    .children([14., 16., 18., 28.].map(|size| avatar(login, size, None, theme)))
             }))
             .into_any_element()
     },

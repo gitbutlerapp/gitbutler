@@ -5,7 +5,8 @@ use gpui::{AnyElement, ClickEvent, Context, SharedString, prelude::*};
 
 use super::{Row, SettingsView};
 use crate::state::MeshState;
-use crate::ui::button;
+use crate::theme::Theme;
+use crate::ui::{Icon, StatusLedVariant, button, icon_at, status_led};
 
 impl SettingsView {
     pub(super) fn mesh_row(&self, cx: &Context<Self>) -> Row {
@@ -36,22 +37,20 @@ impl SettingsView {
                 ),
             ),
             MeshState::Connected(connection) => {
-                let reporting = match connection.daemon_running {
-                    true => "Projects you watch here show on your other machines.",
-                    false => {
-                        "Its daemon isn't running, so your other machines don't see this \
-                              one's work. Run `but mesh service restart`."
-                    }
-                };
                 let machine = connection.machine.clone();
                 (
-                    format!(
-                        "Signed in as {} on {}. {reporting}",
-                        connection.login, connection.machine
-                    )
+                    match connection.daemon_running {
+                        true => {
+                            format!("Projects you watch on {machine} show on your other machines.")
+                        }
+                        false => format!(
+                            "Its daemon isn't running, so your other machines don't see \
+                             {machine}'s work. Run `but mesh service restart`."
+                        ),
+                    }
                     .into(),
                     Some(
-                        button("mesh-sign-out", "Sign out")
+                        button("mesh-sign-out", "Leave mesh")
                             .small()
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 let store = this.store.clone();
@@ -62,7 +61,7 @@ impl SettingsView {
                                         message,
                                         "Its daemon stops, and your other machines no longer \
                                          see its work. Its repositories stay as they are.",
-                                        "Sign out",
+                                        "Leave mesh",
                                         window,
                                         cx,
                                         move |_, cx| {
@@ -76,10 +75,23 @@ impl SettingsView {
                 )
             }
         };
-        Row::new(
+        let row = Row::new(
             "Mesh",
             description,
             control.unwrap_or_else(|| gpui::div().into_any_element()),
         )
+        .with_leading(icon_at(Icon::Laptop, 28.).text_color(Theme::get(cx).muted_foreground));
+        match &mesh.state {
+            // Lit while this machine's work reaches the others, amber while its daemon is down.
+            MeshState::Connected(connection) => {
+                let (variant, label) = match connection.daemon_running {
+                    true => (StatusLedVariant::Safe, "Online"),
+                    false => (StatusLedVariant::Warning, "Daemon stopped"),
+                };
+                row.with_light(status_led("mesh-light", variant, label, Theme::get(cx)))
+                    .with_keywords(format!("{} sign out", connection.login))
+            }
+            _ => row,
+        }
     }
 }

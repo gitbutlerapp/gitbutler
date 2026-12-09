@@ -42,6 +42,7 @@ mod sidebar_rows;
 mod snackbar;
 mod split_preview;
 mod status_bar;
+mod status_led;
 mod switch;
 mod switch_button;
 mod tabs;
@@ -169,6 +170,7 @@ fn examples() -> impl Iterator<Item = Example> {
         .chain(sidebar_rows::OPERATION_EXAMPLES)
         .chain(split_preview::EXAMPLES)
         .chain(status_bar::EXAMPLES)
+        .chain(status_led::EXAMPLES)
         .chain(tabs::EXAMPLES)
         .chain(tag::EXAMPLES)
         .chain(toasts::EXAMPLES)
@@ -260,6 +262,7 @@ impl Gallery {
             story("Snackbar", snackbar::SnackbarStory, cx),
             story("Splits", split_preview::SplitPreviewStory, cx),
             story("StatusBar", status_bar::StatusBarStory, cx),
+            story("StatusLed", status_led::StatusLedStory, cx),
             story("Switch", switch::SwitchStory::default(), cx),
             story(
                 "Switch button",
