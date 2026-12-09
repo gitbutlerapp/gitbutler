@@ -78,7 +78,6 @@
 	.missingGlyph,
 	.operationGlyph,
 	.conflicted,
-	.unread,
 	.local,
 	.remote,
 	.upstream,
@@ -541,18 +540,24 @@ button.toggle {
 	padding-inline-end: calc(var(--row-end) + 16px + 3 * var(--but-space-sm));
 }
 
-/* Something changed since the row was last opened: a short bar in the row's start padding, before
-   its guides, where it moves nothing, so the counts line up down the list whether a row has one or
-   not. A bar, not a dot, which could pass for a mark on the guides. In quiet neutral ink, never a
-   state's colour: unread says something changed, not what it is, and a list can hold many. Gray 8, between the border and subtle text, which no role names. */
+/* Something changed since the row was last opened: a notch on the card's edge, out in the card's
+   padding (--but-space-lg, as every sidebar card pads its rows), where it moves nothing and never
+   comes near a glyph or a guide at any depth, so the counts line up down the list whether a row has
+   one or not. Square against the card's edge, rounded into it. A bar, not a dot, which could pass
+   for a mark on the guides. In quiet neutral ink, never a state's colour: unread says something
+   changed, not what it is, and a list can hold many. Gray 8, between the border and subtle text,
+   which no role names. It sits on the card's ground, outside the row's fill, so a selected row
+   leaves it in the card's scheme. */
 .unread {
 	position: absolute;
-	width: 3px;
-	height: 12px;
-	inset-block-start: calc(50% - 6px);
-	/* 3px in from the row's edge, so it clears the edge of the row's fill. */
-	inset-inline-start: 3px;
-	border-radius: var(--but-radius-full);
+	width: 2px;
+	height: 14px;
+	inset-block-start: calc(50% - 7px);
+	inset-inline-start: calc(-1 * var(--but-space-lg));
+	border-start-start-radius: 0;
+	border-start-end-radius: var(--but-radius-full);
+	border-end-start-radius: 0;
+	border-end-end-radius: var(--but-radius-full);
 	background-color: var(--but-gray-8);
 }
 

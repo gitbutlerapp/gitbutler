@@ -1423,8 +1423,8 @@ const UnreadTree: FC = () => {
 };
 
 /**
- * Rows that changed since they were last opened take a bar (`unread`) in their start padding,
- * before the guides, where it moves nothing, so the counts line up whether a row has one or not.
+ * Rows that changed since they were last opened take a notch (`unread`) on the card's edge, out in
+ * its padding, where it moves nothing, so the counts line up whether a row has one or not.
  * A folded branch carries the bar for its new commits; open it and the bar moves to them. Select a
  * commit to read it: once a branch has none new, its bar goes.
  */

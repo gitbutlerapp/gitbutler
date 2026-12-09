@@ -5,7 +5,7 @@ its end, in which order, and when one thing takes another's place. The reasons
 are in [Sidebar trees](sidebar-trees.md), [Meta lines](meta-lines.md) and
 [Conflicts](../patterns/conflicts.md); this page only says what goes where.
 
-**Every row reads the same way.** Start padding (the unread bar), guides,
+**Every row reads the same way.** The unread bar on the card's edge, guides,
 glyph, name, then its end: counts in their order, then the next step. Under the
 pointer only the glyph of a row that folds gives way, to its chevron; nothing at
 the end appears or swaps.
@@ -87,10 +87,14 @@ glyph keeps the row's ink, except a pull request's state on its branch.
 
 ## The unread bar
 
-A short bar, 3px by 12, in the row's start padding, before the guides, in quiet
-grey: something on the row changed since it was last opened. A bar, not a dot,
-which could pass for a mark on the guides. It moves nothing, so the counts line up
-whether a row has one or not.
+A short bar, 2px by 14, notched into the card's edge beside the row, out in the
+card's padding, in quiet grey: something on the row changed since it was last
+opened. Square against the edge and rounded into the card. Out there it never
+comes near a glyph or a guide, at any depth, where a bar in the row's own
+padding sat a pixel from a top-level glyph. A bar, not a dot, which could pass
+for a mark on the guides. It moves nothing, so the counts line up whether a row
+has one or not, and it stays on the card's ground when the row is selected.
+Every sidebar card pads its rows by `--but-space-lg`, which is where it sits.
 
 **The bar sits on the most folded row, as the pictures do.** A folded branch
 carries it for any new commit inside; open, the bar moves to those commits.

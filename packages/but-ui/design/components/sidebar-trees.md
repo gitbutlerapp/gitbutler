@@ -65,8 +65,8 @@ acts on a count takes that count's place, as its number and glyph in a small
 button of its colour: Push for ↑, Update for ↓. The rest of what the row can do
 is in its menu, which opens with a right-click, never from a ⋯
 ([Context menus](../patterns/context-menus.md)).
-A row that changed since it was last opened takes a short grey bar in its start
-padding, where it moves nothing, so the counts line up down the list
+A row that changed since it was last opened takes a grey bar notched into the
+card's edge beside it, where it moves nothing, so the counts line up down the list
 ([What a sidebar row shows](sidebar-rows.md)).
 
 **A row in a split says so at its very end.** Every row a split shows, the one

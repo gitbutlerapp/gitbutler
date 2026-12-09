@@ -48,8 +48,9 @@ type RowProps = {
 	 * stands in for its glyph until it is done. Every row shows its work there, at its start, so the
 	 * state at its end keeps its place. */
 	busy?: boolean;
-	/** Something on the row changed since it was last opened: a short bar in the row's start padding,
-	 * before its guides, where it moves nothing, so the counts line up down the list either way. */
+	/** Something on the row changed since it was last opened: a notch on the card's edge, out in the
+	 * card's padding beside the row, where it moves nothing, so the counts line up down the list
+	 * either way. The card pads its rows by `--but-space-lg`, as every sidebar card does. */
 	unread?: boolean;
 	/** The row is part of something the pointer is on elsewhere in the tree, as a row whose tile is
 	 * in the split whose map is pointed at: it takes the hover's ground, so the rows that go together
