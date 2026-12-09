@@ -3,7 +3,6 @@
 	   bottom. */
 	--row-end: calc((var(--but-size-control) - var(--but-size-control-sm)) / 2);
 	--guide-color: color-mix(in srgb, var(--but-muted-foreground) 20%, transparent);
-	--node-color: color-mix(in srgb, var(--but-muted-foreground) 45%, transparent);
 
 	display: flex;
 	position: relative;
@@ -40,7 +39,6 @@
 	.row[data-selected] {
 	--selection-inverted: true;
 	--guide-color: color-mix(in srgb, var(--but-inverse-muted-foreground) 40%, transparent);
-	--node-color: color-mix(in srgb, var(--but-inverse-muted-foreground) 70%, transparent);
 
 	background-color: var(--but-selected);
 	color: var(--but-selected-foreground);
@@ -58,6 +56,16 @@
 
 	&.nav .meta {
 		color: var(--but-inverse-subtle-foreground);
+	}
+
+	&.emptyRow :is(.name, .icon) {
+		color: var(--but-inverse-subtle-foreground);
+	}
+
+	/* A branch's name takes the opposite scheme here (below), for a state's colour; faded, it has
+	   none, and stays in the row's, with its glyph. */
+	&.emptyRow .title {
+		color-scheme: inherit;
 	}
 
 	.operationUnsaid {
@@ -95,12 +103,15 @@
 	}
 }
 
-/* The indent: one guide per level, then the chevron of a row that folds in a step of its own, so a
-   child's guide hangs from the middle of its parent's chevron. The glyph sits 6px after the last
-   step, closer than the name after it: after a chevron, so the two read as a pair, and after the
-   last guide of a row that doesn't fold, so its glyph lines up under its parent's. A row with no
-   glyph, a page that doesn't fold, starts its name where a glyph row's starts. */
+/* The indent: one guide per level, 16px a level. A row that folds has no column of its own for its
+   chevron: the chevron takes its glyph's place under the pointer, and a row with nothing to unfold
+   keeps no mark for it. So a glyph takes the column its children's guide hangs from, a pixel less
+   than the steps' gap after its last guide, its middle on that guide, as a top-level glyph's
+   middle sits on its children's first guide. A row with no glyph, as a group's label, keeps its
+   chevron, or its dash, in a step of its own, closer to the name after it. */
 .steps {
+	--steps-end: calc(3px - var(--but-gap-icon-text));
+
 	display: flex;
 	column-gap: 4px;
 	flex-shrink: 0;
@@ -112,7 +123,17 @@
 	}
 
 	&:has(+ .icon) {
-		margin-inline-end: calc(6px - var(--but-gap-icon-text));
+		position: relative;
+		margin-inline-end: var(--steps-end);
+
+		/* No guides left in the flow: the glyph starts where a top-level row's does. */
+		&:not(:has(> .guide)) {
+			--steps-end: calc(-1px - var(--but-gap-icon-text));
+		}
+
+		> .empty {
+			display: none;
+		}
 	}
 }
 
@@ -142,8 +163,9 @@
 }
 
 /* The last row under its parent: the guide comes down to the row's middle and turns, at a
-   control's radius so it follows the corners setting, into the glyph, and ends there: 3px short
-   of a chevron, or of a glyph, which sits further off. */
+   control's radius so it follows the corners setting, into the glyph, and ends 3px short of it.
+   A stack's branches take no mark on its line, which a dot would make read as unread: the line
+   runs past them and ends this way into the last, as any group's does. */
 .guideLast::before {
 	width: auto;
 	inset-block: 0 calc(50% - 0.5px);
@@ -159,39 +181,41 @@
 	inset-inline-end: -3px;
 }
 
+.steps:has(+ .icon) > .guideLast:not(:has(~ .guide))::before {
+	inset-inline-end: 0;
+}
+
 .guideNone::before {
 	display: none;
 }
 
-/* A row on a chain, a stack's branch, sits on its parent's line as a node: the line stops 2px
-   short of its dot either side and ends at the last one's, one line in the guides' own colour
-   throughout. */
-.guideNode {
-	/* Half the dot and the 2px between it and the line. */
-	--node-gap: 5px;
-
-	&::before {
-		inset-block: 0 calc(50% + var(--node-gap));
-	}
-
-	&::after {
-		position: absolute;
-		width: 1px;
-		inset-block: calc(50% + var(--node-gap)) -1px;
-		background-color: var(--guide-color);
-		content: "";
-	}
+/* A tree that shows its guides for one group at a time, `data-guides="pointer"` on it: the guides
+   fade out, and the pointed group's (`litGuide`) come up, each row of the group taking a stub off
+   the line into its glyph, at its middle, ending as the last row's tail does. */
+:where([data-guides="pointer"]) .guide::before,
+:where([data-guides="pointer"]) .guide::after {
+	opacity: 0;
+	transition: opacity var(--but-transition-medium);
 }
 
-.guideNodeLast::after {
-	display: none;
+:where([data-guides="pointer"]) .guideLit::before,
+:where([data-guides="pointer"]) .guideLit::after {
+	opacity: 1;
 }
 
-.dot {
-	width: 6px;
-	height: 6px;
-	border-radius: var(--but-radius-full);
-	background-color: var(--node-color);
+:where([data-guides="pointer"]) .guideLit:not(:has(~ .guide)):not(.guideLast, .guideNone)::after {
+	position: absolute;
+	height: 1px;
+	inset-block: calc(50% - 0.5px) auto;
+	inset-inline: calc(50% + 0.5px) -3px;
+	background-color: var(--guide-color);
+	content: "";
+}
+
+:where([data-guides="pointer"])
+	.steps:has(+ .icon)
+	> .guideLit:not(:has(~ .guide)):not(.guideLast, .guideNone)::after {
+	inset-inline-end: 0;
 }
 
 /* Faded, so the glyph after it reads first; it comes up under the pointer. */
@@ -237,10 +261,46 @@ button.toggle {
 	}
 }
 
+/* A row that could hold others and holds nothing yet, as a branch without commits: its name and
+   glyph fade, so the rows with something in them stand out. */
+.emptyRow :is(.name, .icon) {
+	color: var(--but-subtle-foreground);
+}
+
 /* Where the chevron would be on a row with nothing to unfold. */
 .empty {
 	color: var(--but-subtle-foreground);
 	opacity: 0.5;
+}
+
+/* A row with a glyph shows its chevron in the glyph's place, under the pointer or the ring, and a
+   press on the glyph folds: the glyph over the chevron lets the click through. The colour is
+   the glyph's, under a selected row's own (:where), so the two read as one mark. */
+.steps:has(+ .icon) > .toggle {
+	z-index: 1;
+	position: absolute;
+	width: 14px;
+	inset-block: 0;
+	inset-inline-start: calc(100% + var(--steps-end) + var(--but-gap-icon-text));
+	opacity: 0;
+}
+
+:where(.steps:has(+ .icon)) > .toggle {
+	color: var(--but-muted-foreground);
+}
+
+.steps:has(> .toggle) + .icon {
+	pointer-events: none;
+}
+
+.row:is(:hover, :focus-visible) {
+	> .steps:has(+ .icon) > .toggle {
+		opacity: 1;
+	}
+
+	> .steps:has(> .toggle) + .icon {
+		opacity: 0;
+	}
 }
 
 /* A row's glyph is drawn at 14, its box's size, as 🍑 But UI's rows draw them; an Icon is 16 unless told. */
@@ -481,15 +541,15 @@ button.toggle {
 	padding-inline-end: calc(var(--row-end) + 16px + 3 * var(--but-space-sm));
 }
 
-/* Something changed since the row was last opened: a dot in the row's start padding, before its
-   guides, where it moves nothing, so the counts line up down the list whether a row has one or not.
-   In quiet neutral ink, never a state's colour: unread says something changed, not what it is,
-   and a list can hold many. Gray 8, between the border and subtle text, which no role names. */
+/* Something changed since the row was last opened: a short bar in the row's start padding, before
+   its guides, where it moves nothing, so the counts line up down the list whether a row has one or
+   not. A bar, not a dot, which could pass for a mark on the guides. In quiet neutral ink, never a
+   state's colour: unread says something changed, not what it is, and a list can hold many. Gray 8, between the border and subtle text, which no role names. */
 .unread {
 	position: absolute;
-	width: 5px;
-	height: 5px;
-	inset-block-start: calc(50% - 2.5px);
+	width: 3px;
+	height: 12px;
+	inset-block-start: calc(50% - 6px);
 	/* 3px in from the row's edge, so it clears the edge of the row's fill. */
 	inset-inline-start: 3px;
 	border-radius: var(--but-radius-full);

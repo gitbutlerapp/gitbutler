@@ -299,7 +299,7 @@ const Directory: FC<{ text: string; found: Ranges | undefined; trail?: boolean }
  * - `depth` indents the row one step per directory it sits in, each step drawing the guide that
  *   ties it to its directory, so a tree reads as one; `guides`, from `treeGuides`, end each
  *   directory's guide with a tail into its last row. A directory row sets `folded`, which gives
- *   it a folder and a chevron in a step of its own before it, as on a sidebar row; `onToggleFolded`
+ *   it a folder and a chevron in a step of its own before it; `onToggleFolded`
  *   answers the chevron, and `toggleRender` wraps it, for a tooltip trigger.
  * - `icon` defaults to the file's type glyph, or a folder for a directory.
  * - `checkbox` shares the icon's cell and takes its place once the pointer is over it or it is

@@ -3,10 +3,9 @@
  * `line` runs on through the row; `last`, on the last row under its parent, turns into the row's
  * glyph and ends there; `none` on the rows under a `last` one, where that level has ended.
  *
- * A row on a chain, a stack's branch, sits on its parent's guide as a node rather than hanging
- * off it: `node` puts its dot on the line, which runs on through, and `nodeLast` ends the line at
- * the last one's dot. The line says the rows follow on from each other, where `last`'s tail says
- * they sit side by side.
+ * A row on a chain, a stack's branch, is a `node` on its parent's guide, the last a `nodeLast`.
+ * The rows draw them as `line` and `last`, with no mark on the line, which a dot would make read
+ * as unread; the kinds keep saying which rows build on each other.
  */
 export type Guides = ReadonlyArray<"line" | "last" | "none" | "node" | "nodeLast">;
 
@@ -52,4 +51,37 @@ export const treeGuides = (
 		ancestorLast[depth] = isLast;
 		return guides;
 	});
+};
+
+/**
+ * The guide each row lights in a tree that shows its guides for one group at a time: the group
+ * under the pointer, or the focused row's while the keys move the selection (`pointed`, an index
+ * into `rows`). An open row's group is the rows under it; any other row's is the rows beside it,
+ * under its parent. Each row of the group, and each row under those, lights the group's level;
+ * the rest light none. A top-level row that isn't open has no group. Give each row its entry as
+ * `litGuide`, and put `data-guides="pointer"` on the tree, which hides the guides that aren't lit.
+ *
+ * @import import { pointedGroup } from "@gitbutler/but-ui-react/treeGuides.ts";
+ */
+export const pointedGroup = (
+	rows: ReadonlyArray<{ depth: number }>,
+	pointed: number | undefined,
+): Array<number | undefined> => {
+	const lit = rows.map((): number | undefined => undefined);
+	const row = pointed === undefined ? undefined : rows[pointed];
+	if (pointed === undefined || row === undefined) return lit;
+	const opens = (rows[pointed + 1]?.depth ?? 0) > row.depth;
+	// The group's head: the open row itself, else the row it sits under.
+	let head = pointed;
+	if (!opens) {
+		if (row.depth === 0) return lit;
+		do head--;
+		while (head >= 0 && (rows[head]?.depth ?? 0) >= row.depth);
+	}
+	const level = opens ? row.depth : row.depth - 1;
+	for (let index = head + 1; index < rows.length; index++) {
+		if ((rows[index]?.depth ?? 0) <= level) break;
+		lit[index] = level;
+	}
+	return lit;
 };
