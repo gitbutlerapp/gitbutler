@@ -27,8 +27,8 @@ use crate::transfer::{
 use crate::ui::Text;
 use crate::ui::fold::{self, on_top};
 use crate::ui::{
-    CommitPlace, Fold as RowFold, Icon, blink_once, branch_item, chain_node, commit_item,
-    count_badge, dp, fixed, guide, h_flex, icon, small_icon,
+    CommitPlace, Fold as RowFold, Icon, blink_once, branch_item, commit_item, count_badge, dp,
+    fixed, guide, guide_end_in, h_flex, icon, small_icon,
 };
 
 /// The move of commits or a branch shown in `project`, or the squash of those or files, with
@@ -314,7 +314,7 @@ pub(super) struct StandIn {
     by: f32,
     inset: f32,
     guides: Vec<f32>,
-    /// How it met its innermost guide, which it still draws its mark on.
+    /// How it met its innermost guide, which it still draws its tail into.
     tip: Tip,
     /// When it was taken away, which it fades from as the rows close over it, at their pace:
     /// so no sliver of it stays as they come to rest, nor does it brighten if they set off again.
@@ -1946,7 +1946,7 @@ pub(super) fn new_commit_row(
         theme,
     );
     // Where a commit's row puts its glyph: see `RowStyle::commit_line`.
-    style.draw(row, COMMIT_INDENT - 3.).into_any_element()
+    style.draw(row, COMMIT_INDENT).into_any_element()
 }
 
 /// Where what's moving lands outlined over its row, as dropping on it outlines it but in the
@@ -2030,15 +2030,9 @@ pub(super) fn stand_in(
         Gone::NewStack => ghost_stack_row(*inset, theme.primary_text, None, theme),
     };
     let guides = (guides.iter().enumerate()).map(|(level, at)| {
-        match (level + 1 == guides.len(), tip.node) {
-            // Its dot on the line, the node's 12-wide column where the guide is.
-            (true, true) => div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(dp(*at - 5.5))
-                .child(chain_node(tip.ends, false, theme)),
-            _ => guide(*at, theme),
+        match level + 1 == guides.len() && tip.ends {
+            true => guide_end_in(*at, theme.border_subtle, theme),
+            false => guide(*at, theme),
         }
     });
     div()
@@ -2097,9 +2091,10 @@ pub(super) fn ghost_branch_row(
         .into_any_element()
 }
 
-/// How far in a ghost branch or stack row's icon sits, as a real branch or stack row's does
-/// (`RowStyle::row` with its indent of 6), so the preview lines up with what it becomes.
-const GHOST_INDENT: f32 = 6.;
+/// How far in a ghost branch or stack row's icon sits, inside its 1px edge, as a real branch or
+/// stack row's glyph does, a point into the row's padding, so the preview lines up with what it
+/// becomes.
+const GHOST_INDENT: f32 = -2.;
 
 /// The caption a new branch landing beside a branch alone in its lane would give the two, as
 /// the stack they'd make, set in by `inset` and marked in `mark`, as [`ghost_branch_row`] is.

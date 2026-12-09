@@ -22,8 +22,9 @@ type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 /// on through the row; `Last`, on the last row under its directory, turns into the row's glyph
 /// and ends there; `None` on the rows under a `Last` one, where that level has ended.
 ///
-/// A row on a chain, a stack's branch, sits on its parent's guide as a node: `Node` puts its dot
-/// on the line, which runs on through, and `NodeLast` ends the line at the last one's dot.
+/// A row on a chain, a stack's branch, sits on its parent's guide as a node, the last a
+/// `NodeLast`. The rows draw them as `Line` and `Last`, with no mark on the line, which a dot
+/// would make read as unread; the kinds keep saying which rows build on each other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Guide {
     Line,
@@ -79,6 +80,44 @@ pub fn chain_guides(rows: &[(usize, bool)]) -> Vec<Vec<Guide>> {
             guides
         })
         .collect()
+}
+
+/// The row that heads the group a tree shows its guides for, in a tree that shows them for one
+/// group at a time: the group under the pointer, or the focused row's while the keys move the
+/// selection (`pointed`, an index into `depths`, how deep each row sits). An open row heads its
+/// own group, the rows under it; any other row's group is the rows beside it, under its parent,
+/// which heads it. A top-level row that isn't open has no group.
+pub fn pointed_head(depths: &[usize], pointed: Option<usize>) -> Option<usize> {
+    let pointed = pointed?;
+    let depth = *depths.get(pointed)?;
+    let opens = depths.get(pointed + 1).is_some_and(|&next| next > depth);
+    match opens {
+        true => Some(pointed),
+        false if depth == 0 => None,
+        false => (0..pointed)
+            .rev()
+            .find(|&ix| depths.get(ix).is_some_and(|&d| d < depth)),
+    }
+}
+
+/// The guide each row lights in a tree that shows its guides for one group at a time, as
+/// but-ui-react's `pointedGroup`: the level of the group [`pointed_head`] finds, on each row of
+/// the group and each row under those, and none on the rest. Give each row its entry with
+/// [`SidebarRow::lit_guide`](crate::SidebarRow::lit_guide), and make the tree one that hides the
+/// guides that aren't lit ([`SidebarRow::pointer_guides`](crate::SidebarRow::pointer_guides)).
+pub fn pointed_group(depths: &[usize], pointed: Option<usize>) -> Vec<Option<usize>> {
+    let mut lit = vec![None; depths.len()];
+    let Some(head) = pointed_head(depths, pointed) else {
+        return lit;
+    };
+    let level = depths.get(head).copied().unwrap_or_default();
+    for (ix, slot) in lit.iter_mut().enumerate().skip(head + 1) {
+        if depths.get(ix).is_none_or(|&depth| depth <= level) {
+            break;
+        }
+        *slot = Some(level);
+    }
+    lit
 }
 
 /// A panel of changed files: its [`FileListHeader`], naming them, over the rows, its children,
@@ -724,7 +763,11 @@ impl FileListItem {
                 let kind = self.guides.get(level).copied().unwrap_or(Guide::Line);
                 // A tail turning into the icon ends 3px short of it: further off than a chevron.
                 let into_icon = level + 1 == self.depth && self.folded.is_none();
-                guide(kind, into_icon, theme.shape.control, guide_color)
+                let past = match into_icon {
+                    true => 3.,
+                    false => 1.,
+                };
+                guide(kind, past, theme.shape.control, guide_color)
             });
             let chevron = self
                 .folded
@@ -993,14 +1036,14 @@ fn centred(el: Div) -> Div {
 }
 
 /// One level of the indent: the line that joins the rows under one directory, or on its last row
-/// the tail that turns into the row's glyph, `into_icon` when that is a file's icon rather than a
-/// chevron, round by `radius`.
-pub(crate) fn guide(kind: Guide, into_icon: bool, radius: f32, color: Hsla) -> Div {
+/// the tail that turns into the row's glyph, reaching `past` the step's end (3px short of what
+/// follows), round by `radius`.
+pub(crate) fn guide(kind: Guide, past: f32, radius: f32, color: Hsla) -> Div {
     let step = div().relative().flex_none().w(dp(STEP)).h_full();
     match kind {
         Guide::None => step,
         // Through the pixel between rows too, so the guides of the rows above and below join. A
-        // node's mark is the row's to draw (the sidebar's `node_guide`); here its line runs on.
+        // node draws as any line: no mark on it, which a dot would make read as unread.
         Guide::Line | Guide::Node => step.child(
             div()
                 .absolute()
@@ -1015,12 +1058,7 @@ pub(crate) fn guide(kind: Guide, into_icon: bool, radius: f32, color: Hsla) -> D
         // the turn draws in a box reaching past this one's top and end, cut back to it. Like CSS,
         // the corner rounds by no more than the box is wide.
         Guide::Last | Guide::NodeLast => {
-            let reach = STEP / 2.
-                + 0.5
-                + match into_icon {
-                    true => 3.,
-                    false => 1.,
-                };
+            let reach = STEP / 2. + 0.5 + past;
             let corner = radius.min(reach);
             step.child(
                 div()
@@ -1097,7 +1135,7 @@ fn toggle(folded: bool, on_toggle: Option<OnClick>, name: &str, solid: bool, the
 
 #[cfg(test)]
 mod tests {
-    use super::{Guide, chain_guides, tree_guides};
+    use super::{Guide, chain_guides, pointed_group, tree_guides};
 
     #[test]
     fn a_chained_row_sits_on_its_parents_line() {
@@ -1153,5 +1191,38 @@ mod tests {
             vec![vec![], vec![Guide::Last], vec![Guide::None, Guide::Last]],
             "a's guide stops at b"
         );
+    }
+
+    /// repo › worktree › branch › two commits, then a second branch, then a second worktree.
+    const ROWS: [usize; 7] = [0, 1, 2, 3, 3, 2, 1];
+
+    #[test]
+    fn nothing_pointed_lights_nothing() {
+        assert_eq!(pointed_group(&ROWS, None), vec![None; 7]);
+    }
+
+    #[test]
+    fn an_open_row_lights_the_rows_under_it() {
+        assert_eq!(
+            pointed_group(&ROWS, Some(2)),
+            vec![None, None, None, Some(2), Some(2), None, None]
+        );
+    }
+
+    #[test]
+    fn a_row_that_isnt_open_lights_the_rows_beside_it_and_under_those() {
+        assert_eq!(
+            pointed_group(&ROWS, Some(5)),
+            vec![None, None, Some(1), Some(1), Some(1), Some(1), None]
+        );
+        assert_eq!(
+            pointed_group(&ROWS, Some(3)),
+            vec![None, None, None, Some(2), Some(2), None, None]
+        );
+    }
+
+    #[test]
+    fn a_top_level_row_that_isnt_open_lights_nothing() {
+        assert_eq!(pointed_group(&[0, 0], Some(0)), vec![None, None]);
     }
 }
