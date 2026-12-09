@@ -54,6 +54,13 @@ const meta = stories({
 /** Grouped items, filtered as you type; Enter runs the named action on the highlighted one. */
 export const Default = meta.story({});
 
+/** The branch checked out is ticked at its row's end, as a select's list ticks its choice. */
+export const CurrentItem = meta.story({
+	args: {
+		isItemCurrent: (branch) => (branch as Branch).name === "design-pages",
+	},
+});
+
 type Command = { id: string; group: string; name: string; hotkey: string };
 
 const commands: Array<PickerDialogGroup<Command>> = [

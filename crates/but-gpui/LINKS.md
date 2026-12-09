@@ -38,5 +38,5 @@ project with `/`, and `line=` at the hunk with that line of its new side. With a
 
 ## Settings
 
-`to=settings&page=` opens the app's settings on `general`, `appearance`, `keyboard`, `ai`, `git`, `integrations`, `experimental` or `developer`, and `to=project-settings&page=`
-the project's on `project` or `git`.
+`to=settings&page=` opens the app's settings on `general`, `appearance`, `ai`, `git`, `integrations`, `experimental` or `developer`, and `to=project-settings&page=`
+the project's on `project`.

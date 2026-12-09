@@ -34,7 +34,7 @@ use crate::ui::Text;
 use crate::ui::scrollbar::{Scroll, scrollbar};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{
-    Icon, commit_title, dp, h_flex, kbd, list_row, matched, muted, popover, shortcut_here,
+    Icon, commit_title, dp, h_flex, icon_at, kbd, list_row, matched, muted, popover, shortcut_here,
     small_icon, tab_after, tab_stop, v_flex,
 };
 
@@ -166,6 +166,13 @@ impl Choice {
     /// What it pins beside the selected row, rather than the row it goes to.
     pub(crate) fn pins(mut self, row: RowKey) -> Choice {
         self.pins = Some(row);
+        self
+    }
+
+    /// The one set now: ticked at the row's end, as a select's list ticks its choice, and
+    /// selected when the picker opens.
+    pub(crate) fn current(mut self, current: bool) -> Choice {
+        self.in_use = current;
         self
     }
 
@@ -1835,6 +1842,8 @@ impl AppView {
         let theme = Theme::get(cx).clone();
         let typed = palette.input.read(cx).text().trim().to_owned();
         let store = self.store.read(cx);
+        // Every row keeps the tick's room when one is ticked, so the details line up past it.
+        let ticks = palette.choices.iter().any(|choice| choice.in_use);
         let rows: Vec<AnyElement> = (palette.found.iter())
             .enumerate()
             .filter_map(|(row, found)| {
@@ -1873,6 +1882,11 @@ impl AppView {
                     })
                     .children(status)
                     .when_some(choice.key.clone(), |el, key| el.child(kbd(&key, &theme)))
+                    .when(ticks, |el| {
+                        el.child(div().flex_none().w(dp(14.)).when(choice.in_use, |el| {
+                            el.child(icon_at(Icon::Tick, 14.).text_color(theme.muted_foreground))
+                        }))
+                    })
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.run_command(ix, window, cx)
                     }));

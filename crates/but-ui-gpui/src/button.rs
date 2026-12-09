@@ -149,6 +149,12 @@ impl Button {
         self.style(ButtonStyle::Ghost)
     }
 
+    /// Held down while `pressed`, keeping its style, as React's `ToggleStyles` on their own.
+    pub fn pressed(mut self, pressed: bool) -> Self {
+        self.pressed = pressed;
+        self
+    }
+
     /// Unpressable, with `why` as its tooltip; `None` keeps an earlier reason.
     pub fn disabled_because(mut self, why: Option<impl Into<SharedString>>) -> Self {
         self.disabled = why.map(Into::into).or(self.disabled);
@@ -276,6 +282,12 @@ impl RenderOnce for Button {
                 theme.derived.muted_hover,
             ),
             ButtonStyle::Ghost => (theme.foreground, None, None, theme.hover),
+            ButtonStyle::Outline if self.pressed => (
+                theme.foreground,
+                Some(theme.muted),
+                Some(theme.input),
+                theme.derived.muted_hover,
+            ),
             ButtonStyle::Outline => (theme.foreground, None, Some(theme.input), theme.hover),
             ButtonStyle::Pop => (
                 theme.primary_foreground,

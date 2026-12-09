@@ -18,6 +18,7 @@ mod badge;
 mod button;
 mod byline;
 mod checkbox;
+mod code_block;
 mod counts;
 mod crumb_menu;
 mod diff_stats;
@@ -38,6 +39,7 @@ mod review;
 mod rows;
 mod segmented;
 mod select;
+mod selectable_card;
 mod sidebar_rows;
 mod snackbar;
 mod split_preview;
@@ -153,6 +155,7 @@ fn examples() -> impl Iterator<Item = Example> {
         .chain(badge::EXAMPLES)
         .chain(button::EXAMPLES)
         .chain(byline::EXAMPLES)
+        .chain(code_block::EXAMPLES)
         .chain(diff_stats::EXAMPLES)
         .chain(drawer::ITEM_EXAMPLES)
         .chain(drawer::EXAMPLES)
@@ -164,6 +167,7 @@ fn examples() -> impl Iterator<Item = Example> {
         .chain(meta_count::STATUS_EXAMPLES)
         .chain(meta_part::EXAMPLES)
         .chain(rank::EXAMPLES)
+        .chain(selectable_card::EXAMPLES)
         .chain(sidebar_rows::EXAMPLES)
         .chain(sidebar_rows::BRANCH_EXAMPLES)
         .chain(sidebar_rows::TERMINAL_EXAMPLES)
@@ -237,6 +241,7 @@ impl Gallery {
             story("Button", button::ButtonStory, cx),
             story("Byline", byline::BylineStory, cx),
             story("Checkbox", checkbox::CheckboxStory::default(), cx),
+            story("CodeBlock", code_block::CodeBlockStory, cx),
             story("Counts and marks", counts::CountsStory, cx),
             story("Crumb menu button", crumb_menu::CrumbMenuStory, cx),
             story("Diff stats", diff_stats::DiffStatsStory, cx),
@@ -258,6 +263,7 @@ impl Gallery {
             story("Ranked lists", rank::RankStory, cx),
             story("Segmented", segmented::SegmentedStory::default(), cx),
             story("Select", select::SelectStory, cx),
+            story("SelectableCard", selectable_card::SelectableCardStory, cx),
             story("Sidebar rows", sidebar_rows::SidebarRowsStory, cx),
             story("Snackbar", snackbar::SnackbarStory, cx),
             story("Splits", split_preview::SplitPreviewStory, cx),

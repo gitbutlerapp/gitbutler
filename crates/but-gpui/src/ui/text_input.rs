@@ -313,6 +313,16 @@ impl TextInput {
         &self.content
     }
 
+    /// What the field shows while empty, as a count that's known only once loaded.
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.placeholder = placeholder.into();
+        cx.notify();
+    }
+
     pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.remember(Edit::Set);
         self.content = cleaned(&text.into(), self.multiline);

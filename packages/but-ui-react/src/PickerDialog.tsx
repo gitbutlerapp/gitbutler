@@ -18,6 +18,7 @@ import {
 	useState,
 } from "react";
 import { formatForDisplaySorted } from "./formatHotkey.ts";
+import { Icon } from "./Icon.tsx";
 import { ScrollArea } from "./ScrollArea.tsx";
 import styles from "./PickerDialog.module.css";
 
@@ -49,6 +50,7 @@ type VirtualizedListAreaProps<T> = {
 	getItemKey: (item: T) => string;
 	getItemLabel: (item: T) => string;
 	getItemType: (item: T, group: PickerDialogGroup<T>) => ReactNode;
+	isItemCurrent?: (item: T) => boolean;
 	highlightedItemIndex: number | null;
 	onSelectItem: (item: T) => void;
 	statusLabel?: string;
@@ -61,6 +63,7 @@ const VirtualizedListArea = <T,>({
 	getItemKey,
 	getItemLabel,
 	getItemType,
+	isItemCurrent,
 	highlightedItemIndex,
 	onSelectItem,
 	query,
@@ -252,6 +255,7 @@ const VirtualizedListArea = <T,>({
 								}
 
 								const itemType = getItemType(row.item, row.group);
+								const current = isItemCurrent?.(row.item) ?? false;
 								return (
 									<Autocomplete.Item
 										key={virtualItem.key}
@@ -264,10 +268,17 @@ const VirtualizedListArea = <T,>({
 										onClick={() => onSelectItem(row.item)}
 										aria-setsize={itemCount}
 										aria-posinset={row.itemIndex + 1}
+										aria-current={current || undefined}
 										style={style}
 									>
 										<span className={styles.itemLabel}>{getItemLabel(row.item)}</span>
 										{itemType !== undefined && <span className={styles.itemType}>{itemType}</span>}
+										{/* Every row keeps the tick's room, so the types line up past it. */}
+										{isItemCurrent !== undefined && (
+											<span className={styles.itemTick}>
+												{current && <Icon name="tick" size={14} />}
+											</span>
+										)}
 									</Autocomplete.Item>
 								);
 							})}
@@ -293,6 +304,11 @@ type Props<T> = {
 	getItemKey: (item: T) => string;
 	getItemLabel: (item: T) => string;
 	getItemType: (item: T, group: PickerDialogGroup<T>) => ReactNode;
+	/**
+	 * The item set now, as the font in use or the branch checked out: ticked at the row's end, as
+	 * a `Select`'s list ticks its choice. Never a word in `getItemType` for it.
+	 */
+	isItemCurrent?: (item: T) => boolean;
 	itemToStringValue?: (item: T) => string;
 	items: Array<PickerDialogGroup<T>>;
 	onOpenChange: (open: boolean) => void;
@@ -320,6 +336,7 @@ export const PickerDialog = <T,>({
 	getItemKey,
 	getItemLabel,
 	getItemType,
+	isItemCurrent,
 	itemToStringValue,
 	items,
 	onOpenChange,
@@ -421,6 +438,7 @@ export const PickerDialog = <T,>({
 					getItemKey={getItemKey}
 					getItemLabel={getItemLabel}
 					getItemType={getItemType}
+					isItemCurrent={isItemCurrent}
 					highlightedItemIndex={highlightedItemIndex}
 					onSelectItem={onSelectItem}
 					query={deferredInputValue}

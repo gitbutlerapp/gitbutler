@@ -766,7 +766,6 @@ impl AppView {
             .map(|scheme| {
                 let in_use = scheme == current;
                 let detail = match (&scheme, shade) {
-                    _ if in_use => Some("Current"),
                     (ColorScheme::GitButler, Shade::Light) => Some("GitButler's light colours"),
                     (ColorScheme::GitButler, Shade::Dark) => Some("GitButler's dark colours"),
                     (ColorScheme::Ghostty, Shade::Light) => {
@@ -843,9 +842,9 @@ impl AppView {
                         });
                         app.apply_appearance(window, cx);
                         (app.detail).update(cx, |detail, cx| detail.remeasure(cx));
-                    });
+                    })
+                    .current(in_use);
                     match detail {
-                        _ if in_use => choice.detail("In use"),
                         Some(detail) => choice.detail(detail),
                         None => choice,
                     }
@@ -5718,7 +5717,6 @@ impl Render for AppView {
                     .on_action(cx.listener(Self::build_and_restart_from_here))
             })
             .on_action(cx.listener(Self::open_settings))
-            .on_action(cx.listener(Self::open_keyboard_shortcuts))
             .on_action(cx.listener(Self::open_briefs_settings))
             .on_action(cx.listener(Self::open_whats_new))
             .on_action(cx.listener(Self::clone_repository))

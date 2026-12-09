@@ -81,6 +81,16 @@ pub struct Derived {
     pub kbd_ground: Hsla,
     /// `foreground` at 16%: the ring round a key, as `Kbd`.
     pub kbd_ring: Hsla,
+    /// `muted-foreground` halfway to `foreground`: a crumb that's a link, under the pointer,
+    /// as `Breadcrumbs`.
+    pub crumb_hover: Hsla,
+    /// `muted-foreground` at 40%: a link's underline at rest, as `TextLink`.
+    pub link_underline: Hsla,
+    /// `muted` at 50%: a disabled cell's ground, as `Cell`'s.
+    pub disabled_ground: Hsla,
+    /// `hover` at 60%: a cell's ground under the pointer, as `Cell`'s, lighter than a
+    /// control's, since the whole row tints.
+    pub cell_hover: Hsla,
     /// `inverse-foreground` at 35% on a dark solid selection and 26% on a light one: an
     /// outline's edge there, as React's `outline-inverted`. Stronger than `input`'s 26% on the
     /// dark fill only, as a faint light edge on it reads fainter than a dark edge on a light one;
@@ -177,6 +187,10 @@ impl Derived {
             kbd_foreground: c.foreground.opacity(0.6),
             kbd_ground: c.subtle_foreground.opacity(0.1),
             kbd_ring: c.foreground.opacity(0.16),
+            crumb_hover: color(mix(rgb_hex(c.muted_foreground), rgb_hex(c.foreground), 0.5)),
+            link_underline: c.muted_foreground.opacity(0.4),
+            disabled_ground: c.muted.opacity(0.5),
+            cell_hover: c.hover.opacity(0.6),
             inverse_input: c.inverse_foreground.opacity(match c.inverse.l < 0.5 {
                 true => 0.35,
                 false => 0.26,
@@ -698,6 +712,20 @@ impl Theme {
             Some(palette) => gitbutler.painted(palette),
             None => gitbutler,
         }
+    }
+
+    /// `palette`, a Ghostty theme's colours, as the app would draw in it: dark when its
+    /// background is, as `Theme::new` takes it whatever the shade asked for.
+    pub fn of_palette(palette: Colors, code: CodeSize) -> Self {
+        let dark = palette_is_dark(&palette).unwrap_or(false);
+        Self::gitbutler(dark, code).painted(palette)
+    }
+
+    /// The terminal's colour `index` of the 256, when its scheme sets one.
+    pub fn terminal_color(&self, index: u8) -> Option<Hsla> {
+        (self.terminal.palette.iter())
+            .find(|(ix, _)| *ix == index)
+            .map(|(_, color)| color_of(*color))
     }
 
     pub fn gitbutler(dark: bool, code: CodeSize) -> Self {
@@ -1401,6 +1429,10 @@ fn hex(color: RgbColor) -> u32 {
     u32::from(color.r) << 16 | u32::from(color.g) << 8 | u32::from(color.b)
 }
 
+fn color_of(rgb: RgbColor) -> Hsla {
+    color(hex(rgb))
+}
+
 fn color(hex: u32) -> Hsla {
     rgb(hex).into()
 }
@@ -1414,6 +1446,11 @@ fn mix(a: u32, b: u32, t: f32) -> u32 {
     (a.iter().zip(b))
         .map(|(a, b)| (a + (b - a) * t).round() as u32)
         .fold(0, |hex, channel| hex << 8 | channel)
+}
+
+/// Whether `palette`'s background is dark, or `None` when it sets none.
+pub fn palette_is_dark(palette: &Colors) -> Option<bool> {
+    palette.background.map(|bg| luminance(hex(bg)) < 0.18)
 }
 
 /// WCAG's relative luminance.

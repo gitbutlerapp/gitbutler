@@ -23,14 +23,15 @@
 		outline-offset: -1.5px;
 	}
 
-	/* Only a row that does something tints; a static row's controls answer on their own. */
+	/* Only a row that does something tints; a static row's controls answer on their own. Lighter
+	   than a control's hover, since the whole row tints. */
 	&:is(a[href], button:enabled, label):not([data-disabled]):hover {
-		background-color: var(--but-hover);
+		background-color: color-mix(in srgb, var(--but-hover) 60%, transparent);
 	}
 
-	/* The ground stays whole and the content fades; the card's hairline above stays too. */
+	/* A half-strength gray ground, and the content fades; the card's hairline above stays too. */
 	&[data-disabled] {
-		background-color: var(--but-muted);
+		background-color: color-mix(in srgb, var(--but-muted) 50%, transparent);
 
 		& > * {
 			opacity: 0.5;

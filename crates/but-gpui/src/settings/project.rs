@@ -1,5 +1,5 @@
-//! A project's pages: its name, target branch and forge, commit signing and Git hooks, and
-//! removing it from GitButler.
+//! A project's page: its name, target branch and forge, how it commits and pushes, and removing
+//! it from GitButler.
 
 use gpui::{App, ClickEvent, Context, DismissEvent, Task, Window, div, prelude::*};
 
@@ -8,7 +8,7 @@ use crate::backend::{Checkout, Forge, settings as backend};
 use crate::state::ProjectId;
 use crate::theme::Theme;
 use crate::ui::Text;
-use crate::ui::{ButtonStyle, button, dp, error_summary, h_flex, muted, switch};
+use crate::ui::{Icon, button, dp, error_summary, h_flex, muted, select, select_disabled, switch};
 
 impl SettingsView {
     /// Drop what was shown of the project before, as another's settings load.
@@ -98,8 +98,8 @@ impl SettingsView {
         );
     }
 
-    /// `project`'s own pages, while it's the one shown: Project, with its name and target, and
-    /// Git, with how it pushes, commits and signs.
+    /// `project`'s own page, while it's the one shown: its name, target and forge, how it
+    /// commits and pushes, and removing it.
     pub(super) fn project_cards(
         &self,
         project: &ProjectId,
@@ -122,11 +122,10 @@ impl SettingsView {
                     read_failed(Page::Project(project.clone(), page), title, err, retry, cx);
                 // Removing doesn't need the repository, so it's offered even when a deleted or
                 // moved folder makes the read fail.
-                let remove = (page == ProjectPage::Project)
-                    .then(|| Card::new(None, vec![self.remove_row(project, cx)]));
-                return std::iter::once(Card::new(None, vec![failed]))
-                    .chain(remove)
-                    .collect();
+                return vec![
+                    Card::new(None, vec![failed]),
+                    Card::new(None, vec![self.remove_row(project, cx)]),
+                ];
             }
         };
         // Settings are only read for a project with a path.
@@ -229,7 +228,7 @@ impl SettingsView {
         });
         let name = Row::new(
             "Name",
-            "What the project is called in the navigator.",
+            "What the navigator calls it.",
             field_with_save(
                 &self.name,
                 name_changed,
@@ -238,26 +237,24 @@ impl SettingsView {
                 cx,
             ),
         );
+        let target_name = target.unwrap_or_else(|| "None".into());
         let target = Row::new(
             "Target branch",
             if locked {
-                "The branch your work goes into, and pull requests aim at. To change it, \
-                     unapply every branch first."
+                "Where your work lands, and what pull requests aim at. To change it, unapply \
+                 every branch first."
             } else {
-                "The branch your work goes into, and pull requests aim at."
+                "Where your work lands, and what pull requests aim at."
             },
-            h_flex()
-                .gap(dp(8.))
-                .child(
-                    muted(target.unwrap_or_else(|| "None".into()), theme)
-                        .font_family(theme.mono_font.clone()),
-                )
-                .child(
-                    button("change-target", "Change…")
-                        .small()
-                        .disabled_because(locked.then_some("Unapply every branch first"))
-                        .on_click(change_target),
+            match locked {
+                true => select_disabled(
+                    "change-target",
+                    target_name,
+                    "Unapply every branch first",
+                    theme,
                 ),
+                false => select("change-target", target_name, theme).on_click(change_target),
+            },
         );
         // As GitButler's other apps have it: the forge the remote names can't be changed, and
         // a pick is offered only when it names none, or to clear one saved before.
@@ -288,8 +285,11 @@ impl SettingsView {
         let forge = match (settings.detected_forge, settings.forge_override) {
             (Some(detected), None) => Row::new(
                 "Forge",
-                "Where pull requests and CI are, as the remote's host names it.",
-                muted(detected.name(), theme),
+                format!(
+                    "{}, from the remote's address. Pull requests and CI come from there.",
+                    detected.name()
+                ),
+                div(),
             ),
             (Some(detected), Some(_)) => Row::new(
                 "Forge",
@@ -328,50 +328,38 @@ impl SettingsView {
                 );
                 Row::new(
                     "Push new branches to",
-                    "The remote a branch goes to on its first push, as your fork when the \
-                     target is the original repository's. Updates come from the target \
-                     branch's remote.",
+                    "Where a branch goes on its first push, as your fork.",
                     pick,
                 )
             });
-        // The push checks this itself, whatever the setting GitButler's other apps share says.
-        let force = Row::new(
-            "Force pushes",
-            "A force push fetches first, stops if someone else pushed to the branch since, and \
-             asks before dropping commits only the remote has, so there's no protection to turn \
-             on here.",
-            muted("Always checked", theme),
-        );
-        let sign = Row::new(
+        let sign_row = Row::new(
             "Sign commits",
-            "Sign the commits GitButler makes, with the key and program your Git config names.",
-            h_flex()
-                .gap(dp(8.))
-                .children(
-                    signing_note.map(|note| div().max_w(dp(220.)).text_12().truncate().child(note)),
-                )
-                .when(sign, |el| {
-                    el.child(
-                        button("test-signing", "Test")
-                            .small()
-                            .style(ButtonStyle::Ghost)
-                            .on_click(test_signing),
-                    )
-                })
-                .child(switch("sign", sign, theme).large().on_click(toggle_sign)),
+            "With the key and program your Git config names.",
+            switch("sign", sign, theme).large().on_click(toggle_sign),
         );
+        let test_signing = sign.then(|| {
+            Row::new(
+                "Test signing",
+                "Checks that your Git config's key and program can sign.",
+                h_flex()
+                    .gap(dp(8.))
+                    .children(
+                        signing_note
+                            .map(|note| div().max_w(dp(220.)).text_12().truncate().child(note)),
+                    )
+                    .child(button("test-signing", "Test").on_click(test_signing)),
+            )
+        });
         let remote = (workspace.and_then(|ws| ws.target.as_ref())).is_some_and(|t| !t.local);
         let testing = (self.credentials.iter().flatten()).any(Option::is_none);
         let credentials = Row::new(
             "Credentials",
             if remote {
-                "Fetches from the target branch's remote, then pushes an empty branch to the one \
-                 branches are pushed to and deletes it."
+                "Fetches, then pushes an empty branch and deletes it."
             } else {
                 "Needs a target branch with a remote to test against."
             },
             button("test-credentials", "Test")
-                .small()
                 .busy(testing.then_some("Testing"))
                 .disabled_because((!remote).then_some("The target branch has no remote"))
                 .on_click(test_credentials),
@@ -394,24 +382,24 @@ impl SettingsView {
         });
         let hooks = Row::new(
             "Run Git hooks",
-            "Runs the repository's pre-commit, commit-msg, post-commit and pre-push hooks \
-                 in the main checkout. A linked worktree's commits don't run them.",
+            "Runs the repository's commit and push hooks.",
             hooks,
         );
-        match page {
-            ProjectPage::Project => vec![
-                Card::new(None, vec![name, target, forge]),
-                Card::new(None, vec![self.remove_row(project, cx)]),
-            ],
-            ProjectPage::Git => vec![
-                Card::new(None, push_to.into_iter().chain([force, hooks]).collect()),
-                Card::new(Some("Signing"), vec![sign]),
-                Card::new(
-                    Some("Authentication"),
-                    std::iter::once(credentials).chain(checks).collect(),
-                ),
-            ],
-        }
+        vec![
+            Card::new(None, vec![name, target, forge]),
+            Card::new(
+                Some("Commits"),
+                [hooks, sign_row].into_iter().chain(test_signing).collect(),
+            ),
+            Card::new(
+                Some("Remote"),
+                (push_to.into_iter())
+                    .chain([credentials])
+                    .chain(checks)
+                    .collect(),
+            ),
+            Card::new(None, vec![self.remove_row(project, cx)]),
+        ]
     }
 
     fn remove_row(&self, project: &ProjectId, cx: &Context<Self>) -> Row {
@@ -421,9 +409,10 @@ impl SettingsView {
         });
         Row::new(
             "Remove project",
-            "Takes it out of GitButler, and its operations history with it. The repository's \
-             files and branches stay on disk.",
-            button("remove-project", "Remove…").small().on_click(remove),
+            "Takes it out of GitButler. Its files and branches stay on disk.",
+            button("remove-project", "Remove…")
+                .icon(Icon::Bin)
+                .on_click(remove),
         )
     }
 

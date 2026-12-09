@@ -1,11 +1,12 @@
 //! Accounts: the GitButler account, on General, and on Integrations the forge accounts pull
-//! requests and CI go through, with ways to add one: GitHub's browser sign-in, or a token,
-//! for GitHub Enterprise and self-hosted GitLab with the server's URL.
+//! requests and CI go through. Connecting one is a page of its own under Integrations: GitHub's
+//! browser sign-in, or a token, for GitHub Enterprise and self-hosted GitLab with the server's
+//! URL.
 
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, Focusable as _, SharedString, Window, prelude::*,
+    AnyElement, ClickEvent, Context, Entity, Focusable as _, SharedString, Window, div, prelude::*,
 };
 
 use super::{Card, Row, SettingsView};
@@ -13,11 +14,13 @@ use crate::backend::Forge;
 use crate::backend::accounts::{self, Account};
 use crate::backend::run;
 use crate::clipboard;
-use crate::overlays::MenuItem;
 use crate::theme::Theme;
 use crate::ui::person::account_avatar;
 use crate::ui::text_input::{InputEvent, TextInput};
-use crate::ui::{ButtonStyle, button, dp, field, h_flex, v_flex};
+use crate::ui::{
+    ButtonStyle, Icon, LogoName, Text, button, dp, field, h_flex, logo, segmented, select_disabled,
+    text_link, v_flex,
+};
 
 /// Where GitHub's browser sign-in takes the code.
 const GITHUB_DEVICE_PAGE: &str = "https://github.com/login/device";
@@ -30,15 +33,18 @@ const SIGN_IN_POLL: Duration = Duration::from_secs(5);
 #[derive(Default)]
 pub(super) struct Accounts {
     list: Vec<Account>,
-    adding: Option<Adding>,
+    /// The Connect page shown over Integrations.
+    pub(super) adding: Option<Adding>,
     /// GitHub's browser sign-in, waiting: the code the user enters there.
     github_code: Option<SharedString>,
     /// GitButler's sign-in, waiting for the token its page shows.
     login: Option<Entity<TextInput>>,
 }
 
-struct Adding {
+pub(super) struct Adding {
     forge: Forge,
+    /// GitHub's browser sign-in, rather than a token.
+    browser: bool,
     /// GitHub Enterprise or self-hosted GitLab, whose URL `other` takes.
     self_hosted: bool,
     token: Entity<TextInput>,
@@ -52,36 +58,56 @@ impl Adding {
         self.self_hosted || self.forge == Forge::Bitbucket
     }
 
-    fn title(&self) -> String {
-        match (self.forge, self.self_hosted) {
-            (Forge::GitHub, true) => "New GitHub Enterprise token".into(),
-            (forge, true) => format!("New self-hosted {} token", forge.name()),
-            (forge, false) => format!("New {} token", forge.name()),
-        }
+    /// The page's name, after Integrations in the crumbs.
+    pub(super) fn title(&self) -> String {
+        format!("Connect {}", self.forge.name())
     }
 
-    /// Where to make the token, and what it needs.
-    fn help(&self) -> &'static str {
+    /// What the token needs, and where it's made when that's somewhere known.
+    fn help(&self) -> (&'static str, Option<&'static str>) {
         match (self.forge, self.self_hosted) {
-            (Forge::GitHub, false) => {
-                "Make a classic token with the repo scope at github.com/settings/tokens."
-            }
-            (Forge::GitHub, true) => {
-                "Give the server's API URL, ending in /api/v3, and a classic token with the repo \
-                 scope."
-            }
-            (Forge::GitLab, false) => {
-                "Make a token with the api scope at gitlab.com/-/user_settings/personal_access_tokens."
-            }
-            (Forge::GitLab, true) => "Give the server's URL and a token with the api scope.",
-            (Forge::Bitbucket, _) => {
-                "Make an API token with scopes at id.atlassian.com/manage-profile/security/api-tokens, \
-                 and give the account's email."
-            }
+            (Forge::GitHub, false) => (
+                "A classic token with the repo scope.",
+                Some("https://github.com/settings/tokens"),
+            ),
+            (Forge::GitHub, true) => (
+                "A classic token with the repo scope, from that server.",
+                None,
+            ),
+            (Forge::GitLab, false) => (
+                "A personal access token with the api scope.",
+                Some("https://gitlab.com/-/user_settings/personal_access_tokens"),
+            ),
+            (Forge::GitLab, true) => ("A token with the api scope, made on that server.", None),
+            (Forge::Bitbucket, _) => (
+                "An Atlassian API token with scopes.",
+                Some("https://id.atlassian.com/manage-profile/security/api-tokens"),
+            ),
             // Nothing offers to add an Azure or GitButler Code token.
-            (Forge::Azure | Forge::GitButler, _) => "",
+            (Forge::Azure | Forge::GitButler, _) => ("", None),
         }
     }
+}
+
+/// What a forge's row says on Integrations, and its Connect page's.
+fn forge_about(forge: Forge) -> &'static str {
+    match forge {
+        Forge::GitHub => "Sign in with the browser, or a token.",
+        Forge::GitLab => "On gitlab.com or your own server.",
+        Forge::Bitbucket => "On bitbucket.org.",
+        Forge::Azure | Forge::GitButler => "",
+    }
+}
+
+/// A forge's mark, for those that have one.
+fn forge_logo(forge: Forge, theme: &Theme, cx: &gpui::App) -> Option<gpui::Img> {
+    let name = match forge {
+        Forge::GitHub => LogoName::Github,
+        Forge::GitLab => LogoName::Gitlab,
+        Forge::Bitbucket => LogoName::Bitbucket,
+        Forge::Azure | Forge::GitButler => return None,
+    };
+    Some(logo(name, false, theme, cx))
 }
 
 impl SettingsView {
@@ -100,37 +126,67 @@ impl SettingsView {
         .detach();
     }
 
-    fn start_adding(
-        &mut self,
-        forge: Forge,
-        self_hosted: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let token = cx.new(|cx| TextInput::new("Token", false, cx).masked());
-        let placeholder = match (forge, self_hosted) {
-            (Forge::GitHub, true) => "https://github.example.com/api/v3",
-            (_, true) => "https://gitlab.example.com",
-            (_, false) => "Email",
+    /// Show `forge`'s Connect page: GitHub's at its browser sign-in, the others at a token.
+    fn start_adding(&mut self, forge: Forge, window: &mut Window, cx: &mut Context<Self>) {
+        let token = cx.new(|cx| TextInput::new("Paste a token", false, cx).masked());
+        let placeholder = match forge {
+            Forge::Bitbucket => "you@example.com",
+            Forge::GitLab => "https://gitlab.example.com",
+            _ => "https://github.example.com/api/v3",
         };
         let other = cx.new(|cx| TextInput::new(placeholder, false, cx));
-        // Enter adds it and Esc cancels from either field, as the URL or email comes first.
+        // Enter adds it and Esc goes back from either field, as the URL or email comes first.
         for field in [&token, &other] {
             cx.subscribe_in(field, window, |this, _, event, window, cx| match event {
                 InputEvent::Submit => this.add_token(window, cx),
-                InputEvent::Cancel => {
-                    this.accounts.adding = None;
-                    cx.notify();
-                }
+                InputEvent::Cancel => this.stop_adding(cx),
                 InputEvent::Changed => {}
             })
             .detach();
         }
-        let adding = Adding {
+        self.accounts.adding = Some(Adding {
             forge,
-            self_hosted,
+            browser: forge == Forge::GitHub,
+            self_hosted: false,
             token,
             other,
+        });
+        self.focus_adding(window, cx);
+        cx.notify();
+    }
+
+    /// Back to Integrations, ending a browser sign-in under way.
+    pub(super) fn stop_adding(&mut self, cx: &mut Context<Self>) {
+        self.accounts.adding = None;
+        self.accounts.github_code = None;
+        cx.notify();
+    }
+
+    /// Switch the Connect page between the browser, a token and the forge's own server.
+    fn adding_mode(
+        &mut self,
+        browser: bool,
+        self_hosted: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(adding) = &mut self.accounts.adding {
+            (adding.browser, adding.self_hosted) = (browser, self_hosted);
+        }
+        self.accounts.github_code = None;
+        self.focus_adding(window, cx);
+        cx.notify();
+    }
+
+    /// The first field the Connect page asks for.
+    fn focus_adding(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(adding) = self
+            .accounts
+            .adding
+            .as_ref()
+            .filter(|adding| !adding.browser)
+        else {
+            return;
         };
         let first = if adding.asks_other() {
             &adding.other
@@ -138,12 +194,15 @@ impl SettingsView {
             &adding.token
         };
         window.focus(&first.focus_handle(cx), cx);
-        self.accounts.adding = Some(adding);
-        cx.notify();
     }
 
     fn add_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(adding) = &self.accounts.adding else {
+        let Some(adding) = self
+            .accounts
+            .adding
+            .as_ref()
+            .filter(|adding| !adding.browser)
+        else {
             return;
         };
         // Enter in the URL or email goes on to the token, while there's none, and back to
@@ -156,8 +215,6 @@ impl SettingsView {
         let (forge, self_hosted) = (adding.forge, adding.self_hosted);
         let token = adding.token.read(cx).text().to_owned();
         let other = adding.other.read(cx).text().to_owned();
-        self.accounts.adding = None;
-        cx.notify();
         cx.spawn(async move |this, cx| {
             let added = run(move || {
                 if self_hosted {
@@ -169,10 +226,14 @@ impl SettingsView {
             .await;
             this.update(cx, |this, cx| {
                 match added {
-                    Ok(who) => this.store.update(cx, |store, cx| {
-                        store.retry_forges();
-                        store.snack(format!("Added {who} on {}", forge.name()), cx)
-                    }),
+                    // Back to Integrations, where it's listed; a failure keeps what was typed.
+                    Ok(who) => {
+                        this.stop_adding(cx);
+                        this.store.update(cx, |store, cx| {
+                            store.retry_forges();
+                            store.snack(format!("Added {who} on {}", forge.name()), cx)
+                        })
+                    }
                     Err(err) => this.error("Couldn't add the account", err, cx),
                 }
                 this.load_accounts(cx);
@@ -260,6 +321,10 @@ impl SettingsView {
             this.update(cx, |this, cx| {
                 if this.accounts.github_code.as_ref() == Some(&code) {
                     this.accounts.github_code = None;
+                    // Signed in from its Connect page, which goes back to Integrations.
+                    if outcome.is_ok() {
+                        this.accounts.adding = None;
+                    }
                 }
                 this.load_accounts(cx);
             })
@@ -327,14 +392,13 @@ impl SettingsView {
         let gitbutler: AnyElement = match (user, &self.accounts.login) {
             (_, Some(input)) => token_field(input, None, "Sign in", window, theme, cx),
             (Some(_), None) => button("log-out", "Sign out")
-                .small()
+                .icon(Icon::Logout)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.forget_ai();
                     this.store.update(cx, |store, cx| store.sign_out(cx))
                 }))
                 .into_any_element(),
             (None, None) => button("log-in", "Sign in…")
-                .small()
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.log_in_to_gitbutler(window, cx)
                 }))
@@ -362,8 +426,8 @@ impl SettingsView {
         }
     }
 
-    /// Integrations: the forge accounts connected, then a way to add one.
-    pub(super) fn integration_cards(&self, window: &Window, cx: &Context<Self>) -> Vec<Card> {
+    /// Integrations: the forge accounts connected, then a forge each to connect another on.
+    pub(super) fn integration_cards(&self, cx: &Context<Self>) -> Vec<Card> {
         let theme = Theme::get(cx);
         let mut connected = Vec::new();
         for account in &self.accounts.list {
@@ -371,105 +435,192 @@ impl SettingsView {
             // By forge too, as a GitHub and a GitLab account can share a username, and a shared
             // id takes the second's clicks as the first's.
             let key = format!("forget-{}-{}", account.forge.name(), account.label);
-            let forget = button(SharedString::from(key), "Forget")
-                .small()
-                .style(ButtonStyle::Ghost)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    let id = id.clone();
-                    this.apply(
-                        "Couldn't forget the account",
-                        move || accounts::forget(id),
-                        Self::load_accounts,
-                        cx,
-                    )
-                }));
-            connected.push(Row::new(
-                account.forge.name(),
-                account.label.clone(),
-                forget,
-            ));
-        }
-        let mut rows = Vec::new();
-        if let Some(code) = &self.accounts.github_code {
-            let copied = code.clone();
-            rows.push(Row::new(
-                "Signing in to GitHub",
-                format!("Enter {code} on the page that opened. It's on your clipboard."),
-                h_flex()
-                    .gap(dp(6.))
-                    .child(
-                        button("copy-code", "Copy code")
-                            .small()
-                            .style(ButtonStyle::Ghost)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                clipboard::copy(&this.store, copied.to_string(), cx)
-                            })),
-                    )
-                    .child(
-                        button("cancel-sign-in", "Cancel")
-                            .small()
-                            .style(ButtonStyle::Ghost)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.accounts.github_code = None;
-                                cx.notify();
-                            })),
-                    ),
-            ));
-        }
-        match &self.accounts.adding {
-            Some(adding) => rows.push(Row::new(
-                adding.title(),
-                adding.help(),
-                token_field(
-                    &adding.token,
-                    adding.asks_other().then_some(&adding.other),
-                    "Add",
-                    window,
-                    theme,
-                    cx,
-                ),
-            )),
-            None => {
-                let this = cx.entity().downgrade();
-                let menu = cx.entity().downgrade();
-                rows.push(Row::new(
-                    "Add an account",
-                    "For pull requests and CI on GitHub, GitHub Enterprise, GitLab, self-hosted \
-                     GitLab or Bitbucket. GitButler's other apps share them.",
-                    button("add-account", "Add…")
-                        .small()
-                        .on_click(move |event, _, cx| {
-                            // A token for a forge, on a server of the user's own when the bool
-                            // says so, or GitHub's browser sign-in.
-                            let item = |label: &'static str, token: Option<(Forge, bool)>| {
-                                let this = this.clone();
-                                MenuItem::new(label, move |_, window, cx| {
-                                    this.update(cx, |this, cx| match token {
-                                        Some((forge, self_hosted)) => {
-                                            this.start_adding(forge, self_hosted, window, cx)
-                                        }
-                                        None => this.sign_in_to_github(cx),
-                                    })
-                                    .ok();
-                                })
-                            };
-                            let items = vec![
-                                item("Sign in with GitHub", None),
-                                item("GitHub token…", Some((Forge::GitHub, false))),
-                                item("GitHub Enterprise token…", Some((Forge::GitHub, true))),
-                                item("GitLab token…", Some((Forge::GitLab, false))),
-                                item("Self-hosted GitLab token…", Some((Forge::GitLab, true))),
-                                item("Bitbucket token…", Some((Forge::Bitbucket, false))),
-                            ];
-                            (menu.update(cx, |this, cx| {
-                                this.open_menu(event, move |_, _| items, cx)
-                            }))
-                            .ok();
-                        }),
-                ));
+            let forget = match account.browser() {
+                true => button(SharedString::from(key), "Sign out").icon(Icon::Logout),
+                false => button(SharedString::from(key), "Remove"),
             }
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                let id = id.clone();
+                this.apply(
+                    "Couldn't forget the account",
+                    move || accounts::forget(id),
+                    Self::load_accounts,
+                    cx,
+                )
+            }));
+            let row = Row::new(account.name.clone(), account.how, forget)
+                .with_keywords("account forge sign out remove");
+            connected.push(match forge_logo(account.forge, theme, cx) {
+                Some(logo) => row.with_leading(logo),
+                None => row,
+            });
         }
-        vec![Card::new(None, connected), Card::new(None, rows)]
+        let add = [Forge::GitHub, Forge::GitLab, Forge::Bitbucket].map(|forge| {
+            let connect = button(
+                SharedString::from(format!("connect-{}", forge.name())),
+                "Connect",
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.start_adding(forge, window, cx)
+            }));
+            let row = Row::new(forge.name(), forge_about(forge), connect)
+                .with_keywords("add account token sign in forge");
+            match forge_logo(forge, theme, cx) {
+                Some(logo) => row.with_leading(logo),
+                None => row,
+            }
+        });
+        vec![
+            Card::new(None, connected),
+            Card::new(Some("Add an account"), add.into()),
+        ]
+    }
+
+    /// A forge's Connect page: how to sign in, the fields that asks for, and the buttons that
+    /// add the account or go back.
+    pub(super) fn connect_cards(&self, window: &Window, cx: &Context<Self>) -> Vec<Card> {
+        let Some(adding) = &self.accounts.adding else {
+            return Vec::new();
+        };
+        let theme = Theme::get(cx);
+        let forge = adding.forge;
+        let modes: Vec<(&'static str, bool, bool)> = match forge {
+            Forge::GitHub => vec![
+                ("Browser", true, false),
+                ("Token", false, false),
+                ("Enterprise", false, true),
+            ],
+            Forge::GitLab => vec![
+                ("gitlab.com", false, false),
+                ("Your own server", false, true),
+            ],
+            _ => Vec::new(),
+        };
+        let current = (adding.browser, adding.self_hosted);
+        // As wide as its labels, not the form.
+        let modes = (!modes.is_empty()).then(|| {
+            h_flex().child(segmented(
+                false,
+                theme,
+                modes.into_iter().map(|(label, browser, self_hosted)| {
+                    let segment = div()
+                        .id(SharedString::from(format!("connect-mode-{label}")))
+                        .child(label)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.adding_mode(browser, self_hosted, window, cx)
+                        }));
+                    (segment, (browser, self_hosted) == current)
+                }),
+            ))
+        });
+        let focused = |input: &Entity<TextInput>| input.focus_handle(cx).is_focused(window);
+        let labelled = |label: &'static str, input: &Entity<TextInput>| {
+            v_flex()
+                .gap(dp(6.))
+                .child(
+                    div()
+                        .text_12()
+                        .text_color(theme.muted_foreground)
+                        .child(label),
+                )
+                .child(field(input, focused(input), theme))
+        };
+        let hint = |text: SharedString| {
+            div()
+                .text_12()
+                .text_color(theme.muted_foreground)
+                .child(text)
+        };
+        let code = self.accounts.github_code.clone();
+        let mut body = v_flex().gap(dp(12.)).children(modes);
+        let footer = h_flex().w_full().gap(dp(8.)).justify_end();
+        let cancel = button("connect-cancel", "Cancel")
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.stop_adding(cx)));
+        let footer = match (adding.browser, code) {
+            (true, Some(code)) => {
+                let copied = code.clone();
+                body = body
+                    .child(
+                        h_flex()
+                            .gap(dp(8.))
+                            .child(
+                                select_disabled(
+                                    "github-code",
+                                    code,
+                                    "It's on your clipboard",
+                                    theme,
+                                )
+                                .flex_1(),
+                            )
+                            .child(button("copy-code", "Copy code").on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, cx| {
+                                    clipboard::copy(&this.store, copied.to_string(), cx)
+                                },
+                            ))),
+                    )
+                    .child(hint(
+                        "Enter it on the page that opened. It's on your clipboard.".into(),
+                    ));
+                footer
+                    .justify_between()
+                    .child(hint("Waiting for GitHub…".into()))
+                    .child(cancel)
+            }
+            (true, None) => {
+                body = body.child(hint("Sign in on github.com with a one-time code.".into()));
+                footer.child(cancel).child(
+                    button("connect-browser", "Sign in with GitHub")
+                        .style(ButtonStyle::Pop)
+                        .on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.sign_in_to_github(cx)),
+                        ),
+                )
+            }
+            (false, _) => {
+                let other = match (forge, adding.self_hosted) {
+                    (Forge::Bitbucket, _) => Some("Email"),
+                    (Forge::GitHub, true) => Some("API URL"),
+                    (_, true) => Some("Server URL"),
+                    _ => None,
+                };
+                let token = match forge {
+                    Forge::Bitbucket => "API token",
+                    _ => "Token",
+                };
+                let (help, make) = adding.help();
+                body = body
+                    .children(other.map(|label| labelled(label, &adding.other)))
+                    .child(labelled(token, &adding.token))
+                    .child(
+                        h_flex()
+                            .gap(dp(4.))
+                            .text_12()
+                            .child(hint(help.into()))
+                            .children(make.map(|url| {
+                                text_link(
+                                    "make-token",
+                                    "Make a token",
+                                    move |_, _, cx| cx.open_url(url),
+                                    theme,
+                                )
+                            })),
+                    );
+                footer.child(cancel).child(
+                    button("connect-add", "Add account")
+                        .icon(Icon::Tick)
+                        .style(ButtonStyle::Pop)
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.add_token(window, cx)
+                        })),
+                )
+            }
+        };
+        let row = Row::new(forge.name(), forge_about(forge), div()).with_below(body);
+        let row = match forge_logo(forge, theme, cx) {
+            Some(logo) => row.with_leading(logo),
+            None => row,
+        };
+        vec![Card::new(None, vec![row]).with_footer(footer)]
     }
 }
 
