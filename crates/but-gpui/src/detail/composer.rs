@@ -1839,10 +1839,10 @@ impl Detail {
                 // A linked worktree's branch by the worktree it's in.
                 let linked = (workspace.lane_of(branch.ref_name.as_ref()))
                     .and_then(|(lane, _)| lane.checkout.linked().map(|name| name.to_string()));
-                Some(match (current == branch.ref_name, linked) {
-                    (true, _) => choice.detail("Current"),
-                    (false, Some(worktree)) => choice.detail(worktree),
-                    (false, None) => choice,
+                let choice = choice.current(current == branch.ref_name);
+                Some(match linked {
+                    Some(worktree) => choice.detail(worktree),
+                    None => choice,
                 })
             })
             .collect();

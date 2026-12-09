@@ -561,6 +561,8 @@ pub struct Prefs {
     pub light_scheme: ColorScheme,
     /// The colour scheme the app draws in while it's dark.
     pub dark_scheme: ColorScheme,
+    /// The themes added to Appearance's Colours, by the name its card shows.
+    pub theme_list: Vec<String>,
     /// The colour GitButler's own colours pick things out in.
     pub accent: crate::theme::Accent,
     /// A custom accent, as typed, kept while another one is picked.

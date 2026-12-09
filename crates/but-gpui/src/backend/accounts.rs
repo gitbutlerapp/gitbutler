@@ -21,7 +21,18 @@ pub enum AccountId {
 pub struct Account {
     pub forge: Forge,
     pub label: String,
+    /// Who it is, as Integrations names it: the username, on its server when it has one.
+    pub name: String,
+    /// How it signed in, as "GitHub · token".
+    pub how: &'static str,
     pub id: AccountId,
+}
+
+impl Account {
+    /// Signed in with the browser, rather than with a token.
+    pub fn browser(&self) -> bool {
+        matches!(self.id, AccountId::GitHub(GitHub::OAuthUsername { .. }))
+    }
 }
 
 pub fn accounts() -> Vec<Account> {
@@ -29,24 +40,42 @@ pub fn accounts() -> Vec<Account> {
     let gitlab = but_api::gitlab::list_known_gitlab_accounts().unwrap_or_default();
     let bitbucket = but_api::bitbucket::list_known_bitbucket_accounts().unwrap_or_default();
     let github = github.into_iter().map(|id| {
-        let label = match &id {
-            GitHub::OAuthUsername { username } => username.clone(),
-            GitHub::PatUsername { username } => format!("{username} (token)"),
-            GitHub::Enterprise { username, host } => format!("{username} on {host}"),
+        let (label, name, how) = match &id {
+            GitHub::OAuthUsername { username } => (
+                username.clone(),
+                username.clone(),
+                "GitHub · browser sign-in",
+            ),
+            GitHub::PatUsername { username } => (
+                format!("{username} (token)"),
+                username.clone(),
+                "GitHub · token",
+            ),
+            GitHub::Enterprise { username, host } => {
+                let name = format!("{username} on {host}");
+                (name.clone(), name, "GitHub Enterprise · token")
+            }
         };
         Account {
             forge: Forge::GitHub,
             label,
+            name,
+            how,
             id: AccountId::GitHub(id),
         }
     });
     let gitlab = gitlab.into_iter().map(|id| {
-        let label = match &id {
-            GitLab::PatUsername { username } => username.clone(),
-            GitLab::SelfHosted { username, host } => format!("{username} on {host}"),
+        let (label, how) = match &id {
+            GitLab::PatUsername { username } => (username.clone(), "GitLab · token"),
+            GitLab::SelfHosted { username, host } => (
+                format!("{username} on {host}"),
+                "Self-hosted GitLab · token",
+            ),
         };
         Account {
             forge: Forge::GitLab,
+            name: label.clone(),
+            how,
             label,
             id: AccountId::GitLab(id),
         }
@@ -56,6 +85,8 @@ pub fn accounts() -> Vec<Account> {
         Account {
             forge: Forge::Bitbucket,
             label: email.clone(),
+            name: email.clone(),
+            how: "Bitbucket · API token",
             id: AccountId::Bitbucket(id),
         }
     });

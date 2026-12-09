@@ -1174,6 +1174,87 @@ pub fn excerpt_found(
         }))
 }
 
+/// An [`excerpt`] laid out as the diff pane lays out its lines, so a preview of the diff's
+/// settings shows them: long lines wrapping or cut off at the edge, and the old lines beside
+/// the new ones when `split`.
+pub fn excerpt_as(lines: &[DiffLine], wrap: bool, split: bool, theme: &Theme) -> gpui::Div {
+    let widest = (lines.iter())
+        .filter_map(|line| line.new.or(line.old))
+        .max();
+    let digits = widest.map_or(1, |n| n.to_string().len());
+    let half = |line: Option<&DiffLine>, corner: bool| {
+        let Some(line) = line else {
+            return (div().flex_1().min_w_0().self_stretch()).bg(pattern_slash(
+                theme.border_subtle,
+                1.,
+                6.,
+            ));
+        };
+        let look = look(line.kind, false, theme);
+        let number = match line.kind {
+            LineKind::Removed => line.old,
+            LineKind::Added | LineKind::Context => line.new,
+        };
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .items_stretch()
+            .min_h(dp(theme.code_line))
+            .when_some(look.bg, |el, bg| el.bg(bg))
+            .child(number_cell(
+                number, digits, &look, None, None, corner, theme,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .px(dp(8.))
+                    .text_color(theme.foreground)
+                    .when(!wrap, |el| el.whitespace_nowrap().overflow_hidden())
+                    .child(line_text(line, look.emph, Vec::new(), None, theme)),
+            )
+    };
+    let rows: Vec<gpui::Div> = match split {
+        true => {
+            let pairs = pair_lines(lines);
+            let count = pairs.len();
+            (pairs.into_iter().enumerate())
+                .map(|(ix, (old, new))| {
+                    let last = ix + 1 == count;
+                    h_flex()
+                        .items_stretch()
+                        .child(half(old.and_then(|ix| lines.get(ix)), last))
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(fixed(1.))
+                                .self_stretch()
+                                .bg(theme.border_subtle),
+                        )
+                        .child(half(new.and_then(|ix| lines.get(ix)), false))
+                })
+                .collect()
+        }
+        false => (lines.iter().enumerate())
+            .map(|(ix, line)| {
+                h_flex()
+                    .items_stretch()
+                    .child(half(Some(line), ix + 1 == lines.len()))
+            })
+            .collect(),
+    };
+    v_flex()
+        .font_family(theme.diff_font.clone())
+        .font_features(theme.diff_features.clone())
+        .text_off_scale(theme.code_text)
+        .line_height(dp(theme.code_line))
+        .rounded(dp(theme.shape.card))
+        .border_1()
+        .border_color(theme.border_subtle)
+        .overflow_hidden()
+        .children(rows)
+}
+
 /// A line of the diff inside its file's card, numbered on the old side for a removal and the
 /// new for the rest. `place` is the line's file, hunk and index in the hunk, which tell rows
 /// apart.

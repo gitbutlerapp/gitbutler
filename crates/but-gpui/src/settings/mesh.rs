@@ -18,7 +18,6 @@ impl SettingsView {
                 "Approve this machine on the page that opened.".into(),
                 Some(
                     button("mesh-sign-in", "Sign in…")
-                        .small()
                         .busy(Some("Waiting for the browser"))
                         .into_any_element(),
                 ),
@@ -29,7 +28,6 @@ impl SettingsView {
                     .into(),
                 Some(
                     button("mesh-sign-in", "Sign in…")
-                        .small()
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.store.update(cx, |store, cx| store.mesh_sign_in(cx))
                         }))
@@ -51,7 +49,6 @@ impl SettingsView {
                     .into(),
                     Some(
                         button("mesh-sign-out", "Leave mesh")
-                            .small()
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 let store = this.store.clone();
                                 let message = format!("Take {machine} out of your mesh?");
@@ -80,7 +77,7 @@ impl SettingsView {
             description,
             control.unwrap_or_else(|| gpui::div().into_any_element()),
         )
-        .with_leading(icon_at(Icon::Laptop, 28.).text_color(Theme::get(cx).muted_foreground));
+        .with_leading(icon_at(Icon::Globe, 28.).text_color(Theme::get(cx).muted_foreground));
         match &mesh.state {
             // Lit while this machine's work reaches the others, amber while its daemon is down.
             MeshState::Connected(connection) => {

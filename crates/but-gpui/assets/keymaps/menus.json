@@ -208,7 +208,6 @@
         "action": "help::OpenReleaseNotes",
         "title": "What's New"
       },
-      "settings::OpenKeyboardShortcuts",
       "-",
       "help::ReportIssue",
       "help::ShowConfigFolder",

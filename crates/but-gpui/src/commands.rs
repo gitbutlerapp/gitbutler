@@ -264,7 +264,6 @@ commands! {
     crate::settings::OpenSettings => "Settings",
     ChangeTheme => "Change theme" { aliases: &["Colour scheme", "Color scheme"] },
     crate::settings::OpenBriefsSettings => "Briefs settings" { listed: briefs_off },
-    crate::settings::OpenKeyboardShortcuts => "Keyboard shortcuts",
     crate::app::OperationsHistory => "Operations history",
     crate::app::NextProjectPage => "Next project tab" { aliases: &["Next project page"] },
     crate::app::PreviousProjectPage => "Previous project tab" {

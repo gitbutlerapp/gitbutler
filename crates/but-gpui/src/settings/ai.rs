@@ -4,17 +4,18 @@
 
 use gpui::{App, Context, Entity, SharedString, Task, Window, prelude::*};
 
-use super::{AppPage, Page, Row, SettingsView, field_with_save, read_failed, segmented};
+use super::{AppPage, Card, Page, Row, SettingsView, field_with_save, read_failed, segmented};
 use crate::backend::run;
 use crate::backend::settings::{self as backend, AiConfiguration, AiConfigurationUpdate};
 use crate::theme::Theme;
 use crate::ui::text_input::{InputEvent, TextInput};
+use crate::ui::{Icon, dp, h_flex, icon_at, selectable_card, v_flex};
 
-const PROVIDERS: [(&str, &str); 4] = [
-    ("openai", "OpenAI"),
-    ("anthropic", "Anthropic"),
-    ("ollama", "Ollama"),
-    ("lmstudio", "LM Studio"),
+const PROVIDERS: [(&str, &str, Icon); 4] = [
+    ("openai", "OpenAI", Icon::Codex),
+    ("anthropic", "Anthropic", Icon::Claude),
+    ("ollama", "Ollama", Icon::Ollama),
+    ("lmstudio", "LM Studio", Icon::LmStudio),
 ];
 
 const GITBUTLERS_KEY: &str = "butlerAPI";
@@ -253,7 +254,8 @@ impl SettingsView {
         }
     }
 
-    pub(super) fn ai_rows(&self, window: &Window, cx: &Context<Self>) -> Vec<Row> {
+    /// The provider, picked from a card each, then what it needs, under its name.
+    pub(super) fn ai_cards(&self, window: &Window, cx: &Context<Self>) -> Vec<Card> {
         let Some(config) = &self.ai.config else {
             let retry = |this: &mut Self, cx: &mut Context<Self>| {
                 this.retry_ai();
@@ -262,7 +264,7 @@ impl SettingsView {
             let title = "Couldn't read the AI settings";
             let failed = (self.ai.failed.as_deref())
                 .map(|err| read_failed(Page::App(AppPage::Ai), title, err, retry, cx));
-            return failed.into_iter().collect();
+            return vec![Card::new(None, failed.into_iter().collect())];
         };
         // A field with Save while it differs from what's stored.
         let ai_field = |input: &Entity<TextInput>, stored: &str| {
@@ -271,22 +273,29 @@ impl SettingsView {
         };
         // A provider chosen in GitButler's other apps that these settings can't change, like
         // OpenRouter: only picking another one here can be saved.
-        let known = PROVIDERS.iter().find(|(id, _)| *id == config.provider);
+        let known = PROVIDERS.iter().find(|(id, ..)| *id == config.provider);
         let provider_name = match (known, config.provider.as_str()) {
-            (Some((_, name)), _) => *name,
+            (Some((_, name, _)), _) => *name,
             (None, "openrouter") => "OpenRouter",
             (None, other) => other,
         };
         let (model, endpoint, key) = provider_parts(config);
-        let control = self.choice(
-            "ai-provider",
-            provider_name,
-            PROVIDERS.map(|(id, name)| (id.to_owned(), name.to_owned())),
-            |this, provider: String, _, cx| {
-                this.update_ai(None, move |update| update.provider = provider, cx)
-            },
-            cx,
-        );
+        let theme = Theme::get(cx);
+        let providers = h_flex()
+            .gap(dp(8.))
+            .children(PROVIDERS.map(|(id, name, glyph)| {
+                let card = selectable_card(
+                    SharedString::from(format!("ai-provider-{id}")),
+                    name,
+                    id == config.provider,
+                )
+                .picture(icon_at(glyph, 20.).text_color(theme.foreground))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let provider = id.to_owned();
+                    this.update_ai(None, move |update| update.provider = provider, cx)
+                }));
+                v_flex().flex_1().min_w_0().child(card)
+            }));
         let description = if known.is_none() {
             format!(
                 "{provider_name} was set up in another GitButler app, which is where it changes. \
@@ -297,10 +306,14 @@ impl SettingsView {
         } else {
             format!("{provider_name} needs a key before it can write anything.")
         };
-        let mut rows = vec![Row::new("Provider", description, control)];
+        let provider = Row::new("Provider", description, gpui::div())
+            .with_below(providers)
+            .with_keywords("OpenAI Anthropic Ollama LM Studio");
+        let mut cards = vec![Card::new(None, vec![provider])];
         if known.is_none() {
-            return rows;
+            return cards;
         }
+        let mut rows = Vec::new();
         if let Some((option, has_key)) = key {
             let own = self.ai.own_pending || option == OWN_KEY;
             let (this, provider) = (cx.entity().downgrade(), config.provider.clone());
@@ -352,6 +365,11 @@ impl SettingsView {
             format!("The {provider_name} model to ask."),
             ai_field(&self.ai.model, model),
         ));
-        rows
+        cards.push(Card {
+            heading: Some(provider_name.into()),
+            rows,
+            footer: None,
+        });
+        cards
     }
 }
