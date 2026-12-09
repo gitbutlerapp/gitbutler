@@ -34,11 +34,14 @@
 	position: relative;
 }
 
-/* A `PopupItem`'s metrics, laid out as a grid because the type sits at the far end of the row. */
+/* A `PopupItem`'s metrics, laid out as a grid because the type, and the current item's tick,
+   sit at the far end of the row. */
 .item {
 	box-sizing: border-box;
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
+	grid-template-columns: minmax(0, 1fr);
+	grid-auto-columns: auto;
+	grid-auto-flow: column;
 	align-items: center;
 	min-height: var(--but-size-control);
 	/* Inset from the list's edge, the way a `PopupSection` insets the rows it holds. A heading
@@ -69,6 +72,14 @@
 	color: var(--but-subtle-foreground);
 	font-size: 12px;
 	white-space: nowrap;
+}
+
+/* Muted, as a select's tick is: the label is what the row says. Every row of a picker with a
+   current item keeps its room, so the types line up past it. */
+.itemTick {
+	display: flex;
+	width: 14px;
+	color: var(--but-muted-foreground);
 }
 
 /* Loading and failing stay one line where the rows would be: neither is a surface at rest, and

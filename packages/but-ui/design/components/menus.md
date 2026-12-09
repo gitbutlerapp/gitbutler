@@ -19,6 +19,11 @@ label sit where the field shows them and the tick sits where the field's
 chevron was. Its rows have no shortcuts or submenus to make room for, and a
 gutter would push the list out past the field's left edge.
 
+**A picker ticks as a select does.** A `PickerDialog` marks the item set now
+(the font in use, the branch checked out) with a tick at the row's end
+(`isItemCurrent`), never a word like "In use" or "Current" in its type column,
+which stays for what tells the rows apart.
+
 So which side a tick goes on follows what opened the list, not what the choice
 is: a theme picked from a header's menu is ticked at the start, the same theme
 picked from a settings row's field at the end.

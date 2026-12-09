@@ -32,3 +32,30 @@ pub fn select(
                 .opacity(0.7),
         )
 }
+
+/// A [`select`] that can't be changed now, as a disabled field: a muted ground and its choice
+/// in subtle text, saying `why` in its tooltip.
+pub fn select_disabled(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    why: impl Into<SharedString>,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let why: SharedString = why.into();
+    h_flex()
+        .id(id)
+        .role(Role::ComboBox)
+        .flex_none()
+        .h(dp(theme.sizes.control))
+        .px(dp(8. + theme.sizes.padding))
+        .gap(dp(8.))
+        .rounded(dp(theme.shape.control))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.muted)
+        .text_13()
+        .text_color(theme.subtle_foreground)
+        .child(div().min_w_0().truncate().child(label.into()))
+        .child(icon(Icon::ChevronDown).text_color(theme.subtle_foreground))
+        .tooltip(move |window, cx| Tooltip::keyed(why.clone(), None)(window, cx))
+}
