@@ -104,6 +104,7 @@ pub struct SidebarRow {
     linked: bool,
     busy: bool,
     unread: bool,
+    unread_above: bool,
     quiet: bool,
     glyph: Option<AnyElement>,
     glyph_action: Option<AnyElement>,
@@ -139,6 +140,7 @@ pub fn sidebar_row(id: impl Into<ElementId>) -> SidebarRow {
         linked: false,
         busy: false,
         unread: false,
+        unread_above: false,
         quiet: false,
         glyph: None,
         glyph_action: None,
@@ -271,6 +273,19 @@ impl SidebarRow {
     /// the card's 8px padding beside the row.
     pub fn unread(mut self, unread: bool) -> Self {
         self.unread = unread;
+        self
+    }
+
+    /// Whether [`Self::unread`] is on.
+    pub fn is_unread(&self) -> bool {
+        self.unread
+    }
+
+    /// The row above is unread too: unread rows one after another make one line, so this row's
+    /// bar reaches up to the middle of the row above, over the end of its bar, as but-ui-react's
+    /// rows join theirs. The row above is as tall as this one, as rows of a tree are.
+    pub fn unread_joins_above(mut self, above: bool) -> Self {
+        self.unread_above = above;
         self
     }
 
@@ -730,17 +745,19 @@ impl SidebarRow {
             // glyph or a guide; a bar, not a dot, which could pass for a mark on the guides. On
             // the card's ground, so it keeps its colour on a selected row.
             .when(self.unread, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .w(dp(2.))
-                        .h(dp(14.))
-                        .left(dp(-8.))
+                let bar = div().absolute().w(dp(2.)).left(dp(-8.));
+                let bar = match self.unread_above {
+                    true => bar
+                        .top(dp(-theme.sizes.control / 2.))
+                        .h(dp(theme.sizes.control + 7.))
+                        .rounded_br(dp(1.)),
+                    false => bar
                         .top(relative(0.5))
                         .mt(dp(-7.))
-                        .rounded_r(dp(1.))
-                        .bg(theme.derived.unread_dot),
-                )
+                        .h(dp(14.))
+                        .rounded_r(dp(1.)),
+                };
+                el.child(bar.bg(theme.derived.unread_dot))
             })
     }
 }

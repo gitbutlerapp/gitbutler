@@ -50,7 +50,8 @@ type RowProps = {
 	busy?: boolean;
 	/** Something on the row changed since it was last opened: a notch on the card's edge, out in the
 	 * card's padding beside the row, where it moves nothing, so the counts line up down the list
-	 * either way. The card pads its rows by `--but-space-lg`, as every sidebar card does. */
+	 * either way. Unread rows one after another join into one line, as long as they're siblings. The
+	 * card pads its rows by `--but-space-lg`, as every sidebar card does. */
 	unread?: boolean;
 	/** The row is part of something the pointer is on elsewhere in the tree, as a row whose tile is
 	 * in the split whose map is pointed at: it takes the hover's ground, so the rows that go together

@@ -836,6 +836,8 @@ impl RenderOnce for GuidedTree {
             let depths: Vec<usize> = shown.iter().map(|(_, depth, _)| *depth).collect();
             let at = pointed.and_then(|id| shown.iter().position(|(node, _, _)| node.id == id));
             let lit = pointed_group(&depths, at);
+            // Unread rows one after another join into one line, as the navigator's do.
+            let unread_above = std::cell::Cell::new(false);
             let rows: Vec<AnyElement> = (shown.iter().zip(guides).zip(lit))
                 .map(|(((node, depth, _), guides), lit)| {
                     let holds = !node.children.is_empty();
@@ -844,6 +846,8 @@ impl RenderOnce for GuidedTree {
                         .depth(*depth, guides)
                         .pointer_guides(true)
                         .lit_guide(lit);
+                    let row = row.unread_joins_above(unread_above.get());
+                    unread_above.set(row.is_unread());
                     let row = match holds {
                         true => row.on_toggle(toggle(node.id)),
                         false => row,

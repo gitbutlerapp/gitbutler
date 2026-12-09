@@ -216,6 +216,9 @@ pub(crate) struct RowStyle<'a> {
     /// The keys are on the row as they move the selection: a row that folds shows its chevron
     /// in its glyph's place, as under the pointer.
     keyed: bool,
+    /// Whether the row above drew an unread bar, which this row's joins up to, and whether
+    /// this one draws one, as [`Self::draw`] finds it.
+    unread: Option<&'a Cell<(bool, bool)>>,
 }
 
 /// What a row of a split carries for it: the map in its split cell, and before its counts the
@@ -438,6 +441,7 @@ impl<'a> RowStyle<'a> {
             split: None,
             linked: false,
             keyed: false,
+            unread: None,
         }
     }
 
@@ -449,6 +453,14 @@ impl<'a> RowStyle<'a> {
         let row = split.status.into_iter().fold(row, SidebarRow::meta);
         let row = match split.map {
             Some(map) => row.split(map),
+            None => row,
+        };
+        let row = match self.unread {
+            Some(unread) => {
+                let (above, _) = unread.get();
+                unread.set((above, row.is_unread()));
+                row.unread_joins_above(above)
+            }
             None => row,
         };
         let el = row
@@ -686,6 +698,9 @@ pub struct Navigator {
     /// Where a squash's outline was when the rows were last brought up to date: it slides from
     /// there to what it goes into next.
     squash_outline: Option<moving::SquashOutline>,
+    /// Whether each item's row drew an unread bar when last drawn, so the row under it joins
+    /// its own bar to it.
+    unread_rows: RefCell<HashMap<Selection, bool>>,
     /// Branches showing all their commits, or the first few, against how Settings say open
     /// branches list them: the first few, unless they say all.
     flipped_folds: HashSet<BranchKey>,
@@ -927,6 +942,7 @@ impl Navigator {
             shown_op: None,
             shown_landing: false,
             squash_outline: None,
+            unread_rows: RefCell::default(),
             flipped_folds: HashSet::new(),
             all_branch_commits,
             flipped: HashSet::new(),
@@ -2377,6 +2393,13 @@ impl Navigator {
         // Not while something's dragged, or the selection outshines what shows where it lands.
         let solid = selected && store.dragging.is_none() && self.keys.on_row_of(&self.list());
         let split = RefCell::new(self.split_of(item, selected && solid, theme, cx));
+        // Unread rows one after another join into one line. The rows draw top down, so the row
+        // above is drawn already, or was last time when it's out of view.
+        let unread_above = ix.checked_sub(1).and_then(|above| match rows.get(above) {
+            Some(Row::Item(above)) => self.unread_rows.borrow().get(above).copied(),
+            _ => None,
+        });
+        let unread = Cell::new((unread_above.unwrap_or(false), false));
         let style = RowStyle {
             theme,
             selected,
@@ -2402,6 +2425,7 @@ impl Navigator {
             linked: (self.lit_split.as_ref())
                 .is_some_and(|rows| rows.contains(&store.row_key(item))),
             keyed: solid && self.keys_point,
+            unread: Some(&unread),
         };
         let el = match item {
             Selection::Project(id) => self.project_row(item, id, style, cx),
@@ -2436,6 +2460,7 @@ impl Navigator {
         let Some(el) = el else {
             return div().into_any_element();
         };
+        (self.unread_rows.borrow_mut()).insert(item.clone(), unread.get().1);
         let el = self.row_menu(el, item.clone(), cx);
         match outlined {
             Some(outline) => {

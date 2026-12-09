@@ -561,6 +561,20 @@ button.toggle {
 	background-color: var(--but-gray-8);
 }
 
+/* Unread rows one after another make one line, its ends where a lone row's notch would be: a row
+   whose neighbour is unread too reaches across the pixel between them, square on that side. */
+.row:has(> .unread) + .row:has(> .unread) > .unread {
+	height: auto;
+	inset-block: 0 calc(50% - 7px);
+	border-start-end-radius: 0;
+}
+
+.row:has(> .unread):has(+ .row > .unread) > .unread {
+	height: auto;
+	inset-block-end: -1px;
+	border-end-end-radius: 0;
+}
+
 /* A pull request's state in its glyph, a mark with no words of its own. */
 .branchGlyph.open {
 	color: var(--but-success-mark);

@@ -96,6 +96,11 @@ for a mark on the guides. It moves nothing, so the counts line up whether a row
 has one or not, and it stays on the card's ground when the row is selected.
 Every sidebar card pads its rows by `--but-space-lg`, which is where it sits.
 
+**Unread rows one after another make one line.** A run's bar reaches across
+the pixel between its rows, square where they meet, and ends where a lone
+row's bar would: the middle 14px of its first row and of its last. A run reads
+as bars merged, and two runs never touch, even with one row between them.
+
 **The bar sits on the most folded row, as the pictures do.** A folded branch
 carries it for any new commit inside; open, the bar moves to those commits.
 Unfolding reads nothing: a commit is read when it's opened itself, and once a
