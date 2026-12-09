@@ -304,9 +304,11 @@
 }
 
 /* The heading carries the inset its rows open with, so it is the same box whether a section wraps
-   it or a virtualised list renders it as a row of its own. */
+   it or a virtualised list renders it as a row of its own. Its text starts where theirs does: the
+   menu's padding, then an item's own. */
 .sectionLabel {
-	padding: 8px calc(10px + var(--but-density-padding)) var(--but-padding-menu);
+	padding: 8px calc(var(--but-padding-menu) + 8px + var(--but-density-padding))
+		var(--but-padding-menu);
 	color: var(--but-subtle-foreground);
 }
 

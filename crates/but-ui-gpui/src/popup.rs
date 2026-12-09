@@ -30,7 +30,8 @@ pub fn popup_section(
         .children(label.map(|label| {
             div()
                 .pt(dp(8.))
-                .px(dp(10.))
+                // Its text starts where the rows' does: the menu's padding, then an item's own.
+                .px(dp(tokens::PADDING_MENU + 8.))
                 .pb(dp(tokens::PADDING_MENU))
                 .min_w_0()
                 .truncate()
