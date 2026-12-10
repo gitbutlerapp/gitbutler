@@ -82,44 +82,6 @@ pub fn chain_guides(rows: &[(usize, bool)]) -> Vec<Vec<Guide>> {
         .collect()
 }
 
-/// The row that heads the group a tree shows its guides for, in a tree that shows them for one
-/// group at a time: the group under the pointer, or the focused row's while the keys move the
-/// selection (`pointed`, an index into `depths`, how deep each row sits). An open row heads its
-/// own group, the rows under it; any other row's group is the rows beside it, under its parent,
-/// which heads it. A top-level row that isn't open has no group.
-pub fn pointed_head(depths: &[usize], pointed: Option<usize>) -> Option<usize> {
-    let pointed = pointed?;
-    let depth = *depths.get(pointed)?;
-    let opens = depths.get(pointed + 1).is_some_and(|&next| next > depth);
-    match opens {
-        true => Some(pointed),
-        false if depth == 0 => None,
-        false => (0..pointed)
-            .rev()
-            .find(|&ix| depths.get(ix).is_some_and(|&d| d < depth)),
-    }
-}
-
-/// The guide each row lights in a tree that shows its guides for one group at a time, as
-/// but-ui-react's `pointedGroup`: the level of the group [`pointed_head`] finds, on each row of
-/// the group and each row under those, and none on the rest. Give each row its entry with
-/// [`SidebarRow::lit_guide`](crate::SidebarRow::lit_guide), and make the tree one that hides the
-/// guides that aren't lit ([`SidebarRow::pointer_guides`](crate::SidebarRow::pointer_guides)).
-pub fn pointed_group(depths: &[usize], pointed: Option<usize>) -> Vec<Option<usize>> {
-    let mut lit = vec![None; depths.len()];
-    let Some(head) = pointed_head(depths, pointed) else {
-        return lit;
-    };
-    let level = depths.get(head).copied().unwrap_or_default();
-    for (ix, slot) in lit.iter_mut().enumerate().skip(head + 1) {
-        if depths.get(ix).is_none_or(|&depth| depth <= level) {
-            break;
-        }
-        *slot = Some(level);
-    }
-    lit
-}
-
 /// A panel of changed files: its [`FileListHeader`], naming them, over the rows, its children,
 /// which scroll under the header inset from the panel's edges and a pixel apart.
 ///
@@ -511,8 +473,8 @@ fn described(count: usize, added: u32, removed: u32) -> String {
     parts.join(", ")
 }
 
-/// The hover group the icon's cell shows the checkbox for.
-const LEAD: &str = "file-list-item-lead";
+/// The hover group a directory's row shows its chevron for, in its folder's place.
+const ROW: &str = "file-list-item";
 
 /// How wide a step of the indent is, and the room between steps.
 const STEP: f32 = 12.;
@@ -526,10 +488,11 @@ const STEP_GAP: f32 = 4.;
 /// - `depth` steps the row in one step per directory it sits in, each drawing the guide that ties
 ///   it to its directory, and `guides`, from [`tree_guides`], end each directory's guide with a
 ///   tail into its last row. A directory row sets `folded`, which gives it a folder and a chevron
-///   in a step of its own before it; `on_toggle_folded` answers the chevron.
+///   that takes the folder's place under the pointer; `on_toggle_folded` answers the chevron.
 /// - `icon` stands in for the file's type mark, or a directory's folder.
-/// - `checkbox` shares the icon's cell and takes its place once the pointer is over it or it is
-///   checked; a directory's stands for every file under it, mixed while only some are.
+/// - `checkbox` comes before the icon and always shows, so it indents with its row and a
+///   directory's guide hangs from it; a directory's stands for every file under it, mixed while
+///   only some are.
 /// - `inert` while an action on the file runs, or while it can't be acted on: the row fades and
 ///   takes no clicks. It shows no spinner of its own: one snackbar says what's running, once for
 ///   all the files it touches (but-ui's Toasts and snackbars note).
@@ -742,11 +705,9 @@ impl FileListItem {
             true => theme.inverse_muted_foreground,
             false => theme.muted_foreground,
         };
-        // React mixes the muted foreground in at 20%, which isn't a token yet: the subtle border is
-        // what the app's trees draw their guides in.
         let guide_color = match solid {
             true => theme.derived.inverse_guide,
-            false => theme.border_subtle,
+            false => theme.derived.guide,
         };
         let faded = |el: Div| el.when(self.reviewed, |el| el.opacity(0.5));
         // An open directory's files say what happened to them, so its own totals wait until it
@@ -758,92 +719,83 @@ impl FileListItem {
             false => (self.added, self.removed),
         };
 
-        let steps = (self.depth > 0 || self.folded.is_some()).then(|| {
+        // The guides end 3px short of the row's first mark, its checkbox or else its icon, which
+        // takes the column its children's guide hangs from.
+        let steps = (self.depth > 0).then(|| {
             let guides = (0..self.depth).map(|level| {
                 let kind = self.guides.get(level).copied().unwrap_or(Guide::Line);
-                // A tail turning into the icon ends 3px short of it: further off than a chevron.
-                let into_icon = level + 1 == self.depth && self.folded.is_none();
-                let past = match into_icon {
-                    true => 3.,
-                    false => 1.,
-                };
-                guide(kind, past, theme.shape.control, guide_color)
+                guide(kind, 0., theme.shape.control, guide_color)
             });
-            let chevron = self
-                .folded
-                .map(|folded| toggle(folded, self.on_toggle_folded, &self.name, solid, &theme));
             h_flex()
                 .flex_none()
                 .self_stretch()
                 .gap(dp(STEP_GAP))
                 .children(guides)
-                .children(chevron)
         });
         let has_steps = steps.is_some();
 
-        // The icon in the flow, so the cell keeps its 14px; the checkbox over it.
-        let lead = h_flex()
+        let mark = self.icon.unwrap_or_else(|| match self.folded {
+            Some(folded) => folder_icon(!folded, cx).into_any_element(),
+            None => file_icon(&self.name, cx).into_any_element(),
+        });
+        // A directory's chevron takes its folder's place under the pointer.
+        let chevron = (self.folded).map(|folded| {
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .opacity(0.)
+                .group_hover(ROW, |s| s.opacity(1.))
+                .child(toggle(
+                    folded,
+                    self.on_toggle_folded,
+                    &self.name,
+                    solid,
+                    &theme,
+                ))
+        });
+        let glyph = h_flex()
             .flex_none()
             .relative()
             .size(dp(14.))
-            .min_w(dp(14.))
             .justify_center()
-            .group(LEAD)
-            .map(|el| {
-                let icon = self.icon.unwrap_or_else(|| match self.folded {
-                    Some(_) => folder_icon(&theme, cx).into_any_element(),
-                    None => file_icon(&self.name, cx).into_any_element(),
-                });
-                // GPUI's empty checkbox has no ground of its own, as the web's has, so the
-                // icon gives way while the checkbox shows rather than showing through it.
-                let checked = self
-                    .checkbox
-                    .as_ref()
-                    .map(|(check, _)| *check != Toggled::False);
-                let icon = faded(h_flex().flex_none())
+            .child(
+                faded(h_flex().flex_none())
                     .text_color(theme.subtle_foreground)
-                    .map(|el| match checked {
-                        Some(true) => el.opacity(0.),
-                        Some(false) => el.group_hover(LEAD, |s| s.opacity(0.)),
-                        None => el,
+                    .when(chevron.is_some(), |el| {
+                        el.group_hover(ROW, |s| s.opacity(0.))
                     })
-                    .child(icon);
-                el.child(icon)
-                    .children(self.checkbox.map(|(check, on_click)| {
-                        let shown = check != Toggled::False;
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .when(!shown, |el| {
-                                el.opacity(0.).group_hover(LEAD, |s| s.opacity(1.))
-                            })
-                            .child(
-                                checkbox_on(
-                                    "check",
-                                    check,
-                                    if solid {
-                                        theme.inverse
-                                    } else {
-                                        theme.background
-                                    },
-                                    &theme,
-                                )
-                                // Checking a file doesn't press the row under it.
-                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                                    cx.stop_propagation()
-                                })
-                                .on_click(
-                                    move |event, window, cx| {
-                                        cx.stop_propagation();
-                                        on_click(event, window, cx);
-                                    },
-                                ),
-                            )
-                    }))
-            });
+                    .child(mark),
+            )
+            .children(chevron);
+        // The checkbox, always shown, before the icon, so it indents with what it checks.
+        let checkbox = self.checkbox.map(|(check, on_click)| {
+            h_flex().flex_none().size(dp(14.)).justify_center().child(
+                checkbox_on(
+                    "check",
+                    check,
+                    if solid {
+                        theme.inverse
+                    } else {
+                        theme.background
+                    },
+                    &theme,
+                )
+                // Checking a file doesn't press the row under it.
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    on_click(event, window, cx);
+                }),
+            )
+        });
+        let lead = h_flex()
+            .flex_none()
+            .gap(dp(6.))
+            .children(checkbox)
+            .child(glyph);
 
         let directory = self.directory.map(|directory| {
             let text = match self.directory_lead {
@@ -944,10 +896,11 @@ impl FileListItem {
             .id(self.id)
             .role(Role::ListItem)
             .aria_selected(self.selected)
+            .group(ROW)
             .min_h(dp(theme.sizes.control))
             .gap(dp(tokens::GAP_ICON_TEXT))
-            // A top-level file has no folder to line up under: its icon starts a pixel into the
-            // row's padding, in the chevrons' column.
+            // A top-level row has no folder to line up under: its first mark starts a pixel into
+            // the row's padding, as a sidebar row's glyph does.
             .pl(dp(tokens::SPACE_LG - if has_steps { 0. } else { 1. }))
             .pr(dp(tokens::SPACE_SM))
             .rounded(dp(theme.shape.control))
@@ -988,11 +941,10 @@ impl FileListItem {
             })
             .when(self.inert, |el| el.opacity(0.5))
             .child(
-                // The icon sits 6px after the last step, closer than the name after it.
                 h_flex()
                     .flex_none()
                     .self_stretch()
-                    .gap(dp(6.))
+                    .gap(dp(3.))
                     .children(steps)
                     .child(lead),
             )
@@ -1085,47 +1037,40 @@ pub(crate) fn guide(kind: Guide, past: f32, radius: f32, color: Hsla) -> Div {
     }
 }
 
-/// A directory's chevron, in a step of its own: faded, so the glyph after it reads first. One that
-/// folds on its own click takes a ground under the pointer, wider than its step.
+/// A directory's chevron, in its folder's place and the folder's ink. One that folds on its own
+/// click takes a ground under the pointer, wider than the folder.
 fn toggle(folded: bool, on_toggle: Option<OnClick>, name: &str, solid: bool, theme: &Theme) -> Div {
     let glyph = match folded {
         true => Icon::ChevronRight,
         false => Icon::ChevronDown,
     };
-    let (rest, hover, ground) = match solid {
-        true => (
-            theme.inverse_muted_foreground,
-            theme.inverse_muted_foreground,
-            theme.inverse_ghost_hover,
-        ),
-        false => (theme.subtle_foreground, theme.muted_foreground, theme.hover),
+    let (ink, ground) = match solid {
+        true => (theme.inverse_muted_foreground, theme.inverse_ghost_hover),
+        false => (theme.muted_foreground, theme.hover),
     };
-    let chevron = small_icon(glyph).text_color(rest).opacity(0.6);
-    let step = div().flex_none().w(dp(STEP)).h_full().flex().items_center();
+    let chevron = small_icon(glyph).text_color(ink);
     let Some(on_toggle) = on_toggle else {
-        return step.justify_center().child(chevron);
+        return div().flex().child(chevron);
     };
     let label = match folded {
         true => format!("Expand {name}"),
         false => format!("Collapse {name}"),
     };
-    step.child(
+    div().flex().child(
         div()
             .id("fold")
             .role(Role::Button)
             .aria_label(SharedString::from(label))
             .aria_expanded(!folded)
-            .group("file-list-toggle")
             .flex_none()
-            .ml(dp(-3.))
-            .w(dp(STEP + 6.))
+            .w(dp(20.))
             .h(dp(18.))
             .flex()
             .items_center()
             .justify_center()
             .rounded(dp(tokens::RADIUS_SM))
             .hover(|el| el.bg(ground))
-            .child(chevron.group_hover("file-list-toggle", |s| s.opacity(1.).text_color(hover)))
+            .child(chevron)
             .on_click(move |event, window, cx| {
                 cx.stop_propagation();
                 on_toggle(event, window, cx);
@@ -1135,7 +1080,7 @@ fn toggle(folded: bool, on_toggle: Option<OnClick>, name: &str, solid: bool, the
 
 #[cfg(test)]
 mod tests {
-    use super::{Guide, chain_guides, pointed_group, tree_guides};
+    use super::{Guide, chain_guides, tree_guides};
 
     #[test]
     fn a_chained_row_sits_on_its_parents_line() {
@@ -1191,38 +1136,5 @@ mod tests {
             vec![vec![], vec![Guide::Last], vec![Guide::None, Guide::Last]],
             "a's guide stops at b"
         );
-    }
-
-    /// repo › worktree › branch › two commits, then a second branch, then a second worktree.
-    const ROWS: [usize; 7] = [0, 1, 2, 3, 3, 2, 1];
-
-    #[test]
-    fn nothing_pointed_lights_nothing() {
-        assert_eq!(pointed_group(&ROWS, None), vec![None; 7]);
-    }
-
-    #[test]
-    fn an_open_row_lights_the_rows_under_it() {
-        assert_eq!(
-            pointed_group(&ROWS, Some(2)),
-            vec![None, None, None, Some(2), Some(2), None, None]
-        );
-    }
-
-    #[test]
-    fn a_row_that_isnt_open_lights_the_rows_beside_it_and_under_those() {
-        assert_eq!(
-            pointed_group(&ROWS, Some(5)),
-            vec![None, None, Some(1), Some(1), Some(1), Some(1), None]
-        );
-        assert_eq!(
-            pointed_group(&ROWS, Some(3)),
-            vec![None, None, None, Some(2), Some(2), None, None]
-        );
-    }
-
-    #[test]
-    fn a_top_level_row_that_isnt_open_lights_nothing() {
-        assert_eq!(pointed_group(&[0, 0], Some(0)), vec![None, None]);
     }
 }

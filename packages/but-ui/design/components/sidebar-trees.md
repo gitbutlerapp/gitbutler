@@ -33,8 +33,14 @@ from its glyph's middle, so every glyph sits on the guide of the rows it holds,
 branch without commits, shows no chevron, and its name and glyph fade to the
 subtle grey, so the rows with something in them stand out; nothing at its end
 says so in words. A row with no glyph, a group's label, keeps its chevron in a step of its
-own before its name. A file tree keeps its chevrons in a column of their own,
-before its folders.
+own before its name. A file tree's folders fold from their icons the same way,
+and the icon says which way a folder is: `folder` closed, `folder-open` open,
+in the file icons' grey.
+
+**A file tree's checkboxes come first in the row.** Before the icon, 6px from it,
+always shown, so each box indents with what it checks: a folder's stands for
+every file under it, and its files' guide hangs from its box's middle. The box
+is the row's first mark, so it takes the column the icon would.
 
 **Guides say how the rows hang together.** One guide a level ties each row to
 the row it sits under. The last row under its parent ends that guide with a
@@ -42,16 +48,10 @@ round tail into its glyph, and the rows below it drop the guide. A row can't see
 the rows after it, so a host works every row's guides out with `treeGuides`,
 from the rows it shows, never by hand; a file tree takes them the same way.
 
-**The sidebar shows one group's guides at a time.** The guides stay out of the
-way until the pointer is on the tree, and then only the group under it shows: an
-open row's rows, or the rows beside the one the pointer is on, with the rows
-under those. A stack's branches each take a short stub off its line into their
-glyphs, and the last its tail, so the stack reads as one chain; other groups'
-rows take none, the line running past them. They fade in and out
-with the pointer, never snapping. A host puts `data-guides="pointer"` on the tree
-and gives each row its `litGuide` from `pointedGroup`; while the keys move the
-selection, the focused row picks the group. A tree that doesn't, as a file
-tree, keeps every guide shown, with no stubs.
+**Every guide shows, faint.** The guides take the muted grey at 12%, so the
+glyphs and names read first and the guides only tie them together; the tree's
+shape reads without the pointer, and nothing fades in or out with it. A file
+tree's guides are the same.
 
 **A stack's line has no marks.** A stack's branches hang off its caption's
 guide as any group's rows do, the line running past them and ending in a tail

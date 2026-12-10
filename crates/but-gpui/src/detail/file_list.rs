@@ -1209,7 +1209,7 @@ impl Detail {
                     .flex_1()
                     .min_w_0()
                     .gap(dp(6.))
-                    .child(folder_icon(theme, cx))
+                    .child(folder_icon(false, cx))
                     .child(
                         div()
                             .flex_none()
