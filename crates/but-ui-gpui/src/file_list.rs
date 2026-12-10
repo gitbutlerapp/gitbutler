@@ -504,7 +504,8 @@ const STEP_GAP: f32 = 4.;
 /// - The row has no ⋯: its menu opens with a right-click, which the host handles on the row, so
 ///   the last cell always says what happened and the letters read down the list.
 /// - `selected` grounds the row; `focused`, while its list holds the selection focus, makes that
-///   solid, with the row's contents inverted.
+///   solid, with the row's contents inverted. `key_focused`, while the keys move the selection,
+///   shows a directory's chevron in its folder's place, as the pointer does.
 #[derive(IntoElement)]
 pub struct FileListItem {
     id: ElementId,
@@ -527,6 +528,7 @@ pub struct FileListItem {
     selected: bool,
     joined: (bool, bool),
     focused: bool,
+    key_focused: bool,
     inert: bool,
     marks: Option<AnyElement>,
     status_tooltip: Option<SharedString>,
@@ -557,6 +559,7 @@ pub fn file_list_item(id: impl Into<ElementId>, name: impl Into<SharedString>) -
         selected: false,
         joined: (false, false),
         focused: false,
+        key_focused: false,
         inert: false,
         marks: None,
         status_tooltip: None,
@@ -666,6 +669,11 @@ impl FileListItem {
     }
 
     /// Can't be acted on right now, or an action on it is running: faded, and it takes no clicks.
+    pub fn key_focused(mut self, focused: bool) -> Self {
+        self.key_focused = focused;
+        self
+    }
+
     pub fn inert(mut self, inert: bool) -> Self {
         self.inert = inert;
         self
@@ -738,7 +746,8 @@ impl FileListItem {
             Some(folded) => folder_icon(!folded, cx).into_any_element(),
             None => file_icon(&self.name, cx).into_any_element(),
         });
-        // A directory's chevron takes its folder's place under the pointer.
+        // A directory's chevron takes its folder's place under the pointer or the keys.
+        let key_focused = self.key_focused;
         let chevron = (self.folded).map(|folded| {
             div()
                 .absolute()
@@ -746,7 +755,7 @@ impl FileListItem {
                 .flex()
                 .items_center()
                 .justify_center()
-                .opacity(0.)
+                .when(!key_focused, |el| el.opacity(0.))
                 .group_hover(ROW, |s| s.opacity(1.))
                 .child(toggle(
                     folded,
@@ -765,7 +774,8 @@ impl FileListItem {
                 faded(h_flex().flex_none())
                     .text_color(theme.subtle_foreground)
                     .when(chevron.is_some(), |el| {
-                        el.group_hover(ROW, |s| s.opacity(0.))
+                        el.when(key_focused, |el| el.opacity(0.))
+                            .group_hover(ROW, |s| s.opacity(0.))
                     })
                     .child(mark),
             )

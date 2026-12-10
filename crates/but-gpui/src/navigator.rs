@@ -815,8 +815,8 @@ impl Navigator {
     ) -> Self {
         let filter = cx.new(|cx| TextInput::new("Filter", false, cx));
         let subscriptions = vec![
-            // While the keys move the selection, the selected row picks the group whose guides
-            // show, until the pointer moves over the rows again. Observed, as the keymap takes a
+            // While the keys move the selection, the selected row shows its chevron, until the
+            // pointer moves over the rows again. Observed, as the keymap takes a
             // bound key before any listener on the rows hears it.
             cx.observe_keystrokes(|this, _, window, cx| {
                 if !this.keys_point && this.focus.contains_focused(window, cx) {
