@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { stories } from "../stories/stories.ts";
 import { Button } from "./Button.tsx";
 import { Icon } from "./Icon.tsx";
+import { ContextMenu, MenuItem, MenuSection } from "./Menu.tsx";
 import { MetaCount, MetaStatus } from "./MetaCount.tsx";
 import { EmptyState } from "./EmptyState.tsx";
 import {
@@ -391,18 +392,18 @@ const travellers = [
 	{ name: "blogerator", meta: undefined },
 ] as const;
 
-/** The eye on a project's glyph, which moves it to the other side, showing what a press does:
- * closed while it shows, as a press hides it, and open while it's hidden. */
-const travelEye = (name: string, hidden: boolean, onPress: (from: HTMLElement) => void) => (
-	<Tooltip content={hidden ? "Unhide project" : "Hide project"}>
+/** The open eye on a hidden project's glyph, which puts it back among the cards. A shown
+ * project hides from its menu, as its glyph folds its card. */
+const travelEye = (name: string, onPress: (from: HTMLElement) => void) => (
+	<Tooltip content="Unhide project">
 		<Button
 			variant="ghost"
 			size="small"
 			iconOnly
-			aria-label={`${hidden ? "Show" : "Hide"} ${name}`}
+			aria-label={`Show ${name}`}
 			onClick={(event) => onPress(event.currentTarget)}
 		>
-			<Icon name={hidden ? "eye" : "eye-closed"} />
+			<Icon name="eye" />
 		</Button>
 	</Tooltip>
 );
@@ -543,12 +544,12 @@ const HideAndShow: FC = () => {
 	const [hidden, setHidden] = useState<ReadonlySet<string>>(
 		new Set(["ASCII editor", "berlin-brutalism", "blogerator"]),
 	);
-	const toggle = (name: string, from: HTMLElement) => {
+	const toggle = (name: string, from: HTMLElement | null) => {
 		const hiding = !hidden.has(name);
 		const next = new Set(hidden);
 		if (hiding) next.add(name);
 		else next.delete(name);
-		const el = from.closest<HTMLElement>("[data-hide-and-show]");
+		const el = from?.closest<HTMLElement>("[data-hide-and-show]");
 		const still = globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches;
 		if (!el || still) return setHidden(next);
 		// Its own moves only: the names' fades are CSS animations of their own.
@@ -558,15 +559,38 @@ const HideAndShow: FC = () => {
 		flushSync(() => setHidden(next));
 		slide(el, before, name, hiding);
 	};
-	const row = (project: (typeof travellers)[number], isHidden: boolean) => (
-		<RepoItem
-			name={project.name}
-			folded
-			onToggleFolded={() => {}}
-			meta={project.meta}
-			glyphAction={travelEye(project.name, isHidden, (from) => toggle(project.name, from))}
-		/>
-	);
+	const row = (project: (typeof travellers)[number], isHidden: boolean) =>
+		isHidden ? (
+			<RepoItem
+				name={project.name}
+				folded
+				onToggleFolded={() => {}}
+				meta={project.meta}
+				glyphAction={travelEye(project.name, (from) => toggle(project.name, from))}
+			/>
+		) : (
+			<ContextMenu
+				aria-label={`${project.name} actions`}
+				trigger={
+					<RepoItem name={project.name} folded onToggleFolded={() => {}} meta={project.meta} />
+				}
+			>
+				<MenuSection>
+					<MenuItem
+						onClick={() =>
+							toggle(
+								project.name,
+								document.querySelector<HTMLElement>(
+									`[data-flip="project-${CSS.escape(project.name)}"]`,
+								),
+							)
+						}
+					>
+						Hide project
+					</MenuItem>
+				</MenuSection>
+			</ContextMenu>
+		);
 	const shown = travellers.filter((project) => !hidden.has(project.name));
 	const tucked = travellers.filter((project) => hidden.has(project.name));
 	return (
@@ -610,9 +634,9 @@ const HideAndShow: FC = () => {
 };
 
 /**
- * Mock, hide and show in motion: press a project's eye (its glyph, under the pointer) and it goes
- * across to the hidden projects' card, or back up among the cards, from where it was to where it
- * lands. The cards it leaves close over its room and the card it goes to opens for it, at the same
+ * Mock, hide and show in motion: hide a project from its menu (a right-click on its card's
+ * heading), or press a hidden one's eye (its glyph, under the pointer), and it goes across to the
+ * hidden projects' card, or back up among the cards, from where it was to where it lands. The cards it leaves close over its room and the card it goes to opens for it, at the same
  * time, each sliding as itself rather than as a picture of itself, so nothing stretches or fades
  * into anything else. Hiding, its card's edge gives way as it becomes a part of the hidden card.
  */

@@ -3253,35 +3253,25 @@ impl Navigator {
         let glyph = div()
             .text_12()
             .child(project_glyph_at(store, id, style.muted(), 14., theme));
-        // Whether the project shows among the cards, as but-ui-react's RepoItem `glyphAction`
-        // marks it: the glyph turns into a ghost eye while the pointer is on the glyph, showing
-        // what a press does: closed on a shown project, which it hides, and open on a hidden
-        // one, which it shows. The row's
-        // menu and the keys (h, l) do the same. Its press doesn't select the row, and while
-        // something is being moved it's only part of the row, which a press puts the move at.
+        // A hidden project's glyph, as but-ui-react's RepoItem `glyphAction`, turns into an
+        // open ghost eye while the pointer is on it, which shows the project among the cards. A
+        // shown project hides from its menu or the keys (h) only, as its glyph folds its card.
+        // Its press doesn't select the row, and while something is being moved it's only part
+        // of the row, which a press puts the move at.
         let moving = store.moving.is_some();
-        let (eye_icon, tooltip) = match expanded {
-            true => (Icon::EyeClosed, "Hide project"),
-            false => (Icon::Eye, "Unhide project"),
-        };
-        let eye = icon_button(
-            ElementId::Name(format!("{}-{id}", if expanded { "unwatch" } else { "watch" }).into()),
-            eye_icon,
-        )
-        .small()
-        .style(ButtonStyle::Ghost)
-        .inverted(style.solid)
-        .tooltip(tooltip)
-        .when(!moving, |el| {
-            let id = id.clone();
-            // The row moves to the other card, from under the pointer.
-            el.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.store.update(cx, |store, cx| match expanded {
-                    true => store.set_expanded(&id, false, cx),
-                    false => store.show_project(&id, cx),
-                });
-            }))
-        });
+        let eye = icon_button(ElementId::Name(format!("watch-{id}").into()), Icon::Eye)
+            .small()
+            .style(ButtonStyle::Ghost)
+            .inverted(style.solid)
+            .tooltip("Unhide project")
+            .when(!moving, |el| {
+                let id = id.clone();
+                // The row moves to the cards, from under the pointer.
+                el.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.store
+                        .update(cx, |store, cx| store.show_project(&id, cx));
+                }))
+            });
         let eye = div()
             .flex_none()
             .when(!moving, |el| {
@@ -3381,7 +3371,7 @@ impl Navigator {
             false => row,
         };
         // Unfolded in the drawer, its heading's bare, as 🍑 But UI's.
-        let row = match open_here {
+        let row = match expanded || open_here {
             true => row,
             false => row.glyph_action(eye),
         };
