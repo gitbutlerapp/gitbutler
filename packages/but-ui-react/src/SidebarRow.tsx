@@ -64,9 +64,7 @@ type RowProps = {
 	split?: ReactNode;
 	/** A small ghost icon `Button` that stands in for the row's glyph only while the pointer is on
 	 * the glyph, or the keys are on the button: passing over the row shows nothing, and nothing on
-	 * the row moves when it comes. A project's eye, which hides or shows it, is one. Its glyph says
-	 * what a press does, as its tooltip does: a closed eye hides a shown project, an open one shows
-	 * a hidden one. */
+	 * the row moves when it comes. Its icon says what a press does, as its tooltip does. */
 	glyphAction?: ReactNode;
 } & useRender.ComponentProps<"div">;
 

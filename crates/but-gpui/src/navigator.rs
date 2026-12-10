@@ -3249,35 +3249,11 @@ impl Navigator {
         let needs_update = target.is_some_and(|t| t.needs_update());
         // Every project wears one, the glyph's outline until one's picked, so their names line
         // up, as but-ui-react's RepoItem: in a row glyph's 14 points, an emoji a little smaller
-        // than the text. A watched project's card folds from it, still watched.
+        // than the text. A project's card or drawer row folds from it, as any row does, so it goes
+        // between the cards and the drawer from its menu only (and back with Expand's keys).
         let glyph = div()
             .text_12()
             .child(project_glyph_at(store, id, style.muted(), 14., theme));
-        // A hidden project's glyph, as but-ui-react's RepoItem `glyphAction`, turns into an
-        // open ghost eye while the pointer is on it, which shows the project among the cards. A
-        // shown project hides from its menu or the keys (h) only, as its glyph folds its card.
-        // Its press doesn't select the row, and while something is being moved it's only part
-        // of the row, which a press puts the move at.
-        let moving = store.moving.is_some();
-        let eye = icon_button(ElementId::Name(format!("watch-{id}").into()), Icon::Eye)
-            .small()
-            .style(ButtonStyle::Ghost)
-            .inverted(style.solid)
-            .tooltip("Unhide project")
-            .when(!moving, |el| {
-                let id = id.clone();
-                // The row moves to the cards, from under the pointer.
-                el.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.store
-                        .update(cx, |store, cx| store.show_project(&id, cx));
-                }))
-            });
-        let eye = div()
-            .flex_none()
-            .when(!moving, |el| {
-                el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            })
-            .child(eye);
         // In the drawer, how many branches and worktrees it has, as the cards would list them.
         let held = workspace.filter(|_| !expanded && !open_here).map(|ws| {
             let branches = (ws.lanes.iter()).flat_map(|lane| &lane.branches).count();
@@ -3369,11 +3345,6 @@ impl Navigator {
         let row = match expanded && needs_update {
             true => row.action(self.target_update_button(id, target, style.solid, cx)),
             false => row,
-        };
-        // Unfolded in the drawer, its heading's bare, as 🍑 But UI's.
-        let row = match expanded || open_here {
-            true => row,
-            false => row.glyph_action(eye),
         };
         Some(
             (style.draw(row, 0.))
