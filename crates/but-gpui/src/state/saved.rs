@@ -613,6 +613,9 @@ pub struct Prefs {
     pub focus_outline: bool,
     /// The terminals open on every project aren't listed under the navigator.
     pub hide_terminal_overview: bool,
+    /// Nothing marks commits as unread: no bars on the rows, no glow as one arrives. Opening
+    /// them still counts them as read, so turning the marks back on shows only what wasn't.
+    pub hide_unread: bool,
     /// What the terminal overview lists its terminals under.
     pub terminal_grouping: TerminalGrouping,
     /// Commit and branch pages list the messages first among their files, in place of their
