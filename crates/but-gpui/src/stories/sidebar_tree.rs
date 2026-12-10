@@ -823,11 +823,10 @@ impl RenderOnce for GuidedTree {
                     let holds = !node.children.is_empty();
                     let folded = holds.then(|| shut.contains(node.id));
                     let row = (node.row)(&theme, folded).depth(*depth, guides);
-                    let row = match holds {
+                    match holds {
                         true => row.on_toggle(toggle(node.id)),
                         false => row,
-                    };
-                    row
+                    }
                 })
                 .collect();
             // Unread rows one after another join into one line, as the navigator's do.
