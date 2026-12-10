@@ -216,9 +216,9 @@ pub(crate) struct RowStyle<'a> {
     /// The keys are on the row as they move the selection: a row that folds shows its chevron
     /// in its glyph's place, as under the pointer.
     keyed: bool,
-    /// Whether the row above drew an unread bar, which this row's joins up to, and whether
+    /// Whether the rows above and below draw an unread bar, which this row's joins, and whether
     /// this one draws one, as [`Self::draw`] finds it.
-    unread: Option<&'a Cell<(bool, bool)>>,
+    unread: Option<&'a Cell<((bool, bool), bool)>>,
 }
 
 /// What a row of a split carries for it: the map in its split cell, and before its counts the
@@ -457,9 +457,9 @@ impl<'a> RowStyle<'a> {
         };
         let row = match self.unread {
             Some(unread) => {
-                let (above, _) = unread.get();
-                unread.set((above, row.is_unread()));
-                row.unread_joins_above(above)
+                let (joins, _) = unread.get();
+                unread.set((joins, row.is_unread()));
+                row.unread_joins(joins.0, joins.1)
             }
             None => row,
         };
@@ -2394,12 +2394,16 @@ impl Navigator {
         let solid = selected && store.dragging.is_none() && self.keys.on_row_of(&self.list());
         let split = RefCell::new(self.split_of(item, selected && solid, theme, cx));
         // Unread rows one after another join into one line. The rows draw top down, so the row
-        // above is drawn already, or was last time when it's out of view.
-        let unread_above = ix.checked_sub(1).and_then(|above| match rows.get(above) {
-            Some(Row::Item(above)) => self.unread_rows.borrow().get(above).copied(),
-            _ => None,
-        });
-        let unread = Cell::new((unread_above.unwrap_or(false), false));
+        // above is drawn already, and the row below was last time, which a fold's frames keep
+        // up to date as they go.
+        let unread_at = |at: Option<usize>| match at.and_then(|at| rows.get(at)) {
+            Some(Row::Item(other)) => {
+                (self.unread_rows.borrow().get(other).copied()).unwrap_or(false)
+            }
+            _ => false,
+        };
+        let joins = (unread_at(ix.checked_sub(1)), unread_at(Some(ix + 1)));
+        let unread = Cell::new((joins, false));
         let style = RowStyle {
             theme,
             selected,

@@ -104,7 +104,7 @@ pub struct SidebarRow {
     linked: bool,
     busy: bool,
     unread: bool,
-    unread_above: bool,
+    unread_joins: (bool, bool),
     quiet: bool,
     glyph: Option<AnyElement>,
     glyph_action: Option<AnyElement>,
@@ -140,7 +140,7 @@ pub fn sidebar_row(id: impl Into<ElementId>) -> SidebarRow {
         linked: false,
         busy: false,
         unread: false,
-        unread_above: false,
+        unread_joins: (false, false),
         quiet: false,
         glyph: None,
         glyph_action: None,
@@ -281,11 +281,13 @@ impl SidebarRow {
         self.unread
     }
 
-    /// The row above is unread too: unread rows one after another make one line, so this row's
-    /// bar reaches up to the middle of the row above, over the end of its bar, as but-ui-react's
-    /// rows join theirs. The row above is as tall as this one, as rows of a tree are.
-    pub fn unread_joins_above(mut self, above: bool) -> Self {
-        self.unread_above = above;
+    /// The rows above and below are unread too: unread rows one after another make one line, as
+    /// but-ui-react's do. Joined below, this row's bar runs to its own bottom edge, so a run
+    /// stays one line while a fold clips each of its rows; joined above, it reaches up to the
+    /// middle of the row above, over the end of that row's bar, so it joins even when the row
+    /// above drew before knowing. Rows of a tree are as tall as one another.
+    pub fn unread_joins(mut self, above: bool, below: bool) -> Self {
+        self.unread_joins = (above, below);
         self
     }
 
@@ -745,18 +747,22 @@ impl SidebarRow {
             // glyph or a guide; a bar, not a dot, which could pass for a mark on the guides. On
             // the card's ground, so it keeps its colour on a selected row.
             .when(self.unread, |el| {
-                let bar = div().absolute().w(dp(2.)).left(dp(-8.));
-                let bar = match self.unread_above {
-                    true => bar
-                        .top(dp(-theme.sizes.control / 2.))
-                        .h(dp(theme.sizes.control + 7.))
-                        .rounded_br(dp(1.)),
-                    false => bar
-                        .top(relative(0.5))
-                        .mt(dp(-7.))
-                        .h(dp(14.))
-                        .rounded_r(dp(1.)),
-                };
+                let (above, below) = self.unread_joins;
+                let half = theme.sizes.control / 2.;
+                let bar = div()
+                    .absolute()
+                    .w(dp(2.))
+                    .left(dp(-8.))
+                    .top(dp(match above {
+                        true => -half,
+                        false => half - 7.,
+                    }))
+                    .bottom(dp(match below {
+                        true => 0.,
+                        false => half - 7.,
+                    }))
+                    .when(!above, |bar| bar.rounded_tr(dp(1.)))
+                    .when(!below, |bar| bar.rounded_br(dp(1.)));
                 el.child(bar.bg(theme.derived.unread_dot))
             })
     }

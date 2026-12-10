@@ -836,9 +836,7 @@ impl RenderOnce for GuidedTree {
             let depths: Vec<usize> = shown.iter().map(|(_, depth, _)| *depth).collect();
             let at = pointed.and_then(|id| shown.iter().position(|(node, _, _)| node.id == id));
             let lit = pointed_group(&depths, at);
-            // Unread rows one after another join into one line, as the navigator's do.
-            let unread_above = std::cell::Cell::new(false);
-            let rows: Vec<AnyElement> = (shown.iter().zip(guides).zip(lit))
+            let rows: Vec<_> = (shown.iter().zip(guides).zip(lit))
                 .map(|(((node, depth, _), guides), lit)| {
                     let holds = !node.children.is_empty();
                     let folded = holds.then(|| shut.contains(node.id));
@@ -846,14 +844,21 @@ impl RenderOnce for GuidedTree {
                         .depth(*depth, guides)
                         .pointer_guides(true)
                         .lit_guide(lit);
-                    let row = row.unread_joins_above(unread_above.get());
-                    unread_above.set(row.is_unread());
                     let row = match holds {
                         true => row.on_toggle(toggle(node.id)),
                         false => row,
                     };
-                    row.build(&theme)
-                        .on_hover(point(Some(node.id)))
+                    (node.id, row)
+                })
+                .collect();
+            // Unread rows one after another join into one line, as the navigator's do.
+            let unread: Vec<bool> = rows.iter().map(|(_, row)| row.is_unread()).collect();
+            let unread_at = |at: Option<usize>| at.and_then(|at| unread.get(at)) == Some(&true);
+            let rows: Vec<AnyElement> = (rows.into_iter().enumerate())
+                .map(|(ix, (id, row))| {
+                    row.unread_joins(unread_at(ix.checked_sub(1)), unread_at(Some(ix + 1)))
+                        .build(&theme)
+                        .on_hover(point(Some(id)))
                         .into_any_element()
                 })
                 .collect();
