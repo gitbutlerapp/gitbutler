@@ -109,7 +109,9 @@ pub fn worktrees_with_state(
     repo: &gix::Repository,
     db: &mut DbHandle,
 ) -> Result<Vec<WorktreeEntry>> {
-    if repo.kind() == gix::repository::Kind::LinkedWorkTree {
+    // Not `repo.kind()`: it classifies by path, and so mistakes a submodule initialized in a
+    // linked worktree (`.git/worktrees/<name>/modules/<submodule>`) for a linked worktree.
+    if repo.git_dir() != repo.common_dir() {
         anyhow::bail!(
             "worktree state must be read from the main worktree - \
              a linked-worktree context has its own database, letting adoption \
