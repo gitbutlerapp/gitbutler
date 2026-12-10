@@ -10,10 +10,10 @@ use std::time::Instant;
 
 use but_tty::Status;
 use gpui::{
-    AnimationExt as _, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity,
-    FocusHandle, Focusable, Hsla, ListAlignment, ListOffset, ListState, Modifiers, MouseButton,
-    MouseDownEvent, PathBuilder, Pixels, Point, Role, SharedString, Stateful, Subscription, Task,
-    Window, actions, canvas, div, fill, list, point, prelude::*, relative,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable,
+    Hsla, ListAlignment, ListOffset, ListState, Modifiers, MouseButton, MouseDownEvent,
+    PathBuilder, Pixels, Point, Role, SharedString, Stateful, Subscription, Task, Window, actions,
+    canvas, div, fill, list, point, prelude::*, relative,
 };
 
 use crate::app::{AddProject, AppHandle, UpdateFromTarget};
@@ -41,9 +41,8 @@ use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{
     BLINK, Button, ButtonStyle, HEADER_HEIGHT, Icon, MetaCountType, Tooltip, WINDOW_CONTROLS_WIDTH,
     above_drag, blink_once, button, commit_title, count_badge, dp, empty_state_tidy, faint, field,
-    field_leading, fixed, focus_ring, glow_once, guide_end_in, guide_in, guide_stub_in, h_flex,
-    icon_at, icon_button, meta_count_on, plural, review, section_label, small_icon, switch_spring,
-    v_flex,
+    field_leading, fixed, focus_ring, glow_once, guide_end_in, guide_in, h_flex, icon_at,
+    icon_button, meta_count_on, plural, review, section_label, small_icon, v_flex,
 };
 use crate::ui::{
     CommitPlace, Fold as RowFold, MetaStatusVariant, PullRequestState, SidebarRow, SplitCell,
@@ -149,13 +148,6 @@ actions!(
         FocusFilter
     ]
 );
-
-/// A row the pointer is on, of the cards or of the drawer, by its index there.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Pointed {
-    Cards(usize),
-    Drawer(usize),
-}
 
 /// A project's branch by its full ref, `None` for an unnamed one.
 type BranchKey = (ProjectId, Option<FullName>);
@@ -735,10 +727,8 @@ pub struct Navigator {
     /// The first item the filter found, which Enter in it selects.
     first_hit: Option<Selection>,
     pointer_over: bool,
-    /// The row the pointer was last on, which picks the group of rows whose guides show.
-    pointed: Option<Pointed>,
     /// The keys moved the selection since the pointer last moved over the rows: the selected
-    /// row picks the group whose guides show, and shows its chevron.
+    /// row shows its chevron.
     keys_point: bool,
     /// Where the pointer last moved to over the rows, to tell a move from one GPUI sends again.
     pointer_at: Option<Point<Pixels>>,
@@ -956,7 +946,6 @@ impl Navigator {
             filter,
             first_hit: None,
             pointer_over: false,
-            pointed: None,
             keys_point: false,
             pointer_at: None,
             scope: None,
@@ -2023,23 +2012,9 @@ impl Navigator {
         let (first, last) = card_ends(&self.built.rows, ix);
         let solid = self.solid_at(ix, cx);
         let levels = self.guides_at(ix);
-        let lit = self.lit_guide(false, ix, cx);
-        // Each set of the row's guides, as a sliding row draws them under and over it, fades by
-        // a name of its own.
-        let row_id = match key {
-            Some(key) => {
-                let mut hasher = std::hash::DefaultHasher::new();
-                std::hash::Hash::hash(key, &mut hasher);
-                std::hash::Hasher::finish(&hasher)
-            }
-            None => ix as u64,
-        };
-        let drawn = std::cell::Cell::new(0u64);
         let guides = || {
             let tip = self.built.tips.get(ix).copied().unwrap_or_default();
-            let id = row_id.wrapping_mul(8).wrapping_add(drawn.get());
-            drawn.set(drawn.get() + 1);
-            row_guides(&levels, lit, tip, solid, id, theme)
+            row_guides(&levels, tip, solid, theme)
         };
         // The card dragged by its heading is edged as what's moving is where it would land.
         let held = (self.built.held_card.as_ref()).is_some_and(|card| card.contains(&ix));
@@ -2275,65 +2250,21 @@ impl Navigator {
             .child(row)
             .on_mouse_move(
                 cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
-                    this.point(Pointed::Cards(ix), event.position, cx)
+                    this.point(event.position, cx)
                 }),
             )
             .into_any_element()
     }
 
-    /// The pointer moved over `row`, to `at`: it picks the group whose guides show, and the
-    /// keys no longer do. GPUI sends a move where the pointer is again as rows redraw under
-    /// it, which leaves the keys the group.
-    fn point(&mut self, row: Pointed, at: Point<Pixels>, cx: &mut Context<Self>) {
+    /// The pointer moved to `at` over the rows: the keys no longer show the selected row's
+    /// chevron. GPUI sends a move where the pointer is again as rows redraw under it, which
+    /// leaves it to the keys.
+    fn point(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         let moved = self.pointer_at.replace(at) != Some(at);
-        if !moved && self.keys_point {
-            return;
-        }
-        if self.pointed != Some(row) || self.keys_point {
-            self.pointed = Some(row);
+        if moved && self.keys_point {
             self.keys_point = false;
             cx.notify();
         }
-    }
-
-    /// The row heading the group whose guides show, in the drawer or the cards: the group of
-    /// the row the pointer's on, or while the keys move the selection, the selected row's, as
-    /// but-ui-react's `pointedGroup` has it. None until the pointer is on the rows.
-    fn guide_head(&self, drawer: bool, cx: &App) -> Option<usize> {
-        let (rows, depths) = match drawer {
-            true => (&self.built.drawer.rows, &self.built.drawer.depths),
-            false => (&self.built.rows, &self.built.depths),
-        };
-        let pointed = match self.keys_point {
-            true => {
-                let store = self.store.read(cx);
-                let shown =
-                    (self.scoped_selection.clone()).unwrap_or_else(|| store.selection.clone());
-                let shown = shown.as_ref()?;
-                let ix = rows
-                    .iter()
-                    .position(|row| matches!(row, Row::Item(item) if item == shown))?;
-                (self.keys.on_row_of(&self.list())).then_some(ix)?
-            }
-            false => match (self.pointer_over, self.pointed?) {
-                (true, Pointed::Cards(ix)) if !drawer => ix,
-                (true, Pointed::Drawer(ix)) if drawer => ix,
-                _ => return None,
-            },
-        };
-        crate::ui::pointed_head(depths, Some(pointed))
-    }
-
-    /// Which of row `ix`'s guides shows, in the drawer or the cards: the one hanging from the
-    /// head of the group [`Self::guide_head`] finds, on each row of the group and the rows
-    /// under those.
-    fn lit_guide(&self, drawer: bool, ix: usize, cx: &App) -> Option<usize> {
-        let head = self.guide_head(drawer, cx)?;
-        let guides = match drawer {
-            true => self.built.drawer.guides.get(ix)?,
-            false => self.built.guides.get(ix)?,
-        };
-        guides.iter().position(|guide| guide.from == head)
     }
 
     /// Item row `ix` of `rows`, the cards' or the drawer's.
@@ -3162,10 +3093,7 @@ impl Navigator {
             .map(|guide| guide.at)
             .collect();
         let tip = drawer.tips.get(ix).copied().unwrap_or_default();
-        let lit = self.lit_guide(true, ix, cx);
-        // Named apart from the cards' rows.
-        let id = (ix as u64) | (1 << 63);
-        let guides = row_guides(&levels, lit, tip, self.solid_in(rows, ix, cx), id, theme);
+        let guides = row_guides(&levels, tip, self.solid_in(rows, ix, cx), theme);
         let row = div().relative().child(el).children(guides);
         let row = match folding {
             Some((height, closing)) => clipped(row, dp(height), closing),
@@ -3193,7 +3121,7 @@ impl Navigator {
             .child(row)
             .on_mouse_move(
                 cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
-                    this.point(Pointed::Drawer(ix), event.position, cx)
+                    this.point(event.position, cx)
                 }),
             );
         match shift != 0. {
@@ -5070,44 +4998,27 @@ fn card_of(rows: &[Row], selection: &Selection) -> Option<std::ops::Range<usize>
 }
 
 /// A guide for each level a row is under, at `levels`, joining those of the rows above and below
-/// into one line, as but.dev's sidebar draws them. The last level, as the row's `tip` says,
-/// ends in a tail where the row ends it. A stack's branches take no mark on its line. On a row
-/// selected on the solid fill they're in the fill's own guide ink, as SidebarRow's. The cards
-/// and the drawer both draw a row's guides with this.
-///
-/// The sidebar shows one group's guides at a time: only the `lit` level shows, fading in and
-/// out over the medium transition by `id`, which says which row and which of its guide sets
-/// it is, and on a stack's branch whose own guide it is, a stub off the line into its glyph.
+/// into one line, as but.dev's sidebar draws them, faint, so the glyphs and names read first. The
+/// last level, as the row's `tip` says, ends in a tail where the row ends it. A stack's branches
+/// take no mark on its line. On a row selected on the solid fill they're in the fill's own guide
+/// ink, as SidebarRow's. The cards and the drawer both draw a row's guides with this.
 fn row_guides<'a>(
     levels: &'a [f32],
-    lit: Option<usize>,
     tip: Tip,
     solid: bool,
-    id: u64,
     theme: &'a Theme,
 ) -> impl Iterator<Item = AnyElement> + 'a {
     let color = match solid {
         true => theme.derived.inverse_guide,
-        false => theme.border_subtle,
+        false => theme.derived.guide,
     };
     (levels.iter().enumerate()).map(move |(level, at)| {
         let innermost = level + 1 == levels.len();
-        let on = lit == Some(level);
-        let line = match innermost && tip.ends {
+        match innermost && tip.ends {
             true => guide_end_in(*at, color, theme),
             false => guide_in(*at, color),
-        };
-        let stub = (on && innermost && tip.chained && !tip.ends).then(|| guide_stub_in(*at, color));
-        let key = id.wrapping_mul(31).wrapping_add(level as u64);
-        div()
-            .absolute()
-            .inset_0()
-            .child(line)
-            .children(stub)
-            .with_spring(("row-guide", key), switch_spring(on), |el, phase| {
-                el.opacity(phase.interpolate_clamped(0., 1.))
-            })
-            .into_any_element()
+        }
+        .into_any_element()
     })
 }
 

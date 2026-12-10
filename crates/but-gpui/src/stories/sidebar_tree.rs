@@ -12,8 +12,8 @@ use crate::theme::Theme;
 use crate::ui::{
     ButtonStyle, CommitPlace, Fold, Icon, MetaCountType, MetaStatusVariant, PullRequestState,
     SidebarRow, branch_item, button, chain_guides, commit_item, dp, icon_at, machine_item,
-    machine_status, meta_count, meta_status, more_item, pointed_group, repo_item, row_divider,
-    stack_caption, uncommitted_item, upstream_item, v_flex, worktree_item,
+    machine_status, meta_count, meta_status, more_item, repo_item, row_divider, stack_caption,
+    uncommitted_item, upstream_item, v_flex, worktree_item,
 };
 
 /// Draws a row, told whether it's folded while it holds others.
@@ -730,10 +730,9 @@ fn deep_repository() -> Vec<Node> {
     ]
 }
 
-/// What a tree holds between frames: what's folded, and the row the pointer's on.
+/// What a tree holds between frames: what's folded.
 struct TreeState {
     folded: HashSet<&'static str>,
-    pointed: Option<&'static str>,
 }
 
 /// The card's header: a machine's, over its repositories, or a repository's, over its rows.
@@ -745,8 +744,8 @@ enum Header {
 
 /// A card of repositories laid out as a host lays them out, as the stories' `layOut`: each
 /// repository's rows flattened, skipping what's folded, its guides from that list, a stack's
-/// branches chained on the line they hang from, and lit for the group under the pointer
-/// (`pointed_group`). Every row that holds others folds from its glyph.
+/// branches chained on the line they hang from. Every row that holds others folds from its
+/// glyph.
 #[derive(IntoElement)]
 struct GuidedTree {
     id: &'static str,
@@ -761,12 +760,8 @@ impl RenderOnce for GuidedTree {
         let folded = self.folded;
         let state = window.use_keyed_state(ElementId::Name(self.id.into()), cx, |_, _| TreeState {
             folded: folded.iter().copied().collect(),
-            pointed: None,
         });
-        let (shut, pointed) = {
-            let state = state.read(cx);
-            (state.folded.clone(), state.pointed)
-        };
+        let shut = state.read(cx).folded.clone();
         let toggle = |id: &'static str| {
             let state = state.clone();
             move |window: &mut Window, cx: &mut App| {
@@ -776,15 +771,6 @@ impl RenderOnce for GuidedTree {
                     }
                 });
                 window.refresh();
-            }
-        };
-        let point = |id: Option<&'static str>| {
-            let state = state.clone();
-            move |hovered: &bool, window: &mut Window, cx: &mut App| {
-                if *hovered {
-                    state.update(cx, |state, _| state.pointed = id);
-                    window.refresh();
-                }
             }
         };
         let header_id = match self.header {
@@ -805,8 +791,7 @@ impl RenderOnce for GuidedTree {
         }
         .fold(fold(header_folded))
         .on_toggle(toggle(header_id))
-        .build(&theme)
-        .on_hover(point(None));
+        .build(&theme);
         let repositories = match header_folded {
             true => Vec::new(),
             false => (self.repositories)(),
@@ -833,32 +818,25 @@ impl RenderOnce for GuidedTree {
                 .map(|(_, depth, stacked)| (*depth, *stacked))
                 .collect();
             let guides = chain_guides(&chained);
-            let depths: Vec<usize> = shown.iter().map(|(_, depth, _)| *depth).collect();
-            let at = pointed.and_then(|id| shown.iter().position(|(node, _, _)| node.id == id));
-            let lit = pointed_group(&depths, at);
-            let rows: Vec<_> = (shown.iter().zip(guides).zip(lit))
-                .map(|(((node, depth, _), guides), lit)| {
+            let rows: Vec<_> = (shown.iter().zip(guides))
+                .map(|((node, depth, _), guides)| {
                     let holds = !node.children.is_empty();
                     let folded = holds.then(|| shut.contains(node.id));
-                    let row = (node.row)(&theme, folded)
-                        .depth(*depth, guides)
-                        .pointer_guides(true)
-                        .lit_guide(lit);
+                    let row = (node.row)(&theme, folded).depth(*depth, guides);
                     let row = match holds {
                         true => row.on_toggle(toggle(node.id)),
                         false => row,
                     };
-                    (node.id, row)
+                    row
                 })
                 .collect();
             // Unread rows one after another join into one line, as the navigator's do.
-            let unread: Vec<bool> = rows.iter().map(|(_, row)| row.is_unread()).collect();
+            let unread: Vec<bool> = rows.iter().map(|row| row.is_unread()).collect();
             let unread_at = |at: Option<usize>| at.and_then(|at| unread.get(at)) == Some(&true);
             let rows: Vec<AnyElement> = (rows.into_iter().enumerate())
-                .map(|(ix, (id, row))| {
+                .map(|(ix, row)| {
                     row.unread_joins(unread_at(ix.checked_sub(1)), unread_at(Some(ix + 1)))
                         .build(&theme)
-                        .on_hover(point(Some(id)))
                         .into_any_element()
                 })
                 .collect();
@@ -867,7 +845,6 @@ impl RenderOnce for GuidedTree {
                 .children(rows)
                 .when(ix != last, |el| el.child(row_divider(&theme)))
         });
-        let leave = state.clone();
         v_flex()
             .id(self.id)
             .w(dp(334.))
@@ -879,19 +856,13 @@ impl RenderOnce for GuidedTree {
             .bg(theme.background)
             .gap(dp(1.))
             .p(dp(8.))
-            .on_hover(move |hovered, window, cx| {
-                if !*hovered {
-                    leave.update(cx, |state, _| state.pointed = None);
-                    window.refresh();
-                }
-            })
             .child(header)
             .when(!header_folded, |el| el.child(row_divider(&theme)))
             .children(blocks)
     }
 }
 
-/// The trees of `SidebarRow.stories.tsx` that fold and show one group's guides at a time.
+/// The trees of `SidebarRow.stories.tsx` that fold, every guide shown.
 pub(super) const EXAMPLES: [Example; 3] = [
     Example {
         id: "components-sidebarrow--folding",

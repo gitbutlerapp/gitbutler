@@ -344,8 +344,6 @@ pub(super) struct Rows {
     pub(super) tips: Vec<Tip>,
     pub(super) moving: Vec<Option<Moving>>,
     /// How many guides were open as each row was pushed: a row is under the last one of them.
-    /// The group a row picks for the guides to show is worked out from these
-    /// ([`crate::ui::pointed_head`]).
     pub(super) depths: Vec<usize>,
     /// Where the rows under each guide in `open` start.
     starts: Vec<usize>,
@@ -378,8 +376,6 @@ pub(super) struct Drawer {
     pub(super) insets: Vec<f32>,
     pub(super) guides: Vec<Vec<Guide>>,
     pub(super) tips: Vec<Tip>,
-    /// How deep each row sits, as [`Rows::depths`] has it.
-    pub(super) depths: Vec<usize>,
     /// Where each row is in the fold of a project unfolding or folding here, as [`Rows`] has it.
     pub(super) moving: Vec<Option<Moving>>,
     /// The folds of the projects listed, as [`Rows::folds`] has them.
@@ -685,7 +681,6 @@ impl Navigator {
             insets: cards.insets,
             guides: cards.guides,
             tips: cards.tips,
-            depths: cards.depths,
             moving: cards.moving,
             folds: cards.folds,
         }

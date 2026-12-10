@@ -96,6 +96,9 @@ pub struct Derived {
     /// dark fill only, as a faint light edge on it reads fainter than a dark edge on a light one;
     /// 35% reads as the coloured outlines' edges do there.
     pub inverse_input: Hsla,
+    /// `muted-foreground` at 12%: a tree's guide, as but-ui-react's `--guide-color`, faint so
+    /// the glyphs and names read first.
+    pub guide: Hsla,
     /// `inverse-muted-foreground` at 40%: a tree's guide on a solid selection, as
     /// but-ui-react's `--guide-color` there.
     pub inverse_guide: Hsla,
@@ -195,6 +198,7 @@ impl Derived {
                 true => 0.35,
                 false => 0.26,
             }),
+            guide: c.muted_foreground.opacity(0.12),
             inverse_guide: c.inverse_muted_foreground.opacity(0.4),
             inverse_node: c.inverse_muted_foreground.opacity(0.7),
             joined_line_on_solid: c.inverse_foreground.opacity(0.08),

@@ -2613,7 +2613,6 @@ impl Navigator {
             insets,
             guides,
             tips,
-            depths,
             moving,
             drawer,
             ..
@@ -2630,7 +2629,6 @@ impl Navigator {
             insets,
             guides,
             tips,
-            depths,
             moving,
             drawer,
             row_keys,

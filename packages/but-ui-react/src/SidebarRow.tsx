@@ -19,10 +19,6 @@ type RowProps = {
 	/** How each level's guide draws on this row, outermost first: work them out with
 	 * `treeGuides` (treeGuides.ts) from the rows the tree shows, since a row can't see the rows after it. */
 	guides?: Guides;
-	/** In a tree that shows its guides for one group at a time (`data-guides="pointer"` on the
-	 * tree), the level whose guide this row lights: the pointed group's, as `pointedGroup`
-	 * (treeGuides.ts) works it out. A stack's branch's own guide, lit, takes a stub into its glyph. */
-	litGuide?: number;
 	/** Gives the row a chevron, in its glyph's place under the pointer: `true` while its children
 	 * are hidden. Leave it out on a leaf. `"empty"` on a row that could hold children and has none
 	 * yet, such as a branch without commits: it shows no chevron, and its name and glyph fade, so
@@ -71,13 +67,12 @@ type RowProps = {
 const Steps: FC<{
 	depth: number;
 	guides?: Guides;
-	litGuide?: number;
 	folded: boolean | "empty" | undefined;
 	onToggleFolded: (() => void) | undefined;
 	name: string;
 	/** The row itself is the button that folds, so the chevron only says which way it is. */
 	rowFolds?: boolean;
-}> = ({ depth, guides, litGuide, folded, onToggleFolded, name, rowFolds = false }) =>
+}> = ({ depth, guides, folded, onToggleFolded, name, rowFolds = false }) =>
 	depth > 0 || folded !== undefined ? (
 		<span className={styles.steps}>
 			{Array.from({ length: depth }, (_, level) => {
@@ -91,9 +86,7 @@ const Steps: FC<{
 							styles.step,
 							styles.guide,
 							(kind === "last" || kind === "nodeLast") && styles.guideLast,
-							kind === "node" && styles.guideNode,
 							kind === "none" && styles.guideNone,
-							level === litGuide && styles.guideLit,
 						)}
 						aria-hidden
 					/>
@@ -193,7 +186,6 @@ const Row: FC<
 	unread,
 	depth = 0,
 	guides,
-	litGuide,
 	folded,
 	onToggleFolded,
 	selected = false,
@@ -228,7 +220,6 @@ const Row: FC<
 					<Steps
 						depth={depth}
 						guides={guides}
-						litGuide={litGuide}
 						folded={folded}
 						onToggleFolded={onToggleFolded}
 						name={name}
@@ -691,7 +682,6 @@ export const StackCaption: FC<
 		RowProps,
 		| "depth"
 		| "guides"
-		| "litGuide"
 		| "folded"
 		| "onToggleFolded"
 		| "meta"
@@ -774,9 +764,8 @@ export const MoreItem: FC<
 		expanded?: boolean;
 		depth?: number;
 		guides?: Guides;
-		litGuide?: number;
 	} & useRender.ComponentProps<"button">
-> = ({ label, expanded = false, depth = 0, guides, litGuide, render, ...props }) =>
+> = ({ label, expanded = false, depth = 0, guides, render, ...props }) =>
 	useRender({
 		// oxlint-disable-next-line jsx_a11y/control-has-associated-label -- Labelled by its children.
 		render: render ?? <button type="button" />,
@@ -788,7 +777,6 @@ export const MoreItem: FC<
 					<Steps
 						depth={depth}
 						guides={guides}
-						litGuide={litGuide}
 						folded={undefined}
 						onToggleFolded={undefined}
 						name={label}
@@ -1168,15 +1156,7 @@ export const OperationItem: FC<
 		said?: boolean;
 	} & Omit<
 		RowProps,
-		| "depth"
-		| "guides"
-		| "litGuide"
-		| "folded"
-		| "onToggleFolded"
-		| "meta"
-		| "actions"
-		| "busy"
-		| "glyphAction"
+		"depth" | "guides" | "folded" | "onToggleFolded" | "meta" | "actions" | "busy" | "glyphAction"
 	>
 > = ({ title, icon, kind, iconTooltip, said = true, tooltip, ...props }) => {
 	const glyph = (
@@ -1211,8 +1191,7 @@ export const OperationItem: FC<
  * @import import { LoadingItem } from "@gitbutler/but-ui-react/SidebarRow.tsx";
  */
 export const LoadingItem: FC<
-	{ width: number } & Pick<RowProps, "depth" | "guides" | "litGuide"> &
-		Omit<ComponentProps<"div">, "children">
+	{ width: number } & Pick<RowProps, "depth" | "guides"> & Omit<ComponentProps<"div">, "children">
 > = ({ width, ...props }) => (
 	<Row
 		{...props}

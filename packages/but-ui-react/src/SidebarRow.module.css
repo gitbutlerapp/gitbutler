@@ -2,7 +2,8 @@
 	/* The end sits as far in from the row's edge as a small button in it does from its top and
 	   bottom. */
 	--row-end: calc((var(--but-size-control) - var(--but-size-control-sm)) / 2);
-	--guide-color: color-mix(in srgb, var(--but-muted-foreground) 20%, transparent);
+	/* Faint, so the glyphs and names read first and the guides only tie them together. */
+	--guide-color: color-mix(in srgb, var(--but-muted-foreground) 12%, transparent);
 
 	display: flex;
 	position: relative;
@@ -186,35 +187,6 @@
 
 .guideNone::before {
 	display: none;
-}
-
-/* A tree that shows its guides for one group at a time, `data-guides="pointer"` on it: the guides
-   fade out, and the pointed group's (`litGuide`) come up. A stack's branches take a stub off its
-   line into their glyphs, at their middles, ending as the last one's tail does; other rows don't. */
-:where([data-guides="pointer"]) .guide::before,
-:where([data-guides="pointer"]) .guide::after {
-	opacity: 0;
-	transition: opacity var(--but-transition-medium);
-}
-
-:where([data-guides="pointer"]) .guideLit::before,
-:where([data-guides="pointer"]) .guideLit::after {
-	opacity: 1;
-}
-
-:where([data-guides="pointer"]) .guideLit.guideNode:not(:has(~ .guide))::after {
-	position: absolute;
-	height: 1px;
-	inset-block: calc(50% - 0.5px) auto;
-	inset-inline: calc(50% + 0.5px) -3px;
-	background-color: var(--guide-color);
-	content: "";
-}
-
-:where([data-guides="pointer"])
-	.steps:has(+ .icon)
-	> .guideLit.guideNode:not(:has(~ .guide))::after {
-	inset-inline-end: 0;
 }
 
 /* Faded, so the glyph after it reads first; it comes up under the pointer. */

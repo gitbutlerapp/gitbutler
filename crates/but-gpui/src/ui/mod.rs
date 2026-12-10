@@ -358,22 +358,9 @@ pub fn guide_end_in(at: f32, color: Hsla, theme: &Theme) -> Div {
         )
 }
 
-/// How far a tail, or a lit guide's stub, reaches from its guide's middle towards the glyph of
-/// the row it turns into: 3px short of it.
+/// How far a tail reaches from its guide's middle towards the glyph of the row it turns into:
+/// 3px short of it.
 pub const GUIDE_REACH: f32 = 6.;
-
-/// A lit guide's stub, in a tree that shows its guides for one group at a time, as
-/// but-ui-react's: off the guide at `at` into the row's glyph, at its middle, as far as a tail.
-pub fn guide_stub_in(at: f32, color: Hsla) -> Div {
-    div()
-        .absolute()
-        .top(relative(0.5))
-        .mt(dp(-0.5))
-        .h(fixed(1.))
-        .left(dp(at + 0.5))
-        .w(dp(GUIDE_REACH - 0.5))
-        .bg(color)
-}
 
 /// A fold's glyph in a step as wide as a branch's chevron: a chevron, down while `open` and
 /// turning as that changes (see [`fold::chevron`]), or with nothing to fold (`None`) a dash at

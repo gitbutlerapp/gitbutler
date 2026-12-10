@@ -52,36 +52,3 @@ export const treeGuides = (
 		return guides;
 	});
 };
-
-/**
- * The guide each row lights in a tree that shows its guides for one group at a time: the group
- * under the pointer, or the focused row's while the keys move the selection (`pointed`, an index
- * into `rows`). An open row's group is the rows under it; any other row's is the rows beside it,
- * under its parent. Each row of the group, and each row under those, lights the group's level;
- * the rest light none. A top-level row that isn't open has no group. Give each row its entry as
- * `litGuide`, and put `data-guides="pointer"` on the tree, which hides the guides that aren't lit.
- *
- * @import import { pointedGroup } from "@gitbutler/but-ui-react/treeGuides.ts";
- */
-export const pointedGroup = (
-	rows: ReadonlyArray<{ depth: number }>,
-	pointed: number | undefined,
-): Array<number | undefined> => {
-	const lit = rows.map((): number | undefined => undefined);
-	const row = pointed === undefined ? undefined : rows[pointed];
-	if (pointed === undefined || row === undefined) return lit;
-	const opens = (rows[pointed + 1]?.depth ?? 0) > row.depth;
-	// The group's head: the open row itself, else the row it sits under.
-	let head = pointed;
-	if (!opens) {
-		if (row.depth === 0) return lit;
-		do head--;
-		while (head >= 0 && (rows[head]?.depth ?? 0) >= row.depth);
-	}
-	const level = opens ? row.depth : row.depth - 1;
-	for (let index = head + 1; index < rows.length; index++) {
-		if ((rows[index]?.depth ?? 0) <= level) break;
-		lit[index] = level;
-	}
-	return lit;
-};

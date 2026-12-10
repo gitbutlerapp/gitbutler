@@ -118,8 +118,6 @@ pub struct SidebarRow {
     split: Option<AnyElement>,
     split_room: bool,
     stack: bool,
-    lit_guide: Option<usize>,
-    pointer_guides: bool,
     key_focused: bool,
 }
 
@@ -154,8 +152,6 @@ pub fn sidebar_row(id: impl Into<ElementId>) -> SidebarRow {
         split: None,
         split_room: false,
         stack: false,
-        lit_guide: None,
-        pointer_guides: false,
         key_focused: false,
     }
 }
@@ -166,22 +162,6 @@ impl SidebarRow {
     pub fn depth(mut self, depth: usize, guides: Vec<Guide>) -> Self {
         self.depth = depth;
         self.guides = guides;
-        self
-    }
-
-    /// In a tree that shows its guides for one group at a time ([`Self::pointer_guides`]), the
-    /// level whose guide this row lights: the pointed group's, as [`pointed_group`] works it
-    /// out. A stack's branch's own guide, lit, takes a stub into its glyph.
-    pub fn lit_guide(mut self, level: Option<usize>) -> Self {
-        self.lit_guide = level;
-        self
-    }
-
-    /// The row is in a tree that shows its guides for one group at a time, as React's
-    /// `data-guides="pointer"` on the tree: its guides that aren't lit ([`Self::lit_guide`])
-    /// fade out, and the lit one fades in. A tree that doesn't keeps every guide shown.
-    pub fn pointer_guides(mut self, on: bool) -> Self {
-        self.pointer_guides = on;
         self
     }
 
@@ -444,7 +424,7 @@ impl SidebarRow {
         let guide_color = if self.solid {
             theme.derived.inverse_guide
         } else {
-            theme.border_subtle
+            theme.derived.guide
         };
         // A row with nothing in it yet fades its name and glyph to the subtle grey, so the rows
         // with something in them stand out.
@@ -485,19 +465,13 @@ impl SidebarRow {
             let fold_step =
                 fold_step.or_else(|| fold_room.then(|| h_flex().flex_none().w(dp(12.))));
             let levels = self.depth;
-            // How far past its step the last guide's tail, or a lit guide's stub, reaches: to
-            // the step's end before a glyph, which sits 3px on; a pixel on before a chevron's
-            // step; 3px on before a name.
+            // How far past its step the last guide's tail reaches: to the step's end before a
+            // glyph, which sits 3px on; a pixel on before a chevron's step; 3px on before a name.
             let tail = match (has_glyph, fold_step.is_some()) {
                 (true, _) => 0.,
                 (false, true) => 1.,
                 (false, false) => 3.,
             };
-            let stub = match has_glyph {
-                true => 0.,
-                false => 3.,
-            };
-            let (pointer_guides, lit_guide) = (self.pointer_guides, self.lit_guide);
             h_flex()
                 .flex_none()
                 .self_stretch()
@@ -508,24 +482,12 @@ impl SidebarRow {
                 .children((0..levels).map(|level| {
                     let kind = self.guides.get(level).copied().unwrap_or(Guide::Line);
                     let innermost = level + 1 == levels;
-                    let lit = lit_guide == Some(level);
-                    let step = crate::file_list::guide(
+                    crate::file_list::guide(
                         kind,
                         if innermost { tail } else { 1. },
                         radius,
                         guide_color,
-                    );
-                    match pointer_guides {
-                        false => step.into_any_element(),
-                        true => {
-                            // A stack's branches take a stub off its line into their glyphs, at
-                            // their middles; the last keeps its tail. Other groups' rows don't.
-                            let stubbed = lit && innermost && kind == Guide::Node;
-                            let step =
-                                step.when(stubbed, |el| el.child(guide_stub(stub, guide_color)));
-                            fade_guide(step, ("guide", level), lit)
-                        }
-                    }
+                    )
                 }))
                 .children(fold_step)
         });
@@ -829,28 +791,6 @@ fn fold_step(
             }
         }
     }
-}
-
-/// A lit guide's stub, in a tree that shows its guides for one group at a time: off the line
-/// into the row's glyph at its middle, `past` the step's end, as the last row's tail ends.
-fn guide_stub(past: f32, color: Hsla) -> Div {
-    div()
-        .absolute()
-        .top(relative(0.5))
-        .mt(dp(-0.5))
-        .h(fixed(1.))
-        .left(dp(6.5))
-        .w(dp(12. - 6.5 + past))
-        .bg(color)
-}
-
-/// A guide that fades in while `lit` and out while not, over the medium transition, as React's
-/// pointer guides fade with the pointer. A row drawn for the first time starts as it is.
-pub fn fade_guide(step: Div, id: impl Into<ElementId>, lit: bool) -> AnyElement {
-    step.with_spring(id, switch_spring(lit), |el, phase| {
-        el.opacity(phase.interpolate_clamped(0., 1.))
-    })
-    .into_any_element()
 }
 
 /// The chevron of a row that folds from its glyph: over the glyph, centred on it, in the

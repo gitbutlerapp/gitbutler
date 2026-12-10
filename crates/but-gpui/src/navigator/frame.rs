@@ -29,9 +29,6 @@ pub(super) struct Built {
     pub(super) guides: Vec<Vec<Guide>>,
     /// How each row meets its innermost guide: see [`Tip`].
     pub(super) tips: Vec<Tip>,
-    /// How deep each row sits, which picks the group whose guides show: see
-    /// [`Navigator::guide_head`].
-    pub(super) depths: Vec<usize>,
     /// Each row's place in the fold it moves with, while one does.
     pub(super) moving: Vec<Option<Moving>>,
     /// Each row's key, to tell which rows a reorder moved.
@@ -286,7 +283,6 @@ impl Navigator {
             insets,
             guides,
             tips,
-            depths,
             moving,
             drawer,
             first_hit,
@@ -296,7 +292,6 @@ impl Navigator {
         self.sync_list(rows, insets, drawer, window, cx);
         self.built.guides = guides;
         self.built.tips = tips;
-        self.built.depths = depths;
         self.first_hit = first_hit;
     }
 

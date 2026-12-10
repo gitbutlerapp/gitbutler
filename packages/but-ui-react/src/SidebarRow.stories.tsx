@@ -27,7 +27,7 @@ import {
 	Repository,
 	update,
 } from "./story-assets/workspaceTree.tsx";
-import { pointedGroup, treeGuides, type Guides } from "./treeGuides.ts";
+import { treeGuides, type Guides } from "./treeGuides.ts";
 
 const core = (node: string) =>
 	`https://www.figma.com/design/cqdnAotT8n9op8WGYLOHg4/%F0%9F%8D%91-But-UI?node-id=${node}`;
@@ -464,8 +464,6 @@ export const DividedHeader = meta.story({
 type Place = {
 	depth: number;
 	guides: Guides;
-	litGuide: number | undefined;
-	onPointerEnter: () => void;
 };
 /** A row that opens: whether it is folded, and how to fold it. */
 type Fold = { folded?: boolean; onToggleFolded?: () => void };
@@ -481,14 +479,11 @@ type TreeNode = {
 
 /** Lays the tree out as the flat list of rows it is drawn as, skipping what is folded, and gives
  * each row its guides from that list with `treeGuides`: a stack's branches `chained` on the line
- * they hang from. The tree shows its guides for the group under the pointer: the row the pointer
- * is on (`pointed`, by its id) picks the group with `pointedGroup`, and each row lights its level
- * of it (`litGuide`). */
+ * they hang from. */
 const layOut = (
 	nodes: ReadonlyArray<TreeNode>,
 	folded: ReadonlySet<string>,
 	toggle: (id: string) => void,
-	pointer: { pointed: string | undefined; point: (id: string | undefined) => void },
 ): Array<ReactNode> => {
 	const shown: Array<{ node: TreeNode; depth: number; stacked: boolean }> = [];
 	const visit = (list: ReadonlyArray<TreeNode>, depth: number, stacked: boolean) => {
@@ -500,17 +495,10 @@ const layOut = (
 	};
 	visit(nodes, 0, false);
 	const guides = treeGuides(shown.map(({ depth, stacked }) => ({ depth, chained: stacked })));
-	const pointedIndex = shown.findIndex(({ node }) => node.id === pointer.pointed);
-	const lit = pointedGroup(shown, pointedIndex === -1 ? undefined : pointedIndex);
 	return shown.map(({ node, depth }, index) => (
 		<Fragment key={node.id}>
 			{node.row(
-				{
-					depth,
-					guides: guides[index] ?? [],
-					litGuide: lit[index],
-					onPointerEnter: () => pointer.point(node.id),
-				},
+				{ depth, guides: guides[index] ?? [] },
 				node.children === undefined
 					? {}
 					: { folded: folded.has(node.id), onToggleFolded: () => toggle(node.id) },
@@ -801,7 +789,6 @@ const FoldingCard: FC = () => {
 		() => new Set(["ios-push-handoff", "pr-377", "pr-292", "resume-on-laptop", "daemon-idle-cpu"]),
 	);
 	const [machineFolded, setMachineFolded] = useState(false);
-	const [pointed, point] = useState<string>();
 	const toggle = (id: string) =>
 		setFolded((current) => {
 			const next = new Set(current);
@@ -809,45 +796,40 @@ const FoldingCard: FC = () => {
 			return next;
 		});
 	return (
-		<div data-guides="pointer" onPointerLeave={() => point(undefined)}>
-			<Card
-				label="pavel--macbook-pro-2"
-				header={
-					<MachineItem
-						name="pavel--macbook-pro-2"
-						online
-						onPointerEnter={() => point(undefined)}
-						folded={machineFolded}
-						onToggleFolded={() => setMachineFolded(!machineFolded)}
-						icon={<Icon name="laptop" />}
-						meta={
-							machineFolded && (
-								<>
-									<MetaCount type="repos">2</MetaCount>
-									{since("8m")}
-								</>
-							)
-						}
-					/>
-				}
-			>
-				{!machineFolded &&
-					repositories.map((repository, index) => (
-						<Repository key={repository.id} last={index === repositories.length - 1}>
-							{layOut([repository], folded, toggle, { pointed, point })}
-						</Repository>
-					))}
-			</Card>
-		</div>
+		<Card
+			label="pavel--macbook-pro-2"
+			header={
+				<MachineItem
+					name="pavel--macbook-pro-2"
+					online
+					folded={machineFolded}
+					onToggleFolded={() => setMachineFolded(!machineFolded)}
+					icon={<Icon name="laptop" />}
+					meta={
+						machineFolded && (
+							<>
+								<MetaCount type="repos">2</MetaCount>
+								{since("8m")}
+							</>
+						)
+					}
+				/>
+			}
+		>
+			{!machineFolded &&
+				repositories.map((repository, index) => (
+					<Repository key={repository.id} last={index === repositories.length - 1}>
+						{layOut([repository], folded, toggle)}
+					</Repository>
+				))}
+		</Card>
 	);
 };
 
 /**
  * Every row that holds others folds, its chevron in its glyph's place under the pointer; a branch
- * with no commits yet shows none. The guides show for the group under the pointer
- * (`data-guides="pointer"`, `litGuide` from `pointedGroup`), a stub off a stack's line into each
- * of its branches, and the last row's tail into its glyph (`guides`), which the host works out
- * from the tree.
+ * with no commits yet shows none. Every guide shows, faint, and the last row's tail turns into its
+ * glyph (`guides`), which the host works out from the tree.
  */
 export const Folding = meta.story({
 	render: () => <FoldingCard />,
@@ -977,9 +959,7 @@ const deepRepository: ReadonlyArray<TreeNode> = [
 	{
 		id: "r3-stack",
 		stack: true,
-		row: (place, fold) => (
-			<StackCaption {...place} {...fold} count={3} tip="feat: stubs off the group's line" />
-		),
+		row: (place, fold) => <StackCaption {...place} {...fold} count={3} tip="feat: faint guides" />,
 		children: [
 			{
 				id: "pr-412",
@@ -987,13 +967,13 @@ const deepRepository: ReadonlyArray<TreeNode> = [
 					<BranchItem
 						{...place}
 						{...fold}
-						title="feat: stubs off the group's line"
+						title="feat: faint guides"
 						pr={{ number: 412, state: "open" }}
 						meta={<MetaStatus variant="working">CI</MetaStatus>}
 						actions={push(2)}
 					/>
 				),
-				children: commits("pr-412", ["feat: stubs", "feat: light the group's line"], 2),
+				children: commits("pr-412", ["feat: faint guides", "feat: one guide colour"], 2),
 			},
 			{
 				id: "pr-405",
@@ -1095,7 +1075,6 @@ const RepositoryCard: FC<{
 }> = ({ name, nodes, initiallyFolded }) => {
 	const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set(initiallyFolded));
 	const [repoFolded, setRepoFolded] = useState(false);
-	const [pointed, point] = useState<string>();
 	const toggle = (id: string) =>
 		setFolded((current) => {
 			const next = new Set(current);
@@ -1103,21 +1082,18 @@ const RepositoryCard: FC<{
 			return next;
 		});
 	return (
-		<div data-guides="pointer" onPointerLeave={() => point(undefined)}>
-			<RepoCard
-				label={name}
-				header={
-					<RepoItem
-						name={name}
-						folded={repoFolded}
-						onToggleFolded={() => setRepoFolded(!repoFolded)}
-						onPointerEnter={() => point(undefined)}
-					/>
-				}
-			>
-				{!repoFolded && layOut(nodes, folded, toggle, { pointed, point })}
-			</RepoCard>
-		</div>
+		<RepoCard
+			label={name}
+			header={
+				<RepoItem
+					name={name}
+					folded={repoFolded}
+					onToggleFolded={() => setRepoFolded(!repoFolded)}
+				/>
+			}
+		>
+			{!repoFolded && layOut(nodes, folded, toggle)}
+		</RepoCard>
 	);
 };
 
