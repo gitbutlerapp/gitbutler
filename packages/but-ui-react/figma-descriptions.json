@@ -138,7 +138,7 @@
 	"229:2700": {
 		"component": "FolderIcon",
 		"file": "FolderIcon.tsx",
-		"description": "The folder mark, wherever a folder is named: the workspace header and every directory row in the file tree, closed, or `open` while its contents show. It's drawn as a file's mark is, in the file icons' grey, in the same 14px box, so files and folders line up down a tree.\n\nCode: FolderIcon in @gitbutler/but-ui-react/FolderIcon.tsx"
+		"description": "The folder mark, wherever a folder is named: the workspace header and every directory row in the file tree, closed, or `open` while its contents show. It sits in the 14px box a file's mark has, so files and folders line up down a tree. Callers may size it with CSS.\n\nIn Figma: The drawing shows the light theme's teal; the code takes each stop from the accent, so the folder follows the accent setting and both themes.\n\nCode: FolderIcon in @gitbutler/but-ui-react/FolderIcon.tsx"
 	},
 	"4791:4201": {
 		"component": "GroupLabel",

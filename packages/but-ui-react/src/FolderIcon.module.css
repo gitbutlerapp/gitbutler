@@ -1,0 +1,20 @@
+/*
+ * Each stop is the accent taken lighter or darker in OKLCH, keeping its hue, so the folder
+ * follows the accent setting and the theme. On the light theme's teal they land on the
+ * drawing's #99d5d5 and #10bbbc (front), #82cfcf and #106e6e (back).
+ */
+.frontTop {
+	stop-color: oklch(from var(--but-primary) calc(l + 0.241) calc(c * 0.606) h);
+}
+
+.frontBottom {
+	stop-color: oklch(from var(--but-primary) calc(l + 0.127) calc(c * 1.195) h);
+}
+
+.backTop {
+	stop-color: oklch(from var(--but-primary) calc(l + 0.213) calc(c * 0.755) h);
+}
+
+.backBottom {
+	stop-color: oklch(from var(--but-primary) calc(l - 0.102) calc(c * 0.788) h);
+}

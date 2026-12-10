@@ -34,8 +34,8 @@ branch without commits, shows no chevron, and its name and glyph fade to the
 subtle grey, so the rows with something in them stand out; nothing at its end
 says so in words. A row with no glyph, a group's label, keeps its chevron in a step of its
 own before its name. A file tree's folders fold from their icons the same way,
-and the icon says which way a folder is: `folder` closed, `folder-open` open,
-in the file icons' grey.
+and `FolderIcon` says which way a folder is, closed or `open`, in a gradient
+taken from the accent.
 
 **A file tree's checkboxes come first in the row.** Before the icon, 6px from it,
 always shown, so each box indents with what it checks: a folder's stands for
