@@ -171,7 +171,7 @@ impl SidebarRow {
 
     /// In a tree that shows its guides for one group at a time ([`Self::pointer_guides`]), the
     /// level whose guide this row lights: the pointed group's, as [`pointed_group`] works it
-    /// out. The row's own guide, lit, takes a stub into its glyph.
+    /// out. A stack's branch's own guide, lit, takes a stub into its glyph.
     pub fn lit_guide(mut self, level: Option<usize>) -> Self {
         self.lit_guide = level;
         self
@@ -518,10 +518,9 @@ impl SidebarRow {
                     match pointer_guides {
                         false => step.into_any_element(),
                         true => {
-                            // Each row of the group takes a stub off the line into its glyph,
-                            // at its middle; the last keeps its tail.
-                            let stubbed =
-                                lit && innermost && matches!(kind, Guide::Line | Guide::Node);
+                            // A stack's branches take a stub off its line into their glyphs, at
+                            // their middles; the last keeps its tail. Other groups' rows don't.
+                            let stubbed = lit && innermost && kind == Guide::Node;
                             let step =
                                 step.when(stubbed, |el| el.child(guide_stub(stub, guide_color)));
                             fade_guide(step, ("guide", level), lit)

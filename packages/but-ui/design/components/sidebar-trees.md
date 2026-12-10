@@ -45,8 +45,9 @@ from the rows it shows, never by hand; a file tree takes them the same way.
 **The sidebar shows one group's guides at a time.** The guides stay out of the
 way until the pointer is on the tree, and then only the group under it shows: an
 open row's rows, or the rows beside the one the pointer is on, with the rows
-under those. Each row of the group takes a short stub off the line into its
-glyph, and the last its tail, so the group reads as one. They fade in and out
+under those. A stack's branches each take a short stub off its line into their
+glyphs, and the last its tail, so the stack reads as one chain; other groups'
+rows take none, the line running past them. They fade in and out
 with the pointer, never snapping. A host puts `data-guides="pointer"` on the tree
 and gives each row its `litGuide` from `pointedGroup`; while the keys move the
 selection, the focused row picks the group. A tree that doesn't, as a file

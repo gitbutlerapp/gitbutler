@@ -845,8 +845,9 @@ const FoldingCard: FC = () => {
 /**
  * Every row that holds others folds, its chevron in its glyph's place under the pointer; a branch
  * with no commits yet shows none. The guides show for the group under the pointer
- * (`data-guides="pointer"`, `litGuide` from `pointedGroup`), a stub off the line into each of its
- * rows, and the last row's tail into its glyph (`guides`), which the host works out from the tree.
+ * (`data-guides="pointer"`, `litGuide` from `pointedGroup`), a stub off a stack's line into each
+ * of its branches, and the last row's tail into its glyph (`guides`), which the host works out
+ * from the tree.
  */
 export const Folding = meta.story({
 	render: () => <FoldingCard />,

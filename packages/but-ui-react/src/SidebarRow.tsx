@@ -21,7 +21,7 @@ type RowProps = {
 	guides?: Guides;
 	/** In a tree that shows its guides for one group at a time (`data-guides="pointer"` on the
 	 * tree), the level whose guide this row lights: the pointed group's, as `pointedGroup`
-	 * (treeGuides.ts) works it out. The row's own guide, lit, takes a stub into its glyph. */
+	 * (treeGuides.ts) works it out. A stack's branch's own guide, lit, takes a stub into its glyph. */
 	litGuide?: number;
 	/** Gives the row a chevron, in its glyph's place under the pointer: `true` while its children
 	 * are hidden. Leave it out on a leaf. `"empty"` on a row that could hold children and has none
@@ -91,6 +91,7 @@ const Steps: FC<{
 							styles.step,
 							styles.guide,
 							(kind === "last" || kind === "nodeLast") && styles.guideLast,
+							kind === "node" && styles.guideNode,
 							kind === "none" && styles.guideNone,
 							level === litGuide && styles.guideLit,
 						)}

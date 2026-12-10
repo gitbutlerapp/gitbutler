@@ -321,11 +321,14 @@ pub(super) struct Guide {
 }
 
 /// How a row's innermost guide meets it: whether the row ends it, the last under it, turning
-/// into its glyph. A stack's branches take no mark on its line, which a dot would make read as
-/// unread: the line runs past them and ends this way into the last, as any group's does.
+/// into its glyph, and whether it's a stack's branch, `chained` on its caption's line, which
+/// alone takes a stub off that line while it's lit. A stack's branches take no mark on its
+/// line, which a dot would make read as unread: the line runs past them and ends this way into
+/// the last, as any group's does.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct Tip {
     pub(super) ends: bool,
+    pub(super) chained: bool,
 }
 
 /// The rows as they're built, each with how far in it sits: a worktree's section and a
@@ -424,10 +427,19 @@ impl Rows {
     }
 
     pub(super) fn push(&mut self, row: Row) {
+        let chained = (self.open.last()).is_some_and(|guide| {
+            matches!(
+                self.rows.get(guide.from),
+                Some(Row::Item(Selection::Stack(..)) | Row::GhostStack(_))
+            )
+        });
         self.rows.push(row);
         self.insets.push(self.inset);
         self.guides.push(self.open.clone());
-        self.tips.push(Tip::default());
+        self.tips.push(Tip {
+            ends: false,
+            chained,
+        });
         self.depths.push(self.open.len());
         self.moving.push(None);
     }
@@ -1779,6 +1791,37 @@ on-unnamed: [Commit(Unnamed branch) in Main]
 outside: []
 
 "#]]
+        );
+    }
+}
+
+#[cfg(test)]
+mod chained_tests {
+    use super::{Row, Rows};
+    use crate::backend::model::build::{full, id};
+    use crate::state::{ProjectId, Selection};
+
+    #[test]
+    fn only_a_stacks_branches_are_chained_on_its_line() {
+        let p = ProjectId::from("p");
+        let branch = |name: &str| Row::Item(Selection::Branch(p.clone(), Some(full(name))));
+        let mut rows = Rows::new(28.);
+        rows.push(Row::Item(Selection::Stack(
+            p.clone(),
+            Some(full("refs/heads/b")),
+        )));
+        rows.open();
+        rows.push(branch("refs/heads/a"));
+        rows.open();
+        rows.push(Row::Item(Selection::Commit(p.clone(), id(1))));
+        rows.close();
+        rows.push(branch("refs/heads/b"));
+        rows.close();
+        let chained: Vec<bool> = rows.tips.iter().map(|tip| tip.chained).collect();
+        assert_eq!(
+            chained,
+            [false, true, false, true],
+            "the caption's branches take the stub, the branch's commit and the caption don't"
         );
     }
 }

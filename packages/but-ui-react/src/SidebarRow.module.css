@@ -189,8 +189,8 @@
 }
 
 /* A tree that shows its guides for one group at a time, `data-guides="pointer"` on it: the guides
-   fade out, and the pointed group's (`litGuide`) come up, each row of the group taking a stub off
-   the line into its glyph, at its middle, ending as the last row's tail does. */
+   fade out, and the pointed group's (`litGuide`) come up. A stack's branches take a stub off its
+   line into their glyphs, at their middles, ending as the last one's tail does; other rows don't. */
 :where([data-guides="pointer"]) .guide::before,
 :where([data-guides="pointer"]) .guide::after {
 	opacity: 0;
@@ -202,7 +202,7 @@
 	opacity: 1;
 }
 
-:where([data-guides="pointer"]) .guideLit:not(:has(~ .guide)):not(.guideLast, .guideNone)::after {
+:where([data-guides="pointer"]) .guideLit.guideNode:not(:has(~ .guide))::after {
 	position: absolute;
 	height: 1px;
 	inset-block: calc(50% - 0.5px) auto;
@@ -213,7 +213,7 @@
 
 :where([data-guides="pointer"])
 	.steps:has(+ .icon)
-	> .guideLit:not(:has(~ .guide)):not(.guideLast, .guideNone)::after {
+	> .guideLit.guideNode:not(:has(~ .guide))::after {
 	inset-inline-end: 0;
 }
 

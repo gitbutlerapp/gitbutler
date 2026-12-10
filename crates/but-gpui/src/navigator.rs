@@ -5077,7 +5077,7 @@ fn card_of(rows: &[Row], selection: &Selection) -> Option<std::ops::Range<usize>
 ///
 /// The sidebar shows one group's guides at a time: only the `lit` level shows, fading in and
 /// out over the medium transition by `id`, which says which row and which of its guide sets
-/// it is, and on the row whose own guide it is, a stub off the line into its glyph.
+/// it is, and on a stack's branch whose own guide it is, a stub off the line into its glyph.
 fn row_guides<'a>(
     levels: &'a [f32],
     lit: Option<usize>,
@@ -5097,7 +5097,7 @@ fn row_guides<'a>(
             true => guide_end_in(*at, color, theme),
             false => guide_in(*at, color),
         };
-        let stub = (on && innermost && !tip.ends).then(|| guide_stub_in(*at, color));
+        let stub = (on && innermost && tip.chained && !tip.ends).then(|| guide_stub_in(*at, color));
         let key = id.wrapping_mul(31).wrapping_add(level as u64);
         div()
             .absolute()
