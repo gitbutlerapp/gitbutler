@@ -112,3 +112,22 @@ EOF
 
   git tag conflicted-target $conflict_commit
 )
+
+git clone repo finish_merge
+(cd finish_merge
+  seq 15 > shared
+  git add shared && git commit -m shared
+  git update-ref refs/remotes/origin/main HEAD
+  git checkout -b other
+  sed 's/^15$/other/' shared > next && mv next shared
+  git add shared && git commit -m other
+  git checkout -b branchy main
+  sed 's/^1$/branchy/' shared > next && mv next shared
+  for path in text union binary; do echo base > "$path"; done
+  echo 'binary -merge' > .gitattributes
+  git add . && git commit -m files
+  echo 'union merge=union' >> .gitattributes
+  git commit -am attributes
+  git checkout -b gitbutler/workspace
+  git merge --no-ff other -m "GitButler Workspace Commit"
+)
