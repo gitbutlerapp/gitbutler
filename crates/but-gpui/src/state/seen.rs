@@ -109,11 +109,14 @@ fn was_seen(seen: &HashSet<String>, ids: [&str; 2]) -> bool {
 }
 
 impl Store {
+    /// Whether `commit` is news in `project`, which nothing marks while the marks are off.
     pub fn is_unread(&self, project: &str, commit: &impl Seeable) -> bool {
-        self.seen
-            .commits
-            .get(project)
-            .is_some_and(|seen| !was_seen(seen, commit.ids()))
+        !self.prefs.hide_unread
+            && self
+                .seen
+                .commits
+                .get(project)
+                .is_some_and(|seen| !was_seen(seen, commit.ids()))
     }
 
     /// Whether commit `id` showed up unread in the last [`GLOW`], so the rows listing it glow

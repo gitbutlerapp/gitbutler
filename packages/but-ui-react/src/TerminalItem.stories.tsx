@@ -110,9 +110,9 @@ export const InARepository = meta.story({
 });
 
 /**
- * The same terminals folded away. A terminal's own row takes no dot, as its status is what you
+ * The same terminals folded away. A terminal's own row takes no unread bar, as its status is what you
  * haven't seen, so while a fold hides it the most folded row says it: the main worktree carries the
- * dot for `codex`, which failed since you last opened it, and the worktree with an agent waiting
+ * bar for `codex`, which failed since you last opened it, and the worktree with an agent waiting
  * shows its robot in its age's place. One with only an agent at work adds nothing.
  */
 export const FoldedAway = meta.story({

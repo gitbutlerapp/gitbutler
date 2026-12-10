@@ -12,8 +12,11 @@ use gpui::{
 use crate::theme::Theme;
 use crate::*;
 
-/// Whether a row folds, as React's `folded`: a chevron in a step of its own before its glyph,
-/// pointing down while `Open`, or the dash of a row that could hold children and has none yet.
+/// Whether a row folds, as React's `folded`: a chevron, pointing down while `Open`, in the
+/// glyph's place while the pointer or the keys are on the row, and a press on the glyph folds.
+/// `Empty` on a row that could hold children and has none yet, as a branch without commits:
+/// no chevron, and its name and glyph fade to the subtle grey. A row with no glyph, as a group's
+/// label, keeps its chevron in a step of its own before its name, and `Empty` a dash there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fold {
     Open,
@@ -101,6 +104,7 @@ pub struct SidebarRow {
     linked: bool,
     busy: bool,
     unread: bool,
+    unread_joins: (bool, bool),
     quiet: bool,
     glyph: Option<AnyElement>,
     glyph_action: Option<AnyElement>,
@@ -114,6 +118,7 @@ pub struct SidebarRow {
     split: Option<AnyElement>,
     split_room: bool,
     stack: bool,
+    key_focused: bool,
 }
 
 /// A row with nothing on it yet: give it a glyph and its words.
@@ -133,6 +138,7 @@ pub fn sidebar_row(id: impl Into<ElementId>) -> SidebarRow {
         linked: false,
         busy: false,
         unread: false,
+        unread_joins: (false, false),
         quiet: false,
         glyph: None,
         glyph_action: None,
@@ -146,6 +152,7 @@ pub fn sidebar_row(id: impl Into<ElementId>) -> SidebarRow {
         split: None,
         split_room: false,
         stack: false,
+        key_focused: false,
     }
 }
 
@@ -158,7 +165,14 @@ impl SidebarRow {
         self
     }
 
-    /// Gives the row a chevron, or the dash of a row with nothing to unfold.
+    /// The keys are on the row, as they move the selection, React's `:focus-visible`: a row
+    /// that folds shows its chevron in its glyph's place, as under the pointer.
+    pub fn key_focused(mut self, focused: bool) -> Self {
+        self.key_focused = focused;
+        self
+    }
+
+    /// Gives the row a chevron, or makes it a row with nothing to unfold ([`Fold::Empty`]).
     pub fn fold(mut self, fold: Fold) -> Self {
         self.fold = Some(fold);
         self
@@ -235,9 +249,25 @@ impl SidebarRow {
         self
     }
 
-    /// Something changed since the row was last opened: a dot in its start padding.
+    /// Something changed since the row was last opened: a grey notch on its card's edge, out in
+    /// the card's 8px padding beside the row.
     pub fn unread(mut self, unread: bool) -> Self {
         self.unread = unread;
+        self
+    }
+
+    /// Whether [`Self::unread`] is on.
+    pub fn is_unread(&self) -> bool {
+        self.unread
+    }
+
+    /// The rows above and below are unread too: unread rows one after another make one line, as
+    /// but-ui-react's do. Joined below, this row's bar runs to its own bottom edge, so a run
+    /// stays one line while a fold clips each of its rows; joined above, it reaches up to the
+    /// middle of the row above, over the end of that row's bar, so it joins even when the row
+    /// above drew before knowing. Rows of a tree are as tall as one another.
+    pub fn unread_joins(mut self, above: bool, below: bool) -> Self {
+        self.unread_joins = (above, below);
         self
     }
 
@@ -300,7 +330,8 @@ impl SidebarRow {
     }
 
     /// Keeps a chevron's room with no chevron in it, for a row that folds while its folds are
-    /// set aside, as while a filter lists what it finds, so the row doesn't move.
+    /// set aside, as while a filter lists what it finds, so the row doesn't move. Only a row
+    /// with no glyph has a chevron's room; one with a glyph folds from it.
     pub fn fold_room(mut self) -> Self {
         self.fold_room = true;
         self
@@ -393,29 +424,33 @@ impl SidebarRow {
         let guide_color = if self.solid {
             theme.derived.inverse_guide
         } else {
-            theme.border_subtle
+            theme.derived.guide
+        };
+        // A row with nothing in it yet fades its name and glyph to the subtle grey, so the rows
+        // with something in them stand out.
+        let empty = self.fold == Some(Fold::Empty);
+        let faded = |ink: Ink| match empty {
+            true => Ink::Subtle,
+            false => ink,
         };
         let glyph = (self.glyph).or_else(|| {
             (self.icon).map(|(icon, px, ink)| {
                 icon_at(icon, px)
-                    .text_color(ink.of(inks))
+                    .text_color(faded(ink).of(inks))
                     .into_any_element()
             })
         });
-        // A row on a chain, a stack's branch, draws a dot on its parent's line, and keeps its
-        // glyph after it.
-        let own_node = (self.depth.checked_sub(1))
-            .and_then(|level| self.guides.get(level))
-            .is_some_and(|guide| matches!(guide, Guide::Node | Guide::NodeLast));
-        let node_mark = own_node.then(|| node_dot(self.solid, inks));
         let has_glyph = glyph.is_some() || self.busy;
-        let fold_room = self.fold_room && self.fold.is_none();
-        let inset = self.inset;
+        // A row with a glyph folds from it; one without keeps its chevron, or its dash, in a step
+        // of its own before its name.
+        let own_fold = self.fold.filter(|_| !has_glyph);
+        let fold_room = self.fold_room && self.fold.is_none() && !has_glyph;
         // In a tree that shows splits, a row without one keeps the cell's room: the end's gap,
         // the cell's own step and its 16px.
         let split_room = self.split_room && self.split.is_none();
-        let steps = (self.depth > 0 || self.fold.is_some() || fold_room).then(|| {
-            let fold_step = (self.fold).map(|fold| {
+        let radius = theme.shape.control;
+        let steps = (self.depth > 0 || own_fold.is_some() || fold_room).then(|| {
+            let fold_step = own_fold.map(|fold| {
                 let press = self.on_fold_press.clone();
                 fold_step(
                     &self.id,
@@ -430,27 +465,27 @@ impl SidebarRow {
             let fold_step =
                 fold_step.or_else(|| fold_room.then(|| h_flex().flex_none().w(dp(12.))));
             let levels = self.depth;
-            let last_step = fold_step.is_none();
-            let mut node_mark = node_mark;
+            // How far past its step the last guide's tail reaches: to the step's end before a
+            // glyph, which sits 3px on; a pixel on before a chevron's step; 3px on before a name.
+            let tail = match (has_glyph, fold_step.is_some()) {
+                (true, _) => 0.,
+                (false, true) => 1.,
+                (false, false) => 3.,
+            };
             h_flex()
                 .flex_none()
                 .self_stretch()
                 .gap(dp(4.))
-                // The glyph sits 6px after the last step; a row without one keeps a pixel.
-                .when(has_glyph, |el| el.mr(dp(6. - 8.)))
-                .when(!has_glyph && self.fold.is_none(), |el| el.mr(dp(1.)))
+                // The glyph's middle on the guide of the rows under it, 3px after the last step.
+                .when(has_glyph, |el| el.mr(dp(3. - 8.)))
+                .when(!has_glyph && fold_step.is_none(), |el| el.mr(dp(1.)))
                 .children((0..levels).map(|level| {
-                    let guide = self.guides.get(level).copied().unwrap_or(Guide::Line);
-                    if level + 1 == levels
-                        && let Some(dot) = node_mark.take()
-                    {
-                        return node_guide(guide == Guide::NodeLast, dot, guide_color);
-                    }
-                    // Into the glyph on the last step, 3px short of it; before a chevron, a pixel on.
+                    let kind = self.guides.get(level).copied().unwrap_or(Guide::Line);
+                    let innermost = level + 1 == levels;
                     crate::file_list::guide(
-                        guide,
-                        last_step && level + 1 == levels,
-                        theme.shape.control,
+                        kind,
+                        if innermost { tail } else { 1. },
+                        radius,
                         guide_color,
                     )
                 }))
@@ -458,6 +493,25 @@ impl SidebarRow {
         });
         let unstepped = steps.is_none();
         let glyph_action = self.glyph_action.filter(|_| !self.busy);
+        let has_action = glyph_action.is_some();
+        // A glyph that folds: the chevron takes its place under the pointer or the keys, and a
+        // press on it folds. Not a row with nothing to unfold.
+        let chevron = (self.fold)
+            .filter(|fold| has_glyph && *fold != Fold::Empty)
+            .map(|fold| {
+                glyph_chevron(
+                    &self.id,
+                    fold == Fold::Open,
+                    self.on_toggle.clone(),
+                    self.on_fold_press.clone(),
+                    self.row_folds,
+                    self.solid,
+                    self.key_focused,
+                    theme,
+                )
+            });
+        let folds_here = chevron.is_some();
+        let key_focused = self.key_focused;
         let glyph = match (self.busy, glyph) {
             (true, _) => Some(
                 icon_at(Icon::Clock, 14.)
@@ -466,6 +520,15 @@ impl SidebarRow {
             ),
             (false, glyph) => glyph,
         }
+        .map(|glyph| match folds_here {
+            // Gives way to the chevron, under the pointer or the keys.
+            true => div()
+                .when(key_focused, |el| el.opacity(0.))
+                .group_hover(ROW_GROUP, |s| s.opacity(0.))
+                .child(glyph)
+                .into_any_element(),
+            false => glyph,
+        })
         .map(|glyph| match glyph_action {
             None => glyph,
             // The button's 20px box, centred on the glyph's 14, is what the pointer finds: the
@@ -507,10 +570,22 @@ impl SidebarRow {
                 .flex()
                 .items_center()
                 .justify_center()
-                // A row that doesn't fold starts its glyph in a chevron's column: a pixel into the
-                // padding at the top level, 2 on under a row a host steps it in under.
-                .when(unstepped && inset == 0., |el| el.ml(dp(-1.)))
-                .when(unstepped && inset > 0., |el| el.ml(dp(2.)))
+                // A row with no steps starts its glyph a pixel into the padding, its middle on
+                // the first guide of the rows under it, as React's.
+                .when(unstepped, |el| el.ml(dp(-1.)))
+                // Under the glyph's own button, which takes the glyph's place while the pointer
+                // is on the glyph itself, over the chevron.
+                .children(chevron.map(|chevron| {
+                    match has_action {
+                        true => div()
+                            .absolute()
+                            .inset_0()
+                            .group_hover(GLYPH_GROUP, |s| s.opacity(0.))
+                            .child(chevron)
+                            .into_any_element(),
+                        false => chevron.into_any_element(),
+                    }
+                }))
                 .child(glyph);
             match self.glyph_tooltip {
                 Some(tip) => cell
@@ -524,7 +599,7 @@ impl SidebarRow {
         let solid = self.solid;
         let labels = self.label.into_iter().map(|part| match part {
             Part::Element(el) => el,
-            Part::Inked(words, ink) => (*words).text_color(ink.of(inks)).into_any_element(),
+            Part::Inked(words, ink) => (*words).text_color(faded(ink).of(inks)).into_any_element(),
             Part::Badge(variant, words) => badge(variant, BadgeSize::Regular, inks)
                 .child(words)
                 .into_any_element(),
@@ -600,7 +675,9 @@ impl SidebarRow {
             .pr(dp(end_pad))
             .gap(dp(8.))
             .rounded(dp(theme.shape.control))
+            .group(ROW_GROUP)
             .text_color(match (self.solid, self.muted_text) {
+                _ if empty => Ink::Subtle.of(inks),
                 (true, false) => theme.inverse_foreground,
                 (false, false) => theme.foreground,
                 (_, true) => muted,
@@ -627,17 +704,27 @@ impl SidebarRow {
                     .children(labels),
             )
             .children(end)
+            // A notch on the card's edge, out in its 8px padding, where it never comes near a
+            // glyph or a guide; a bar, not a dot, which could pass for a mark on the guides. On
+            // the card's ground, so it keeps its colour on a selected row.
             .when(self.unread, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .size(dp(5.))
-                        .left(dp(3.))
-                        .top(relative(0.5))
-                        .mt(dp(-2.5))
-                        .rounded_full()
-                        .bg(theme.derived.unread_dot),
-                )
+                let (above, below) = self.unread_joins;
+                let half = theme.sizes.control / 2.;
+                let bar = div()
+                    .absolute()
+                    .w(dp(2.))
+                    .left(dp(-8.))
+                    .top(dp(match above {
+                        true => -half,
+                        false => half - 7.,
+                    }))
+                    .bottom(dp(match below {
+                        true => 0.,
+                        false => half - 7.,
+                    }))
+                    .when(!above, |bar| bar.rounded_tr(dp(1.)))
+                    .when(!below, |bar| bar.rounded_br(dp(1.)));
+                el.child(bar.bg(theme.derived.unread_dot))
             })
     }
 }
@@ -706,81 +793,79 @@ fn fold_step(
     }
 }
 
-/// A node of a chain, as a row on one draws it in its guide's column: a dot on the line, which
-/// stops 2px short of it either side and runs on through the pixel between rows, or, on the
-/// `last`, ends at it, in the guides' colour as every line of the tree is. 12 wide, as a guide's
-/// step, and the row's height. A host that draws its guides itself, as the navigator does, sets
-/// it over its row. On a `solid` selection it takes the fill's inks.
-pub fn chain_node(last: bool, solid: bool, theme: &Theme) -> Div {
-    let flipped;
-    let inks = match solid {
-        true => {
-            flipped = theme.for_solid();
-            &flipped
-        }
-        false => theme,
+/// The chevron of a row that folds from its glyph: over the glyph, centred on it, in the
+/// glyph's ink (on a solid selection, the inverted one), shown under the pointer or while the
+/// keys are on the row. One that folds on its own click takes a press on the glyph, and the
+/// hover's ground under the pointer, wider than the glyph.
+#[expect(clippy::too_many_arguments)]
+fn glyph_chevron(
+    id: &ElementId,
+    open: bool,
+    toggle: Option<Toggle>,
+    press: Option<Press>,
+    row_folds: bool,
+    solid: bool,
+    shown: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let (ground, color) = match solid {
+        true => (theme.inverse_ghost_hover, theme.inverse_muted_foreground),
+        false => (theme.hover, theme.muted_foreground),
     };
-    let color = match solid {
-        true => theme.derived.inverse_guide,
-        false => theme.border_subtle,
-    };
-    node_guide(last, node_dot(solid, inks), color)
-}
-
-/// A stack branch's 6px dot on its line, in an unread dot's gray, between the guide and the
-/// glyphs, as React's `--node-color`.
-fn node_dot(solid: bool, inks: &Theme) -> AnyElement {
-    div()
-        .size(dp(6.))
-        .flex_none()
-        .rounded_full()
-        .bg(match solid {
-            true => inks.derived.inverse_node,
-            false => inks.derived.unread_dot,
-        })
-        .into_any_element()
-}
-
-/// A node's level: its dot on the line, which stops 2px short of it either side and runs on
-/// through the pixel between rows, or, on the last, ends at it.
-fn node_guide(last: bool, dot: AnyElement, color: Hsla) -> Div {
-    // The dot's 6px, and the line 2px clear of its edge.
-    let (step, size, gap) = (12., 6., 5.);
-    let segment = || div().w(fixed(1.)).h_full().bg(color);
-    v_flex()
-        .flex_none()
-        .w(dp(step))
-        .h_full()
+    let chevron = icon_at(Icon::ChevronRight, 12.)
+        .text_color(color)
+        .with_spring(
+            (id.clone(), "chevron"),
+            switch_spring(open),
+            move |el, phase| {
+                el.with_transformation(gpui::Transformation::rotate(gpui::radians(
+                    phase.interpolate_clamped(0., std::f32::consts::FRAC_PI_2),
+                )))
+            },
+        );
+    // The row's height, so a press anywhere over the glyph folds.
+    let reach = (theme.sizes.control - 14.) / 2.;
+    let el = div()
+        .id((id.clone(), "fold"))
+        .group(FOLD_GROUP)
+        .absolute()
+        .left_0()
+        .w(dp(14.))
+        .top(dp(-reach))
+        .bottom(dp(-reach))
+        .flex()
         .items_center()
-        .child(div().flex_1().child(segment()))
-        .child(
-            div()
-                .relative()
-                .flex_none()
-                .w(dp(step))
-                .h(dp(2. * gap))
-                .child(
-                    div()
-                        .absolute()
-                        .left(dp((step - size) / 2.))
-                        .top(dp(gap - size / 2.))
-                        .size(dp(size))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(dot),
-                ),
-        )
-        .child(div().relative().flex_1().w(fixed(1.)).when(!last, |el| {
-            el.child(
+        .justify_center()
+        .opacity(0.)
+        .when(shown, |el| el.opacity(1.))
+        .group_hover(ROW_GROUP, |s| s.opacity(1.));
+    match (toggle, row_folds) {
+        (Some(toggle), false) => el
+            .child(
+                // As but-ui-react's chevron button: `radius-sm`, the hover's ground under the
+                // pointer, 3px past the glyph either side.
                 div()
                     .absolute()
-                    .top_0()
-                    .bottom(fixed(-1.))
-                    .w(fixed(1.))
-                    .bg(color),
+                    .left(dp(-3.))
+                    .w(dp(20.))
+                    .top(relative(0.5))
+                    .mt(dp(-9.))
+                    .h(dp(18.))
+                    .rounded(dp(theme.shape.sm))
+                    .group_hover(FOLD_GROUP, move |s| s.bg(ground)),
             )
-        }))
+            .child(chevron)
+            .when_some(press, |el, press| {
+                el.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    press(event, window, cx)
+                })
+            })
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                toggle(window, cx);
+            }),
+        _ => el.child(chevron),
+    }
 }
 
 /// A fold's chevron, in `color` and faded so the glyph after it reads first: pointing right, or
@@ -804,6 +889,8 @@ pub fn chevron(
 /// The group a chevron that folds on its own click is, so it lights up under the pointer.
 const FOLD_GROUP: &str = "sidebar-row-fold";
 const GLYPH_GROUP: &str = "sidebar-row-glyph";
+/// The group every row is, so a glyph that folds gives way to its chevron under the pointer.
+const ROW_GROUP: &str = "sidebar-row";
 
 /// [`chevron`] on its own button, in `rest`, turning `lit` and at full strength while the
 /// pointer's on it, as but-ui-react's chevron button.

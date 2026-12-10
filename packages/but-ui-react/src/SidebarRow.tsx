@@ -19,9 +19,11 @@ type RowProps = {
 	/** How each level's guide draws on this row, outermost first: work them out with
 	 * `treeGuides` (treeGuides.ts) from the rows the tree shows, since a row can't see the rows after it. */
 	guides?: Guides;
-	/** Gives the row a chevron, in a step of its own before its glyph: `true` while its children
+	/** Gives the row a chevron, in its glyph's place under the pointer: `true` while its children
 	 * are hidden. Leave it out on a leaf. `"empty"` on a row that could hold children and has none
-	 * yet, such as a branch without commits: a dash in the chevron's place keeps it in line with the
+	 * yet, such as a branch without commits: it shows no chevron, and its name and glyph fade, so
+	 * the rows with something in them stand out. A row with no glyph keeps its
+	 * chevron in a step of its own before its name, and `"empty"` a dash there, in line with the
 	 * rows that fold. */
 	folded?: boolean | "empty";
 	onToggleFolded?: () => void;
@@ -42,8 +44,10 @@ type RowProps = {
 	 * stands in for its glyph until it is done. Every row shows its work there, at its start, so the
 	 * state at its end keeps its place. */
 	busy?: boolean;
-	/** Something on the row changed since it was last opened: a dot in the row's start padding,
-	 * before its guides, where it moves nothing, so the counts line up down the list either way. */
+	/** Something on the row changed since it was last opened: a notch on the card's edge, out in the
+	 * card's padding beside the row, where it moves nothing, so the counts line up down the list
+	 * either way. Unread rows one after another join into one line, as long as they're siblings. The
+	 * card pads its rows by `--but-space-lg`, as every sidebar card does. */
 	unread?: boolean;
 	/** The row is part of something the pointer is on elsewhere in the tree, as a row whose tile is
 	 * in the split whose map is pointed at: it takes the hover's ground, so the rows that go together
@@ -56,9 +60,7 @@ type RowProps = {
 	split?: ReactNode;
 	/** A small ghost icon `Button` that stands in for the row's glyph only while the pointer is on
 	 * the glyph, or the keys are on the button: passing over the row shows nothing, and nothing on
-	 * the row moves when it comes. A project's eye, which hides or shows it, is one. Its glyph says
-	 * what a press does, as its tooltip does: a closed eye hides a shown project, an open one shows
-	 * a hidden one. */
+	 * the row moves when it comes. Its icon says what a press does, as its tooltip does. */
 	glyphAction?: ReactNode;
 } & useRender.ComponentProps<"div">;
 
@@ -74,23 +76,20 @@ const Steps: FC<{
 	depth > 0 || folded !== undefined ? (
 		<span className={styles.steps}>
 			{Array.from({ length: depth }, (_, level) => {
+				// A stack's branches take no mark on its line: a node is drawn as any guide, the
+				// last as any last one.
 				const kind = guides?.[level];
-				const node = kind === "node" || kind === "nodeLast";
 				return (
 					<span
 						key={level}
 						className={classes(
 							styles.step,
 							styles.guide,
-							kind === "last" && styles.guideLast,
+							(kind === "last" || kind === "nodeLast") && styles.guideLast,
 							kind === "none" && styles.guideNone,
-							node && styles.guideNode,
-							kind === "nodeLast" && styles.guideNodeLast,
 						)}
 						aria-hidden
-					>
-						{node && <span className={styles.dot} />}
-					</span>
+					/>
 				);
 			})}
 			{folded === "empty" && (
@@ -209,7 +208,12 @@ const Row: FC<
 		render: render ?? <div />,
 		state: { selected, linked },
 		props: mergeProps<"div">(props, {
-			className: classes(styles.row, styles.compact, rowClassName),
+			className: classes(
+				styles.row,
+				styles.compact,
+				folded === "empty" && styles.emptyRow,
+				rowClassName,
+			),
 			onPointerEnter: measureRuns,
 			children: (
 				<>
@@ -250,7 +254,7 @@ const Row: FC<
 						</span>
 					)}
 					{unread === true && (
-						// oxlint-disable-next-line jsx_a11y/prefer-tag-over-role -- A drawn dot with a name, not a picture with a source.
+						// oxlint-disable-next-line jsx_a11y/prefer-tag-over-role -- A drawn bar with a name, not a picture with a source.
 						<span role="img" aria-label="Unread" className={styles.unread} />
 					)}
 				</>
@@ -415,8 +419,8 @@ const Authors: FC<{ authors: ReadonlyArray<CommitAuthor> }> = ({ authors }) =>
  * Its `meta` reads in one order: `conflicts`, then `MetaStatus`, ↓ `behind`, ↑ `unpushed`,
  * `uncommitted`, and `commits`. `conflicts` counts its conflicted commits while it is folded; on an
  * expanded branch drop it, since each {@link CommitItem} marks its own. Show ↑ or ⟜, never both; on an expanded branch drop ⟜, since its commits are listed
- * under it. A branch with no commits yet leads with `empty` saying "empty", and takes
- * `folded="empty"`, so its row isn't bare and lines up with the branches that fold. `actions` hold the one next step (Resolve, Update, Push, Create PR or Merge),
+ * under it. A branch with no commits yet takes `folded="empty"`, which fades its name and glyph,
+ * and shows nothing at its end. `actions` hold the one next step (Resolve, Update, Push, Create PR or Merge),
  * always shown after the counts: Update and Push take the place of ↓ and ↑, as their number and
  * arrow in a `warning` or `info` button. Opening the pull request is in the row's menu.
  *
@@ -432,9 +436,9 @@ const Authors: FC<{ authors: ReadonlyArray<CommitAuthor> }> = ({ authors }) =>
  * @figma `pr` follows the pull request: `none` shows the branch's name, the others its number and
  * title, and `none-merged` is `merged` with no request known. The counts come from BranchMeta: on
  * an expanded branch turn off commits (⟜), and turn on conflicts only while it's folded. For a
- * branch with no commits yet, turn on commits alone and set its text to empty. For Push, turn on
+ * branch with no commits yet, turn BranchMeta off: its name and glyph fade. For Push, turn on
  * BranchMeta's action and turn unpushed off. `unread` draws the
- * dot in the row's start padding, before its guides, where it moves nothing; every tree row has
+ * bar in the row's start padding, before its guides, where it moves nothing; every tree row has
  * it.
  * @see packages/but-ui/design/components/sidebar-trees.md
  * @see packages/but-ui/design/components/sidebar-rows.md
@@ -866,9 +870,9 @@ export const GroupLabel: FC<
  * none, and nor does one running a program that reports nothing, so the ones that want something
  * stand out down the list.
  *
- * It takes no `unread` dot: its status is what you haven't seen, and the host drops `passed` and
+ * It takes no `unread` bar: its status is what you haven't seen, and the host drops `passed` and
  * `failed` once the terminal is opened. While a folded row hides it, an unseen `passed` or `failed`
- * puts the dot on that row instead, and a waiting agent takes its age's place.
+ * puts the bar on that row instead, and a waiting agent takes its age's place.
  *
  * @figma `place` turns the place off and `place text` is its words, after their slash. `meta` turns
  * the status off for an idle terminal; its instance is a MetaCount robot with `value` off, swapped

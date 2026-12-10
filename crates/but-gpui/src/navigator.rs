@@ -46,9 +46,9 @@ use crate::ui::{
 };
 use crate::ui::{
     CommitPlace, Fold as RowFold, MetaStatusVariant, PullRequestState, SidebarRow, SplitCell,
-    SplitPreview, SplitTile, branch_item, chain_node, commit_item, group_label, item_name,
-    loading_item, meta_status, missing_repo_item, more_item, repo_item, row_divider, running_count,
-    sidebar_row, split_preview_map, stack_caption, terminal_item, uncommitted_item, upstream_item,
+    SplitPreview, SplitTile, branch_item, commit_item, group_label, item_name, loading_item,
+    meta_status, missing_repo_item, more_item, repo_item, row_divider, running_count, sidebar_row,
+    split_preview_map, stack_caption, terminal_item, uncommitted_item, upstream_item,
     worktree_item,
 };
 
@@ -133,14 +133,10 @@ pub(super) const DRAWER_GAP: f32 = 8.;
 /// card's padding, as but-ui-react's hidden projects' card heads it with its `DrawerItem`.
 pub(super) const HIDDEN_HEAD: f32 = 1. + CARD_PADDING + DRAWER_ROW + CARD_PADDING;
 
-/// How far the rows under a row sit in from it, as but-ui-react's steps: a chevron's 12 points
-/// and the gap after it, so a child's chevron sits right of the guide that hangs from its
-/// parent's.
+/// How far the rows under a row sit in from it, as but-ui-react's steps: a guide's 12 points
+/// and the gap after it, 16 a level, so each glyph's middle sits on the guide of the rows it
+/// holds.
 const STEP: f32 = 12. + 4.;
-
-/// The group every item row is, so a fold's chevron shows in place of its icon while the
-/// pointer is over the row (see [`Navigator::fold`]).
-const ROW_GROUP: &str = "navigator-row";
 
 actions!(
     navigator,
@@ -209,6 +205,12 @@ pub(crate) struct RowStyle<'a> {
     split: Option<&'a RefCell<RowSplit>>,
     /// In the split whose map the pointer is over: the hover's ground, as its rows read as one.
     linked: bool,
+    /// The keys are on the row as they move the selection: a row that folds shows its chevron
+    /// in its glyph's place, as under the pointer.
+    keyed: bool,
+    /// Whether the rows above and below draw an unread bar, which this row's joins, and whether
+    /// this one draws one, as [`Self::draw`] finds it.
+    unread: Option<&'a Cell<((bool, bool), bool)>>,
 }
 
 /// What a row of a split carries for it: the map in its split cell, and before its counts the
@@ -227,11 +229,11 @@ enum Blink {
     Move,
 }
 
-/// How far a branch's remote's commits sit in: a step in from their heading, which is under
-/// the branch's commit glyphs.
+/// How far a branch's remote's commits sit in: a step in from their heading, which is a step
+/// in from the branch, as its commits are.
 const UPSTREAM_INDENT: f32 = COMMIT_INDENT + STEP;
 
-/// Where the middle of a branch's remote's heading's chevron sits, a step in from the branch's,
+/// Where the middle of a branch's remote's heading's glyph sits, a step in from the branch's,
 /// where the guide down to its commits hangs from.
 const UPSTREAM_GUIDE: f32 = ROW_LEFT + STEP + 6.;
 
@@ -430,6 +432,8 @@ impl<'a> RowStyle<'a> {
             goes_here: false,
             split: None,
             linked: false,
+            keyed: false,
+            unread: None,
         }
     }
 
@@ -443,14 +447,22 @@ impl<'a> RowStyle<'a> {
             Some(map) => row.split(map),
             None => row,
         };
+        let row = match self.unread {
+            Some(unread) => {
+                let (joins, _) = unread.get();
+                unread.set((joins, row.is_unread()));
+                row.unread_joins(joins.0, joins.1)
+            }
+            None => row,
+        };
         let el = row
             .linked(self.linked)
+            .key_focused(self.keyed)
             .selected(self.selected, self.solid)
             .inset(self.inset + by)
             .build(self.theme)
             .role(Role::ListItem)
             .aria_selected(self.selected)
-            .group(ROW_GROUP)
             .mx(dp(ROW_MARGIN));
         self.marks(el)
     }
@@ -572,7 +584,7 @@ impl<'a> RowStyle<'a> {
         rename: Option<AnyElement>,
     ) -> Stateful<Div> {
         let row = self.commit_kind(id, &title, place, false, false, false, rename);
-        self.commit_drawn(row, indent - 3., title)
+        self.commit_drawn(row, indent, title)
     }
 
     /// A commit's `row` drawn `by` in, its glyph's place, saying `title`, glowing if it just
@@ -609,7 +621,7 @@ impl<'a> RowStyle<'a> {
         let row = self.commit_kind(id, &title, place, false, conflicted, unread, rename);
         // Where a commit's glyph goes: a step in from its branch, 2 on, as a row that doesn't
         // fold puts it.
-        self.commit_drawn(row, COMMIT_INDENT - 3., title)
+        self.commit_drawn(row, COMMIT_INDENT, title)
     }
 
     /// The copy of a commit titled `title` from outside the workspace a cherry-pick would
@@ -678,6 +690,9 @@ pub struct Navigator {
     /// Where a squash's outline was when the rows were last brought up to date: it slides from
     /// there to what it goes into next.
     squash_outline: Option<moving::SquashOutline>,
+    /// Whether each item's row drew an unread bar when last drawn, so the row under it joins
+    /// its own bar to it.
+    unread_rows: RefCell<HashMap<Selection, bool>>,
     /// Branches showing all their commits, or the first few, against how Settings say open
     /// branches list them: the first few, unless they say all.
     flipped_folds: HashSet<BranchKey>,
@@ -712,6 +727,11 @@ pub struct Navigator {
     /// The first item the filter found, which Enter in it selects.
     first_hit: Option<Selection>,
     pointer_over: bool,
+    /// The keys moved the selection since the pointer last moved over the rows: the selected
+    /// row shows its chevron.
+    keys_point: bool,
+    /// Where the pointer last moved to over the rows, to tell a move from one GPUI sends again.
+    pointer_at: Option<Point<Pixels>>,
     /// What the card under a tab shows, while the rows it holds stand in for the navigator's
     /// own: being drawn, or the keys stepping and folding them, as they do the navigator's.
     scope: Option<tabs::TabKey>,
@@ -795,6 +815,15 @@ impl Navigator {
     ) -> Self {
         let filter = cx.new(|cx| TextInput::new("Filter", false, cx));
         let subscriptions = vec![
+            // While the keys move the selection, the selected row shows its chevron, until the
+            // pointer moves over the rows again. Observed, as the keymap takes a
+            // bound key before any listener on the rows hears it.
+            cx.observe_keystrokes(|this, _, window, cx| {
+                if !this.keys_point && this.focus.contains_focused(window, cx) {
+                    this.keys_point = true;
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&filter, window, |this, input, event, window, cx| {
                 match event {
                     InputEvent::Changed => this.filter_changed(cx),
@@ -903,6 +932,7 @@ impl Navigator {
             shown_op: None,
             shown_landing: false,
             squash_outline: None,
+            unread_rows: RefCell::default(),
             flipped_folds: HashSet::new(),
             all_branch_commits,
             flipped: HashSet::new(),
@@ -916,6 +946,8 @@ impl Navigator {
             filter,
             first_hit: None,
             pointer_over: false,
+            keys_point: false,
+            pointer_at: None,
             scope: None,
             scoped_selection: None,
             keys: NavigatorKeys::Away,
@@ -2214,7 +2246,25 @@ impl Navigator {
             false => row.into_any_element(),
         };
         // The list lays out the row it's given where it goes, so what slides is inside it.
-        div().child(row).into_any_element()
+        div()
+            .child(row)
+            .on_mouse_move(
+                cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
+                    this.point(event.position, cx)
+                }),
+            )
+            .into_any_element()
+    }
+
+    /// The pointer moved to `at` over the rows: the keys no longer show the selected row's
+    /// chevron. GPUI sends a move where the pointer is again as rows redraw under it, which
+    /// leaves it to the keys.
+    fn point(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let moved = self.pointer_at.replace(at) != Some(at);
+        if moved && self.keys_point {
+            self.keys_point = false;
+            cx.notify();
+        }
     }
 
     /// Item row `ix` of `rows`, the cards' or the drawer's.
@@ -2274,6 +2324,17 @@ impl Navigator {
         // Not while something's dragged, or the selection outshines what shows where it lands.
         let solid = selected && store.dragging.is_none() && self.keys.on_row_of(&self.list());
         let split = RefCell::new(self.split_of(item, selected && solid, theme, cx));
+        // Unread rows one after another join into one line. The rows draw top down, so the row
+        // above is drawn already, and the row below was last time, which a fold's frames keep
+        // up to date as they go.
+        let unread_at = |at: Option<usize>| match at.and_then(|at| rows.get(at)) {
+            Some(Row::Item(other)) => {
+                (self.unread_rows.borrow().get(other).copied()).unwrap_or(false)
+            }
+            _ => false,
+        };
+        let joins = (unread_at(ix.checked_sub(1)), unread_at(Some(ix + 1)));
+        let unread = Cell::new((joins, false));
         let style = RowStyle {
             theme,
             selected,
@@ -2298,6 +2359,8 @@ impl Navigator {
             split: Some(&split),
             linked: (self.lit_split.as_ref())
                 .is_some_and(|rows| rows.contains(&store.row_key(item))),
+            keyed: solid && self.keys_point,
+            unread: Some(&unread),
         };
         let el = match item {
             Selection::Project(id) => self.project_row(item, id, style, cx),
@@ -2332,6 +2395,7 @@ impl Navigator {
         let Some(el) = el else {
             return div().into_any_element();
         };
+        (self.unread_rows.borrow_mut()).insert(item.clone(), unread.get().1);
         let el = self.row_menu(el, item.clone(), cx);
         match outlined {
             Some(outline) => {
@@ -3054,7 +3118,12 @@ impl Navigator {
                     .pt(dp(CARD_PADDING))
             })
             .when(ends, |el| el.pb(dp(CARD_PADDING)))
-            .child(row);
+            .child(row)
+            .on_mouse_move(
+                cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
+                    this.point(event.position, cx)
+                }),
+            );
         match shift != 0. {
             true => div()
                 .child(part.relative().top(dp(shift)))
@@ -3108,45 +3177,11 @@ impl Navigator {
         let needs_update = target.is_some_and(|t| t.needs_update());
         // Every project wears one, the glyph's outline until one's picked, so their names line
         // up, as but-ui-react's RepoItem: in a row glyph's 14 points, an emoji a little smaller
-        // than the text. A watched project's card folds from it, still watched.
+        // than the text. A project's card or drawer row folds from it, as any row does, so it goes
+        // between the cards and the drawer from its menu only (and back with Expand's keys).
         let glyph = div()
             .text_12()
             .child(project_glyph_at(store, id, style.muted(), 14., theme));
-        // Whether the project shows among the cards, as but-ui-react's RepoItem `glyphAction`
-        // marks it: the glyph turns into a ghost eye while the pointer is on the glyph, showing
-        // what a press does: closed on a shown project, which it hides, and open on a hidden
-        // one, which it shows. The row's
-        // menu and the keys (h, l) do the same. Its press doesn't select the row, and while
-        // something is being moved it's only part of the row, which a press puts the move at.
-        let moving = store.moving.is_some();
-        let (eye_icon, tooltip) = match expanded {
-            true => (Icon::EyeClosed, "Hide project"),
-            false => (Icon::Eye, "Unhide project"),
-        };
-        let eye = icon_button(
-            ElementId::Name(format!("{}-{id}", if expanded { "unwatch" } else { "watch" }).into()),
-            eye_icon,
-        )
-        .small()
-        .style(ButtonStyle::Ghost)
-        .inverted(style.solid)
-        .tooltip(tooltip)
-        .when(!moving, |el| {
-            let id = id.clone();
-            // The row moves to the other card, from under the pointer.
-            el.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.store.update(cx, |store, cx| match expanded {
-                    true => store.set_expanded(&id, false, cx),
-                    false => store.show_project(&id, cx),
-                });
-            }))
-        });
-        let eye = div()
-            .flex_none()
-            .when(!moving, |el| {
-                el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            })
-            .child(eye);
         // In the drawer, how many branches and worktrees it has, as the cards would list them.
         let held = workspace.filter(|_| !expanded && !open_here).map(|ws| {
             let branches = (ws.lanes.iter()).flat_map(|lane| &lane.branches).count();
@@ -3238,11 +3273,6 @@ impl Navigator {
         let row = match expanded && needs_update {
             true => row.action(self.target_update_button(id, target, style.solid, cx)),
             false => row,
-        };
-        // Unfolded in the drawer, its heading's bare, as 🍑 But UI's.
-        let row = match open_here {
-            true => row,
-            false => row.glyph_action(eye),
         };
         Some(
             (style.draw(row, 0.))
@@ -4073,10 +4103,9 @@ impl Navigator {
             unread,
             None,
         );
-        // Under its heading's words, as a branch's commits are under its name: its glyph where
-        // a commit's is, or a merge's chevron there, its glyph after it.
-        let indent = UPSTREAM_INDENT + if nested { STEP } else { 0. };
-        let by = indent - 3.;
+        // A step in from its heading, its glyph's middle on the guide down from the heading's
+        // glyph; a merge folds from its glyph, as any row does.
+        let by = UPSTREAM_INDENT + if nested { STEP } else { 0. };
         let row = match toggle.clone() {
             None => row,
             Some(toggle) => self.folding(row, Some(merge_open), cx, toggle),
@@ -4969,34 +4998,27 @@ fn card_of(rows: &[Row], selection: &Selection) -> Option<std::ops::Range<usize>
 }
 
 /// A guide for each level a row is under, at `levels`, joining those of the rows above and below
-/// into one line, as but.dev's sidebar draws them. The last level, as the row's `tip` says,
-/// ends in a tail where the row ends it, or carries the row's mark where it sits on it as a node
-/// of a chain, ending there on the last. On a row selected on the solid fill they're in the
-/// fill's own guide ink, as SidebarRow's. The cards and the drawer both draw a row's guides with
-/// this.
+/// into one line, as but.dev's sidebar draws them, faint, so the glyphs and names read first. The
+/// last level, as the row's `tip` says, ends in a tail where the row ends it. A stack's branches
+/// take no mark on its line. On a row selected on the solid fill they're in the fill's own guide
+/// ink, as SidebarRow's. The cards and the drawer both draw a row's guides with this.
 fn row_guides<'a>(
     levels: &'a [f32],
     tip: Tip,
     solid: bool,
     theme: &'a Theme,
-) -> impl Iterator<Item = Div> + 'a {
+) -> impl Iterator<Item = AnyElement> + 'a {
     let color = match solid {
         true => theme.derived.inverse_guide,
-        false => theme.border_subtle,
+        false => theme.derived.guide,
     };
     (levels.iter().enumerate()).map(move |(level, at)| {
         let innermost = level + 1 == levels.len();
-        match (innermost, tip.node) {
-            // The node's 12-wide column, its line where the guide is.
-            (true, true) => div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(dp(*at - 5.5))
-                .child(chain_node(tip.ends, solid, theme)),
-            (true, false) if tip.ends => guide_end_in(*at, color, theme),
-            _ => guide_in(*at, color),
+        match innermost && tip.ends {
+            true => guide_end_in(*at, color, theme),
+            false => guide_in(*at, color),
         }
+        .into_any_element()
     })
 }
 

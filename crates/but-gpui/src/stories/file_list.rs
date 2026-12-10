@@ -123,7 +123,15 @@ pub(super) const EXAMPLES: [Example; 7] = [
         draw: |_| {
             let folded = HashSet::from(["src/styles"]);
             let checked = HashSet::from(["src/components/Button.tsx"]);
-            sized(tree("tree", &folded, &checked, |_| None, |_, _| None))
+            let keyed = Some("src/components");
+            sized(tree(
+                "tree",
+                keyed,
+                &folded,
+                &checked,
+                |_| None,
+                |_, _| None,
+            ))
         },
     },
     Example {
@@ -327,8 +335,10 @@ type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// The tree as it shows with `folded` folded and `checked` checked: `on_fold` and `on_check` give
 /// a directory's chevron and a row's checkbox what to do, by path, and the files a directory's
 /// checkbox stands for.
+/// The tree, `keyed` the folder the keys stopped on.
 fn tree(
     id: &'static str,
+    keyed: Option<&str>,
     folded: &HashSet<&str>,
     checked: &HashSet<&str>,
     on_fold: impl Fn(String) -> Option<Handler>,
@@ -379,7 +389,11 @@ fn tree(
                 Node::File(_, status, _) => row.status(*status),
                 Node::Dir(..) => {
                     let (added, removed) = line_counts(node);
+                    let on = keyed == Some(path.as_str());
                     let row = (row.folded(folded.contains(path.as_str())))
+                        .selected(on)
+                        .focused(on)
+                        .key_focused(on)
                         .count(files.len())
                         .line_counts(added, removed);
                     match on_fold(path.clone()) {
@@ -441,6 +455,7 @@ impl Render for FileListStory {
         let checked: HashSet<&str> = self.checked.iter().map(String::as_str).collect();
         let live_tree = tree(
             "live-tree",
+            None,
             &folded,
             &checked,
             |path| {

@@ -1209,7 +1209,7 @@ impl Detail {
                     .flex_1()
                     .min_w_0()
                     .gap(dp(6.))
-                    .child(folder_icon(theme, cx))
+                    .child(folder_icon(false, cx))
                     .child(
                         div()
                             .flex_none()
@@ -1342,6 +1342,8 @@ impl Detail {
             .depth(depth, guides)
             .selected(holds_cursor)
             .focused(solid)
+            // Only the keys stop on a folder, so its chevron shows while they're on it.
+            .key_focused(solid)
             .row(cx)
             .mx(dp(tokens::PADDING_PANEL))
             .when_some(self.changes_from(source, Vec::new(), cx), |el, nothing| {

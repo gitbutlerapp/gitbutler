@@ -41,6 +41,7 @@ mod segmented;
 mod select;
 mod selectable_card;
 mod sidebar_rows;
+mod sidebar_tree;
 mod snackbar;
 mod split_preview;
 mod status_bar;
@@ -169,6 +170,7 @@ fn examples() -> impl Iterator<Item = Example> {
         .chain(rank::EXAMPLES)
         .chain(selectable_card::EXAMPLES)
         .chain(sidebar_rows::EXAMPLES)
+        .chain(sidebar_tree::EXAMPLES)
         .chain(sidebar_rows::BRANCH_EXAMPLES)
         .chain(sidebar_rows::TERMINAL_EXAMPLES)
         .chain(sidebar_rows::OPERATION_EXAMPLES)

@@ -60,7 +60,7 @@ type MetaCountProps = { type: MetaCountType } & ComponentProps<"span">;
  * branch sits in its stack, "1/3 in stack". `rebased` is the unpushed arrow in the same blue:
  * commits that were pushed and have been rewritten since, most often by a rebase onto the target,
  * which a force push sends in place of the remote's, as a header's Needs force push says. Quietest
- * of all are `empty`, a branch with no commits yet, and `head`, what a worktree with nothing to
+ * of all are `empty`, a repository with no commits yet, and `head`, what a worktree with nothing to
  * list is on (`empty`, `detached`); a row shows either first, ahead of its counts. `cpu` is a
  * process's CPU use while it stays low, in green; `cpu-danger` is the same use once it runs high,
  * in red with a warning on the chip.

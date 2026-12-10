@@ -299,11 +299,11 @@ const Directory: FC<{ text: string; found: Ranges | undefined; trail?: boolean }
  * - `depth` indents the row one step per directory it sits in, each step drawing the guide that
  *   ties it to its directory, so a tree reads as one; `guides`, from `treeGuides`, end each
  *   directory's guide with a tail into its last row. A directory row sets `folded`, which gives
- *   it a folder and a chevron in a step of its own before it, as on a sidebar row; `onToggleFolded`
- *   answers the chevron, and `toggleRender` wraps it, for a tooltip trigger.
- * - `icon` defaults to the file's type glyph, or a folder for a directory.
- * - `checkbox` shares the icon's cell and takes its place once the pointer is over it or it is
- *   checked, so a row stays quiet while browsing. A directory's stands for every file under it,
+ *   it a folder and a chevron that takes the folder's place under the pointer or the ring;
+ *   `onToggleFolded` answers the chevron, and `toggleRender` wraps it, for a tooltip trigger.
+ * - `icon` defaults to the file's type glyph, or for a directory a folder, open while it is.
+ * - `checkbox` comes before the icon and always shows, so it indents with its row, and a
+ *   directory's guide hangs from it: a directory's stands for every file under it,
  *   `indeterminate` while only some are checked.
  * - `inert` while an action on the file runs, or while it can't be acted on: the row fades and
  *   takes no clicks. It shows no spinner of its own: one snackbar says what's running, once for
@@ -410,7 +410,7 @@ export const FileListItem: FC<
 			tabIndex: -1,
 			"aria-label": toggleLabel,
 			"aria-expanded": folded !== true,
-			className: classes(styles.step, styles.toggle),
+			className: styles.toggle,
 			onClick: onToggleFolded,
 			children: <Icon size={12} name={folded === true ? "chevron-right" : "chevron-down"} />,
 		},
@@ -453,7 +453,7 @@ export const FileListItem: FC<
 			className: styles.item,
 			children: (
 				<>
-					{(depth > 0 || folded !== undefined) && (
+					{depth > 0 && (
 						<span className={styles.steps}>
 							{Array.from({ length: depth }, (_, level) => (
 								<span
@@ -467,14 +467,21 @@ export const FileListItem: FC<
 									aria-hidden
 								/>
 							))}
-							{folded !== undefined && toggle}
 						</span>
 					)}
 					<span className={styles.lead}>
-						<span className={classes(styles.icon, reviewed && styles.faded)}>
-							{icon ?? (folded !== undefined ? <FolderIcon /> : <FileIcon fileName={name} />)}
-						</span>
 						{checkbox !== undefined && <span className={styles.checkbox}>{checkbox}</span>}
+						<span className={styles.glyph}>
+							<span className={classes(styles.icon, reviewed && styles.faded)}>
+								{icon ??
+									(folded !== undefined ? (
+										<FolderIcon open={!folded} />
+									) : (
+										<FileIcon fileName={name} />
+									))}
+							</span>
+							{folded !== undefined && toggle}
+						</span>
 					</span>
 					{label}
 					<DiffStats

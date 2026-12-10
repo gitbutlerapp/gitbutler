@@ -3,10 +3,9 @@
  * `line` runs on through the row; `last`, on the last row under its parent, turns into the row's
  * glyph and ends there; `none` on the rows under a `last` one, where that level has ended.
  *
- * A row on a chain, a stack's branch, sits on its parent's guide as a node rather than hanging
- * off it: `node` puts its dot on the line, which runs on through, and `nodeLast` ends the line at
- * the last one's dot. The line says the rows follow on from each other, where `last`'s tail says
- * they sit side by side.
+ * A row on a chain, a stack's branch, is a `node` on its parent's guide, the last a `nodeLast`.
+ * The rows draw them as `line` and `last`, with no mark on the line, which a dot would make read
+ * as unread; the kinds keep saying which rows build on each other.
  */
 export type Guides = ReadonlyArray<"line" | "last" | "none" | "node" | "nodeLast">;
 

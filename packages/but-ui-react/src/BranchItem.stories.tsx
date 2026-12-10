@@ -229,12 +229,7 @@ export const Empty = meta.story({
 							</>
 						}
 					/>
-					<BranchItem
-						title="offline-cache"
-						depth={1}
-						folded="empty"
-						meta={<MetaCount type="empty">empty</MetaCount>}
-					/>
+					<BranchItem title="offline-cache" depth={1} folded="empty" />
 				</Repository>
 			</Card>
 			<Card label="pavel--macbook-pro-2" header={machine}>

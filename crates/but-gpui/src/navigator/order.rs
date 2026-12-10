@@ -107,14 +107,15 @@ impl Navigator {
     /// The button beside the account that opens the view menu.
     pub(super) fn view_button(&self, cx: &Context<Self>) -> AnyElement {
         icon_button("watched-view-options", Icon::Mixer)
-            .tooltip("Order and fold watched projects")
+            .tooltip("View options")
             .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                 this.open_menu(event.position(), |this, cx| this.view_menu(cx), cx)
             }))
             .into_any_element()
     }
 
-    /// How the watched projects go: their order, then folding or opening them all.
+    /// How the watched projects go: their order, then folding or opening them all, and whether
+    /// unread commits are marked.
     fn view_menu(&self, cx: &App) -> Vec<MenuItem> {
         let store = self.store.read(cx);
         let order = store.prefs.watched_order;
@@ -140,6 +141,13 @@ impl Navigator {
             set("Last activity", WatchedOrder::Activity),
             fold("Fold all", true).separated(),
             fold("Unfold all", false),
+            MenuItem::new("Unread marks", |app: &mut AppView, _, cx| {
+                (app.store).update(cx, |store, cx| {
+                    store.set_prefs(|prefs| prefs.hide_unread ^= true, cx)
+                })
+            })
+            .under("Show")
+            .ticked(!store.prefs.hide_unread),
         ]
     }
 

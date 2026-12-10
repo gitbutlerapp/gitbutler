@@ -25,31 +25,40 @@ hidden projects or the terminals, rules each group off from the next across the
 whole card. Inside a card, a line is always a `RowDivider`, so the two never
 read as the same.
 
-**A row folds one way.** A row that holds others shows its chevron, always, in
-a column of its own before its glyph, and the guide of the rows under it hangs
-from the chevron's middle. A row that could hold others and holds nothing yet,
-such as a branch without commits, keeps a faint dash in the chevron's place, so
-it lines up with the rows that fold. A row that never holds others, a commit or
-uncommitted changes, has its glyph under its parent's glyph instead, 6px after
-its last guide, as a glyph sits 6px after a chevron; at the top level, with no
-parent, its glyph takes the chevrons' column. A file tree's folders and files
-line up the same way.
+**A row folds from its glyph.** A row that holds others has no column for a
+chevron: the chevron takes its glyph's place under the pointer or the focus
+ring, and a press on the glyph folds it. The guide of the rows under it hangs
+from its glyph's middle, so every glyph sits on the guide of the rows it holds,
+16px a level. A row that could hold others and holds nothing yet, such as a
+branch without commits, shows no chevron, and its name and glyph fade to the
+subtle grey, so the rows with something in them stand out; nothing at its end
+says so in words. A row with no glyph, a group's label, keeps its chevron in a step of its
+own before its name. A file tree's folders fold from their icons the same way,
+and `FolderIcon` says which way a folder is, closed or `open`, in a gradient
+taken from the accent.
+
+**A file tree's checkboxes come first in the row.** Before the icon, 6px from it,
+always shown, so each box indents with what it checks: a folder's stands for
+every file under it, and its files' guide hangs from its box's middle. The box
+is the row's first mark, so it takes the column the icon would.
 
 **Guides say how the rows hang together.** One guide a level ties each row to
 the row it sits under. The last row under its parent ends that guide with a
-round tail into its glyph, and the rows below it drop the guide. The other rows
-leave the guide plain, with no stub toward them. A row can't see the rows after it, so a host works every
-row's guides out with `treeGuides`, from the rows it shows, never by hand; a
-file tree takes them the same way.
+round tail into its glyph, and the rows below it drop the guide. A row can't see
+the rows after it, so a host works every row's guides out with `treeGuides`,
+from the rows it shows, never by hand; a file tree takes them the same way.
 
-**A stack sits on its line.** A stack's branches build on each other, so they
-don't hang off the caption's guide as side-by-side rows do: each sits on it as a
-node (`treeGuides`' `chained`), and the line ends at the last one's dot, with no
-tail. The dot is 6px, with no number or label, and the branch keeps its own
-chevron and glyph after it. The line stops 2px short of each dot either side,
-in the guides' one colour, so every connector in the tree is the same line.
-Commits never sit on their branch's line: they hang off its guide, each with its
-own glyph under the branch's, a remote's new commits off their heading's.
+**Every guide shows, faint.** The guides take the muted grey at 12%, so the
+glyphs and names read first and the guides only tie them together; the tree's
+shape reads without the pointer, and nothing fades in or out with it. A file
+tree's guides are the same.
+
+**A stack's line has no marks.** A stack's branches hang off its caption's
+guide as any group's rows do, the line running past them and ending in a tail
+into the last. A dot on the line would read as unread, so the caption's "Stack"
+is what says they build on each other. Commits hang off their branch's guide,
+each with its own glyph under the branch's, a remote's new commits off their
+heading's.
 
 **The row's end says where it stands.** Its counts sit there and stay, and its
 next step follows them, always shown, never only under the pointer. A step that
@@ -57,15 +66,15 @@ acts on a count takes that count's place, as its number and glyph in a small
 button of its colour: Push for ↑, Update for ↓. The rest of what the row can do
 is in its menu, which opens with a right-click, never from a ⋯
 ([Context menus](../patterns/context-menus.md)).
-A row that changed since it was last opened ends in a dot after its counts.
-Once a tree tracks that, every row keeps the dot's room, so the counts line
-up down the list.
+A row that changed since it was last opened takes a grey bar notched into the
+card's edge beside it, where it moves nothing, so the counts line up down the list
+([What a sidebar row shows](sidebar-rows.md)).
 
 **A row in a split says so at its very end.** Every row a split shows, the one
 it was made on and each whose tile is in it, carries its `SplitPreviewMap`: a
 small map of the tiles with that row's own inked, in a cell of its own after
 the counts and the next step. While a tree shows any split, every row keeps that
-cell's room, as with the unread dot, so the maps line up down the list and so
+cell's room, so the maps line up down the list and so
 do the counts. Under the pointer it opens a `SplitPreview`
 of what each tile shows, by name and state, never their content, beside the
 sidebar rather than over it, and the split's other rows light up (`linked`), so

@@ -320,14 +320,15 @@ pub(super) struct Guide {
     pub(super) from: usize,
 }
 
-/// How a row's innermost guide meets it: whether the row ends it, the last under it, and
-/// whether the row sits on it as a node of a chain, a stack's branch, drawing its dot there
-/// ([`crate::ui::chain_node`]). A node that ends it ends the line at its dot, rather than
-/// turning into it.
+/// How a row's innermost guide meets it: whether the row ends it, the last under it, turning
+/// into its glyph, and whether it's a stack's branch, `chained` on its caption's line, which
+/// alone takes a stub off that line while it's lit. A stack's branches take no mark on its
+/// line, which a dot would make read as unread: the line runs past them and ends this way into
+/// the last, as any group's does.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct Tip {
     pub(super) ends: bool,
-    pub(super) node: bool,
+    pub(super) chained: bool,
 }
 
 /// The rows as they're built, each with how far in it sits: a worktree's section and a
@@ -343,7 +344,7 @@ pub(super) struct Rows {
     pub(super) tips: Vec<Tip>,
     pub(super) moving: Vec<Option<Moving>>,
     /// How many guides were open as each row was pushed: a row is under the last one of them.
-    depths: Vec<usize>,
+    pub(super) depths: Vec<usize>,
     /// Where the rows under each guide in `open` start.
     starts: Vec<usize>,
     /// Each fold the rows were built through: whether it showed what it holds, and the row
@@ -394,13 +395,14 @@ pub(super) const GONE_PADDING: f32 = 16.;
 /// set them.
 pub(super) const ROW_LEFT: f32 = ROW_MARGIN + 8.;
 
-/// How far in from [`ROW_LEFT`] a commit's 12-point glyph sits: a step in from its branch and
-/// 2 on, where but-ui-react puts the glyph of a row that doesn't fold, under its branch's
-/// glyph, and a point into that 14-point box.
-pub(super) const COMMIT_INDENT: f32 = STEP + 2. + 1.;
+/// How far in from [`ROW_LEFT`] a commit's row sets its contents: a step in from its branch,
+/// so its glyph's middle is on the guide down from its branch's glyph, as but-ui-react's
+/// rows have it, 16 a level. Its glyph's 14-point box starts a point before that, so a
+/// 12-point glyph drawn alone starts here.
+pub(super) const COMMIT_INDENT: f32 = STEP;
 
-/// Where the middle of a row's chevron sits in a row set in by nothing: the row's left edge
-/// and half the 12-point step, where the guide down to the rows under it hangs from.
+/// Where the middle of a row's glyph sits in a row set in by nothing, a point into the row's
+/// padding and half its 14-point box on, where the guide down to the rows under it hangs from.
 pub(super) const GUIDE_AT: f32 = ROW_LEFT + 6.;
 
 /// The caption over `project`'s lane of `branches`, as drawn: over two or more, by the bottom one.
@@ -421,10 +423,19 @@ impl Rows {
     }
 
     pub(super) fn push(&mut self, row: Row) {
+        let chained = (self.open.last()).is_some_and(|guide| {
+            matches!(
+                self.rows.get(guide.from),
+                Some(Row::Item(Selection::Stack(..)) | Row::GhostStack(_))
+            )
+        });
         self.rows.push(row);
         self.insets.push(self.inset);
         self.guides.push(self.open.clone());
-        self.tips.push(Tip::default());
+        self.tips.push(Tip {
+            ends: false,
+            chained,
+        });
         self.depths.push(self.open.len());
         self.moving.push(None);
     }
@@ -546,14 +557,6 @@ impl Rows {
         );
         if let Some(rule) = self.rows.get_mut(at) {
             *rule = Row::HeaderRule(main);
-        }
-    }
-
-    /// Set the row just pushed on its innermost guide as a node of a chain, drawing a dot
-    /// there, as a stack's branches sit on the line they hang from.
-    pub(super) fn node(&mut self) {
-        if let Some(tip) = self.tips.last_mut() {
-            tip.node = true;
         }
     }
 
@@ -959,9 +962,6 @@ impl Navigator {
                 Selection::Branch(id.clone(), branch.ref_name.clone()),
                 branch_hit,
             );
-            if caption.is_some() {
-                rows.node();
-            }
             rows.open();
             for commit in commits {
                 rows.push_found(Selection::Commit(id.clone(), commit.id), true);
@@ -993,11 +993,11 @@ impl Navigator {
                 )
             };
             if !branches.iter().any(|branch| stacks(branch).is_some()) {
-                return self.stacked_rows(store, id, branches, false, rows);
+                return self.stacked_rows(store, id, branches, rows);
             }
             rows.push(Row::GhostStack(id.clone()));
             rows.open_in(STEP);
-            self.stacked_rows(store, id, branches, true, rows);
+            self.stacked_rows(store, id, branches, rows);
             return rows.close();
         };
         let selected = (store.selection.as_ref())
@@ -1006,22 +1006,14 @@ impl Navigator {
         rows.push(Row::Item(caption.clone()));
         rows.fold(Fold::Under(caption), open, &self.folds, |rows| {
             rows.open_in(STEP);
-            self.stacked_rows(store, id, branches, true, rows);
+            self.stacked_rows(store, id, branches, rows);
             rows.close();
         });
     }
 
     /// The rows of a lane's `branches`, and copies of commits being moved where they'd land
-    /// in a new branch above one of them, or below the last. Under a stack's caption
-    /// (`stacked`) each sits on its line.
-    fn stacked_rows(
-        &self,
-        store: &Store,
-        id: &ProjectId,
-        branches: &[Branch],
-        stacked: bool,
-        rows: &mut Rows,
-    ) {
+    /// in a new branch above one of them, or below the last.
+    fn stacked_rows(&self, store: &Store, id: &ProjectId, branches: &[Branch], rows: &mut Rows) {
         let new_branch = |branch: &Branch, side: bool| {
             landing_at(store, id, |at| {
                 matches!(at, Stop::NewBranch { beside, below }
@@ -1032,23 +1024,16 @@ impl Navigator {
             if let Some(moving) = new_branch(branch, false) {
                 rows.push_ghosts(moving, true);
             }
-            self.branch_rows(store, id, branch, stacked, rows);
+            self.branch_rows(store, id, branch, rows);
         }
         if let Some(moving) = branches.last().and_then(|bottom| new_branch(bottom, true)) {
             rows.push_ghosts(moving, true);
         }
     }
 
-    /// A branch's row, on its stack's line while it's in one (`stacked`), and, unless it's closed,
-    /// its remote's commits and its own, hanging off its guide, up to the fold unless that's open.
-    fn branch_rows(
-        &self,
-        store: &Store,
-        id: &ProjectId,
-        branch: &Branch,
-        stacked: bool,
-        rows: &mut Rows,
-    ) {
+    /// A branch's row, and unless it's closed, its remote's commits and its own, hanging off its
+    /// guide, up to the fold unless that's open.
+    fn branch_rows(&self, store: &Store, id: &ProjectId, branch: &Branch, rows: &mut Rows) {
         let key = (id.clone(), branch.ref_name.clone());
         // Past the fold, but never past the selected commit, as after moving it down a step,
         // nor the one a selected commit on its way goes next to.
@@ -1069,9 +1054,6 @@ impl Navigator {
         };
         let item = Selection::Branch(key.0.clone(), key.1.clone());
         rows.push(Row::Item(item.clone()));
-        if stacked {
-            rows.node();
-        }
         let at_top = |at: &Stop| matches!(at, Stop::In(Destination::Branch(top)) if branch.ref_name.as_ref() == Some(top));
         let inside = |rows: &mut Rows| {
             rows.open();
@@ -1804,6 +1786,37 @@ on-unnamed: [Commit(Unnamed branch) in Main]
 outside: []
 
 "#]]
+        );
+    }
+}
+
+#[cfg(test)]
+mod chained_tests {
+    use super::{Row, Rows};
+    use crate::backend::model::build::{full, id};
+    use crate::state::{ProjectId, Selection};
+
+    #[test]
+    fn only_a_stacks_branches_are_chained_on_its_line() {
+        let p = ProjectId::from("p");
+        let branch = |name: &str| Row::Item(Selection::Branch(p.clone(), Some(full(name))));
+        let mut rows = Rows::new(28.);
+        rows.push(Row::Item(Selection::Stack(
+            p.clone(),
+            Some(full("refs/heads/b")),
+        )));
+        rows.open();
+        rows.push(branch("refs/heads/a"));
+        rows.open();
+        rows.push(Row::Item(Selection::Commit(p.clone(), id(1))));
+        rows.close();
+        rows.push(branch("refs/heads/b"));
+        rows.close();
+        let chained: Vec<bool> = rows.tips.iter().map(|tip| tip.chained).collect();
+        assert_eq!(
+            chained,
+            [false, true, false, true],
+            "the caption's branches take the stub, the branch's commit and the caption don't"
         );
     }
 }

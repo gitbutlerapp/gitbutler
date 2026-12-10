@@ -314,8 +314,8 @@ pub fn selected_part(
     (from < to && fits).then_some(from..to)
 }
 
-/// A tree's line down from an open row's chevron, `at` its middle, on each row under it,
-/// where they join into one, as but.dev's sidebar draws them.
+/// A tree's line down from an open row's glyph, `at` its middle, on each row under it, where
+/// they join into one, as but.dev's sidebar draws them.
 pub fn guide(at: f32, theme: &Theme) -> Div {
     guide_in(at, theme.border_subtle)
 }
@@ -326,21 +326,22 @@ pub fn guide_in(at: f32, color: Hsla) -> Div {
         .absolute()
         .top_0()
         .bottom_0()
-        .left(dp(at))
+        .left(dp(at - 0.5))
         .w(fixed(1.))
         .bg(color)
 }
 
 /// A guide on the last row under it, as but-ui-react's tree guides end: from the row's top down
-/// to its middle, then round a control's corner towards the row's chevron, stopping short of it.
+/// to its middle, then round a control's corner towards the row's glyph, stopping 3px short of
+/// it. The glyph starts a step on from the guide, a point before it: 9 on.
 pub fn guide_end_in(at: f32, color: Hsla, theme: &Theme) -> Div {
-    let reach = 7.5;
+    let reach = GUIDE_REACH + 0.5;
     let corner = theme.shape.control.min(reach);
     div()
         .absolute()
         .top_0()
         .bottom(relative(0.5))
-        .left(dp(at))
+        .left(dp(at - 0.5))
         .w(dp(reach))
         .overflow_hidden()
         .child(
@@ -356,6 +357,10 @@ pub fn guide_end_in(at: f32, color: Hsla, theme: &Theme) -> Div {
                 .rounded_bl(dp(corner)),
         )
 }
+
+/// How far a tail reaches from its guide's middle towards the glyph of the row it turns into:
+/// 3px short of it.
+pub const GUIDE_REACH: f32 = 6.;
 
 /// A fold's glyph in a step as wide as a branch's chevron: a chevron, down while `open` and
 /// turning as that changes (see [`fold::chevron`]), or with nothing to fold (`None`) a dash at

@@ -153,7 +153,8 @@
 }
 
 .item {
-	--guide-color: color-mix(in srgb, var(--but-muted-foreground) 20%, transparent);
+	/* Faint, as a sidebar row's, so the icons and names read first. */
+	--guide-color: color-mix(in srgb, var(--but-muted-foreground) 12%, transparent);
 
 	display: flex;
 	column-gap: var(--but-gap-icon-text);
@@ -246,18 +247,17 @@
 	}
 }
 
-/* The indent: one step per directory the row sits in, then a directory's chevron in a step of its
-   own, so a directory's guide hangs from the middle of its chevron. The icon sits 6px after the
-   last step, closer than the name after it: after a folder's chevron, so the two read as a pair,
-   and after a file's last guide, so a file's icon lines up under its folder's. A top-level file
-   has no folder to line up under: its icon starts a pixel into the row's padding, in the
-   chevrons' column, as a sidebar row's glyph does. */
+/* The indent: one step per directory the row sits in. A directory has no column of its own for
+   its chevron: the chevron takes its folder's place under the pointer. So the row's first mark,
+   its checkbox or else its icon, takes the column its children's guide hangs from, 3px after its
+   last guide, its middle on that guide. A top-level row has no parent to line up under: its first
+   mark starts a pixel into the row's padding, as a sidebar row's glyph does. */
 .steps {
 	display: flex;
 	column-gap: 4px;
 	flex-shrink: 0;
 	align-self: stretch;
-	margin-inline-end: calc(6px - var(--but-gap-icon-text));
+	margin-inline-end: calc(3px - var(--but-gap-icon-text));
 }
 
 .item > .lead:first-child {
@@ -285,12 +285,12 @@
 }
 
 /* The last row in its directory: the guide comes down to the row's middle and turns, at a
-   control's radius so it follows the corners setting, into the icon, and ends there, as on a
-   sidebar row: 3px short of a folder's chevron, or of a file's icon, which sits further off. */
+   control's radius so it follows the corners setting, into the row's first mark, and ends 3px
+   short of it, as on a sidebar row. */
 .guideLast::before {
 	width: auto;
 	inset-block: 0 calc(50% - 0.5px);
-	inset-inline: calc(50% - 0.5px) -1px;
+	inset-inline: calc(50% - 0.5px) 0;
 	border-inline-start: 1px solid;
 	border-block-end: 1px solid;
 	border-color: var(--guide-color);
@@ -298,27 +298,29 @@
 	background-color: transparent;
 }
 
-.guideLast:last-child::before {
-	inset-inline-end: -3px;
-}
-
 .guideNone::before {
 	display: none;
 }
 
-/* Faded, so the glyph after it reads first; it comes up under the pointer. */
+/* A directory's chevron, in its folder's place under the pointer or the ring, in the folder's
+   colour so the two read as one mark. */
 .toggle {
+	position: relative;
 	padding: 0;
 	border: none;
 	background: none;
-	color: var(--but-subtle-foreground);
+	color: var(--but-muted-foreground);
 	cursor: var(--control-cursor);
-	opacity: 0.6;
+	opacity: 0;
+}
 
-	&:hover,
-	&:focus-visible {
-		color: var(--but-muted-foreground);
+.item:is(:hover, :focus-visible) .glyph {
+	> .toggle {
 		opacity: 1;
+	}
+
+	> .icon:has(+ .toggle) {
+		opacity: 0;
 	}
 }
 
@@ -343,10 +345,17 @@
 	}
 }
 
-/* The icon and the checkbox share one cell. */
+/* The checkbox, then the icon, closer to each other than the name after them, as a pair. */
 .lead {
-	display: grid;
+	display: flex;
+	column-gap: 6px;
 	flex-shrink: 0;
+	align-items: center;
+}
+
+/* The icon and a directory's chevron share one cell. */
+.glyph {
+	display: grid;
 
 	& > * {
 		display: flex;
@@ -363,18 +372,12 @@
 	color: var(--but-subtle-foreground);
 }
 
-/* Opaque, so a checked box covers the icon under it. */
+/* A box that can't be checked keeps its column, so the icons still line up down the tree. */
 .checkbox {
-	opacity: 0;
-
-	&:has([data-checked], [data-indeterminate]),
-	.lead:hover &,
-	&:focus-within {
-		opacity: 1;
-	}
+	display: flex;
 
 	&:has([data-disabled]) {
-		display: none;
+		visibility: hidden;
 	}
 }
 

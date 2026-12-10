@@ -239,13 +239,7 @@ fn tree(selected: &str, solid: bool, theme: &Theme) -> [Div; 2] {
         ),
         (
             2,
-            branch_item("offline", "offline-cache", None, false, false, theme)
-                .fold(Fold::Empty)
-                .meta(meta_count(
-                    MetaCountType::Empty,
-                    Some("empty".into()),
-                    theme,
-                )),
+            branch_item("offline", "offline-cache", None, false, false, theme).fold(Fold::Empty),
         ),
     ];
     let berlin = vec![
@@ -313,7 +307,7 @@ fn inactive_worktrees(open: bool, theme: &Theme) -> Div {
 }
 
 /// The Unread story's tree as it opens, every branch folded: a branch with new commits inside
-/// carries their dot.
+/// carries their bar, notched into the card's edge.
 fn unread(theme: &Theme) -> Div {
     let rows = vec![
         (0, repo_item("repo", "but-dev", theme).fold(Fold::Open)),
@@ -1245,7 +1239,8 @@ impl Render for SidebarRowsStory {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(cx);
         page(
-            (EXAMPLES.into_iter())
+            (super::sidebar_tree::EXAMPLES.into_iter())
+                .chain(EXAMPLES)
                 .chain(BRANCH_EXAMPLES)
                 .chain(TERMINAL_EXAMPLES)
                 .map(|e| example(e, theme)),
