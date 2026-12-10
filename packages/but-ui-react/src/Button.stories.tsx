@@ -215,10 +215,10 @@ const BusySteps = () => {
 };
 
 /**
- * `busy` while a button's own act runs. It can't be pressed again but keeps focus and its tooltip,
- * and doesn't fade. After 300ms, so a quick act never flashes it, a spinner takes the leading
- * icon's place, or covers a label with none, and the button keeps its width either way. Press one
- * to run it for three seconds; the row below stays busy.
+ * `busy` while a button's own act runs. It can't be pressed again but keeps focus and its tooltip.
+ * After 300ms, so a quick act never flashes it, a spinner takes the leading icon's place, or leads
+ * a label with none, and the label, icons and spinner step back together while the frame keeps its
+ * colour. Press one to run it for three seconds; the row below stays busy.
  */
 export const Busy = meta.story({
 	render: () => <BusySteps />,

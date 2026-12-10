@@ -94,10 +94,11 @@ leaves the app, and a shortcut's `Kbd` sits there too. A button can carry one
 of each, as a filter's funnel, its label and a chevron, but never two on one
 side, and an icon that names the action never goes after the label.
 
-**Busy: a spinner where the icon was.** While a button's own act runs, give it
-`busy`, never a spinner of its own beside the label. It can't be pressed again
-but keeps focus and its tooltip, and it doesn't fade, as the spinner says why.
-After 300ms, so a quick act never flashes it, the spinner takes the leading
-icon's place, or covers the label of a button with none, and the button keeps
-its width, so nothing beside it moves. The GPUI client shows the clock there,
+**Busy: quieted, a spinner where the icon was.** While a button's own act
+runs, give it `busy`, never a spinner of its own beside the label. It can't be
+pressed again but keeps focus and its tooltip. After 300ms, so a quick act
+never flashes it, the spinner takes the leading icon's place, or leads the
+label of a button with none, and the label, icons and spinner step back to
+under half together, while the frame keeps its colour: the button is still
+there, its act in hand, just quieter. The GPUI client shows the clock there,
 still, and at once ([Work under way](../patterns/work-under-way.md)).

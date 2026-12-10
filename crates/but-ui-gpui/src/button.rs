@@ -162,10 +162,10 @@ impl Button {
     }
 
     /// Its own act is running, as React's `busy`: Push sending, Commit writing. It can't be
-    /// pressed again but keeps its place among the tab stops, with `what` as its tooltip, and
-    /// doesn't fade. The clock, still, as GPUI's work under way is, takes its leading icon's
-    /// place, or covers a label with none, kept for its width, so nothing beside it moves. `None`
-    /// keeps an earlier one.
+    /// pressed again but keeps its place among the tab stops, with `what` as its tooltip. The
+    /// clock, still, as GPUI's work under way is, takes its leading icon's place, or leads a label
+    /// with none, and the label, icons and clock step back together while the frame keeps its
+    /// colour. `None` keeps an earlier one.
     pub fn busy(mut self, what: Option<impl Into<SharedString>>) -> Self {
         self.busy = what.map(Into::into).or(self.busy);
         self
@@ -352,7 +352,7 @@ impl RenderOnce for Button {
         // fill show through the label. A picture can't be recoloured, so it keeps the opacity.
         let pictured = self.picture.is_some();
         let busy = self.busy.is_some();
-        // Busy, it can't be pressed but doesn't fade: the clock says why.
+        // Busy, it can't be pressed but its frame doesn't fade: the clock says why.
         let enabled = self.disabled.is_none() && !busy;
         let faded = self.disabled.is_some() && !busy && !pictured;
         let ground = match self.inverted {
@@ -391,12 +391,14 @@ impl RenderOnce for Button {
             ),
         };
         let (height, width) = (self.square).map_or((height, width), |side| (side, side));
-        // The clock in the leading icon's place, or over the label when it has none. A dropdown's
-        // chevron is the menu's, not the act's, so it stays.
-        let clocked = busy && !pictured && !matches!(self.half, Some(Half::Menu));
-        let (icon, covered) = match self.icon {
-            Some(_) if clocked => (Some(Icon::Clock), false),
-            icon => (icon, clocked && icon.is_none()),
+        // Busy, the label, icons and clock step back together, as React's do; the frame keeps
+        // its colour. The clock goes in the leading icon's place, or before a label with none. A
+        // dropdown's chevron is the menu's, not the act's, so it stays, quieted with the rest.
+        let quiet = busy && !pictured;
+        let clocked = quiet && !matches!(self.half, Some(Half::Menu));
+        let icon = match clocked {
+            true => Some(Icon::Clock),
+            false => self.icon,
         };
         let has_label = self.label.is_some();
         // Colour loses an icon at 0.7, so a coloured outline's glyph keeps a step up.
@@ -404,9 +406,15 @@ impl RenderOnce for Button {
             self.style,
             ButtonStyle::Info | ButtonStyle::Warning | ButtonStyle::Success
         );
-        let icon_opacity = match (has_label, coloured) {
-            (true, false) => 0.7,
-            _ => 0.8,
+        let icon_opacity = match (quiet, has_label, coloured) {
+            (true, _, _) => QUIET,
+            (false, true, false) => 0.7,
+            (false, ..) => 0.8,
+        };
+        // The label is text alone, one layer, so its opacity can't let the fill show through.
+        let label_opacity = match quiet {
+            true => QUIET,
+            false => 1.,
         };
         let shrinks = self.shrinks;
         let name = (self.aria_label.clone())
@@ -490,31 +498,13 @@ impl RenderOnce for Button {
                     div()
                         .min_w_0()
                         .truncate()
-                        .child(label)
-                        .when(covered, |el| el.invisible()),
+                        .opacity(label_opacity)
+                        .child(label),
                 ),
-                false if covered => el.child(div().child(label).invisible()),
-                false => el.child(label),
+                false => el.child(div().opacity(label_opacity).child(label)),
             })
             .when_some(self.icon_end, |el, kind| {
-                el.child(
-                    (icon_at(kind, icon_size).text_color(fg))
-                        .opacity(icon_opacity)
-                        .when(covered, |el| el.invisible()),
-                )
-            })
-            .when(covered, |el| {
-                el.relative().child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            (icon_at(Icon::Clock, icon_size).text_color(fg)).opacity(icon_opacity),
-                        ),
-                )
+                el.child((icon_at(kind, icon_size).text_color(fg)).opacity(icon_opacity))
             })
             .when_some(
                 self.busy.clone().or(self.disabled.clone()).or(self.tooltip),
@@ -561,6 +551,9 @@ fn outlined(theme: &Theme, hue: Hue) -> (Hsla, Option<Hsla>, Option<Hsla>, Hsla)
 }
 
 const DROPDOWN_GROUP: &str = "dropdown-button";
+
+/// How strong a busy button's label, icons and clock stay, as React's quieted `busy`.
+const QUIET: f32 = 0.45;
 
 /// `action` joined to a chevron that opens its menu, at the regular size, the only one it has.
 /// The chevron, named `menu_label`, is disabled or busy with the action.

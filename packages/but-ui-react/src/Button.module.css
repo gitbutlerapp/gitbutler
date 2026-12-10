@@ -32,27 +32,25 @@
 		opacity: 0.5;
 	}
 
-	/* Busy, it can't be pressed but doesn't fade: the spinner says why. */
+	/* Busy, it can't be pressed but its frame doesn't fade: the spinner says why. */
 	&[data-busy] {
 		opacity: 1;
 	}
 
+	/* Its label, icons and spinner step back together; the frame keeps its colour. */
 	&[data-spinning] {
 		position: relative;
+		color: color-mix(in srgb, var(--button-fg) 45%, transparent);
+
+		& [data-icon] {
+			opacity: 1;
+		}
 	}
 
 	/* In the leading icon's place, the label where it was. */
-	&[data-spinning="icon"] > [data-icon]:first-child {
+	&[data-spinning="icon"] > [data-icon]:first-child,
+	&[data-spinning="over"] > [data-icon]:first-child {
 		visibility: hidden;
-	}
-
-	/* Over the middle, the label and icons kept, unseen, for the width. */
-	&[data-spinning="over"] {
-		color: transparent;
-
-		& > :not(.spinner) {
-			visibility: hidden;
-		}
 	}
 
 	& [data-icon] {
@@ -78,10 +76,13 @@
 
 .spinner {
 	display: grid;
-	position: absolute;
 	place-items: center;
-	inset: 0;
-	color: var(--button-fg);
+
+	[data-spinning="icon"] > &,
+	[data-spinning="over"] > & {
+		position: absolute;
+		inset: 0;
+	}
 
 	[data-spinning="icon"] > & {
 		/* The padding the border leaves, as the leading icon starts there. */
