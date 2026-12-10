@@ -79,8 +79,9 @@ export type ButtonProps = BaseButton.Props &
 	ButtonStyleProps & {
 		/**
 		 * Its own act is running: Push sending, Commit writing. It can't be pressed again but keeps
-		 * focus and its tooltip. Past 300ms, so a quick act never flashes it, a spinner
-		 * takes its leading icon's place, or covers its label, keeping its width.
+		 * focus and its tooltip. Past 300ms, so a quick act never flashes it, a spinner takes its
+		 * leading icon's place, or leads a label with none, and the label, icons and spinner step
+		 * back together while the frame keeps its colour.
 		 */
 		busy?: boolean;
 		ref?: Ref<HTMLElement>;
@@ -134,10 +135,16 @@ export const Button: FC<ButtonProps> = ({
 }) => {
 	const own = getButtonClassName({ variant, size, iconOnly, disableTransition });
 	const spinning = useOnFor(busy, BUSY_DELAY);
-	// The spinner goes where the leading icon was; with none, or when the icon is all there is,
-	// over the middle, the label kept for its width.
+	// The spinner goes where the leading icon was, over the middle when the icon is all there is,
+	// and before the label when there's none.
 	const first = Children.toArray(children)[0];
-	const leading = !iconOnly && isValidElement(first) && first.type === Icon;
+	const leading = isValidElement(first) && first.type === Icon;
+	const place = iconOnly ? "over" : leading ? "icon" : "lead";
+	const spinner = spinning && (
+		<span className={styles.spinner}>
+			<Icon name="spinner" />
+		</span>
+	);
 	return (
 		<BaseButton
 			{...props}
@@ -146,19 +153,16 @@ export const Button: FC<ButtonProps> = ({
 			focusableWhenDisabled={busy || focusableWhenDisabled}
 			aria-busy={busy || undefined}
 			data-busy={busy || undefined}
-			data-spinning={spinning ? (leading ? "icon" : "over") : undefined}
+			data-spinning={spinning ? place : undefined}
 			className={
 				typeof className === "function"
 					? (state) => classes(own, className(state))
 					: classes(own, className)
 			}
 		>
+			{place === "lead" && spinner}
 			{children}
-			{spinning && (
-				<span className={styles.spinner}>
-					<Icon name="spinner" />
-				</span>
-			)}
+			{place !== "lead" && spinner}
 		</BaseButton>
 	);
 };
