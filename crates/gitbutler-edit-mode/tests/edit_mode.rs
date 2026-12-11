@@ -53,6 +53,12 @@ fn seed_metadata(repo: &gix::Repository) -> Result<()> {
         }],
         workspacecommit_relation: WorkspaceCommitRelation::Merged,
     });
+    if repo.try_find_reference("refs/heads/other")?.is_some() {
+        let mut other = ws.stacks[0].clone();
+        other.id = StackId::from_number_for_testing(2);
+        other.branches[0].ref_name = "refs/heads/other".try_into()?;
+        ws.stacks.push(other);
+    }
     meta.set_workspace(&ws)?;
     meta.set_changed_to_necessitate_write();
     meta.write_unreconciled()?;
@@ -113,6 +119,36 @@ fn assert_edit_mode_cleaned_up(ctx: &Context) -> Result<()> {
     assert!(
         read_edit_mode_metadata(ctx).is_err(),
         "edit mode metadata should be removed when leaving edit mode"
+    );
+    Ok(())
+}
+
+#[test]
+fn finish_merges_saved_changes_using_workspace_attributes() -> Result<()> {
+    let (mut ctx, _tmp) = command_ctx("finish_merge")?;
+    let repo = ctx.repo.get()?;
+    let commit = repo.rev_parse_single("branchy^")?.detach();
+    let dir = repo.workdir().unwrap().to_owned();
+    drop(repo);
+    let mut guard = ctx.exclusive_worktree_access();
+    let stack = StackId::from_number_for_testing(1);
+    for name in ["text", "union", "binary"] {
+        std::fs::write(dir.join(name), "saved\n")?;
+    }
+    let shared = std::fs::read_to_string(dir.join("shared"))?.replace("\n8\n", "\nsaved\n");
+    std::fs::write(dir.join("shared"), shared)?;
+    enter_edit_mode(&mut ctx, commit, stack, guard.write_permission())?;
+    for name in ["text", "union", "binary"] {
+        std::fs::write(dir.join(name), "edited\n")?;
+    }
+    save_and_return_to_workspace(&mut ctx, guard.write_permission())?;
+    let read = |name| std::fs::read_to_string(dir.join(name));
+    let markers = "<<<<<<< ours\nsaved\n||||||| ancestor\nbase\n=======\nedited\n>>>>>>> theirs\n";
+    assert_eq!(read("text")?, markers);
+    assert_eq!(read("union")?, "saved\nedited\n");
+    assert_eq!(
+        read("shared")?,
+        "branchy\n2\n3\n4\n5\n6\n7\nsaved\n9\n10\n11\n12\n13\n14\nother\n"
     );
     Ok(())
 }
