@@ -3,6 +3,7 @@ use bstr::ByteSlice as _;
 use but_rebase::graph_rebase::{Editor, LookupStep};
 use but_testsupport::{graph_workspace, visualize_commit_graph_all};
 use but_workspace::commit::squash_commits;
+use gix::prelude::ObjectIdExt as _;
 use snapbox::IntoData;
 
 use crate::ref_info::with_workspace_commit::utils::{
@@ -463,6 +464,48 @@ fn squash_move_subject_above_target_out_of_order_for_shared_file_lineage() -> Re
 * 8df0fa3 (one) commit one
 
 "#]]
+    );
+
+    Ok(())
+}
+
+#[test]
+fn squash_keeps_target_conflicted_when_it_conflicts_on_the_moved_subject() -> Result<()> {
+    let (_tmp, graph, repo, mut _meta, _description, mut db) =
+        writable_scenario("squash-target-conflicts-below-subject", |_| {})?;
+
+    // `b` builds on `x`, so moving `x` up to `r` conflicts `b`, and `r` on top of it.
+    let subject_id = repo.rev_parse_single("x")?.detach();
+    let target_id = repo.rev_parse_single("r")?.detach();
+
+    let mut ws = graph.into_workspace()?;
+    let editor = Editor::create(&mut ws, &mut _meta, &repo, &mut db)?;
+    let outcome = squash_commits(
+        editor,
+        vec![subject_id],
+        target_id,
+        squash_commits::MessageCombinationStrategy::KeepTarget,
+    )?;
+
+    let materialized = outcome.rebase.materialize(Default::default())?;
+    let squashed_id = materialized.lookup_pick(outcome.commit_selector)?;
+
+    let squashed_commit = but_core::Commit::from_id(squashed_id.attach(&repo))?;
+    assert!(
+        squashed_commit.is_conflicted(),
+        "the squashed commit takes a conflicted tree, so it must stay conflicted"
+    );
+    let entries = squashed_commit
+        .tree_id_or_auto_resolution()?
+        .object()?
+        .into_tree()
+        .iter()
+        .map(|entry| Ok(entry?.filename().to_string()))
+        .collect::<Result<Vec<_>>>()?;
+    assert_eq!(
+        entries,
+        ["f.txt"],
+        "the conflict representation must not show up as content of the commit"
     );
 
     Ok(())
