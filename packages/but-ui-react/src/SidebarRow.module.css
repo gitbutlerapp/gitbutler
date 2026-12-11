@@ -3,7 +3,7 @@
 	   bottom. */
 	--row-end: calc((var(--but-size-control) - var(--but-size-control-sm)) / 2);
 	/* Faint, so the glyphs and names read first and the guides only tie them together. */
-	--guide-color: color-mix(in srgb, var(--but-muted-foreground) 12%, transparent);
+	--guide-color: color-mix(in srgb, var(--but-muted-foreground) 20%, transparent);
 
 	display: flex;
 	position: relative;

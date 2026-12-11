@@ -154,7 +154,7 @@
 
 .item {
 	/* Faint, as a sidebar row's, so the icons and names read first. */
-	--guide-color: color-mix(in srgb, var(--but-muted-foreground) 12%, transparent);
+	--guide-color: color-mix(in srgb, var(--but-muted-foreground) 20%, transparent);
 
 	display: flex;
 	column-gap: var(--but-gap-icon-text);
