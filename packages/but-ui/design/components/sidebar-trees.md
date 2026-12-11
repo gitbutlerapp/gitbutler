@@ -48,7 +48,7 @@ round tail into its glyph, and the rows below it drop the guide. A row can't see
 the rows after it, so a host works every row's guides out with `treeGuides`,
 from the rows it shows, never by hand; a file tree takes them the same way.
 
-**Every guide shows, faint.** The guides take the muted grey at 12%, so the
+**Every guide shows, faint.** The guides take the muted grey at 20%, so the
 glyphs and names read first and the guides only tie them together; the tree's
 shape reads without the pointer, and nothing fades in or out with it. A file
 tree's guides are the same.
