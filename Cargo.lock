@@ -4902,10 +4902,12 @@ dependencies = [
  "but-testsupport",
  "gitbutler-notify-debouncer",
  "gix",
+ "libc",
  "notify",
  "snapbox",
  "tokio",
  "tracing",
+ "walkdir",
 ]
 
 [[package]]
