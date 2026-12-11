@@ -534,6 +534,7 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
         }
     }
 
+    let mut target_tip_parents_preserved = false;
     for stack in &stacks {
         if stack.to_merge {
             let head = stack
@@ -604,31 +605,32 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
                 // We could add back multiple, but it's likely unintentional
                 // that there were two parents in the first place.
                 if let Some(removed) = removed.iter().min() {
-                    let target_selector = match editor.lookup_step(child)? {
-                        Step::Reference { refname, .. }
-                            if !head_is_workspace_commit
-                                && direct_checkout_head_ref_name
-                                    .as_ref()
-                                    .is_some_and(|head_ref| *head_ref == refname) =>
-                        {
-                            // A direct local ref cannot be parented through the target reference
-                            // node when both refs already participate in the same reachable graph.
-                            // Anchor it at the immutable target-tip pick instead.
-                            editor.disconnect_segment_from(
-                                SegmentDelimiter {
-                                    child,
-                                    parent: child,
-                                },
-                                SelectorSet::All,
-                                SelectorSet::All,
-                                false,
-                            )?;
-                            preserve_pick_parents(&mut editor, target_ref_commit_selector)?;
-                            target_ref_commit_selector
-                        }
-                        _ => target_ref_selector,
-                    };
-                    editor.add_edge(child, target_selector, *removed)?;
+                    if let Step::Reference { refname, .. } = editor.lookup_step(child)?
+                        && !head_is_workspace_commit
+                        && direct_checkout_head_ref_name
+                            .as_ref()
+                            .is_some_and(|head_ref| *head_ref == refname)
+                    {
+                        // A direct local ref cannot stay nested below the target reference when
+                        // both refs already participate in the same reachable graph.
+                        editor.disconnect_segment_from(
+                            SegmentDelimiter {
+                                child,
+                                parent: child,
+                            },
+                            SelectorSet::All,
+                            SelectorSet::All,
+                            false,
+                        )?;
+                    }
+                    if !target_tip_parents_preserved {
+                        preserve_pick_parents(&mut editor, target_ref_commit_selector)?;
+                        target_tip_parents_preserved = true;
+                    }
+                    // Anchor at the target-tip commit, not the target reference. Reference-only
+                    // target segments can end up disconnected as checkouts are reparented, which
+                    // would otherwise leave the rewritten commit without parents.
+                    editor.add_edge(child, target_ref_commit_selector, *removed)?;
                 }
             }
         }
