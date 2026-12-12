@@ -109,16 +109,8 @@ fn current_state(
     ctx: &mut but_ctx::Context,
     perm: &but_core::sync::RepoShared,
 ) -> anyhow::Result<WorkspaceState> {
-    let mut meta = ctx.meta()?;
     let (repo, ws, mut db) = ctx.workspace_and_db_mut_with_perm(perm)?;
-    WorkspaceState::from_workspace_with_db(
-        &ws,
-        &mut meta,
-        &repo,
-        BTreeMap::new(),
-        Vec::new(),
-        &mut db,
-    )
+    WorkspaceState::from_workspace_with_db(&ws, &repo, BTreeMap::new(), Vec::new(), &mut db)
 }
 
 /// Build one `Rebase` update per applied stack, selecting its bottom-most commit (or the bottom

@@ -35,6 +35,10 @@ function setup-remote () {
 [branch "main"]
   remote = origin
   merge = refs/heads/main
+[gitbutler "project"]
+  targetRef = refs/heads/main
+  targetCommitId = $(git rev-parse main)
+  pushRemote = origin
 EOF
 }
 
