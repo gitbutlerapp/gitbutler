@@ -1,7 +1,9 @@
 import {
 	AZURE_USER_SERVICE,
+	azureOrganizationFromUrl,
 	isSameAzureAccountIdentifier,
 } from "$lib/forge/azure/azureUserService.svelte";
+import { FORGE_INFO_SERVICE } from "$lib/forge/forgeInfo.svelte";
 import { PROJECTS_SERVICE } from "$lib/project/projectsService";
 import { inject } from "@gitbutler/core/context";
 import { reactive } from "@gitbutler/shared/reactiveUtils.svelte";
@@ -22,29 +24,42 @@ type AzurePreferences = {
 export function usePreferredAzureAccount(projectId: Reactive<string>): AzurePreferences {
 	const azureUserService = inject(AZURE_USER_SERVICE);
 	const projectsService = inject(PROJECTS_SERVICE);
+	const forgeInfoService = inject(FORGE_INFO_SERVICE);
 	const azureAccountsResponse = azureUserService.accounts();
 	const azureAccounts = $derived(azureAccountsResponse?.response ?? []);
 
 	const projectQuery = $derived(projectsService.getProject(projectId.current));
 	const project = $derived(projectQuery.response);
+	const forgeInfoQuery = $derived(forgeInfoService.get(projectId.current));
+	const repositoryOrganization = $derived.by(() => {
+		const forgeInfo = forgeInfoQuery.response;
+		return forgeInfo?.name === "azure" ? azureOrganizationFromUrl(forgeInfo.baseUrl) : undefined;
+	});
 	const preferredUser = $derived.by(() => {
 		if (azureAccounts.length === 0) {
 			return undefined;
 		}
+		// A token only works in its own organization, so never default to another one.
+		const usable =
+			repositoryOrganization === undefined
+				? azureAccounts
+				: azureAccounts.filter(
+						(account) => account.info.organization.toLowerCase() === repositoryOrganization,
+					);
 
 		if (
 			project === undefined ||
 			project.preferred_forge_user === null ||
 			project.preferred_forge_user.provider !== "azure"
 		) {
-			return azureAccounts.at(0);
+			return usable.at(0);
 		}
 
 		const preferredForgeUser = project.preferred_forge_user.details;
 
 		return (
-			azureAccounts.find((account) => isSameAzureAccountIdentifier(account, preferredForgeUser)) ??
-			azureAccounts.at(0)
+			usable.find((account) => isSameAzureAccountIdentifier(account, preferredForgeUser)) ??
+			usable.at(0)
 		);
 	});
 
@@ -80,7 +95,8 @@ export function useAzureForgeUser(projectId: Reactive<string>): ForgeUserQuery {
 		});
 	});
 	return {
-		user: reactive(() => userQuery?.response),
+		// `get_azure_user` answers `null` when the account's token can't be read.
+		user: reactive(() => userQuery?.response ?? undefined),
 		isLoading: reactive(() => userQuery?.result.isLoading ?? false),
 	};
 }

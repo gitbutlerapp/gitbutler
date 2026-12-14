@@ -7,8 +7,9 @@ pub mod pr;
 mod token;
 pub use client::{
     AzureCheck, AzureCheckState, AzureClient, AzurePullRequest, AzureRepoRef, AzureRepository,
-    AzureUser, CreatePullRequestParams, HttpStatusError, MAX_DESCRIPTION_CHARS, MergeStrategy,
-    PullRequestStatus, UpdatePullRequestParams,
+    AzureUser, CreatePullRequestParams, FOOTER_BOUNDARY_BOTTOM, FOOTER_BOUNDARY_TOP,
+    HttpStatusError, MAX_DESCRIPTION_CHARS, MergeStrategy, PullRequestStatus,
+    UpdatePullRequestParams,
 };
 pub use token::AzureAccountIdentifier;
 
@@ -21,6 +22,9 @@ pub struct AuthStatusResponse {
 
 /// Turn what a user may paste as their organization - a bare name, or a URL
 /// such as `https://dev.azure.com/org/project` - into the organization name.
+///
+/// Organization names are case-insensitive, so they are lowercased to keep one
+/// account per organization.
 pub fn normalize_organization(input: &str) -> Option<String> {
     let input = input.trim().trim_end_matches('/');
     let path = match input.split_once("://") {
@@ -36,7 +40,7 @@ pub fn normalize_organization(input: &str) -> Option<String> {
         None => input.strip_prefix("dev.azure.com/").unwrap_or(input),
     };
     let org = path.split('/').next().unwrap_or_default().trim();
-    (!org.is_empty()).then(|| org.to_owned())
+    (!org.is_empty()).then(|| org.to_ascii_lowercase())
 }
 
 /// Verify a personal access token against `organization`, then store it.
@@ -51,7 +55,9 @@ pub async fn store_pat(
     let user = client
         .get_authenticated(&organization)
         .await
-        .with_context(|| format!("Failed to sign in to the Azure DevOps organization '{organization}'"))?;
+        .with_context(|| {
+            format!("Failed to sign in to the Azure DevOps organization '{organization}'")
+        })?;
     let account_id = AzureAccountIdentifier::pat(&organization, &user.unique_name);
     token::persist_azure_access_token(&account_id, access_token, storage)
         .context("Failed to persist access token")?;
@@ -84,7 +90,10 @@ fn cache_user_profile(
         return;
     }
     if let Err(err) = storage.set_cached_profile(&key, Some(profile)) {
-        tracing::warn!(?account, "Failed to update cached Azure DevOps profile: {err}");
+        tracing::warn!(
+            ?account,
+            "Failed to update cached Azure DevOps profile: {err}"
+        );
     }
 }
 
@@ -324,9 +333,17 @@ mod tests {
             (" contoso/ ", Some("contoso")),
             ("dev.azure.com/contoso", Some("contoso")),
             ("https://dev.azure.com/contoso", Some("contoso")),
-            ("https://dev.azure.com/contoso/Project/_git/repo", Some("contoso")),
-            ("https://user@dev.azure.com/contoso/Project", Some("contoso")),
+            (
+                "https://dev.azure.com/contoso/Project/_git/repo",
+                Some("contoso"),
+            ),
+            (
+                "https://user@dev.azure.com/contoso/Project",
+                Some("contoso"),
+            ),
             ("https://contoso.visualstudio.com/Project", Some("contoso")),
+            ("Contoso", Some("contoso")),
+            ("https://dev.azure.com/Contoso", Some("contoso")),
             ("", None),
             ("https://dev.azure.com/", None),
         ] {

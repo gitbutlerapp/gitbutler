@@ -53,6 +53,18 @@ fn long_descriptions_are_clamped() {
 }
 
 #[test]
+fn clamping_keeps_the_stack_footer_intact() {
+    let footer = format!("{FOOTER_BOUNDARY_TOP}\nstack\n{FOOTER_BOUNDARY_BOTTOM}");
+    let user = "u".repeat(MAX_DESCRIPTION_CHARS);
+    for description in [format!("{user}\n\n{footer}"), format!("{footer}\n\n{user}")] {
+        let clamped = clamp_description(&description).into_owned();
+        assert_eq!(clamped.chars().count(), MAX_DESCRIPTION_CHARS);
+        assert!(clamped.contains(&footer), "{clamped}");
+        assert!(clamped.contains('…'));
+    }
+}
+
+#[test]
 fn only_the_newest_status_per_context_is_kept() {
     let statuses: Vec<ApiStatus> = serde_json::from_value(serde_json::json!([
         { "id": 1, "state": "pending", "context": { "name": "lint", "genre": "ci" } },
@@ -147,7 +159,19 @@ fn open_pull_requests_with_conflicts_or_drafts_are_not_mergeable() {
         .unwrap()
     };
     let client = client();
-    assert!(client.convert_pr(&repo(), api("succeeded", false)).is_mergeable());
-    assert!(!client.convert_pr(&repo(), api("conflicts", false)).is_mergeable());
-    assert!(!client.convert_pr(&repo(), api("succeeded", true)).is_mergeable());
+    assert!(
+        client
+            .convert_pr(&repo(), api("succeeded", false))
+            .is_mergeable()
+    );
+    assert!(
+        !client
+            .convert_pr(&repo(), api("conflicts", false))
+            .is_mergeable()
+    );
+    assert!(
+        !client
+            .convert_pr(&repo(), api("succeeded", true))
+            .is_mergeable()
+    );
 }

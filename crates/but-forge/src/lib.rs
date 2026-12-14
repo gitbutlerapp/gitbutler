@@ -480,8 +480,7 @@ mod tests {
             ))
         };
         let mut repository =
-            derive_forge_repo_info("git@ssh.dev.azure.com:v3/Fabrikam/project/repo", None)
-                .unwrap();
+            derive_forge_repo_info("git@ssh.dev.azure.com:v3/Fabrikam/project/repo", None).unwrap();
         assert_eq!(
             resolve_account(&None, &repository, &storage).unwrap(),
             Some(azure("fabrikam")),

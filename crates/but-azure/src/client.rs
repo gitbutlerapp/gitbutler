@@ -16,6 +16,8 @@ const MAX_PAGES: usize = 25;
 const RECENTLY_CLOSED_PAGE_SIZE: usize = 50;
 /// Azure DevOps rejects pull request descriptions longer than this many characters.
 pub const MAX_DESCRIPTION_CHARS: usize = 4000;
+/// Pull request listings truncate descriptions to this many characters.
+const LISTED_DESCRIPTION_CHARS: usize = 400;
 /// Setting `autoCompleteSetBy` to the empty identity turns auto-complete off.
 const EMPTY_IDENTITY: &str = "00000000-0000-0000-0000-000000000000";
 
@@ -76,7 +78,8 @@ impl AzureClient {
         let mut headers = HeaderMap::new();
         headers.insert(USER_AGENT, HeaderValue::from_static("gb-azure-integration"));
         headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
-        let basic = base64::engine::general_purpose::STANDARD.encode(format!(":{}", access_token.0));
+        let basic =
+            base64::engine::general_purpose::STANDARD.encode(format!(":{}", access_token.0));
         let mut auth_value = HeaderValue::from_str(&format!("Basic {basic}"))?;
         auth_value.set_sensitive(true);
         headers.insert(AUTHORIZATION, auth_value);
@@ -237,7 +240,39 @@ impl AzureClient {
                 "Failed to list pull requests",
             )
             .await?;
-        Ok(prs.into_iter().map(|pr| self.convert_pr(repo, pr)).collect())
+        let prs = self.with_full_descriptions(repo, prs).await?;
+        Ok(prs
+            .into_iter()
+            .map(|pr| self.convert_pr(repo, pr))
+            .collect())
+    }
+
+    /// Pull request listings cut descriptions short, so refetch those that may
+    /// have been cut to keep cached descriptions complete.
+    async fn with_full_descriptions(
+        &self,
+        repo: &AzureRepoRef,
+        mut prs: Vec<ApiPullRequest>,
+    ) -> Result<Vec<ApiPullRequest>> {
+        for pr in &mut prs {
+            let maybe_truncated = pr
+                .description
+                .as_deref()
+                .is_some_and(|d| d.chars().count() >= LISTED_DESCRIPTION_CHARS);
+            if maybe_truncated {
+                *pr = self.get_api_pull_request(repo, pr.pull_request_id).await?;
+            }
+        }
+        Ok(prs)
+    }
+
+    async fn get_api_pull_request(&self, repo: &AzureRepoRef, id: i64) -> Result<ApiPullRequest> {
+        self.get_json(
+            &self.git_url(repo, &format!("/pullrequests/{id}")),
+            &[],
+            "Failed to get pull request",
+        )
+        .await
     }
 
     pub async fn list_open_prs(&self, repo: &AzureRepoRef) -> Result<Vec<AzurePullRequest>> {
@@ -264,19 +299,14 @@ impl AzureClient {
                     "Failed to list recently closed pull requests",
                 )
                 .await?;
-            prs.extend(page.value.into_iter().map(|pr| self.convert_pr(repo, pr)));
+            let page = self.with_full_descriptions(repo, page.value).await?;
+            prs.extend(page.into_iter().map(|pr| self.convert_pr(repo, pr)));
         }
         Ok(prs)
     }
 
     pub async fn get_pull_request(&self, repo: &AzureRepoRef, id: i64) -> Result<AzurePullRequest> {
-        let pr: ApiPullRequest = self
-            .get_json(
-                &self.git_url(repo, &format!("/pullrequests/{id}")),
-                &[],
-                "Failed to get pull request",
-            )
-            .await?;
+        let pr = self.get_api_pull_request(repo, id).await?;
         Ok(self.convert_pr(repo, pr))
     }
 
@@ -490,7 +520,9 @@ impl AzureClient {
             .next()
             .map(|pr| pr.pull_request_id);
 
-        let mut checks = self.builds_for_head(repo, &branch, &head, active_pr).await?;
+        let mut checks = self
+            .builds_for_head(repo, &branch, &head, active_pr)
+            .await?;
 
         let commit_statuses: ListResponse<ApiStatus> = self
             .get_json(
@@ -502,10 +534,18 @@ impl AzureClient {
         checks.extend(
             latest_statuses(commit_statuses.value)
                 .into_iter()
-                .map(|status| AzureCheck::from_status(status, &head)),
+                .map(|status| AzureCheck::from_status(status, &head, "status")),
         );
 
         if let Some(pr) = active_pr {
+            let iterations: ListResponse<ApiIteration> = self
+                .get_json(
+                    &self.git_url(repo, &format!("/pullRequests/{pr}/iterations")),
+                    &[],
+                    "Failed to list pull request iterations",
+                )
+                .await?;
+            let current_iteration = iterations.value.iter().map(|it| it.id).max();
             let pr_statuses: ListResponse<ApiStatus> = self
                 .get_json(
                     &self.git_url(repo, &format!("/pullRequests/{pr}/statuses")),
@@ -513,10 +553,16 @@ impl AzureClient {
                     "Failed to list pull request statuses",
                 )
                 .await?;
+            // Statuses posted for an earlier push are stale; those without an
+            // iteration apply to the pull request as a whole.
+            let current = pr_statuses.value.into_iter().filter(|status| {
+                status.iteration_id.is_none() || status.iteration_id == current_iteration
+            });
+            let scope = format!("pr/{pr}/status");
             checks.extend(
-                latest_statuses(pr_statuses.value)
+                latest_statuses(current.collect())
                     .into_iter()
-                    .map(|status| AzureCheck::from_status(status, &head)),
+                    .map(|status| AzureCheck::from_status(status, &head, &scope)),
             );
         }
         Ok(Some(checks))
@@ -587,17 +633,18 @@ impl AzureClient {
                 }
                 Err(err) => return Err(err),
             };
+            // Branch builds and pull request validation of one pipeline are separate
+            // checks, so only collapse reruns within the branch they ran on.
+            let mut seen_definitions = Vec::new();
             for build in builds {
                 if !build.built_head(head) {
                     continue;
                 }
                 let definition = build.definition.as_ref().map(|d| d.id);
-                if latest
-                    .iter()
-                    .any(|seen| seen.definition.as_ref().map(|d| d.id) == definition)
-                {
+                if seen_definitions.contains(&definition) {
                     continue;
                 }
+                seen_definitions.push(definition);
                 latest.push(build);
             }
         }
@@ -614,6 +661,10 @@ impl AzureClient {
             .and_then(|r| r.web_url.clone())
             .unwrap_or_else(|| self.web_url(repo));
         let fork_repository = pr.fork_source.and_then(|fork| fork.repository);
+        let head_repo_url = match &fork_repository {
+            Some(fork) => fork.web_url.clone(),
+            None => Some(web_url.clone()),
+        };
         let repo_owner = Some(
             fork_repository
                 .as_ref()
@@ -649,6 +700,7 @@ impl AzureClient {
             auto_complete_enabled: pr.auto_complete_set_by.is_some(),
             merge_status: pr.merge_status,
             head_repo_is_fork: fork_repository.is_some(),
+            head_repo_url,
             repo_owner,
         }
     }
@@ -672,9 +724,8 @@ async fn ensure_success(response: reqwest::Response, action: &str) -> Result<req
         .ok()
         .and_then(|body| body.message)
         .unwrap_or(text);
-    Err(anyhow::Error::new(HttpStatusError { status }).context(format!(
-        "{action}: {status} - {message}"
-    )))
+    Err(anyhow::Error::new(HttpStatusError { status })
+        .context(format!("{action}: {status} - {message}")))
 }
 
 /// Marks credential lookups that came up empty, so consumers can tell "the
@@ -724,17 +775,48 @@ fn short_branch(full_ref: &str) -> &str {
     full_ref.strip_prefix("refs/heads/").unwrap_or(full_ref)
 }
 
-/// Azure DevOps refuses longer descriptions outright, so cut them short instead.
+/// Mirror `but_forge::review::STACKING_FOOTER_BOUNDARY_*`, which `but-forge`
+/// asserts. The managed footer must survive clamping, or later syncs can no
+/// longer find and update it.
+pub const FOOTER_BOUNDARY_TOP: &str = "<!-- GitButler Footer Boundary Top -->";
+pub const FOOTER_BOUNDARY_BOTTOM: &str = "<!-- GitButler Footer Boundary Bottom -->";
+
+/// Azure DevOps refuses longer descriptions outright, so cut them short instead,
+/// shortening only the user's text around a GitButler stack footer.
 fn clamp_description(description: &str) -> Cow<'_, str> {
     if description.chars().count() <= MAX_DESCRIPTION_CHARS {
         return Cow::Borrowed(description);
     }
-    let mut clamped: String = description
-        .chars()
-        .take(MAX_DESCRIPTION_CHARS - 1)
-        .collect();
-    clamped.push('…');
-    Cow::Owned(clamped)
+    if let Some(top) = description.find(FOOTER_BOUNDARY_TOP)
+        && let Some(bottom) = description[top..].find(FOOTER_BOUNDARY_BOTTOM)
+    {
+        let footer_end = top + bottom + FOOTER_BOUNDARY_BOTTOM.len();
+        let (before, rest) = description.split_at(top);
+        let (footer, after) = rest.split_at(footer_end - top);
+        let footer_len = footer.chars().count();
+        if footer_len < MAX_DESCRIPTION_CHARS {
+            let budget = MAX_DESCRIPTION_CHARS - footer_len;
+            let before_keep = before.chars().count().min(budget);
+            let after_keep = budget - before_keep;
+            let mut clamped = truncate_chars(before, before_keep).into_owned();
+            clamped.push_str(footer);
+            clamped.push_str(&truncate_chars(after, after_keep));
+            return Cow::Owned(clamped);
+        }
+    }
+    truncate_chars(description, MAX_DESCRIPTION_CHARS)
+}
+
+/// Keep at most `max` characters of `text`, marking a cut with an ellipsis.
+fn truncate_chars(text: &str, max: usize) -> Cow<'_, str> {
+    if text.chars().count() <= max {
+        return Cow::Borrowed(text);
+    }
+    let mut truncated: String = text.chars().take(max.saturating_sub(1)).collect();
+    if max > 0 {
+        truncated.push('…');
+    }
+    Cow::Owned(truncated)
 }
 
 /// Keep only the newest status per context; pull request statuses repeat per iteration.
@@ -877,6 +959,8 @@ pub struct AzurePullRequest {
     /// One of `notSet`, `queued`, `conflicts`, `succeeded`, `rejectedByPolicy`, `failure`.
     pub merge_status: Option<String>,
     pub head_repo_is_fork: bool,
+    /// The web URL of the repository the source branch lives in, e.g. a fork.
+    pub head_repo_url: Option<String>,
     pub repo_owner: Option<String>,
 }
 
@@ -1097,6 +1181,14 @@ struct ApiStatus {
     creation_date: Option<String>,
     #[serde(default)]
     updated_date: Option<String>,
+    /// Set on pull request statuses that belong to one iteration (push).
+    #[serde(default)]
+    iteration_id: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ApiIteration {
+    id: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1161,7 +1253,7 @@ impl AzureCheck {
         }
     }
 
-    fn from_status(status: ApiStatus, head: &str) -> Self {
+    fn from_status(status: ApiStatus, head: &str, scope: &str) -> Self {
         let state = match status.state.as_deref() {
             Some("pending") => AzureCheckState::InProgress,
             Some("succeeded") => AzureCheckState::Succeeded,
@@ -1180,7 +1272,7 @@ impl AzureCheck {
         .then(|| status.updated_date.clone().or(status.creation_date.clone()))
         .flatten();
         AzureCheck {
-            key: format!("status/{name}"),
+            key: format!("{scope}/{name}"),
             name,
             description: status.description,
             state,

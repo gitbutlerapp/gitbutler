@@ -544,7 +544,7 @@ impl From<but_azure::AzurePullRequest> for ForgeReview {
             merged_at,
             closed_at,
             repository_ssh_url: None,
-            repository_https_url: None,
+            repository_https_url: pr.head_repo_url,
             repo_owner: pr.repo_owner,
             head_repo_is_fork: pr.head_repo_is_fork,
             reviewers: pr
@@ -3176,6 +3176,15 @@ mod tests {
 
     fn p(path: &str) -> &Path {
         Path::new(path)
+    }
+
+    #[test]
+    fn azure_keeps_the_footer_boundaries_it_protects_in_sync() {
+        assert_eq!(but_azure::FOOTER_BOUNDARY_TOP, STACKING_FOOTER_BOUNDARY_TOP);
+        assert_eq!(
+            but_azure::FOOTER_BOUNDARY_BOTTOM,
+            STACKING_FOOTER_BOUNDARY_BOTTOM
+        );
     }
 
     fn cached_review(number: i64, merged_at: Option<&str>, closed_at: Option<&str>) -> ForgeReview {
