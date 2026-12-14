@@ -284,10 +284,11 @@ mod tests {
     fn found(dir: &tempfile::TempDir) -> Option<String> {
         let path = find(dir.path())?;
         Some(
+            // With `/` on every platform, as the expected paths are written.
             path.strip_prefix(dir.path())
                 .unwrap()
                 .to_string_lossy()
-                .into_owned(),
+                .replace('\\', "/"),
         )
     }
 
