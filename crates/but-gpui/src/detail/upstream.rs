@@ -7,8 +7,8 @@ use std::collections::{BTreeSet, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, Bounds, Context, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window,
-    div, prelude::*,
+    AnyElement, App, Bounds, Context, MouseButton, MouseDownEvent, Pixels, Point, SharedString,
+    Window, div, prelude::*,
 };
 
 mod changed_path;
@@ -2317,11 +2317,16 @@ impl Detail {
                                 true => CommitPlace::Upstream,
                                 false => CommitPlace::Integrated,
                             };
-                            // One that merged a pull request by the request, its number, merge
-                            // commit and ID on hover.
+                            // One that merged a pull request by the request, its number, when,
+                            // merge commit and ID on hover.
                             let tip = (commit.review.as_ref()).map(|review| {
-                                let short = id.short();
-                                format!("#{} · {} · {short}", review.number, commit.title)
+                                let (number, time) = (review.number, commit.time);
+                                let title = commit.title.clone();
+                                move |window: &mut Window, cx: &mut App| {
+                                    let (when, short) = (crate::ui::local_time(time), id.short());
+                                    let tip = format!("#{number} · {when} · {title} · {short}");
+                                    Tooltip::text(tip)(window, cx)
+                                }
                             });
                             let row = commit_item(
                                 ("target-commit", ix),
@@ -2415,7 +2420,7 @@ impl Detail {
                             let (project, menu_project) = (shown.clone(), shown.clone());
                             row.build(theme)
                                 .mx(dp(SIDE_INSET))
-                                .when_some(tip, |el, tip| el.tooltip(Tooltip::text(tip)))
+                                .when_some(tip, |el, tip| el.tooltip(tip))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.pick_on_page(&project, Picked::Commit(merge), merged, cx)
                                 }))
