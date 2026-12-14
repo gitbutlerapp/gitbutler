@@ -434,7 +434,6 @@ fn reserved(os: &str) -> &'static [&'static str] {
             "cmd-shift-5",
             "cmd-alt-escape",
             "cmd-ctrl-q",
-            "cmd-ctrl-f",
         ],
         // Ctrl+Alt+Backspace kills the X server where that's on; Ctrl+Alt with an arrow
         // switches workspaces on Linux desktops.

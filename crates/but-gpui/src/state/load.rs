@@ -652,7 +652,13 @@ impl Store {
                 // Asked before the first commit fails for it, as the desktop app does.
                 let author_missing = backend::settings::author_missing(&project.path)
                     .is_ok_and(|missing| missing.is_some());
-                Ok((watch(&project, watch_id, changes)?, author_missing))
+                // Unwatched, as past the OS limit on watched folders, it still opens and reads.
+                let watcher = watch(&project, watch_id, changes)
+                    .inspect_err(|err| {
+                        tracing::warn!("Couldn't watch {}: {err:#}", project.path.display())
+                    })
+                    .ok();
+                Ok((watcher, author_missing))
             })
             .await;
             let failure = backend::load_failure(path, watcher.as_ref().err()).await;
@@ -668,7 +674,7 @@ impl Store {
                 match watcher {
                     Ok((watcher, author_missing)) => {
                         if entry.expanded {
-                            entry.watcher = Some(watcher);
+                            entry.watcher = watcher;
                         }
                         store.refresh_forge(&id);
                         if author_missing && !std::mem::replace(&mut store.asked_author, true) {

@@ -32,7 +32,8 @@
       "cmd-w": "app::CloseWindow",
       "cmd-h": "app::Hide",
       "alt-cmd-h": "app::HideOthers",
-      "cmd-m": "app::Minimize"
+      "cmd-m": "app::Minimize",
+      "cmd-ctrl-f": "app::ToggleFullScreen"
     }
   }
 ]

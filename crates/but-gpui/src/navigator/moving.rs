@@ -1590,8 +1590,11 @@ impl Navigator {
                 | Transfer::StageOnBranch { .. }
                 | Transfer::CommitOnBranch { .. } => target.row(&project),
             };
-            self.store
-                .update(cx, |store, cx| store.select(Some(on), cx));
+            // Uncommitted changes dragged into a commit stay shown, so more can follow them.
+            if !(dragged && matches!(transfer, Transfer::Amend { .. })) {
+                self.store
+                    .update(cx, |store, cx| store.select(Some(on), cx));
+            }
             // Only staging comes back, which a squash never is.
             let _ =
                 (self.store).update(cx, |store, cx| transfer.perform(&project, None, store, cx));

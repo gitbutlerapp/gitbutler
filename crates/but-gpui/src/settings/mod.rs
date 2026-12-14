@@ -1120,14 +1120,15 @@ impl SettingsView {
             .large()
             .on_click(Self::toggle_saved(
                 |this| this.open_at_start.as_mut(),
-                "Couldn't change what opens at start",
+                "Couldn't switch apps",
                 backend::set_opens_at_start,
                 Self::load_app_settings,
                 cx,
             ));
         Some(Row::new(
-            "Open this app at start",
-            "When GitButler starts, it opens this app instead of the current one.",
+            "Use the native app",
+            "GitButler opens this native app when it starts. Turn it off and restart GitButler to \
+             go back to the previous app, with lanes.",
             start,
         ))
     }

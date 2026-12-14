@@ -41,8 +41,8 @@
 			{#if switched}
 				<h2 class="text-16 text-bold">Restart to open the native app</h2>
 				<p class="text-13 text-body">
-					The native app opens the next time GitButler starts. To switch back, turn off "Open this
-					app at start" in the native app's Settings › Experimental.
+					The native app opens the next time GitButler starts. To switch back, turn off "Use the
+					native app" in the native app's Settings › Experimental.
 				</p>
 			{:else}
 				<h2 class="text-16 text-bold">Try the new native GitButler app</h2>

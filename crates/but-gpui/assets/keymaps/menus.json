@@ -182,7 +182,9 @@
       {
         "action": "app::ChangeTheme",
         "title": "Change Theme…"
-      }
+      },
+      "-",
+      "app::ToggleFullScreen"
     ]
   },
   {
