@@ -71,6 +71,8 @@ chrono = { workspace = true, features = ["clock"] }
 gix = { workspace = true, features = ["sha1", "blame", "mailmap", "serde"] }
 reqwest.workspace = true
 md5.workspace = true
+# Reading the icon links in a project's HTML and root route.
+regex.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 # Locks that can't be poisoned, so taking one can't fail.
 parking_lot.workspace = true
@@ -124,7 +126,7 @@ syntect = { version = "5.3.0", default-features = false, features = ["parsing", 
 # bat's syntaxes on top of syntect's, for TypeScript, Svelte, TOML and the like, as the CLI's.
 two-face = { version = "0.5.2", default-features = false, features = ["syntect-fancy"] }
 # Decodes diffs' and descriptions' images, shrunk to the size they're shown at.
-image = { version = "0.25.1", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
+image = { version = "0.25.1", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico"] }
 # Word-level emphasis and tree-sitter scope breadcrumbs for diffs. Release 0.17.0.
 deltoids = { git = "https://github.com/juanibiapina/deltoids", rev = "8822bcd67b66c670cb89453563c1dc7b8cc4c1ed" }
 # Pull request descriptions as formatted text. Only its parser: none of its HTML output.

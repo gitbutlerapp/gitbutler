@@ -1813,6 +1813,7 @@ dependencies = [
  "posthog-rs",
  "pulldown-cmark",
  "raw-window-handle",
+ "regex",
  "reqwest",
  "rusqlite",
  "serde",

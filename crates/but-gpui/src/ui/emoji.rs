@@ -1,12 +1,16 @@
 //! What a project can wear as its icon, as but.dev's repository picker offers it: an emoji,
 //! what a repository is about first, then a shared set, each found by its name and keywords.
-//! Without one it wears the repo glyph.
+//! Without one it wears its own favicon, else the repo glyph.
 
-use std::sync::LazyLock;
+use std::path::Path;
+use std::sync::{Arc, LazyLock};
 
-use gpui::{AnyElement, IntoElement as _, Styled as _, div, prelude::*};
+use gpui::{
+    AnyElement, App, Asset, Hsla, ImageCacheError, ImageSource, IntoElement as _, RenderImage,
+    SharedString, Styled as _, StyledImage as _, Window, div, img, prelude::*,
+};
 
-use super::{Icon, icon_at};
+use super::{Icon, dp, icon_at};
 use crate::theme::Theme;
 
 /// What a project's stored icon is, as but.dev reads it: an emoji, or nothing, which is the
@@ -38,6 +42,62 @@ impl<'a> ProjectIcon<'a> {
                 (icon_at(Icon::Repo, px).text_color(theme.foreground)).into_any_element()
             }
             ProjectIcon::Emoji(emoji) => div().child(emoji.to_string()).into_any_element(),
+        }
+    }
+
+    /// What the project at `root` wears, `px` points square, everywhere it shows: the emoji
+    /// picked, else its own favicon, else the glyph in `color`.
+    pub fn wear(&self, root: Option<&Path>, px: f32, color: Hsla, theme: &Theme) -> AnyElement {
+        match (self, root) {
+            (ProjectIcon::Glyph, Some(root)) => project_favicon(root, px, color),
+            (ProjectIcon::Glyph, None) => {
+                icon_at(Icon::Repo, px).text_color(color).into_any_element()
+            }
+            (picked, _) => picked.render(px, theme),
+        }
+    }
+}
+
+/// The favicon the project at `root` keeps in its files, `px` points square once it loads, and
+/// the repo glyph in `color` without one. Nothing shows while it loads, the moment it takes to
+/// read a file, so a project with one doesn't flash the glyph.
+pub fn project_favicon(root: &Path, px: f32, color: Hsla) -> AnyElement {
+    let key = SharedString::from(root.to_string_lossy().into_owned());
+    let source = ImageSource::Custom(Arc::new(
+        move |window: &mut Window, cx: &mut App| match window.use_asset::<Favicon>(&key, cx)? {
+            Some(icon) => Some(Ok(icon)),
+            None => Some(Err(ImageCacheError::Asset("No favicon".into()))),
+        },
+    ));
+    img(source)
+        .size(dp(px))
+        .flex_none()
+        .rounded(dp(px / 4.))
+        .with_loading(move || div().size(dp(px)).flex_none().into_any_element())
+        .with_fallback(move || icon_at(Icon::Repo, px).text_color(color).into_any_element())
+        .into_any_element()
+}
+
+/// A project's favicon, by its folder, read once a run off the UI thread.
+struct Favicon;
+
+impl Asset for Favicon {
+    type Source = SharedString;
+    type Output = Option<Arc<RenderImage>>;
+
+    fn load(
+        root: SharedString,
+        cx: &mut App,
+    ) -> impl Future<Output = Self::Output> + Send + 'static {
+        let svg = cx.svg_renderer();
+        let icon = crate::backend::run(move || {
+            crate::backend::favicon::load(Path::new(root.as_ref()), &svg)
+        });
+        async move {
+            icon.await
+                .inspect_err(|err| tracing::debug!("Couldn't draw a project's favicon: {err:#}"))
+                .ok()
+                .flatten()
         }
     }
 }

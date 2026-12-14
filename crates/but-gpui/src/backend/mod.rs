@@ -13,6 +13,7 @@ pub mod conflicts;
 pub mod control;
 mod diff;
 pub mod edit;
+pub mod favicon;
 pub mod graph;
 mod highlight;
 pub mod history;
