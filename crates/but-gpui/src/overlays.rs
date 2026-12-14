@@ -323,12 +323,12 @@ pub(crate) fn branch_went(
     project: &ProjectId,
     ref_name: Option<&FullName>,
 ) -> Option<String> {
-    (store.workspace(project))
-        .is_some_and(|ws| ws.find_branch(ref_name).is_none())
-        .then(|| {
-            let name = ref_name.map_or("The branch".into(), short_ref);
-            format!("{name} was renamed or left the workspace meanwhile")
-        })
+    // One being made isn't there yet.
+    let selection = Selection::Branch(project.clone(), ref_name.cloned());
+    (store.workspace(project).is_some() && store.branch_for(&selection).is_none()).then(|| {
+        let name = ref_name.map_or("The branch".into(), short_ref);
+        format!("{name} was renamed or left the workspace meanwhile")
+    })
 }
 
 /// Apply the intent `op` makes of `name`, typed for a branch, and hand `done` what it returns.

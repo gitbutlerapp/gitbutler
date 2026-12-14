@@ -99,6 +99,8 @@ pub struct Workspace {
     /// `HEAD` has no commits yet: there's no branch to make or apply until the first commit,
     /// which starts one.
     pub unborn: bool,
+    /// The made-up name a branch made now would get, which it shows by while it's being made.
+    pub next_branch: Option<FullName>,
     /// The commit checked out to edit, while the project is in edit mode. There are no
     /// stacks to show then.
     pub editing: Option<super::edit::Editing>,

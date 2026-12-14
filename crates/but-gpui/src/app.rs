@@ -26,9 +26,9 @@ use crate::overlays::{ContextMenu, MenuItem, Prompt, overlay};
 use crate::palette::{Choice, Palette};
 use crate::projects::pick_folder;
 use crate::state::{
-    Area, Axis, Divider, DividerDrag, Drawn, FileView, Junction, Landing, MeshPick, NavigatorPlace,
-    Pane, Part, Prefs, ProjectId, ProjectTab, RowKey, Selection, Side, Store, StoreEvent, Tile,
-    Tiling, Zones, along_edge, snack, tile_beside, up_to_date,
+    Area, Axis, BranchAt, Divider, DividerDrag, Drawn, FileView, Junction, Landing, MeshPick,
+    NavigatorPlace, Pane, Part, Prefs, ProjectId, ProjectTab, RowKey, Selection, Side, Store,
+    StoreEvent, Tile, Tiling, Zones, along_edge, snack, tile_beside, up_to_date,
 };
 use crate::terminal::{NewTerminal, TerminalId};
 use crate::theme::{ColorScheme, Hue, Shade, Theme, UiScale};
@@ -1031,7 +1031,7 @@ impl AppView {
             return;
         };
         let create = backend::CreateBranch { name: None };
-        self.new_branch_at(project, true, None, None, window, cx, create);
+        self.new_branch_at(project, true, None, BranchAt::Stack, window, cx, create);
     }
 
     fn new_worktree(&mut self, _: &NewWorktree, _: &mut Window, cx: &mut Context<Self>) {

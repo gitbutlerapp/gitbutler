@@ -357,7 +357,8 @@ pub fn load_workspace(path: &Path, kept: Kept) -> Result<Workspace> {
                     Some((files, _)) => worktree_files(&repo, &files)?,
                     None => worktree_files(&repo, &[])?,
                 };
-                Ok((files, refs_fingerprint(&repo)?))
+                let next_branch = but_core::branch::unique_canned_refname(&repo).ok();
+                Ok((files, refs_fingerprint(&repo)?, next_branch))
             })?;
         // While a commit is being edited, its files are all there is to show.
         let view = match edit::editing(&ctx)? {
@@ -369,7 +370,7 @@ pub fn load_workspace(path: &Path, kept: Kept) -> Result<Workspace> {
             .map_err(|_| anyhow::anyhow!("reading the uncommitted files panicked"))?;
         Ok((side?, view))
     })?;
-    let (uncommitted, refs) = side;
+    let (uncommitted, refs, next_branch) = side;
     let cached = reviews::cached_reviews(&ctx);
     let checks = reviews::checks_fingerprint(&ctx);
     let info = match view {
@@ -437,6 +438,7 @@ pub fn load_workspace(path: &Path, kept: Kept) -> Result<Workspace> {
         unrecorded,
         remoteless,
         unborn,
+        next_branch,
         editing: None,
         // The branches the worktrees shown have checked out, which the Branches page leaves off.
         refs: (worktrees.iter()).fold(refs, |sum, w| {

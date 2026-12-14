@@ -23,8 +23,8 @@ use super::{
     Stop, TextPoint, ToggleFiles, TogglePlainLines, ToggleSplit, ToggleWrap,
 };
 use crate::backend::{
-    self, Branch, ChangeKind, DiffBody, DiffLine, DiffSource, Drawing, FileDiff, HunkKey, LineKind,
-    PushState, Workspace,
+    self, Branch, ChangeKind, DiffBody, DiffLine, DiffSource, Drawing, FileDiff, HunkKey, Lane,
+    LineKind, PushState, Workspace,
 };
 use crate::overlays::{MenuItem, has_keys};
 use crate::state::{Part, Prefs, ProjectId, Selection};
@@ -978,7 +978,14 @@ impl Detail {
     fn nothing_committed(&self, cx: &App) -> Option<SharedString> {
         let store = self.store.read(cx);
         let selection = self.selection()?;
-        nothing_committed_in(store.workspace(selection.project())?, &selection)
+        let project = selection.project();
+        let made = (store.new_branch(project)).map(|(new, _)| {
+            (
+                &new.branch,
+                store.making_lane(project, new.branch.ref_name.as_ref()),
+            )
+        });
+        nothing_committed_in(store.workspace(project)?, &selection, made)
     }
 
     /// What a diff of commits with no changes in it says, as but.dev's branch page does: a
@@ -2278,7 +2285,12 @@ pub(super) fn files_toggle(
         })
 }
 
-fn nothing_committed_in(workspace: &Workspace, selection: &Selection) -> Option<SharedString> {
+/// `made` is a branch being made, not listed yet, with the lane it shows in and its place there.
+fn nothing_committed_in(
+    workspace: &Workspace,
+    selection: &Selection,
+    made: Option<(&Branch, Option<(&Lane, usize)>)>,
+) -> Option<SharedString> {
     let target = workspace
         .target
         .as_ref()
@@ -2287,16 +2299,14 @@ fn nothing_committed_in(workspace: &Workspace, selection: &Selection) -> Option<
         Selection::Branch(_, ref_name) => {
             // A branch stacked on another starts where that one ends, and a lane's bottom
             // branch where what the lane rests on does.
-            let below = (workspace.lane_of(ref_name.as_ref())).and_then(|(lane, at)| {
-                workspace
-                    .chain_from(lane, at + 1)
-                    .find_map(|link| link.top())
-            });
-            (
-                vec![workspace.find_branch(ref_name.as_ref())?],
-                "this branch",
-                below,
-            )
+            // One being made starts where the branch in its place now does.
+            let (branch, place) = match workspace.lane_of(ref_name.as_ref()) {
+                Some((lane, at)) => (lane.branches.get(at)?, Some((lane, at + 1))),
+                None => made.filter(|(made, _)| made.ref_name == *ref_name)?,
+            };
+            let below = place
+                .and_then(|(lane, at)| workspace.chain_from(lane, at).find_map(|link| link.top()));
+            (vec![branch], "this branch", below)
         }
         Selection::Stack(_, bottom) => {
             let lane = workspace.lane(bottom.as_ref())?;
@@ -2468,7 +2478,7 @@ mod tests {
             (names.iter())
                 .map(|name| {
                     let selection = of("project".into(), Some(full(&format!("refs/heads/{name}"))));
-                    let said = nothing_committed_in(&ws, &selection);
+                    let said = nothing_committed_in(&ws, &selection, None);
                     format!("{kind}({name}): {said:?}\n")
                 })
                 .collect::<String>()

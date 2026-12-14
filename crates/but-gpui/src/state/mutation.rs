@@ -13,8 +13,8 @@ use super::{Notice, ProjectId, Reload, Selection, Store, StoreEvent};
 use crate::backend::history::Undone;
 use crate::backend::upstream::{UpdateConflicts, UpdateOutcome, UpdateScope};
 use crate::backend::{
-    self, Branch, Checkout, Commit, CommitId, Destination, FileChange, FullName, HunkKey, OpKind,
-    Review, ReviewState, SnapshotId, Workspace, short_ref,
+    self, Branch, Checkout, Commit, CommitId, Destination, FileChange, FullName, HunkKey, Lane,
+    OpKind, Review, ReviewState, SnapshotId, Workspace, short_ref,
 };
 
 /// How long a mutation runs before the status bar says how long it's taking.
@@ -50,13 +50,15 @@ pub struct Overlay {
     pub commit_hunks: HashMap<String, HashMap<String, Vec<HunkKey>>>,
     /// Where a new commit goes, and its title.
     pub new_commit: Option<(NewAt, SharedString)>,
-    /// It selects the commit it makes once that's there, so its stand-in is selected from the
-    /// start, as [`Selection::Pending`].
+    /// It selects the commit or branch it makes once that's there, so its stand-in is selected
+    /// from the start, a commit's as [`Selection::Pending`].
     pub selects_made: bool,
     /// The commit (by key) it gives a new message, and the message.
     pub reworded: Option<(String, String)>,
     /// The branch (full ref) it renames, and its new name.
     pub renamed: Option<(FullName, String)>,
+    /// The branch it makes, by the name it'll likely get.
+    pub new_branch: Option<MakingBranch>,
     /// What it changes, which the reload after it reads again.
     pub rereads: Rereads,
     /// The pull request, by number, it merges.
@@ -146,6 +148,25 @@ pub enum NewAt {
     Below(String),
 }
 
+/// Where a branch an operation makes goes.
+pub enum BranchAt {
+    /// In a stack of its own, last in the main checkout.
+    Stack,
+    /// Right above this branch in its lane.
+    Above(FullName),
+    /// Right below this branch in its lane.
+    Below(FullName),
+    /// Ending at this commit, taking it and those below it from its branch. It shows once it's
+    /// loaded: which commits move is git's to say.
+    EndingAt(CommitId),
+}
+
+/// An empty branch an operation makes, shown from the key press on.
+pub struct MakingBranch {
+    pub branch: Branch,
+    pub at: BranchAt,
+}
+
 pub(super) type Checkouts = HashSet<Checkout>;
 
 impl Overlay {
@@ -193,6 +214,38 @@ impl Overlay {
             .flatten()
             .chain([self.files_in.clone()])
             .collect()
+    }
+
+    /// For making a branch `at` a place in `workspace`, by the made-up name the load read it
+    /// would get.
+    pub fn new_branch(workspace: Option<&Workspace>, at: BranchAt) -> Self {
+        let new_branch = workspace.and_then(|ws| {
+            let at = match at {
+                BranchAt::EndingAt(_) => return None,
+                // Outside the workspace it goes on top of the branch checked out when there's no
+                // target, or when that's the target's branch, listed with commits of its own.
+                BranchAt::Stack if !ws.managed => (ws.lanes_in(&Checkout::Main).next())
+                    .and_then(|lane| lane.branches.first()?.ref_name.clone())
+                    .filter(|top| ws.target_branch.as_ref().is_none_or(|t| t == top))
+                    .map_or(BranchAt::Stack, BranchAt::Above),
+                at => at,
+            };
+            let ref_name = ws.next_branch.clone()?;
+            let branch = Branch {
+                name: short_ref(&ref_name).into_owned(),
+                ref_name: Some(ref_name),
+                commits: Vec::new(),
+                incoming: Vec::new(),
+                remote: None,
+                push: backend::PushState::NothingToPush,
+                review: None,
+            };
+            Some(MakingBranch { branch, at })
+        });
+        Self {
+            new_branch,
+            ..Self::default()
+        }
     }
 
     /// For an operation that can rewrite the main checkout's files under its `HEAD`: see
@@ -1633,8 +1686,8 @@ impl Store {
         if let Some((_, instead)) = &moved {
             self.select(Some(instead.clone()), cx);
         }
-        // Drawn again when the commit it makes, if any, is due to dim.
-        if overlay.new_commit.is_some() {
+        // Drawn again when the commit or branch it makes, if any, is due to show it's on its way.
+        if overlay.new_commit.is_some() || overlay.new_branch.is_some() {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(PENDING_AFTER).await;
                 this.update(cx, |_, cx| cx.notify()).ok();
@@ -1675,8 +1728,15 @@ impl Store {
         let (now, id) = (Instant::now(), self.ops_started);
         self.ops_started += 1;
         let pending = (overlay.new_commit.as_ref())
-            .filter(|_| overlay.selects_made)
-            .map(|(at, _)| Selection::Pending(project.clone(), id, at.clone()));
+            .map(|(at, _)| Selection::Pending(project.clone(), id, at.clone()))
+            .or_else(|| {
+                let new = overlay.new_branch.as_ref()?;
+                Some(Selection::Branch(
+                    project.clone(),
+                    new.branch.ref_name.clone(),
+                ))
+            })
+            .filter(|_| overlay.selects_made);
         self.running.push(Running {
             project: project.clone(),
             id,
@@ -1791,7 +1851,11 @@ impl Store {
                     }
                     Err(err) => {
                         let first_card = store.next_toast;
-                        // It made nothing, so the selection goes back from its stand-in.
+                        // It made nothing, so a branch's stand-in goes, and the selection
+                        // back from it, before the reload says so.
+                        if let Some(running) = store.running.iter_mut().find(|r| r.id == id) {
+                            running.overlay.new_branch = None;
+                        }
                         if let Some(unselected) = unselected
                             && store.selection == pending
                         {
@@ -2084,6 +2148,30 @@ impl Store {
         }
     }
 
+    /// A stack's `branches` as pending mutations leave them: with the branch being made in its
+    /// place, and those being deleted gone, as [`Self::after_deletes`] has it.
+    pub fn pending_lane<'a>(
+        &self,
+        project: &ProjectId,
+        branches: &'a [Branch],
+    ) -> Cow<'a, [Branch]> {
+        let mut lane = self.after_deletes(project, branches);
+        let Some((new, _)) = self.new_branch(project) else {
+            return lane;
+        };
+        let at =
+            |ref_name: &FullName| (lane.iter()).position(|b| b.ref_name.as_ref() == Some(ref_name));
+        let at = match &new.at {
+            BranchAt::Above(ref_name) => at(ref_name),
+            BranchAt::Below(ref_name) => at(ref_name).map(|at| at + 1),
+            BranchAt::Stack | BranchAt::EndingAt(_) => None,
+        };
+        if let Some(at) = at {
+            lane.to_mut().insert(at, new.branch.clone());
+        }
+        lane
+    }
+
     /// A stack's `branches` as they'll be once those being deleted have gone: each one's
     /// commits join the named branch above, or the one below when there's none above.
     pub fn after_deletes<'a>(
@@ -2194,6 +2282,38 @@ impl Store {
         let running = self.running_in(project).find(|r| r.id == op)?;
         let (_, title) = running.overlay.new_commit.as_ref()?;
         Some((title.clone(), running.slow()))
+    }
+
+    /// The branch `project`'s operation is making, with whether it's been on its way long
+    /// enough to show it's still pending, until a load lists it.
+    pub fn new_branch(&self, project: &ProjectId) -> Option<(&MakingBranch, bool)> {
+        let workspace = self.workspace(project)?;
+        let mut running = self.running.iter().filter(|r| r.project == *project);
+        running.find_map(|r| {
+            let new = r.overlay.new_branch.as_ref()?;
+            let listed = workspace
+                .find_branch(new.branch.ref_name.as_ref())
+                .is_some();
+            (!listed).then(|| (new, r.slow()))
+        })
+    }
+
+    /// The lane the branch `ref_name` being made shows in, and its place there from the top.
+    pub fn making_lane(
+        &self,
+        project: &ProjectId,
+        ref_name: Option<&FullName>,
+    ) -> Option<(&Lane, usize)> {
+        let workspace = self.workspace(project)?;
+        let (new, _) = self.new_branch(project)?;
+        if new.branch.ref_name.as_ref() != ref_name {
+            return None;
+        }
+        match &new.at {
+            BranchAt::Above(above) => workspace.lane_of(Some(above)),
+            BranchAt::Below(below) => (workspace.lane_of(Some(below))).map(|(l, at)| (l, at + 1)),
+            BranchAt::Stack | BranchAt::EndingAt(_) => None,
+        }
     }
 
     /// Where a commit going to `to` shows until it's there.

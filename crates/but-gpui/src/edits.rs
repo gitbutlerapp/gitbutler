@@ -16,7 +16,7 @@ use crate::backend::{
 };
 use crate::clipboard;
 use crate::overlays::run_named;
-use crate::state::{Label, Overlay, ProjectId, Rereads, Selection, Store, snack};
+use crate::state::{BranchAt, Label, Overlay, ProjectId, Rereads, Selection, Store, snack};
 use crate::terminal::TerminalId;
 use crate::transfer::{Moving, Place, Transfer};
 use crate::ui::quoted;
@@ -893,31 +893,44 @@ impl AppView {
         let checked_out_in = (store.workspace(&project))
             .and_then(|ws| ws.checked_out_in(&below))
             .map(|w| w.name.clone());
-        let here = worktree.is_none();
-        let checkout = store.checkout_of(&Selection::Branch(project.clone(), Some(below.clone())));
+        let (here, at) = (worktree.is_none(), BranchAt::Above(below.clone()));
         let create = backend::CreateDependentBranch { below };
-        self.new_branch_at(project, here, checked_out_in, checkout, window, cx, create);
+        self.new_branch_at(project, here, checked_out_in, at, window, cx, create);
     }
 
     /// Make a branch with a made-up name with `op` and select it, for r to rename, as the other
     /// apps do. One made on top (`on_top`) is what the next commit goes to; one splitting a
-    /// stack isn't. `checked_out_in` names the linked worktree that checks it out, and
-    /// `checkout` is the one whose lane it's made in, `None` for a stack of its own.
+    /// stack isn't. `checked_out_in` names the linked worktree that checks it out. It shows
+    /// `at` its place and is selected at once, by the name it'll likely get.
     #[expect(clippy::too_many_arguments)]
     pub(crate) fn new_branch_at(
         &mut self,
         project: ProjectId,
         on_top: bool,
         checked_out_in: Option<bstr::BString>,
-        checkout: Option<Checkout>,
+        at: BranchAt,
         window: &mut Window,
         cx: &mut Context<Self>,
         op: impl backend::Intent<Done = FullName>,
     ) {
         let (selected, detail) = (project.clone(), self.detail.downgrade());
-        let undoable = self.store.read(cx).undoable(&project, checkout);
+        let store = self.store.read(cx);
+        // The checkout whose lane it's made in, none for a stack of its own.
+        let checkout = match &at {
+            BranchAt::Stack => None,
+            BranchAt::Above(next) | BranchAt::Below(next) => {
+                store.checkout_of(&Selection::Branch(project.clone(), Some(next.clone())))
+            }
+            BranchAt::EndingAt(id) => store.checkout_of(&Selection::Commit(project.clone(), *id)),
+        };
+        let undoable = store.undoable(&project, checkout);
+        let overlay = Overlay {
+            selects_made: true,
+            ..Overlay::new_branch(store.workspace(&project), at)
+        };
         let done = move |store: &mut Store, branch: FullName, cx: &mut Context<Store>| {
-            if on_top {
+            // Gone elsewhere meanwhile, as to commit there, the composer stays where it's put.
+            if on_top && !store.staying {
                 (detail.update(cx, |detail, cx| {
                     detail.branch_created(&selected, branch.clone(), cx)
                 }))
@@ -935,7 +948,7 @@ impl AppView {
         // The navigator, where it's selected, takes the keys, as r to rename it.
         self.focus_navigator(&FocusNavigator, window, cx);
         self.store.update(cx, |store, cx| {
-            store.apply(&project, "Create branch", Overlay::default(), op, done, cx)
+            store.apply(&project, "Create branch", overlay, op, done, cx)
         });
     }
 
@@ -1323,13 +1336,12 @@ impl AppView {
         let Some(oldest) = oldest else {
             return;
         };
-        let branch = Selection::Branch(project.clone(), Some(ref_name));
-        let checkout = self.store.read(cx).checkout_of(&branch);
         let create = backend::CreateBranchAtCommit {
             commit: oldest,
             below: true,
         };
-        self.new_branch_at(project, false, None, checkout, window, cx, create);
+        let at = BranchAt::Below(ref_name);
+        self.new_branch_at(project, false, None, at, window, cx, create);
     }
 
     /// Split the selected commit's branch at it.
@@ -1348,12 +1360,12 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let checkout = (self.store.read(cx)).checkout_of(&Selection::Commit(project.clone(), id));
         let create = backend::CreateBranchAtCommit {
             commit: id,
             below: false,
         };
-        self.new_branch_at(project, false, None, checkout, window, cx, create);
+        let at = BranchAt::EndingAt(id);
+        self.new_branch_at(project, false, None, at, window, cx, create);
     }
 
     /// Offer the branches the selected one can be stacked on, to put it right above the one
