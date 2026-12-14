@@ -111,7 +111,7 @@ impl ReviewView {
             input.set_text(subject, cx);
             input.select_all_text(cx);
         });
-        body.update(cx, |input, cx| input.set_text(description, cx));
+        body.update(cx, |input, cx| input.set_text(description.clone(), cx));
         let ref_name = branch.clone();
         if let Some(path) = path {
             cx.spawn(async move |this, cx| {
@@ -119,9 +119,10 @@ impl ReviewView {
                 this.update(cx, |this, cx| match found {
                     Ok(new) => {
                         this.target = Some(new.target);
-                        // What's typed meanwhile stays, as the template fills only an empty body.
-                        let empty = this.body.read(cx).text().is_empty();
-                        if let Some(template) = new.template.filter(|_| empty) {
+                        // The template takes the place of the commit's body, as the desktop
+                        // app's did, but what's typed meanwhile stays.
+                        let untouched = this.body.read(cx).text() == description;
+                        if let Some(template) = new.template.filter(|_| untouched) {
                             this.body
                                 .update(cx, |input, cx| input.set_text(template, cx));
                         }

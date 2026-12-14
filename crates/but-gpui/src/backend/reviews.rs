@@ -323,6 +323,8 @@ pub fn new_review(path: &Path, branch: &super::FullName) -> Result<NewReview> {
             .and_then(|paths| paths.into_iter().next())
             .and_then(|path| forge::pr_template(&ctx, path.into(), forge_name(&ctx)?).ok()),
     };
+    // A configured template that's gone comes back empty.
+    let template = template.filter(|t| !t.trim().is_empty());
     Ok(NewReview { target, template })
 }
 
