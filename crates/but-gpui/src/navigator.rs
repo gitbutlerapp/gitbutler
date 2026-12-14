@@ -2861,12 +2861,18 @@ impl Navigator {
             };
             cards.push((drawer_top, drawer_top + drawer, (theme.canvas, bottom)));
         }
-        // Which card the selection's, while it's edged, counting them as `cards` does.
-        let focused = (self.built.focused_card.borrow().as_ref()).map(|rows| {
-            (self.built.rows.iter().take(rows.start))
-                .filter(|row| matches!(row, Row::Gap))
-                .count()
-        });
+        // Which card the selection's, while it's edged, counting them as `cards` does: the
+        // drawer, the last of them, edges as `drawer_card` does.
+        let focused = (self.built.focused_card.borrow().as_ref())
+            .map(|rows| {
+                (self.built.rows.iter().take(rows.start))
+                    .filter(|row| matches!(row, Row::Gap))
+                    .count()
+            })
+            .or_else(|| {
+                let in_drawer = drawer > 0. && self.built.focused_drawer_card.borrow().is_some();
+                in_drawer.then(|| cards.len() - 1)
+            });
         card_caps(&cards, top, height, focused, self.card_margins(), theme)
     }
 
