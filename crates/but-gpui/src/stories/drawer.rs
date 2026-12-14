@@ -3,7 +3,7 @@ use gpui::{AnyElement, Context, Div, Window, div, prelude::*};
 use super::{Example, example, page};
 use crate::theme::Theme;
 use crate::ui::{
-    ButtonStyle, Drawer, Icon, MetaStatusVariant, button, dp, drawer, empty_state_tidy,
+    ButtonStyle, Drawer, Icon, MetaStatusVariant, button, dp, drawer, empty_state_tidy_start,
     group_label, icon_button, meta_status, terminal_item, tree_guides, v_flex,
 };
 
@@ -89,8 +89,8 @@ pub(super) const ITEM_EXAMPLES: [Example; 2] = [
     },
 ];
 
-/// A drawer's card with nothing in it, saying so, and its one step: as the stories' `EmptyCard`,
-/// 28 above and below and 16 at the sides.
+/// A drawer's card with nothing in it, saying so, and its one step, flush left: 16 above and
+/// below and 18 at the sides, as 🍑 But UI's sidebar empty states all sit.
 fn empty_card(title: &'static str, detail: &'static str, step: &'static str, theme: &Theme) -> Div {
     let step = button(step, step)
         .medium()
@@ -100,9 +100,9 @@ fn empty_card(title: &'static str, detail: &'static str, step: &'static str, the
     card(
         theme,
         [div()
-            .py(dp(28.))
-            .px(dp(16.))
-            .child(empty_state_tidy(title, detail, [step], theme))],
+            .py(dp(16.))
+            .px(dp(18.))
+            .child(empty_state_tidy_start(title, detail, [step], theme))],
     )
 }
 

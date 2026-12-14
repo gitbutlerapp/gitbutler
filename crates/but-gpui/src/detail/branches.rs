@@ -39,7 +39,6 @@ use crate::backend::{self, CommitId, DiffSource, FullName, ReviewState};
 use crate::clipboard;
 use crate::edits::{BRANCH_ALIASES, CherryPick, Discard};
 use crate::overlays::{MenuItem, has_keys};
-use crate::palette::Choice;
 use crate::state::{BranchStatus, Label, Overlay, Picks, ProjectId, ProjectTab, Selection, Store};
 use crate::theme::Theme;
 use crate::transfer::Moving;
@@ -2225,7 +2224,7 @@ pub(super) fn status_keeps(status: BranchStatus, branch: &OtherBranch) -> bool {
 
 impl AppView {
     /// Apply `project`'s branch `ref_name`, shown as `name`, from outside the workspace: the
-    /// Branches page's Apply and the Apply a branch picker's.
+    /// Branches page's Apply.
     pub(crate) fn apply_other_branch(
         &mut self,
         project: &ProjectId,
@@ -2292,31 +2291,6 @@ impl AppView {
                 self.confirm_then(Some(at), title, &why, "Apply", window, cx, run)
             }
         }
-    }
-
-    /// Pick one of `project`'s branches outside the workspace to apply, as its empty card's Apply
-    /// a branch does: the ones its workspace's load listed, newest first.
-    pub(crate) fn pick_branch_to_apply(
-        &mut self,
-        project: ProjectId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let store = self.store.read(cx);
-        let Some(workspace) = store.workspace(&project) else {
-            return;
-        };
-        let choices = (workspace.to_apply.iter())
-            .map(|(ref_name, name)| {
-                let (project, ref_name, shown) = (project.clone(), ref_name.clone(), name.clone());
-                Choice::new(name.clone(), move |app, window, cx| {
-                    app.apply_other_branch(&project, ref_name, shown, window, cx)
-                })
-                .icon(Icon::Branch)
-            })
-            .collect();
-        let place = store.place(&Selection::Project(project));
-        self.open_picker(Some(place), "Apply a branch", "Apply", choices, window, cx);
     }
 }
 

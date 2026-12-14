@@ -40,15 +40,15 @@ use crate::ui::scrollbar::{Scroll, scrolled_in_gap};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{
     BLINK, Button, ButtonStyle, HEADER_HEIGHT, Icon, MetaCountType, Tooltip, WINDOW_CONTROLS_WIDTH,
-    above_drag, blink_once, button, commit_title, count_badge, dp, empty_state_tidy, faint, field,
-    field_leading, fixed, focus_ring, glow_once, guide_end_in, guide_in, h_flex, icon_at,
+    above_drag, blink_once, button, commit_title, count_badge, dp, empty_state_tidy_start, faint,
+    field, field_leading, fixed, focus_ring, glow_once, guide_end_in, guide_in, h_flex, icon_at,
     icon_button, meta_count_on, plural, review, section_label, small_icon, v_flex,
 };
 use crate::ui::{
     CommitPlace, Fold as RowFold, MetaStatusVariant, PullRequestState, SidebarRow, SplitCell,
-    SplitPreview, SplitTile, branch_item, commit_item, group_label, item_name, loading_item,
-    meta_status, missing_repo_item, more_item, repo_item, row_divider, running_count, sidebar_row,
-    split_preview_map, stack_caption, terminal_item, uncommitted_item, upstream_item,
+    SplitPreview, SplitTile, branch_item, commit_item, empty_item, group_label, item_name,
+    loading_item, meta_status, missing_repo_item, more_item, repo_item, row_divider, running_count,
+    sidebar_row, split_preview_map, stack_caption, terminal_item, uncommitted_item, upstream_item,
     worktree_item,
 };
 
@@ -86,9 +86,9 @@ pub(crate) use terminals::TerminalOverview;
 use crate::ui::Text;
 use moving::Mark;
 use rows::{
-    CARD_EDGE, CARD_PADDING, COMMIT_INDENT, Drawer, EmptyCard, Fold, GONE_HEIGHT, GONE_PADDING,
-    HEADER_RULE, HEADING_HEIGHT, LOADING_WIDTHS, ROW_LEFT, ROW_MARGIN, Row, RowKey, Tip, caption,
-    card_ends, checkout_holds, in_checkout, in_inactive, inactive_open, span_height,
+    CARD_EDGE, CARD_PADDING, COMMIT_INDENT, Drawer, EmptyCard, Fold, GONE_HEIGHT, GONE_INSET,
+    GONE_PADDING, HEADER_RULE, HEADING_HEIGHT, LOADING_WIDTHS, ROW_LEFT, ROW_MARGIN, Row, RowKey,
+    Tip, caption, card_ends, checkout_holds, in_checkout, in_inactive, inactive_open, span_height,
 };
 
 /// How far apart the cards are, as the detail's are: but-ui's `gap/stack`, the one gap between
@@ -1868,7 +1868,7 @@ impl Navigator {
             Some(Row::HeaderRule(_)) => header_rule(theme),
             Some(Row::Note(text, is_error)) => note_row(text, *is_error, theme),
             Some(Row::Gone(project)) => self.gone_row(project, theme, cx),
-            Some(Row::Empty(project, card)) => self.empty_card_row(project, card, theme, cx),
+            Some(Row::Empty(_, card)) => Self::empty_card_row(card, theme),
             // A row still loading, as but-ui-react's LoadingItem.
             Some(Row::Loading(n)) => RowStyle::plain(theme, inset)
                 .draw(
@@ -2664,12 +2664,14 @@ impl Navigator {
         };
         let own = match row {
             _ if let Some((height, _)) = self.drawer_folding(ix) => height,
-            Row::Item(_) | Row::Note(..) | Row::Loading(_) | Row::More(..) | Row::Fewer(..) => {
-                self.row
-            }
+            Row::Item(_)
+            | Row::Note(..)
+            | Row::Loading(_)
+            | Row::More(..)
+            | Row::Fewer(..)
+            | Row::Empty(..) => self.row,
             Row::HeaderRule(_) => HEADER_RULE,
             Row::Gone(_) => GONE_HEIGHT,
-            Row::Empty(_, card) => card.height(),
             _ => 0.,
         };
         let (starts, ends) = part_ends(rows, ix);
@@ -2994,7 +2996,8 @@ impl Navigator {
     }
 
     /// Under the heading of a project whose folder or repository is gone, as 🍑 But UI's card
-    /// says so: what its error says, and Relocate folder, which points it at where it is now.
+    /// says so: what its error says, and Relocate folder, which points it at where it is now,
+    /// flush left as the rows it stands in for.
     fn gone_row(&self, project: &ProjectId, theme: &Theme, cx: &Context<Self>) -> AnyElement {
         let error = (self.store.read(cx).project(project))
             .and_then(|entry| entry.error.clone())
@@ -3016,79 +3019,18 @@ impl Navigator {
             .h(dp(GONE_HEIGHT))
             .py(dp(GONE_PADDING))
             .mx(dp(ROW_MARGIN))
-            .child(empty_state_tidy("", error, [relocate], theme))
+            .px(dp(GONE_INSET))
+            .child(empty_state_tidy_start("", error, [relocate], theme))
             .into_any_element()
     }
 
     /// What a project's card with nothing to list says under its heading, as 🍑 But UI's empty
-    /// project cards: why, and with a branch to start, New branch, and Apply a branch to pick one
-    /// beside it while there are some.
-    fn empty_card_row(
-        &self,
-        project: &ProjectId,
-        card: &EmptyCard,
-        theme: &Theme,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let (title, detail) = card.copy();
-        let mut actions = Vec::new();
-        let picks = matches!(card, EmptyCard::ToApply(_));
-        if picks {
-            let id = project.clone();
-            let apply = button(
-                ElementId::Name(format!("apply-a-branch-{project}").into()),
-                "Apply a branch",
-            )
-            .medium()
-            .style(ButtonStyle::Outline)
-            .icon(Icon::Branch)
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                let id = id.clone();
-                this.select_card(&id, cx);
-                (this.app).update_later(window, cx, move |app, window, cx| {
-                    app.pick_branch_to_apply(id, window, cx)
-                });
-            }));
-            actions.push(apply.into_any_element());
-        }
-        if card.acts() {
-            let id = project.clone();
-            let new = button(
-                ElementId::Name(format!("new-branch-{project}").into()),
-                if picks { "New" } else { "New branch" },
-            )
-            .medium()
-            .style(ButtonStyle::Outline)
-            .icon(Icon::Plus)
-            .tooltip_for("New branch", &crate::app::NewBranch)
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                let id = id.clone();
-                this.select_card(&id, cx);
-                (this.app).update_later(window, cx, move |app, window, cx| {
-                    let create = crate::backend::CreateBranch { name: None };
-                    app.new_branch_at(id, true, None, None, window, cx, create)
-                });
-            }));
-            actions.push(new.into_any_element());
-        }
+    /// project cards: one quiet line, and nothing to press.
+    fn empty_card_row(card: &EmptyCard, theme: &Theme) -> AnyElement {
         div()
-            .h(dp(card.height()))
-            .py(dp(GONE_PADDING))
             .mx(dp(ROW_MARGIN))
-            .child(empty_state_tidy(title, detail, actions, theme))
+            .child(empty_item(card.line(), theme))
             .into_any_element()
-    }
-
-    /// Select project `id` as a button in its card starts something there, so what it makes is
-    /// selected once it's done, as it is from the project's own keys: an operation leaves the
-    /// selection alone when it's in another project.
-    fn select_card(&mut self, id: &ProjectId, cx: &mut Context<Self>) {
-        let id = id.clone();
-        (self.store).update(cx, |store, cx| {
-            if store.selection.as_ref().is_none_or(|s| *s.project() != id) {
-                store.select(Some(Selection::Project(id)), cx);
-            }
-        });
     }
 
     /// Unfold project `id` in the drawer, a card of its own there over the rest, or fold it back.
@@ -3121,7 +3063,7 @@ impl Navigator {
             _ if folding.is_some_and(|(height, _)| height <= 0.) => div().into_any_element(),
             Some(Row::Note(text, is_error)) => note_row(text, *is_error, theme),
             Some(Row::Gone(project)) => self.gone_row(project, theme, cx),
-            Some(Row::Empty(project, card)) => self.empty_card_row(project, card, theme, cx),
+            Some(Row::Empty(_, card)) => Self::empty_card_row(card, theme),
             Some(Row::Item(_)) => {
                 self.drawing_drawer.set(true);
                 let item = self.render_item(rows, ix, inset, theme, cx);
