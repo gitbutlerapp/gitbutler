@@ -23,9 +23,9 @@ use crate::clipboard;
 use crate::clock;
 use crate::edits::{NameBranch, RenameBranch, Reword};
 use crate::layout_menu::{
-    HoverHandler, Layout, PEEK_DELAY, bar_rule, layout_control, layout_items,
+    HoverHandler, Layout, PEEK_DELAY, bar_rule, layout_control, layout_items, travel_buttons,
 };
-use crate::navigator::{SelectFirst, SelectLast, account_button, settings_items, upstream_label};
+use crate::navigator::{SelectFirst, SelectLast, upstream_label};
 use crate::overlays::MenuItem;
 use crate::state::{Part, ProjectId, ProjectTab, Section, Selection, Side};
 use crate::theme::{Theme, tokens};
@@ -250,18 +250,6 @@ impl Detail {
             true => Layout::Detail,
             false => Layout::Both,
         };
-        // The navigator gone, the bar keeps Settings and the account, which its header has.
-        let account = (layout == Layout::Detail).then(|| {
-            account_button(self.store.read(cx), theme).on_click(cx.listener(
-                |this, event: &ClickEvent, _, cx| {
-                    this.open_menu(
-                        event.position(),
-                        |this, cx| settings_items(this.store.read(cx), cx),
-                        cx,
-                    )
-                },
-            ))
-        });
         // With the navigator hidden, resting on the glyph brings it out over the detail, as
         // the window's left edge does: the way to it a reader can see.
         let peek = (layout == Layout::Detail).then(|| -> HoverHandler {
@@ -288,13 +276,15 @@ impl Detail {
             }),
             peek,
         );
-        // As but-ui-react's LocationBar: on the window's second ground, the navigator's toggle, a
-        // hairline, then the trail, every crumb quiet and joined by chevrons.
+        // As but-ui-react's LocationBar: on the window's second ground, the window's layout
+        // control and a hairline while the navigator's header, which has it, is hidden, Back and
+        // Forward, a hairline, then the trail, every crumb quiet and joined by chevrons.
         h_flex()
             .h(dp(self.location_bar_height()))
             .flex_none()
             .overflow_hidden()
-            .px(dp(12.))
+            // As far in from its ends as its buttons are from its top and bottom.
+            .px(dp(8.))
             // Clear of macOS's traffic lights and the menu bar's button while the navigator leaves
             // them over the header, the toggle gliding up to them as it slides away.
             .when_some(top_left, |el, room| {
@@ -302,25 +292,30 @@ impl Detail {
                     self.navigator_shown.get() * self.navigator_width(clock::now(), window, cx);
                 // The navigator's tabs over the header have them out of its way.
                 let room = room * (1. - self.tabs_shown.get());
-                el.pl((room - theme.scaled(navigator)).max(theme.scaled(12.)))
+                el.pl((room - theme.scaled(navigator)).max(theme.scaled(8.)))
             })
             // Clear of the window's buttons, where the app draws them over its right end.
             .when(crate::ui::draws_window_controls(window), |el| {
-                el.pr(fixed(WINDOW_CONTROLS_WIDTH + 12.))
+                el.pr(fixed(WINDOW_CONTROLS_WIDTH + 8.))
             })
             .map(crate::ui::drags_window)
             .gap(dp(12.))
-            // On the ground the detail's cards are on, which they edge.
+            // On the window's second ground, a hairline under it straight across while the page
+            // is alone under it; split, the tiles' cards edge it.
             .bg(theme.canvas)
-            .text_color(theme.muted_foreground)
-            .when_some(account, |el, account| {
-                el.child(above_drag(div().flex_none().child(account)))
-                    .child(bar_rule(theme))
+            .when(self.flush(cx), |el| {
+                el.border_b_1().border_color(theme.border_subtle)
             })
-            .child(control)
+            .text_color(theme.muted_foreground)
+            // The navigator hidden, by the traffic lights as its header has it, ruled off.
+            .when(layout == Layout::Detail, |el| {
+                el.child(control).child(bar_rule(theme))
+            })
+            .child(travel_buttons(self.store.read(cx)))
             .child(bar_rule(theme))
             .child(
-                h_flex().flex_1().min_w_0().gap(dp(6.)).children(
+                // As far from the line as Forward's glyph is, inside its button, on its other side.
+                h_flex().flex_1().min_w_0().ml(dp(6.)).gap(dp(6.)).children(
                     crumbs
                         .into_iter()
                         .enumerate()

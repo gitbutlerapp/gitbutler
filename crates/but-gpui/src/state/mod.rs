@@ -21,6 +21,7 @@ mod background;
 mod briefs;
 mod checkout;
 mod cli;
+mod history;
 mod load;
 mod locks;
 mod mesh;
@@ -446,6 +447,10 @@ pub struct Store {
     /// While an operation of a project the user has left finishes, which leaves the selection,
     /// and what's picked with it, where the user is.
     staying: bool,
+    /// Where the selection has been, for Back and Forward.
+    history: history::History<Selection>,
+    /// While Back or Forward moves the selection, which doesn't add to where it's been.
+    travelling: bool,
     /// What a link selected, and what to say if it isn't there, until its project's read.
     linked: Option<(Selection, &'static str)>,
     /// Whether the user was asked for Git's missing author since the app started: once is
@@ -666,6 +671,8 @@ impl Store {
             followed: None,
             made: None,
             staying: false,
+            history: history::History::default(),
+            travelling: false,
             linked: None,
             asked_author: false,
             dragging: None,
@@ -1070,6 +1077,38 @@ impl Store {
         }
     }
 
+    /// Whether Back, or Forward, has somewhere to go.
+    pub fn can_travel(&self, back: bool) -> bool {
+        (self.history)
+            .next(back, self.selection.as_ref(), |place| self.reachable(place))
+            .is_some()
+    }
+
+    /// Select where the selection was before, `back`, or, once it's gone back, after: the
+    /// nearest place still there, passing those that are gone.
+    pub fn travel(&mut self, back: bool, cx: &mut Context<Self>) {
+        if self.staying {
+            return;
+        }
+        let mut history = std::mem::take(&mut self.history);
+        let to = history.travel(back, self.selection.clone(), |place| self.reachable(place));
+        self.history = history;
+        let Some(to) = to else {
+            return;
+        };
+        self.travelling = true;
+        self.select(Some(to), cx);
+        self.travelling = false;
+    }
+
+    /// Whether Back or Forward can go to `place`: in a project still listed, at something
+    /// still there, and not a commit an operation is still making.
+    fn reachable(&self, place: &Selection) -> bool {
+        self.project(place.project()).is_some()
+            && !matches!(place, Selection::Pending(..))
+            && self.still_there(place)
+    }
+
     /// Whether `selection` points at something its project's last read still has, or at
     /// something in a project not read yet.
     pub fn still_there(&self, selection: &Selection) -> bool {
@@ -1190,6 +1229,11 @@ impl Store {
         {
             let at = (left.project().clone(), checkout);
             self.left_in.insert(at, left.clone());
+        }
+        if !self.travelling
+            && let Some(left) = self.selection.clone()
+        {
+            self.history.left(left);
         }
         self.selection = selection;
         self.number_tiles();

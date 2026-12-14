@@ -157,7 +157,10 @@
       "app::FocusNavigator",
       "app::FocusChanges",
       "app::FocusDiff",
-      "app::FocusTerminals"
+      "app::FocusTerminals",
+      "-",
+      "app::GoBack",
+      "app::GoForward"
     ]
   },
   {

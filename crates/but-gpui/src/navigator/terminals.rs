@@ -10,9 +10,8 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable,
-    ListAlignment, ListState, MouseButton, MouseDownEvent, Role, Subscription, Window, div, list,
-    prelude::*,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable, ListAlignment,
+    ListState, MouseButton, MouseDownEvent, Role, Subscription, Window, div, list, prelude::*,
 };
 
 use super::cursor::{Step, Stops, step_to};
@@ -25,7 +24,7 @@ use super::{
 };
 use crate::app::{
     AppHandle, AppView, Cancel, Confirm, FocusNavigator, SelectNext, SelectPrevious, SplitBelow,
-    SplitRight,
+    SplitRight, TERMINALS_MARGIN,
 };
 use crate::backend::{self, Checkout};
 use crate::clock;
@@ -393,10 +392,9 @@ impl TerminalOverview {
     }
 
     /// How tall it is folded to its bar at the navigator's foot, in design pixels: its hairline
-    /// and the room over its row, the row, the room under it and the hairline under the last
-    /// drawer.
+    /// and the room over its row, the row, and the room under it, over the status bar's line.
     pub fn folded_height() -> f32 {
-        1. + DRAWER_BLOCK + DRAWER_ROW + DRAWER_BLOCK + 1.
+        1. + DRAWER_BLOCK + DRAWER_ROW + DRAWER_BLOCK
     }
 
     /// How tall it is open, with every row showing, as far as a fold moving shows them, in
@@ -678,9 +676,9 @@ impl TerminalOverview {
             .folds
             .moved(self.places.get(ix).and_then(Option::as_ref));
         let shown = moved.map(|moved| moved.shown(height));
-        // Under the curtain, a row isn't drawn at all.
+        // Under the curtain, a row isn't drawn at all, though the card's edges it carries are.
         if shown.is_some_and(|height| height <= 0.) {
-            return div().into_any_element();
+            return self.in_card(ix, div().into_any_element(), cx);
         }
         let (row, ruled) = match self.items.get(ix) {
             Some(Item::Heading(group)) => (
@@ -709,12 +707,145 @@ impl TerminalOverview {
                 )
             })
             .children(row);
-        match moved.zip(shown) {
+        let row = match moved.zip(shown) {
             Some((moved, height)) => clipped(slot, dp(height), moved.closing)
                 .w_full()
                 .into_any_element(),
             None => slot.into_any_element(),
+        };
+        self.in_card(ix, row, cx)
+    }
+
+    /// Row `ix` in its slice of the card at the navigator's foot, which scrolls with the rows
+    /// as the navigator's cards do, cut straight across where the list ends: the card's sides,
+    /// its top edge and padding on the first row and its bottom edge and padding on the last,
+    /// and under that the room to the pane's foot. Under its tab, the tab's card holds them.
+    fn in_card(&self, ix: usize, row: AnyElement, cx: &Context<Self>) -> AnyElement {
+        if self.in_tab(cx) {
+            return row;
         }
+        let theme = Theme::get(cx);
+        let (first, last) = (ix == 0, ix + 1 == self.items.len());
+        div()
+            .w_full()
+            .px(dp(TERMINALS_MARGIN))
+            .when(last, |el| el.pb(dp(TERMINALS_MARGIN)))
+            .child(
+                div()
+                    .bg(theme.background)
+                    .border_color(self.card_edge(cx))
+                    .border_l_1()
+                    .border_r_1()
+                    .when(first, |el| {
+                        el.border_t_1()
+                            .rounded_t(dp(theme.shape.card))
+                            .pt(dp(CARD_PADDING))
+                    })
+                    .when(last, |el| {
+                        el.border_b_1()
+                            .rounded_b(dp(theme.shape.card))
+                            .pb(dp(CARD_PADDING))
+                    })
+                    .child(row),
+            )
+            .into_any_element()
+    }
+
+    /// The card's edge: the focus's colour while the keys are in its rows.
+    fn card_edge(&self, cx: &App) -> gpui::Hsla {
+        let theme = Theme::get(cx);
+        match self.store.read(cx).prefs.shows(Part::FocusOutline)
+            && self.keys.in_list(&List::Terminals)
+        {
+            true => theme.focus_edge(),
+            false => theme.border_subtle,
+        }
+    }
+
+    /// How far the rows are scrolled, in design pixels.
+    fn scrolled_by(&self, cx: &App) -> f32 {
+        -f32::from(self.list.scroll_px_offset_for_scrollbar().y) / Theme::get(cx).scale
+    }
+
+    /// The heading of the group the list's top cuts, kept at the top as the navigator keeps a
+    /// card's, until the next group's heading comes up to it and pushes it away, and whether
+    /// anything has gone up under the bar: once the rows scroll, unless it's only the first
+    /// group's rows, under its heading resting at the top.
+    fn stuck_heading(&self, cx: &Context<Self>) -> (Option<AnyElement>, bool) {
+        let scrolled = self.scrolled_by(cx) > 0.;
+        if !scrolled || self.in_tab(cx) || self.folds.any() || self.items.is_empty() {
+            return (None, scrolled);
+        }
+        let theme = Theme::get(cx);
+        let list_top = self.list.viewport_bounds().top();
+        let down = |y: gpui::Pixels| f32::from(y - list_top) / theme.scale;
+        let heading = |ix: usize| matches!(self.items.get(ix), Some(Item::Heading(_)));
+        // A group's top: the card's for the first, the line ruling it off for the others.
+        let edge_of = |ix: usize| {
+            let top = self.list.bounds_for_item(ix).map(|row| down(row.top()));
+            match ix {
+                0 => top,
+                _ => top.map(|top| top + CARD_PADDING),
+            }
+        };
+        let cut = self.list.logical_scroll_top().item_ix;
+        let Some(at) = (0..=cut.min(self.items.len() - 1))
+            .rev()
+            .find(|&ix| heading(ix) && edge_of(ix).is_none_or(|edge| edge < 0.))
+        else {
+            return (None, true);
+        };
+        let Some(Item::Heading(group)) = self.items.get(at).cloned() else {
+            return (None, true);
+        };
+        // Ruled off from the rows under it as the groups are from one another, as far from its line.
+        let height = 1. + CARD_PADDING + theme.sizes.control + CARD_PADDING + 1.;
+        let next = ((at + 1)..self.items.len())
+            .find(|&ix| heading(ix))
+            .and_then(edge_of)
+            .unwrap_or(f32::INFINITY);
+        // Pushed, its line under it is the next group's, which it lies over.
+        let top = (next + 1. - height).min(0.);
+        let first = at == 0;
+        let radius = theme.shape.card;
+        let block = div()
+            .id("stuck-group")
+            .absolute()
+            .top(dp(top))
+            .left(dp(TERMINALS_MARGIN))
+            .right(dp(TERMINALS_MARGIN))
+            .h(dp(height))
+            .occlude()
+            .bg(theme.background)
+            .border_color(self.card_edge(cx))
+            .border_1()
+            .when(first, |el| el.rounded_t(dp(radius)))
+            .py(dp(CARD_PADDING))
+            .child(self.heading_row(group, cx));
+        let stuck = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(dp(height))
+            .overflow_hidden()
+            // The pane's ground under the card's top corners, which what passes under them
+            // would otherwise square off.
+            .when(first, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(dp((top + radius).max(0.)))
+                        .occlude()
+                        .bg(theme.canvas),
+                )
+            })
+            .child(block)
+            .into_any_element();
+        (Some(stuck), !(first && top >= 0.))
     }
 
     /// A group's heading, as but-ui-react's `GroupLabel`: its chevron and its name. A click folds
@@ -940,6 +1071,7 @@ impl Render for TerminalOverview {
             && self.keys.in_list(&List::Terminals);
         let in_tab = self.in_tab(cx);
         let empty = self.items.is_empty();
+        let (stuck, ruled) = self.stuck_heading(cx);
         let rows = (!drawn_folded).then(|| {
             let rows = match empty {
                 // As but-ui-react's Drawer with none: a tidy empty state saying where a new one
@@ -976,16 +1108,19 @@ impl Render for TerminalOverview {
             };
             div()
                 .id("terminal-overview-rows")
+                .relative()
                 .flex_1()
                 .min_h_0()
                 // Its line dragged lower than what it holds, what's past its card is cut.
                 .overflow_hidden()
-                .when(!empty, |el| el.pb(dp(CARD_PADDING)))
-                .when(!empty && !in_tab, |el| el.pt(dp(CARD_PADDING)))
-                // Its rows in a card under the bar, as but-ui-react's Drawer holds them; the card
+                .when(!empty && in_tab, |el| el.pb(dp(CARD_PADDING)))
+                // Its rows in a card under the bar, as but-ui-react's Drawer holds them, which
+                // scrolls with them; none open, a card of its own off the pane's foot. The card
                 // under its tab is its edges.
-                .when(!in_tab, |el| {
-                    el.bg(theme.background)
+                .when(!in_tab && empty, |el| {
+                    el.mx(dp(TERMINALS_MARGIN))
+                        .mb(dp(TERMINALS_MARGIN))
+                        .bg(theme.background)
                         .border_1()
                         .border_color(match outlined {
                             true => theme.focus_edge(),
@@ -1001,6 +1136,7 @@ impl Render for TerminalOverview {
                     }
                 }))
                 .child(rows)
+                .children(stuck)
         });
         v_flex()
             .id("terminal-overview")
@@ -1050,14 +1186,28 @@ impl Render for TerminalOverview {
             .relative()
             .overflow_hidden()
             .when(!in_tab, |el| el.child(super::hairline(theme)))
-            .child(self.render_bar(cx))
+            .child(
+                div()
+                    .when(!in_tab, |el| el.px(dp(TERMINALS_MARGIN)))
+                    // Ruled off from the rows once they scroll under it, as the navigator's
+                    // header is.
+                    .relative()
+                    .when(!in_tab && ruled, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .right_0()
+                                .h(fixed(1.))
+                                .bg(theme.border_subtle),
+                        )
+                    })
+                    .child(self.render_bar(cx)),
+            )
             .children(rows)
-            // The last drawer at the navigator's foot: open, its card ends level with the
-            // detail's beside it; folded, a hairline under its row, as but-ui-react's Drawer's
-            // `last`.
-            .when(!in_tab && !self.floating && drawn_folded, |el| {
-                el.pb(dp(1.)).child(foot_line(theme))
-            })
+            // Folding at the navigator's foot, the room under its row coming as its rows go: the
+            // status bar's line under it ends it, as but-ui-react's Drawer's `last` over one.
             .when_some(
                 shutting.filter(|_| !in_tab && !self.floating && !drawn_folded),
                 |el, shut| {
@@ -1067,24 +1217,12 @@ impl Render for TerminalOverview {
                             .bottom_0()
                             .left_0()
                             .right_0()
-                            .h(dp((DRAWER_BLOCK + 1.) * shut))
-                            .bg(theme.canvas)
-                            .child(foot_line(theme).opacity(shut)),
+                            .h(dp(DRAWER_BLOCK * shut))
+                            .bg(theme.canvas),
                     )
                 },
             )
     }
-}
-
-/// The hairline under the last drawer at the navigator's foot, as but-ui-react's Drawer's `last`.
-fn foot_line(theme: &Theme) -> Div {
-    div()
-        .absolute()
-        .bottom_0()
-        .left_0()
-        .right_0()
-        .h(fixed(1.))
-        .bg(theme.border_subtle)
 }
 
 #[cfg(test)]
