@@ -7,8 +7,8 @@ use crate::app::{
     ActualSize, AddProject, AppView, ChangeTheme, CheckForUpdates, CopySelection, Fetch,
     FocusChanges, FocusDiff, FocusNavigator, FocusTerminals, NewBranch, NewBranchOnTop,
     OpenPullRequest, Pull, Push, Quit, Redo, StartAmend, StartCommit, ToggleDetail, ToggleFileTree,
-    ToggleNavigator, ToggleNavigatorPlace, ToggleTerminalOverview, Undo, UpdateFromTarget,
-    UpdateWorkspace, UpdateWorktrees, ZoomIn, ZoomOut,
+    ToggleFullScreen, ToggleNavigator, ToggleNavigatorPlace, ToggleTerminalOverview, Undo,
+    UpdateFromTarget, UpdateWorkspace, UpdateWorktrees, ZoomIn, ZoomOut,
 };
 use crate::backend::{FullName, Workspace};
 use crate::detail::{FoldFile, NextFile, NextHunk, PreviousFile, PreviousHunk, UnfoldFile};
@@ -255,6 +255,7 @@ commands! {
     ZoomIn => "Zoom in",
     ZoomOut => "Zoom out",
     ActualSize => "Actual size",
+    ToggleFullScreen => "Toggle full screen",
     FocusNavigator => "Go to navigator",
     FocusChanges => "Go to files",
     FocusDiff => "Go to diff",
