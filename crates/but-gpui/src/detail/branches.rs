@@ -1442,6 +1442,7 @@ impl Detail {
                                 theme,
                             )
                             .depth(depth, guides)
+                            .flush(true)
                             .selected(selected, solid)
                             .author(
                                 div()
@@ -1509,6 +1510,7 @@ impl Detail {
                                 theme,
                             )
                             .depth(depth, guides)
+                            .flush(true)
                             .selected(selected, solid);
                             // As in the navigator: a chevron folds its commits away, without
                             // selecting it, and a branch with none to show has a dash there.
