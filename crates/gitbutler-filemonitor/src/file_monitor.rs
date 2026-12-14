@@ -673,7 +673,10 @@ fn into_backoff_err(
         notify::ErrorKind::PathNotFound => backoff::Error::permanent(
             anyhow!("{} not found", path.display()).into_boxed_dyn_error(),
         ),
-        notify::ErrorKind::Io(_) | notify::ErrorKind::InvalidConfig(_) => {
+        // Retrying can't help when the OS limit on watches is reached: it won't rise meanwhile.
+        notify::ErrorKind::Io(_)
+        | notify::ErrorKind::InvalidConfig(_)
+        | notify::ErrorKind::MaxFilesWatch => {
             backoff::Error::permanent(anyhow::Error::from(err).into_boxed_dyn_error())
         }
         _ => backoff::Error::transient(anyhow::Error::from(err).into_boxed_dyn_error()),

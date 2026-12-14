@@ -444,8 +444,13 @@ fn start_watcher(ctx: &mut Context, tx: Sender<Message>) -> anyhow::Result<Sende
                     // If send failed, TUI has already dropped the receiving channel (exited), so we
                     // drop the watcher.
                 }
+                // Without a watcher it still works, just without refreshing on its own. Only a
+                // toast, as an error would end a reword or rename being typed meanwhile.
                 Err(err) => {
-                    let _ = tx.send(Message::FatalError(err));
+                    let _ = tx.send(Message::ShowToast {
+                        kind: ToastKind::Error,
+                        text: app::format_error_for_tui(&err).into(),
+                    });
                 }
             };
         })?;
@@ -473,7 +478,6 @@ pub enum Message {
     CloseCommitFileListAfterConfirmingOperation,
     Reload(Option<SelectAfterReload>, ReloadCause),
     ShowError(anyhow::Error),
-    FatalError(anyhow::Error),
     ShowToast {
         kind: ToastKind,
         text: Text<'static>,
@@ -780,7 +784,6 @@ fn dedup_mutation_messages(messages: &mut Vec<Message>, other_messages: &mut Vec
             | Message::EnterNormalModeAfterConfirmingOperation
             | Message::CloseCommitFileListAfterConfirmingOperation
             | Message::ShowError(..)
-            | Message::FatalError(..)
             | Message::ShowToast { .. }
             | Message::DropToBeDiscarded
             | Message::GrowDetails
