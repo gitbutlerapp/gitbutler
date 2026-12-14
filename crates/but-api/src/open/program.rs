@@ -309,8 +309,9 @@ pub(crate) static PROGRAMS: LazyLock<Vec<ProgramSpec>> = LazyLock::new(|| {
             executable: ExecutableProgram::PathExecutable(PathExecutable {
                 #[cfg(target_os = "linux")]
                 name_or_path: "cursor".into(),
+                // Found as `cursor.cmd`, which its installer puts on PATH.
                 #[cfg(target_os = "windows")]
-                name_or_path: "Cursor.exe".into(),
+                name_or_path: "cursor".into(),
                 requires_tty: false,
             }),
             #[cfg(target_os = "macos")]
@@ -350,8 +351,9 @@ pub(crate) static PROGRAMS: LazyLock<Vec<ProgramSpec>> = LazyLock::new(|| {
             executable: ExecutableProgram::PathExecutable(PathExecutable {
                 #[cfg(target_os = "linux")]
                 name_or_path: "code".into(),
+                // Found as `code.cmd`, which its installer puts on PATH.
                 #[cfg(target_os = "windows")]
-                name_or_path: "code.exe".into(),
+                name_or_path: "code".into(),
                 requires_tty: false,
             }),
             #[cfg(target_os = "macos")]
@@ -471,13 +473,15 @@ fn open_in_path_executable(
     cli_arg_supplier: &CliArgumentSupplier,
     open_spec: OpenSpec,
 ) -> anyhow::Result<()> {
-    if which::which(&path_executable.name_or_path).is_err() {
+    // Started by the path found, as on Windows a name without an extension can find a `.cmd`
+    // shim, which `Command` runs through cmd.exe only when its path says so.
+    let Ok(program) = which::which(&path_executable.name_or_path) else {
         but_error::bail_precondition!(
             "{} isn't installed, or isn't on PATH",
             path_executable.name_or_path
         );
-    }
-    let mut cmd = Command::new(&path_executable.name_or_path);
+    };
+    let mut cmd = Command::new(program);
 
     match open_spec {
         OpenSpec::File(path) => cli_arg_supplier.open(&mut cmd, &path),
@@ -494,6 +498,13 @@ fn open_in_path_executable(
             .status()?;
     } else {
         cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        // No console window opens with a `.cmd` shim or a console program.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
         spawn_and_reap(
             cmd,
             &path_executable.name_or_path,
