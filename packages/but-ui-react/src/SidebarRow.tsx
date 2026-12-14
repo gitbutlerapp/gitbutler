@@ -1206,9 +1206,9 @@ export const LoadingItem: FC<
 /**
  * A card's one quiet line where its rows would be, saying why there are none: "Nothing applied" or
  * "No commits yet" under a repository's heading. A row tall, its words where a row's glyph starts,
- * in `--but-subtle-foreground`, and nothing to press: what to do next is a page away, not crammed
- * into the card. For a sidebar empty state that does offer a step, as a missing folder's Relocate
- * folder, take `EmptyState` with `variant="tidy"` and `align="start"`.
+ * in 13px body text and `--but-muted-foreground`, and nothing to press: what to do next is a page
+ * away, not crammed into the card. For a sidebar empty state that does offer a step, as a missing
+ * folder's Relocate folder, take `EmptyState` with `variant="tidy"` and `align="start"`.
  *
  * @import import { EmptyItem } from "@gitbutler/but-ui-react/SidebarRow.tsx";
  */
@@ -1217,7 +1217,7 @@ export const EmptyItem: FC<{ children: string } & Omit<ComponentProps<"p">, "chi
 	className,
 	...props
 }) => (
-	<p {...props} className={classes(className, "text-14", styles.emptyItem)}>
+	<p {...props} className={classes(className, "text-13", styles.emptyItem)}>
 		{children}
 	</p>
 );

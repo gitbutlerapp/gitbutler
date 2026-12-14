@@ -877,7 +877,7 @@ button.nav {
 	margin: 0;
 	padding-inline: calc(var(--but-space-lg) - 1px) var(--but-space-lg);
 	overflow: hidden;
-	color: var(--but-subtle-foreground);
+	color: var(--but-muted-foreground);
 	line-height: var(--but-size-control);
 	text-overflow: ellipsis;
 	white-space: nowrap;
