@@ -178,6 +178,29 @@
 			</div>
 		</div>
 
+		<details class="verify-info">
+			<summary>Verify your download</summary>
+			<p>
+				macOS builds are signed with our Apple Developer ID and notarized by Apple. The AppImage,
+				the CLI binary and the Windows MSI have a
+				<a href="https://jedisct1.github.io/minisign/" target="_blank" rel="noopener">minisign</a>
+				signature at the download URL plus <code>.sig</code>, and so do the .deb and .rpm in
+				releases after 0.23.5. The signature is base64 encoded, so decode it before you check it. On
+				Windows, run these in Git Bash or WSL:
+			</p>
+			<pre>curl -LO &lt;url&gt;
+curl -sL &lt;url&gt;.sig | base64 -d &gt; &lt;file&gt;.minisig
+minisign -Vm &lt;file&gt; -P RWTrOEI+im1XYA9RBwyxnzFN/evFzJhU1lbQ70LVayWH3WRo7xQnRLD2</pre>
+			<p>
+				The same public key is in
+				<a
+					href="https://github.com/gitbutlerapp/gitbutler/blob/master/crates/but-installer/src/install.rs"
+					target="_blank"
+					rel="noopener">our repository</a
+				>.
+			</p>
+		</details>
+
 		{#if latestRelease.notes}
 			<div class="release-notes-content">
 				<Markdown md={latestRelease.notes} />
@@ -263,6 +286,32 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 8px;
+	}
+
+	.verify-info {
+		margin-bottom: 30px;
+		font-size: 13px;
+		font-family: var(--font-mono);
+
+		& summary {
+			cursor: pointer;
+		}
+
+		& p,
+		& pre {
+			margin-top: 10px;
+		}
+
+		& a {
+			text-decoration: underline;
+		}
+
+		& pre {
+			padding: 12px;
+			overflow-x: auto;
+			border: 1px solid var(--border-2);
+			border-radius: var(--radius-m);
+		}
 	}
 
 	.release-notes-content {
