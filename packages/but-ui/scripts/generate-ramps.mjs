@@ -10,8 +10,8 @@
 //   node scripts/generate-ramps.mjs          writes tokens/ramps.json and prints the report
 //   node scripts/generate-ramps.mjs --check  fails if tokens/ramps.json is out of date
 //
-// The ramps go into Figma's primitives from tokens/ramps.json; Figma stays the source the
-// tokens are exported from.
+// The ramps go into Figma's primitives from tokens/ramps.json and come back with the export,
+// so this script decides them, not Figma.
 
 import * as radix from "@radix-ui/colors";
 import { clampChroma, differenceEuclidean, displayable, formatHex, oklch, parse } from "culori";

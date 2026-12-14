@@ -85,10 +85,12 @@ the library (💎 Tokens, 💠 Icons, and this package's components under 🎛�
 Components, a page per group), the app's screens (📱 Panel, 🖼️ Preview, 🎴
 Overlays, 🪟 Modals), app components (⚙️ Meta) and drafts (the 🚧 pages).
 
-- Figma is the source of truth for tokens. For components, code is, and the
-  drawing follows it: the same name, variant properties named as the props and
-  their values, and no property the code lacks beyond a `state` for what CSS
-  draws under the pointer.
+- Code is the source of truth: `packages/but-ui` for tokens, this package for
+  components. Token values edited in Figma's variables come in through the
+  export (the design-tokens skill), reviewed like any other change. A
+  component's drawing follows its code: the same name, variant properties
+  named as the props and their values, and no property the code lacks beyond
+  a `state` for what CSS draws under the pointer.
 - Anything an agent draws goes on a 🚧 page unless the designer names another
   place, built from the file's own components and variables.
 - A component is drawn where its code lives: this package's on its group's

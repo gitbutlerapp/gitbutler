@@ -5,7 +5,9 @@ description: "Use when pulling design tokens from Figma into `packages/but-ui`, 
 
 # Design tokens
 
-Figma variables are the source. `packages/but-ui/tokens/json/*.tokens.json` is their export.
+`packages/but-ui` is the source of truth: every app reads what is committed there. Values
+edited in Figma's variables come in through the export, `tokens/json/*.tokens.json`, as a
+change reviewed like any other.
 The build makes `tokens/tokens.css` from it, and writes the same values as data to
 `tokens/tokens.json` (the tokens) and `tokens/settings.json` (the choices a person can make).
 None is edited by hand. The package README has the pipeline in full. Run everything below from
