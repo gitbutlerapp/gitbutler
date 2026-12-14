@@ -354,12 +354,13 @@ pub(super) struct Drawer {
     pub(super) folds: Vec<(Fold, bool, Option<usize>)>,
 }
 
-/// How tall [`Row::Gone`] is: its empty state and the room above and below it.
-pub(super) const GONE_HEIGHT: f32 = 2. * GONE_PADDING + EMPTY_TIDY_DETAIL_HEIGHT;
+/// How tall [`Row::Gone`] is: its empty state and the room above it.
+pub(super) const GONE_HEIGHT: f32 = GONE_PADDING + EMPTY_TIDY_DETAIL_HEIGHT;
 
-/// The room above and below the empty state of a card with a missing folder: 16 from the rule
-/// above and from the card's edge below, as 🍑 But UI's sidebar empty states all have it.
-pub(super) const GONE_PADDING: f32 = 16.;
+/// The room above the empty state of a card with a missing folder, 8 from the rule. Below it the
+/// card's own padding is the room, so its words and its button sit as close to the rule and the
+/// card's edge as a row's do.
+pub(super) const GONE_PADDING: f32 = 8.;
 
 /// How far in from a row's margin the empty state of a card with a missing folder starts, 18 in
 /// from the card's padding, as 🍑 But UI's sidebar empty states sit.
