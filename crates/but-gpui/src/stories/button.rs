@@ -89,7 +89,7 @@ pub(super) const EXAMPLES: [Example; 7] = [
                         button("selected-merge", "Merge").style(ButtonStyle::Success),
                         icon_button("selected-hide", Icon::EyeClosed)
                             .style(ButtonStyle::Outline)
-                            .tooltip("Hide project"),
+                            .tooltip("Stop watching"),
                     ]
                     .map(|button| pressable(button.small().inverted(true))),
                 )

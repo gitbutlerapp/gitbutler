@@ -150,7 +150,7 @@ export const ColoursOnASelection = meta.story({
 			<Button size="small" variant="success">
 				Merge
 			</Button>
-			<Button size="small" variant="outline-inverted" iconOnly aria-label="Hide project">
+			<Button size="small" variant="outline-inverted" iconOnly aria-label="Stop watching">
 				<Icon name="eye-closed" />
 			</Button>
 		</div>

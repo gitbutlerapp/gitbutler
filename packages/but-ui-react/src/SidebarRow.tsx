@@ -905,7 +905,7 @@ export const TerminalItem: FC<{ name: string; place?: string } & RowProps> = ({
 );
 
 /**
- * A drawer at the foot of the sidebar, such as the hidden projects or the terminals: the glyph that
+ * A drawer at the foot of the sidebar, such as the projects not watched or the terminals: the glyph that
  * names it (`icon`, as a closed eye or a stack of terminals), its name, how many it holds (`count`,
  * shown at zero too) and a chevron after them. A press anywhere on it opens
  * or closes it (`folded`, `onToggleFolded`), and what it holds opens under it.
@@ -983,7 +983,7 @@ export const DrawerItem: FC<
 
 /**
  * A drawer at the foot of the sidebar and what it holds: its {@link DrawerItem}, and while it's
- * open, its `children` under it, such as a card of the hidden projects or of the terminals grouped
+ * open, its `children` under it, such as a card of the projects not watched or of the terminals grouped
  * by what they're at. It takes the row's props, and the host keeps whether it's `folded`.
  *
  * A `--but-border-subtle` hairline rules it off from what's above, the cards or another drawer,
