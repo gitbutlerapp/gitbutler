@@ -922,6 +922,17 @@ pub fn item_name(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
+/// A card's one quiet line where its rows would be, as but-ui-react's `EmptyItem`: "Nothing
+/// applied" under a repository's heading. A row's height, its words where a glyph would start,
+/// in 13px body text and the muted ink, and nothing to press.
+pub fn empty_item(text: impl Into<SharedString>, theme: &Theme) -> Div {
+    h_flex()
+        .h(dp(theme.sizes.control))
+        .pl(dp(7.))
+        .text_color(theme.muted_foreground)
+        .child(div().min_w_0().truncate().text_13().child(text.into()))
+}
+
 /// Where a pull request stands, as a [`branch_item`] draws it: React's `PullRequestState`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PullRequestState {

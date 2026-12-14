@@ -12,13 +12,13 @@ use super::moving::{landing_at, left_behind};
 use super::{BranchKey, ClickOpened, MERGE_GUIDE, Navigator, STEP, UPSTREAM_GUIDE};
 use crate::backend::{
     Branch, Checkout, Commit, CommitId, Destination, FullName, InactiveAfter, Lane, Workspace,
-    Worktree, short_ref,
+    Worktree,
 };
 use crate::state::{NewAt, NewCommit, ProjectEntry, ProjectId, Section, Selection, Store};
 use crate::terminal::TerminalId;
 use crate::transfer::{self, Dragged, Stop};
 use crate::ui::fold::{Folds, MOVING_ROWS};
-use crate::ui::{EMPTY_TIDY_DETAIL_HEIGHT, ROW_DIVIDER, empty_tidy_height};
+use crate::ui::{EMPTY_TIDY_DETAIL_HEIGHT, ROW_DIVIDER};
 
 /// How wide each loading row's name is, as 🍑 But UI's loading card draws them: names of the
 /// lengths a card's rows often have.
@@ -104,55 +104,27 @@ pub(super) enum Row {
     /// Under the heading of a project whose folder or repository is gone, what its error says,
     /// and a way to point it at where it is now, as 🍑 But UI's card says so.
     Gone(ProjectId),
-    /// Under the heading of a project with nothing to list, why, and what can start something,
-    /// as 🍑 But UI's empty project cards say so.
+    /// Under the heading of a project with nothing to list, why, in one quiet line, as 🍑 But
+    /// UI's empty project cards say so.
     Empty(ProjectId, EmptyCard),
 }
 
 /// Why a project's card has nothing under its heading.
 #[derive(Clone, PartialEq)]
 pub(super) enum EmptyCard {
-    /// `HEAD` has no commits yet. The first commit starts a branch, and nothing can before it.
+    /// `HEAD` has no commits yet.
     NoCommits,
-    /// Nothing applied and no branch to apply, on the default branch by its short name.
-    NothingApplied(Option<SharedString>),
-    /// Nothing applied, with this many branches to apply.
-    ToApply(usize),
+    /// Nothing is applied, whether or not there are branches to apply.
+    NothingApplied,
 }
 
 impl EmptyCard {
-    /// What it says: its title and its detail, a line apart at each `\n`.
-    pub(super) fn copy(&self) -> (&'static str, SharedString) {
+    /// What its one line says.
+    pub(super) fn line(&self) -> &'static str {
         match self {
-            EmptyCard::NoCommits => ("No commits yet", "Your first commit starts a branch".into()),
-            EmptyCard::NothingApplied(on) => (
-                "Nothing applied",
-                match on {
-                    Some(on) => format!("You’re on {on}.\nYour next commit starts a branch").into(),
-                    None => "Your next commit starts a branch".into(),
-                },
-            ),
-            EmptyCard::ToApply(count) => (
-                "Nothing applied",
-                format!(
-                    "You have {count} {} to pick from",
-                    if *count == 1 { "branch" } else { "branches" }
-                )
-                .into(),
-            ),
+            EmptyCard::NoCommits => "No commits yet",
+            EmptyCard::NothingApplied => "Nothing applied",
         }
-    }
-
-    /// Whether it offers buttons: all but a repository with no commits, where a branch can't
-    /// start before the first commit.
-    pub(super) fn acts(&self) -> bool {
-        !matches!(self, EmptyCard::NoCommits)
-    }
-
-    /// How tall its row is: its empty state and the room above and below it.
-    pub(super) fn height(&self) -> f32 {
-        let lines = self.copy().1.split('\n').count();
-        2. * GONE_PADDING + empty_tidy_height(true, lines, self.acts())
     }
 }
 
@@ -272,13 +244,13 @@ impl Row {
             Row::WorktreeDivider => 0.,
             Row::HeaderRule(_) => HEADER_RULE,
             Row::Gone(_) => GONE_HEIGHT,
-            Row::Empty(_, card) => card.height(),
             Row::Item(Selection::Project(_)) => HEADING_HEIGHT,
             Row::Item(_)
             | Row::More(..)
             | Row::Fewer(..)
             | Row::RestsOn(..)
             | Row::Note(..)
+            | Row::Empty(..)
             | Row::Loading(_)
             | Row::Pending(..)
             | Row::NewBranch(_)
@@ -385,10 +357,14 @@ pub(super) struct Drawer {
 /// How tall [`Row::Gone`] is: its empty state and the room above and below it.
 pub(super) const GONE_HEIGHT: f32 = 2. * GONE_PADDING + EMPTY_TIDY_DETAIL_HEIGHT;
 
-/// The room above and below the empty state of a card with nothing to list or a missing
-/// folder: with the rule's half above and the card's padding below, 24 either side, as 🍑 But
-/// UI's cards have it.
-pub(super) const GONE_PADDING: f32 = 16.;
+/// The room above and below the empty state of a card with a missing folder, as 🍑 But UI pads
+/// it: 8 under the rule, and 8 above the card's own padding, or above the next project's line in
+/// the hidden projects.
+pub(super) const GONE_PADDING: f32 = 8.;
+
+/// How far in from a row's margin the empty state of a card with a missing folder starts, 18 in
+/// from the card's padding, as 🍑 But UI's sidebar empty states sit.
+pub(super) const GONE_INSET: f32 = 10.;
 
 /// Where an item row's content starts in its card: the row's margin and its padding, 8, as
 /// [`RowStyle::row`](super::RowStyle::row) and [`section_heading`](super::section_heading)
@@ -1424,13 +1400,9 @@ pub(super) fn in_checkout(
 
 /// Why `workspace` has nothing to list under its project's heading.
 fn empty_card(workspace: &Workspace) -> EmptyCard {
-    if workspace.unborn {
-        EmptyCard::NoCommits
-    } else if workspace.to_apply.is_empty() {
-        let on = (workspace.target_branch.as_ref()).map(|name| short_ref(name).into_owned().into());
-        EmptyCard::NothingApplied(on)
-    } else {
-        EmptyCard::ToApply(workspace.to_apply.len())
+    match workspace.unborn {
+        true => EmptyCard::NoCommits,
+        false => EmptyCard::NothingApplied,
     }
 }
 

@@ -44,10 +44,10 @@ const Card: FC<{ children: ReactNode }> = ({ children }) => (
 	</div>
 );
 
-/** A drawer's card with nothing in it: the empty state, with the card's room around it. */
+/** A drawer's card with nothing in it: the empty state, 16 above and below and 18 in, as every sidebar empty state sits. */
 const EmptyCard: FC<{ children: ReactNode }> = ({ children }) => (
 	<Card>
-		<div style={{ padding: "28px 16px" }}>{children}</div>
+		<div style={{ padding: "16px 18px" }}>{children}</div>
 	</Card>
 );
 
@@ -130,6 +130,7 @@ export const Empty = meta.story({
 			<EmptyCard>
 				<EmptyState
 					variant="tidy"
+					align="start"
 					title="No terminals open"
 					description="New ones open in gitbutler / Main worktree"
 				>

@@ -9,6 +9,7 @@ import {
 	BranchItem,
 	CommitItem,
 	type CommitAuthor,
+	EmptyItem,
 	LoadingItem,
 	MachineItem,
 	MoreItem,
@@ -1620,8 +1621,12 @@ export const Missing = meta.story({
 			label="berlin-brutalism"
 			header={<RepoItem name="berlin-brutalism" folded={false} missing />}
 		>
-			<div style={{ paddingBlock: 16 }}>
-				<EmptyState variant="tidy" description="This project folder isn’t there any more.">
+			<div style={{ padding: "8px 10px" }}>
+				<EmptyState
+					variant="tidy"
+					align="start"
+					description="This project folder isn’t there any more."
+				>
 					<Button size="medium" variant="outline">
 						<Icon name="folder" />
 						Relocate folder
@@ -1632,38 +1637,22 @@ export const Missing = meta.story({
 	),
 });
 
-/** A repository's card with nothing under its header: an empty state in its body, 24 from the hairline and the card’s edge (16 on the body’s own 8). */
-const EmptyRepoCard: FC<{ title: string; description: ReactNode; children?: ReactNode }> = ({
-	title,
-	description,
-	children,
-}) => (
+/** A repository's card with nothing under its header: one quiet line saying why, and nothing to press. */
+const EmptyRepoCard: FC<{ children: string }> = ({ children }) => (
 	<RepoCard label="but-dev" header={<RepoItem name="but-dev" folded={false} />}>
-		<div style={{ paddingBlock: 16 }}>
-			<EmptyState variant="tidy" title={title} description={description}>
-				{children}
-			</EmptyState>
-		</div>
+		<EmptyItem>{children}</EmptyItem>
 	</RepoCard>
 );
 
-const NewBranch: FC<{ label?: string }> = ({ label = "New branch" }) => (
-	<Button size="medium" variant="outline">
-		<Icon name="plus" />
-		{label}
-	</Button>
-);
-
 /**
- * A repository with no commits at all. Its first commit starts a branch, so there's nothing to
- * offer: a branch needs a commit to stand on. Folded, its row reads `empty` and nothing else; open,
- * the card says so instead.
+ * A repository with no commits at all: open, its card says so in one quiet line; folded, its row
+ * reads `empty` and nothing else.
  */
 export const NoCommits = meta.story({
 	parameters: { design: { type: "figma", url: core("5603-136558") } },
 	render: () => (
 		<div style={{ display: "flex", flexWrap: "wrap", gap: 24, alignItems: "flex-start" }}>
-			<EmptyRepoCard title="No commits yet" description="Your first commit starts a branch" />
+			<EmptyRepoCard>No commits yet</EmptyRepoCard>
 			<RepoCard
 				label="but-dev"
 				header={<RepoItem name="but-dev" folded meta={<MetaCount type="empty">empty</MetaCount>} />}
@@ -1675,48 +1664,10 @@ export const NoCommits = meta.story({
 });
 
 /**
- * Nothing applied and no other branches to apply: it says which branch is checked out, and New
- * branch is a shortcut, as the next commit starts one anyway.
+ * Nothing applied: one quiet line, with branches to apply or without. Applying one is the Branches
+ * page's job, not the card's.
  */
 export const NothingApplied = meta.story({
 	parameters: { design: { type: "figma", url: core("5609-136623") } },
-	render: () => (
-		<EmptyRepoCard
-			title="Nothing applied"
-			description={
-				<>
-					You’re on main.
-					<br />
-					Your next commit starts a branch
-				</>
-			}
-		>
-			<NewBranch />
-		</EmptyRepoCard>
-	),
-});
-
-/**
- * Nothing applied, with branches to apply: how many, Apply a branch to pick one, and New to start
- * another. One branch reads the same.
- */
-export const BranchesToApply = meta.story({
-	parameters: { design: { type: "figma", url: core("5609-136677") } },
-	render: () => (
-		<div style={{ display: "flex", flexWrap: "wrap", gap: 24, alignItems: "flex-start" }}>
-			{[5, 1].map((count) => (
-				<EmptyRepoCard
-					key={count}
-					title="Nothing applied"
-					description={`You have ${count} ${count === 1 ? "branch" : "branches"} to pick from`}
-				>
-					<Button size="medium" variant="outline">
-						<Icon name="branch" />
-						Apply a branch
-					</Button>
-					<NewBranch label="New" />
-				</EmptyRepoCard>
-			))}
-		</div>
-	),
+	render: () => <EmptyRepoCard>Nothing applied</EmptyRepoCard>,
 });

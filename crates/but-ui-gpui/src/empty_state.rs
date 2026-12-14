@@ -86,47 +86,66 @@ pub fn empty_state_tidy(
     actions: impl IntoIterator<Item = AnyElement>,
     theme: &Theme,
 ) -> gpui::Div {
-    let (title, detail): (SharedString, SharedString) = (title.into(), detail.into());
+    tidy(title.into(), detail.into(), actions, false, theme)
+}
+
+/// [`empty_state_tidy`] with `align="start"`, for an empty section in a list that reads from the
+/// left edge, as a sidebar's stack of cards does: flush with the rows it stands in for, their
+/// width, rather than centred in a measure of its own.
+pub fn empty_state_tidy_start(
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    actions: impl IntoIterator<Item = AnyElement>,
+    theme: &Theme,
+) -> gpui::Div {
+    tidy(title.into(), detail.into(), actions, true, theme)
+}
+
+fn tidy(
+    title: SharedString,
+    detail: SharedString,
+    actions: impl IntoIterator<Item = AnyElement>,
+    start: bool,
+    theme: &Theme,
+) -> gpui::Div {
     let actions: Vec<AnyElement> = actions.into_iter().collect();
     let line = || div().w_full().min_w_0().truncate();
-    v_flex()
-        .w_full()
-        .max_w(dp(320.))
-        .mx_auto()
-        .items_center()
-        .text_center()
-        .gap(dp(12.))
-        .child(
-            v_flex()
-                .w_full()
-                .items_center()
-                .gap(dp(6.))
-                .when(!title.is_empty(), |el| {
-                    el.child(
-                        line()
-                            .text_14()
-                            .semibold()
-                            .body()
-                            .text_color(theme.foreground)
-                            .child(title),
-                    )
-                })
-                .when(!detail.is_empty(), |el| {
-                    el.child(
-                        v_flex()
-                            .w_full()
-                            .items_center()
-                            .children(detail.split('\n').map(|text| {
-                                line()
-                                    .text_13()
-                                    .body()
-                                    .text_color(theme.muted_foreground)
-                                    .child(SharedString::from(text.to_owned()))
-                            })),
-                    )
-                }),
-        )
-        .when(!actions.is_empty(), |el| {
-            el.child(h_flex().gap(dp(6.)).children(actions))
-        })
+    let column = || {
+        let el = v_flex().w_full();
+        match start {
+            true => el.items_start(),
+            false => el.items_center(),
+        }
+    };
+    let block = column().gap(dp(12.));
+    match start {
+        true => block,
+        false => block.max_w(dp(320.)).mx_auto().text_center(),
+    }
+    .child(
+        column()
+            .gap(dp(6.))
+            .when(!title.is_empty(), |el| {
+                el.child(
+                    line()
+                        .text_14()
+                        .semibold()
+                        .body()
+                        .text_color(theme.foreground)
+                        .child(title),
+                )
+            })
+            .when(!detail.is_empty(), |el| {
+                el.child(column().children(detail.split('\n').map(|text| {
+                    line()
+                        .text_13()
+                        .body()
+                        .text_color(theme.muted_foreground)
+                        .child(SharedString::from(text.to_owned()))
+                })))
+            }),
+    )
+    .when(!actions.is_empty(), |el| {
+        el.child(h_flex().gap(dp(6.)).children(actions))
+    })
 }

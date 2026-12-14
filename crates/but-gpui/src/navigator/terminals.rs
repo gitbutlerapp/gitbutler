@@ -37,13 +37,13 @@ use crate::theme::Theme;
 use crate::ui::fold::{Folds, Place, Slide, clipped};
 use crate::ui::text_input::TextInput;
 use crate::ui::{
-    Button, ButtonStyle, EMPTY_TIDY_HEIGHT, Guide, Icon, button, dp, empty_state_tidy, field,
+    Button, ButtonStyle, EMPTY_TIDY_HEIGHT, Guide, Icon, button, dp, empty_state_tidy_start, field,
     fixed, group_label, icon_button, terminal_item, v_flex,
 };
 
 /// The room around a drawer's empty state in its card, above and below it and at its sides, as
-/// but-ui-react's Drawer stories give it.
-pub(super) const EMPTY_CARD_PADDING: (f32, f32) = (28., 16.);
+/// 🍑 But UI's sidebar empty states all have it: 16 above and below, 18 in.
+pub(super) const EMPTY_CARD_PADDING: (f32, f32) = (16., 18.);
 
 /// The room between two rows of the card, as but-ui-react's `TerminalGroup` sets them apart.
 const ROW_GAP: f32 = 1.;
@@ -1075,7 +1075,7 @@ impl Render for TerminalOverview {
         let rows = (!drawn_folded).then(|| {
             let rows = match empty {
                 // As but-ui-react's Drawer with none: a tidy empty state saying where a new one
-                // opens, and a button opening one.
+                // opens, and a button opening one, flush left as the sidebar's cards read.
                 true => {
                     let app = self.app.clone();
                     let new_terminal = button("overview-empty-new-terminal", "New terminal")
@@ -1091,7 +1091,7 @@ impl Render for TerminalOverview {
                     div()
                         .py(dp(EMPTY_CARD_PADDING.0))
                         .px(dp(EMPTY_CARD_PADDING.1))
-                        .child(empty_state_tidy(
+                        .child(empty_state_tidy_start(
                             "No terminals open",
                             self.opens_in(cx),
                             [new_terminal],

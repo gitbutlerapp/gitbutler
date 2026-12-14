@@ -16,6 +16,16 @@ is just the line reporting the miss and an outline "Clear search", which is
 what `PopupEmpty` draws; the illustration, when there is room for one, still
 renders at 1:1.
 
+**In a sidebar it reads from the left, and a card with nothing in it says so in a line.**
+A sidebar's cards read from their left edge, so an empty state there takes
+`tidy` with `align="start"`: flush with the rows it stands in for, 18 in. A
+card of its own, as the Terminals drawer's "No terminals open", has 16 above
+and below. Under a repository's heading, as a missing folder's "Relocate
+folder", it has 8 above and below, inside the card's own padding. A
+repository's card with nothing to list says why in one quiet `EmptyItem` —
+"Nothing applied", "No commits yet" — with no buttons: applying a branch is the
+Branches page's job, and the next commit starts one anyway.
+
 **It is for a surface that is empty, once the app knows it is.** Never a
 loading state. A surface that has content but can't act yet is not empty
 either; see [Blocked states](../patterns/blocked-states.md).
