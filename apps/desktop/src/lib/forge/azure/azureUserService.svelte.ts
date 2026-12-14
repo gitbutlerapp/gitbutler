@@ -81,6 +81,18 @@ export function azureAccountLabel(account: AzureAccountIdentifier): string {
 	return `${account.info.username} (${account.info.organization})`;
 }
 
+/** The organization of an Azure DevOps repository URL, lowercased like account organizations. */
+export function azureOrganizationFromUrl(url: string): string | undefined {
+	try {
+		const { hostname, pathname } = new URL(url);
+		const legacy = hostname.toLowerCase().match(/^([^.]+)\.visualstudio\.com$/);
+		const org = legacy ? legacy[1] : pathname.split("/").find((segment) => segment !== "");
+		return org ? decodeURIComponent(org).toLowerCase() : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 export class AzureUserService {
 	private backendApi: ReturnType<typeof injectBackendEndpoints>;
 
@@ -137,7 +149,9 @@ function injectBackendEndpoints(api: BackendApi) {
 					command: "get_azure_user",
 				},
 				query: (args) => args,
+				// Also tagged with the account list, so replacing a token refetches the profile.
 				providesTags: (_result, _error, { account }) => [
+					providesList(ReduxTag.AzureUserList),
 					...providesItem(
 						ReduxTag.ForgeUser,
 						`azure:${account.info.organization}:${account.info.username}`,

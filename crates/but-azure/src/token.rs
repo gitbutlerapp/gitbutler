@@ -81,7 +81,8 @@ but_schemars::register_sdk_type!(AzureAccountIdentifier);
 impl AzureAccountIdentifier {
     pub fn pat(organization: &str, username: &str) -> Self {
         AzureAccountIdentifier::Pat {
-            organization: organization.to_owned(),
+            // Organizations are case-insensitive; one casing keeps accounts and their tokens unique.
+            organization: organization.to_ascii_lowercase(),
             username: username.to_owned(),
         }
     }
@@ -104,10 +105,7 @@ impl AzureAccountIdentifier {
             AzureAccountIdentifier::Pat {
                 organization,
                 username,
-            } => format!(
-                "azure_pat_{}_{username}",
-                organization.to_ascii_lowercase()
-            ),
+            } => format!("azure_pat_{}_{username}", organization.to_ascii_lowercase()),
         }
     }
 

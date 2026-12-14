@@ -1,10 +1,23 @@
 import {
 	azureAccountIdentifierToString,
+	azureOrganizationFromUrl,
 	isSameAzureAccountIdentifier,
 	stringToAzureAccountIdentifier,
 } from "$lib/forge/azure/azureUserService.svelte";
 import { describe, expect, test } from "vitest";
 import type { AzureAccountIdentifier } from "@gitbutler/but-sdk";
+
+describe("azureOrganizationFromUrl", () => {
+	test("reads the organization from repository URLs", () => {
+		expect(azureOrganizationFromUrl("https://dev.azure.com/Contoso/Web%20App/_git/site")).toBe(
+			"contoso",
+		);
+		expect(azureOrganizationFromUrl("https://contoso.visualstudio.com/Project/_git/site")).toBe(
+			"contoso",
+		);
+		expect(azureOrganizationFromUrl("not a url")).toBeUndefined();
+	});
+});
 
 const UNIT_SEP = "\u001F";
 
