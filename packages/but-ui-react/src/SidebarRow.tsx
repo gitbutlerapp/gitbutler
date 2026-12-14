@@ -1204,6 +1204,25 @@ export const LoadingItem: FC<
 );
 
 /**
+ * A card's one quiet line where its rows would be, saying why there are none: "Nothing applied" or
+ * "No commits yet" under a repository's heading. A row tall, its words where a row's glyph starts,
+ * in `--but-subtle-foreground`, and nothing to press: what to do next is a page away, not crammed
+ * into the card. For a sidebar empty state that does offer a step, as a missing folder's Relocate
+ * folder, take `EmptyState` with `variant="tidy"` and `align="start"`.
+ *
+ * @import import { EmptyItem } from "@gitbutler/but-ui-react/SidebarRow.tsx";
+ */
+export const EmptyItem: FC<{ children: string } & Omit<ComponentProps<"p">, "children">> = ({
+	children,
+	className,
+	...props
+}) => (
+	<p {...props} className={classes(className, "text-14", styles.emptyItem)}>
+		{children}
+	</p>
+);
+
+/**
  * Where rows should be and can't show, in their place: what failed (`message`, one sentence) under
  * the warning glyph, in grey, and the way out (`action`, such as Try again) as a link after it. The
  * reason, when there is one beyond the message, goes in `tooltip`. Rows that load from somewhere

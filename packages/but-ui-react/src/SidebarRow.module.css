@@ -871,6 +871,18 @@ button.nav {
 	}
 }
 
+/* A card's quiet line: a row's height, its words a pixel into the row's padding, where a glyph
+   would start, cut with an ellipsis as a row's name is. */
+.emptyItem {
+	margin: 0;
+	padding-inline: calc(var(--but-space-lg) - 1px) var(--but-space-lg);
+	overflow: hidden;
+	color: var(--but-subtle-foreground);
+	line-height: var(--but-size-control);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 /* The band a list's sticky header pins over its top: the label of the group in view, the rows
    passing under its rule. */
 .listStickyHeader {
