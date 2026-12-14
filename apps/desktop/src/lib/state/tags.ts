@@ -18,6 +18,7 @@ export enum ReduxTag {
 	GitHubUserList = "GitHubUserList",
 	GitLabUserList = "GitLabUserList",
 	BitbucketUserList = "BitbucketUserList",
+	AzureUserList = "AzureUserList",
 	PullRequests = "PullRequests",
 	Checks = "Checks",
 	RepoInfo = "RepoInfo",

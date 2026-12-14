@@ -1,0 +1,46 @@
+import {
+	azureAccountIdentifierToString,
+	isSameAzureAccountIdentifier,
+	stringToAzureAccountIdentifier,
+} from "$lib/forge/azure/azureUserService.svelte";
+import { describe, expect, test } from "vitest";
+import type { AzureAccountIdentifier } from "@gitbutler/but-sdk";
+
+const UNIT_SEP = "\u001F";
+
+const account: AzureAccountIdentifier = {
+	type: "pat",
+	info: { organization: "contoso", username: "alice@example.com" },
+};
+
+describe("azure account identifier serialization", () => {
+	test("round-trips a pat account with its organization", () => {
+		const serialized = azureAccountIdentifierToString(account);
+		expect(serialized).toBe(`pat${UNIT_SEP}contoso${UNIT_SEP}alice@example.com`);
+		expect(stringToAzureAccountIdentifier(serialized)).toStrictEqual(account);
+	});
+
+	test("returns null for malformed or unsupported values", () => {
+		expect(stringToAzureAccountIdentifier(`pat${UNIT_SEP}contoso`)).toBeNull();
+		expect(stringToAzureAccountIdentifier(`oauth${UNIT_SEP}contoso${UNIT_SEP}a`)).toBeNull();
+		expect(stringToAzureAccountIdentifier("")).toBeNull();
+	});
+});
+
+describe("isSameAzureAccountIdentifier", () => {
+	test("ignores organization case, as Azure DevOps does", () => {
+		const other: AzureAccountIdentifier = {
+			type: "pat",
+			info: { organization: "Contoso", username: "alice@example.com" },
+		};
+		expect(isSameAzureAccountIdentifier(account, other)).toBe(true);
+	});
+
+	test("tells apart the same user in different organizations", () => {
+		const other: AzureAccountIdentifier = {
+			type: "pat",
+			info: { organization: "fabrikam", username: "alice@example.com" },
+		};
+		expect(isSameAzureAccountIdentifier(account, other)).toBe(false);
+	});
+});

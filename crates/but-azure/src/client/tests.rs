@@ -1,0 +1,153 @@
+use but_secret::Sensitive;
+
+use super::*;
+
+fn repo() -> AzureRepoRef {
+    AzureRepoRef::from_owner_and_repo("contoso/Web App", "site").unwrap()
+}
+
+fn client() -> AzureClient {
+    AzureClient::with_base_url(&Sensitive("token".to_owned()), "https://dev.azure.com/").unwrap()
+}
+
+#[test]
+fn repo_ref_needs_organization_and_project() {
+    let repo = repo();
+    assert_eq!(repo.organization, "contoso");
+    assert_eq!(repo.project, "Web App");
+    assert_eq!(repo.repository, "site");
+    assert!(AzureRepoRef::from_owner_and_repo("contoso", "site").is_err());
+    assert!(AzureRepoRef::from_owner_and_repo("/project", "site").is_err());
+    assert!(AzureRepoRef::from_owner_and_repo("org/project", "").is_err());
+}
+
+#[test]
+fn urls_encode_each_segment() {
+    let client = client();
+    assert_eq!(
+        client.git_url(&repo(), "/pullrequests"),
+        "https://dev.azure.com/contoso/Web%20App/_apis/git/repositories/site/pullrequests"
+    );
+    assert_eq!(
+        client.web_url(&repo()),
+        "https://dev.azure.com/contoso/Web%20App/_git/site"
+    );
+}
+
+#[test]
+fn branch_names_become_full_refs() {
+    assert_eq!(branch_ref("feature/x"), "refs/heads/feature/x");
+    assert_eq!(branch_ref("refs/heads/feature/x"), "refs/heads/feature/x");
+    assert_eq!(short_branch("refs/heads/feature/x"), "feature/x");
+    assert_eq!(short_branch("refs/pull/1/merge"), "refs/pull/1/merge");
+}
+
+#[test]
+fn long_descriptions_are_clamped() {
+    assert!(matches!(clamp_description("short"), Cow::Borrowed("short")));
+    let exact = "é".repeat(MAX_DESCRIPTION_CHARS);
+    assert!(matches!(clamp_description(&exact), Cow::Borrowed(_)));
+    let clamped = clamp_description(&"é".repeat(MAX_DESCRIPTION_CHARS + 1)).into_owned();
+    assert_eq!(clamped.chars().count(), MAX_DESCRIPTION_CHARS);
+    assert!(clamped.ends_with('…'));
+}
+
+#[test]
+fn only_the_newest_status_per_context_is_kept() {
+    let statuses: Vec<ApiStatus> = serde_json::from_value(serde_json::json!([
+        { "id": 1, "state": "pending", "context": { "name": "lint", "genre": "ci" } },
+        { "id": 3, "state": "succeeded", "context": { "name": "lint", "genre": "ci" } },
+        { "id": 2, "state": "failed", "context": { "name": "lint", "genre": "other" } },
+    ]))
+    .unwrap();
+    let ids: Vec<_> = latest_statuses(statuses).iter().map(|s| s.id).collect();
+    assert_eq!(ids, [2, 3]);
+}
+
+#[test]
+fn builds_match_the_head_they_validated() {
+    let pr_build: ApiBuild = serde_json::from_value(serde_json::json!({
+        "id": 7,
+        "sourceVersion": "mergecommit",
+        "triggerInfo": { "pr.sourceSha": "ABC123" },
+    }))
+    .unwrap();
+    assert!(pr_build.built_head("abc123"));
+    assert!(!pr_build.built_head("mergecommit"));
+
+    let branch_build: ApiBuild = serde_json::from_value(serde_json::json!({
+        "id": 8,
+        "sourceVersion": "abc123",
+        "status": "completed",
+        "result": "partiallySucceeded",
+        "definition": { "id": 1, "name": "CI" },
+        "_links": { "web": { "href": "https://example.com/build/8" } },
+    }))
+    .unwrap();
+    assert!(branch_build.built_head("abc123"));
+    let check = AzureCheck::from_build(branch_build, "abc123");
+    assert_eq!(check.name, "CI");
+    assert_eq!(check.state, AzureCheckState::PartiallySucceeded);
+    assert_eq!(check.url.as_deref(), Some("https://example.com/build/8"));
+}
+
+#[test]
+fn pull_requests_are_converted() {
+    let api: ApiPullRequest = serde_json::from_value(serde_json::json!({
+        "pullRequestId": 42,
+        "title": "Add feature",
+        "status": "completed",
+        "isDraft": false,
+        "closedDate": "2024-01-02T00:00:00Z",
+        "createdBy": { "id": "guid-1", "displayName": "Ada", "uniqueName": "ada@contoso.com" },
+        "reviewers": [{ "id": "guid-2", "displayName": "[Web App]\\Team", "uniqueName": "vstfs:///Classification/TeamProject/x\\Team", "isContainer": true }],
+        "sourceRefName": "refs/heads/feature",
+        "targetRefName": "refs/heads/main",
+        "lastMergeSourceCommit": { "commitId": "abc" },
+        "lastMergeCommit": { "commitId": "def" },
+        "labels": [{ "name": "keep" }, { "name": "gone", "active": false }],
+        "forkSource": { "repository": { "project": { "name": "Fork Project" } } },
+    }))
+    .unwrap();
+    let pr = client().convert_pr(&repo(), api);
+    assert_eq!(
+        pr.html_url,
+        "https://dev.azure.com/contoso/Web%20App/_git/site/pullrequest/42"
+    );
+    assert_eq!(pr.source_branch, "feature");
+    assert_eq!(pr.target_branch, "main");
+    assert_eq!(pr.source_commit, "abc");
+    assert_eq!(pr.merge_commit.as_deref(), Some("def"));
+    assert_eq!(pr.merged_at().as_deref(), Some("2024-01-02T00:00:00Z"));
+    assert_eq!(pr.abandoned_at(), None);
+    assert!(!pr.is_open());
+    assert!(!pr.is_mergeable());
+    assert_eq!(pr.labels, ["keep"]);
+    assert!(pr.head_repo_is_fork);
+    assert_eq!(pr.repo_owner.as_deref(), Some("contoso/Fork Project"));
+    let author = pr.author.unwrap();
+    assert_eq!(author.email.as_deref(), Some("ada@contoso.com"));
+    assert_eq!(author.id, crate::stable_id_hash("guid-1"));
+    assert!(pr.reviewers[0].is_group);
+    assert_eq!(pr.reviewers[0].email, None);
+}
+
+#[test]
+fn open_pull_requests_with_conflicts_or_drafts_are_not_mergeable() {
+    let api = |merge_status: &str, draft: bool| -> ApiPullRequest {
+        serde_json::from_value(serde_json::json!({
+            "pullRequestId": 1,
+            "title": "t",
+            "status": "active",
+            "isDraft": draft,
+            "mergeStatus": merge_status,
+            "sourceRefName": "refs/heads/a",
+            "targetRefName": "refs/heads/main",
+        }))
+        .unwrap()
+    };
+    let client = client();
+    assert!(client.convert_pr(&repo(), api("succeeded", false)).is_mergeable());
+    assert!(!client.convert_pr(&repo(), api("conflicts", false)).is_mergeable());
+    assert!(!client.convert_pr(&repo(), api("succeeded", true)).is_mergeable());
+}
