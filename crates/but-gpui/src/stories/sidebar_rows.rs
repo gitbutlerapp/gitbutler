@@ -714,7 +714,7 @@ fn missing(theme: &Theme) -> Div {
     )
     .child(
         gpui::div()
-            .pt(dp(8.))
+            .py(dp(8.))
             .px(dp(10.))
             .child(empty_state_tidy_start(
                 "",

@@ -3017,7 +3017,7 @@ impl Navigator {
         .into_any_element();
         div()
             .h(dp(GONE_HEIGHT))
-            .pt(dp(GONE_PADDING))
+            .py(dp(GONE_PADDING))
             .mx(dp(ROW_MARGIN))
             .px(dp(GONE_INSET))
             .child(empty_state_tidy_start("", error, [relocate], theme))

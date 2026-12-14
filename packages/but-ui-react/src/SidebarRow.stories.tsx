@@ -1621,7 +1621,7 @@ export const Missing = meta.story({
 			label="berlin-brutalism"
 			header={<RepoItem name="berlin-brutalism" folded={false} missing />}
 		>
-			<div style={{ padding: "8px 10px 0" }}>
+			<div style={{ padding: "8px 10px" }}>
 				<EmptyState
 					variant="tidy"
 					align="start"
