@@ -125,17 +125,23 @@ pub(crate) fn graph(
     struct Stack {
         branches: NonEmpty<FullName>,
         tip: gix::ObjectId,
+        /// Whether the walk starts from the branches, rather than only stacking those it reaches.
+        is_walked: bool,
     }
     let workspace_ref_name: &FullNameRef = WORKSPACE_REF_NAME.try_into()?;
     let (mut workspace_stacks, other_stacks, unstacked_workspace_branches) = {
-        let live_stack = |branches: Vec<FullName>| {
+        let live_stack = |branches: Vec<FullName>, is_walked: bool| {
             let branches = NonEmpty::collect(
                 branches
                     .into_iter()
                     .filter(|name| ref_to_oid.contains_key(name)),
             )?;
             let tip = ref_to_oid[branches.first()];
-            Some(Stack { branches, tip })
+            Some(Stack {
+                branches,
+                tip,
+                is_walked,
+            })
         };
 
         let mut workspace_stacks = Vec::<Stack>::new();
@@ -151,7 +157,7 @@ pub(crate) fn graph(
                     .into_iter()
                     .map(|branch| branch.ref_name)
                     .collect();
-                let Some(stack) = live_stack(branches) else {
+                let Some(stack) = live_stack(branches, true) else {
                     continue;
                 };
                 // Seen from the workspace, a stack outside of it is no lane, so like after a
@@ -181,6 +187,15 @@ pub(crate) fn graph(
         // aren't, so they stay with whichever stack reaches them. Seen from elsewhere, a
         // traversal ignores the workspace's stacks, so their branches are stacked like
         // any other.
+        // Only the orders of the checked-out branches are kept up to date, so only their stacks
+        // are walked: the order of a branch checked out long ago would otherwise walk the target's
+        // history all the way down to where that branch forked off.
+        let is_checked_out = |name: &FullName| {
+            Some(name.as_ref()) == head_ref
+                || worktree_tips
+                    .iter()
+                    .any(|tip| tip.ref_name.as_ref() == Some(name))
+        };
         for full_name in ref_to_oid.keys() {
             if full_name.category() != Some(gix::refs::Category::LocalBranch)
                 || (unstacked_workspace_branches.contains(full_name)
@@ -193,7 +208,8 @@ pub(crate) fn graph(
                 continue;
             }
             if let Some(branches) = overlay_meta.branch_stack_order(full_name.as_ref())? {
-                other_stacks.extend(live_stack(branches));
+                let is_walked = branches.iter().any(is_checked_out);
+                other_stacks.extend(live_stack(branches, is_walked));
             }
         }
         (workspace_stacks, other_stacks, unstacked_workspace_branches)
@@ -206,6 +222,7 @@ pub(crate) fn graph(
         workspace_stacks
             .iter()
             .chain(&other_stacks)
+            .filter(|stack| stack.is_walked)
             .flat_map(|stack| &stack.branches)
             .chain(&unstacked_workspace_branches)
             .filter_map(|name| ref_to_oid.get(name)),

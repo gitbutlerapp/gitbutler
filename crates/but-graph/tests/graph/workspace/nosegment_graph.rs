@@ -183,3 +183,52 @@ fn worktree_lane_lands_on_the_target_commit_beside_another_worktree() -> anyhow:
     );
     Ok(())
 }
+
+#[test]
+fn stack_orders_of_branches_not_checked_out_are_not_walked() -> anyhow::Result<()> {
+    use but_core::RefMetadata as _;
+    let (repo, _tmp) = but_testsupport::writable_scenario("stale-stack-orders");
+    let mut meta = but_meta::BranchOrderMetadata::from_path(repo.path())?;
+    let r = |name: &str| -> anyhow::Result<gix::refs::FullName> {
+        Ok(format!("refs/heads/{name}").try_into()?)
+    };
+    meta.set_branch_stack_order(&[r("A-top")?, r("A")?])?;
+    for n in 1..=20 {
+        meta.set_branch_stack_order(&[r(&format!("stale-{n}-top"))?, r(&format!("stale-{n}"))?])?;
+    }
+    let project_meta = but_core::ref_metadata::ProjectMeta {
+        target_commit_id: Some(id_by_rev(&repo, "main").detach()),
+        target_ref: Some(but_core::ref_metadata::LocalRefName::new(
+            "refs/heads/main".try_into()?,
+        )?),
+        ..Default::default()
+    };
+    let graph = but_testsupport::graph_from_head(
+        &repo,
+        &meta,
+        project_meta,
+        &mut but_testsupport::in_memory_db(),
+        standard_options(),
+    )?
+    .validated()?;
+
+    let mut subjects = Vec::new();
+    for sidx in graph.segments() {
+        for commit in &graph[sidx].commits {
+            subjects.push(
+                repo.find_commit(commit.id)?
+                    .message()?
+                    .summary()
+                    .to_string(),
+            );
+        }
+    }
+    subjects.sort();
+    assert_eq!(
+        subjects,
+        ["A", "A-top", "M49", "M50"],
+        "the stack of the checked-out `A` is walked up to `A-top`, but the stale stacks are not, \
+         or the walk would go down all of `main` to where they forked off"
+    );
+    Ok(())
+}
