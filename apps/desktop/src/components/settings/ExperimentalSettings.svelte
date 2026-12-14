@@ -44,7 +44,7 @@
 			{/snippet}
 			{#snippet caption()}
 				Open GitButler's experimental native app instead of this one. Takes effect after you restart
-				GitButler. To come back, turn off "Open this app at start" in the native app's settings.
+				GitButler. To come back, turn off "Use the native app" in the native app's settings.
 			{/snippet}
 			{#snippet actions()}
 				<Toggle
