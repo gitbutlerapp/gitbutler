@@ -341,7 +341,7 @@ fn shell_command(
         // Nix's cargo sets it for itself, and `cargo run` passes it on, so every program the
         // shell starts would look there for its libraries first, taking ~20ms longer to start.
         .env_remove("DYLD_LIBRARY_PATH")
-        .env_remove(crate::handoff::HANDED)
+        .env_remove(crate::terminal::handoff::HANDED)
         .envs(env.iter().copied())
         .stdin(Stdio::from(slave.try_clone()?))
         .stdout(Stdio::from(slave.try_clone()?))

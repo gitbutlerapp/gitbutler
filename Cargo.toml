@@ -186,7 +186,7 @@ but-llm = { path = "crates/but-llm" }
 but-server = { path = "crates/but-server" }
 but-agentlog = { path = "crates/but-agentlog" }
 but-transaction = { path = "crates/but-transaction" }
-but-tty = { path = "crates/but-tty" }
+but-tty = { path = "crates/but-tty", default-features = false }
 but-ui-gpui = { path = "crates/but-ui-gpui" }
 gpui = { git = "https://github.com/zed-industries/zed", rev = "28d0a3547f16b9609b301b48ab363bfca649c864" }
 

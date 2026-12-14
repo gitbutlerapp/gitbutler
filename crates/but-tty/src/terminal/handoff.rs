@@ -236,7 +236,7 @@ mod tests {
     use nix::sys::signal::Signal;
 
     use super::{Listing, listing};
-    use crate::{Detached, Pty, Size, Status};
+    use crate::terminal::{Detached, Pty, Size, Status};
 
     /// Set for the test binary started to take a terminal over.
     const TAKER: &str = "BUT_TTY_TEST_TAKER";
@@ -269,7 +269,7 @@ mod tests {
         taker
             .args([
                 "--exact",
-                "handoff::tests::a_build_started_to_take_over_gets_a_shell_that_answers_it",
+                "terminal::handoff::tests::a_build_started_to_take_over_gets_a_shell_that_answers_it",
                 "--nocapture",
             ])
             .env(TAKER, "1")
@@ -304,7 +304,7 @@ mod tests {
         taker
             .args([
                 "--exact",
-                "handoff::tests::a_signal_while_a_build_starts_doesnt_end_the_wait_for_it",
+                "terminal::handoff::tests::a_signal_while_a_build_starts_doesnt_end_the_wait_for_it",
             ])
             .env(LATE_TAKER, "1")
             .stdout(Stdio::null());
