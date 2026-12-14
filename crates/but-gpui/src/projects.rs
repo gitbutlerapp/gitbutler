@@ -484,9 +484,10 @@ impl AppView {
             .map(str::to_owned);
         let query = picker.search.read(cx).text();
         let found = emoji::search(query);
-        // The glyph leads the grid: it's what a project wears with no icon, so its cell
-        // takes an emoji back off.
-        let plain = query.is_empty() || "repo glyph plain".contains(&query.to_lowercase());
+        // What a project wears with no icon leads the grid, its favicon or the glyph, so its
+        // cell takes an emoji back off.
+        let plain = query.is_empty() || "repo glyph plain favicon".contains(&query.to_lowercase());
+        let root = self.store.read(cx).path(&picker.project);
         // A choice's cell: what it draws, highlighted when it's the project's.
         let cell = |id: (&'static str, usize),
                     name: &'static str,
@@ -517,7 +518,7 @@ impl AppView {
                 .children(cells)
         };
         let plain_cell = plain.then(|| {
-            let mark = ProjectIcon::Glyph.render(18., theme);
+            let mark = ProjectIcon::Glyph.wear(root.as_deref(), 18., theme.foreground, theme);
             cell(("glyph", 0), "No icon", None, mark)
         });
         let cells: Vec<_> = (plain_cell.into_iter())

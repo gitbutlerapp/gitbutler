@@ -348,8 +348,8 @@ pub(super) fn drawer_title(alone: bool) -> &'static str {
     }
 }
 
-/// The icon project `id` wears on its tab, in 16 points: the one picked, else the glyph's outline
-/// in `color`.
+/// The icon project `id` wears on its tab, in 16 points: the one picked, else its own favicon,
+/// else the glyph's outline in `color`.
 pub(super) fn project_glyph(
     store: &Store,
     id: &ProjectId,
@@ -367,12 +367,7 @@ fn project_glyph_at(
     size: f32,
     theme: &Theme,
 ) -> AnyElement {
-    match ProjectIcon::parse(store.project_icon(id)) {
-        ProjectIcon::Glyph => icon_at(Icon::Repo, size)
-            .text_color(color)
-            .into_any_element(),
-        picked => picked.render(size, theme),
-    }
+    ProjectIcon::parse(store.project_icon(id)).wear(store.path(id).as_deref(), size, color, theme)
 }
 
 /// A foldable row's click handler: a double-click runs `toggle`, folding or unfolding the
