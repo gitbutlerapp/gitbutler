@@ -518,6 +518,7 @@ pub struct FileListItem {
     checkbox: Option<(Toggled, OnClick)>,
     depth: usize,
     guides: Vec<Guide>,
+    flush: bool,
     folded: Option<bool>,
     on_toggle_folded: Option<OnClick>,
     status: Option<FileStatus>,
@@ -549,6 +550,7 @@ pub fn file_list_item(id: impl Into<ElementId>, name: impl Into<SharedString>) -
         checkbox: None,
         depth: 0,
         guides: Vec::new(),
+        flush: false,
         folded: None,
         on_toggle_folded: None,
         status: None,
@@ -609,6 +611,13 @@ impl FileListItem {
     pub fn depth(mut self, depth: usize, guides: Vec<Guide>) -> Self {
         self.depth = depth;
         self.guides = guides;
+        self
+    }
+
+    /// The list leaves no pixel between its rows, as the app's scrolling lists don't: the guides
+    /// stop at the row's end, where the next row's go on, rather than over theirs.
+    pub fn flush(mut self, flush: bool) -> Self {
+        self.flush = flush;
         self
     }
 
@@ -732,7 +741,7 @@ impl FileListItem {
         let steps = (self.depth > 0).then(|| {
             let guides = (0..self.depth).map(|level| {
                 let kind = self.guides.get(level).copied().unwrap_or(Guide::Line);
-                guide(kind, 0., theme.shape.control, guide_color)
+                guide(kind, 0., self.flush, theme.shape.control, guide_color)
             });
             h_flex()
                 .flex_none()
@@ -999,18 +1008,20 @@ fn centred(el: Div) -> Div {
 
 /// One level of the indent: the line that joins the rows under one directory, or on its last row
 /// the tail that turns into the row's glyph, reaching `past` the step's end (3px short of what
-/// follows), round by `radius`.
-pub(crate) fn guide(kind: Guide, past: f32, radius: f32, color: Hsla) -> Div {
+/// follows), round by `radius`. The line runs on through the pixel between rows unless the list
+/// is `flush`, with none.
+pub(crate) fn guide(kind: Guide, past: f32, flush: bool, radius: f32, color: Hsla) -> Div {
     let step = div().relative().flex_none().w(dp(STEP)).h_full();
     match kind {
         Guide::None => step,
-        // Through the pixel between rows too, so the guides of the rows above and below join. A
-        // node draws as any line: no mark on it, which a dot would make read as unread.
+        // Through the pixel between rows too, so the guides of the rows above and below join; with
+        // none, it would lie over the next row's, and the faint ink shows twice there. A node
+        // draws as any line: no mark on it, which a dot would make read as unread.
         Guide::Line | Guide::Node => step.child(
             div()
                 .absolute()
                 .top_0()
-                .bottom(dp(-1.))
+                .bottom(dp(if flush { 0. } else { -1. }))
                 .left(dp(STEP / 2. - 0.5))
                 .w(fixed(1.))
                 .bg(color),
