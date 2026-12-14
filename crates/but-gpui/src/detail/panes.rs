@@ -1940,7 +1940,8 @@ pub(super) fn pinned_label<R>(
 
 /// A side list under the section over it, with its group's label pinned `push` from its top,
 /// as [`pinned_label`] works out, and a line under that section whenever it's `scrolled`, which
-/// stays put as the band is pushed.
+/// stays put as the band is pushed. The band's label stands [`SIDE_INSET`] in, where the list's
+/// own labels stand, so it doesn't move as it pins.
 pub(super) fn with_pinned_label(
     list: impl IntoElement,
     label: Option<Div>,
@@ -1955,7 +1956,10 @@ pub(super) fn with_pinned_label(
         // A band pushed up goes under the list's top edge, not over the section above it.
         .overflow_hidden()
         .child(list)
-        .children(label.map(|label| label.absolute().top(dp(push)).left_0().right_0()))
+        .children(label.map(|label| {
+            let band = label.absolute().top(dp(push)).left_0().right_0();
+            band.px(dp(SIDE_INSET))
+        }))
         .when(scrolled, |el| {
             el.child(
                 div()
