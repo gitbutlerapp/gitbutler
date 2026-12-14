@@ -11,6 +11,11 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+default = ["terminal"]
+# The terminal itself. Off, the crate only reads Ghostty's colours, and Zig isn't needed.
+terminal = ["dep:libghostty-vt"]
+
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
@@ -29,7 +34,7 @@ tracing.workspace = true
 # Its build compiles Ghostty with Zig 0.17. Targets libghostty-vt 1.0.1, reads
 # the selection back to copy it, and `png` decodes the PNGs programs show with
 # kitty graphics, as pi's images.
-libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "483ea3d5247b214060da58ef6037a95f30ae89fb", features = ["png"] }
+libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "483ea3d5247b214060da58ef6037a95f30ae89fb", features = ["png"], optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true

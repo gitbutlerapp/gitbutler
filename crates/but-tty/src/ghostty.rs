@@ -7,7 +7,17 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use libghostty_vt::color::Rgb as RgbColor;
+#[cfg(feature = "terminal")]
+pub use libghostty_vt::color::Rgb as RgbColor;
+
+/// A colour, as libghostty-vt's `Rgb` is when the terminal is built.
+#[cfg(not(feature = "terminal"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct RgbColor {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
 
 const CONFIG_FILES: [&str; 2] = ["config", "config.ghostty"];
 
