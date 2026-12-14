@@ -1,4 +1,5 @@
 <script lang="ts">
+	import azureLogoSvg from "$lib/assets/unsized-logos/azure.svg?raw";
 	import bitbucketLogoSvg from "$lib/assets/unsized-logos/bitbucket.svg?raw";
 	import githubLogoSvg from "$lib/assets/unsized-logos/github.svg?raw";
 	import gitlabLogoSvg from "$lib/assets/unsized-logos/gitlab.svg?raw";
@@ -24,7 +25,10 @@
 	const canSetupIntegration = $derived(
 		forgeInfo &&
 			!auth.authenticated.current &&
-			(forgeInfo.name === "github" || forgeInfo.name === "gitlab" || forgeInfo.name === "bitbucket")
+			(forgeInfo.name === "github" ||
+				forgeInfo.name === "gitlab" ||
+				forgeInfo.name === "bitbucket" ||
+				forgeInfo.name === "azure")
 			? forgeInfo.name
 			: undefined,
 	);
@@ -63,7 +67,7 @@
 		dismissedTheIntegrationPrompt.set(true);
 	}
 
-	type SetupForgeName = "github" | "gitlab" | "bitbucket";
+	type SetupForgeName = "github" | "gitlab" | "bitbucket" | "azure";
 
 	function forgeLabelFor(name: SetupForgeName): string {
 		switch (name) {
@@ -73,6 +77,8 @@
 				return "GitLab";
 			case "bitbucket":
 				return "Bitbucket";
+			case "azure":
+				return "Azure DevOps";
 		}
 	}
 
@@ -88,6 +94,8 @@
 				return "https://docs.gitbutler.com/features/forge-integration/gitlab-integration";
 			case "bitbucket":
 				return "https://docs.gitbutler.com/features/forge-integration/bitbucket-integration";
+			case "azure":
+				return "https://learn.microsoft.com/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate";
 		}
 	}
 
@@ -99,6 +107,8 @@
 				return gitlabLogoSvg;
 			case "bitbucket":
 				return bitbucketLogoSvg;
+			case "azure":
+				return azureLogoSvg;
 		}
 	}
 </script>

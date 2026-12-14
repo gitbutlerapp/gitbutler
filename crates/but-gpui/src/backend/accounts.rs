@@ -2,6 +2,7 @@
 //! GitButler's other apps: what's added here works there and the other way round.
 
 use anyhow::{Result, bail};
+use but_azure::AzureAccountIdentifier as Azure;
 use but_bitbucket::BitbucketAccountIdentifier as Bitbucket;
 use but_github::GithubAccountIdentifier as GitHub;
 use but_gitlab::GitlabAccountIdentifier as GitLab;
@@ -14,6 +15,7 @@ pub enum AccountId {
     GitHub(GitHub),
     GitLab(GitLab),
     Bitbucket(Bitbucket),
+    Azure(Azure),
 }
 
 /// A stored forge account, as "octocat", with how it signed in when that tells two apart.
@@ -39,6 +41,7 @@ pub fn accounts() -> Vec<Account> {
     let github = but_api::github::list_known_github_accounts().unwrap_or_default();
     let gitlab = but_api::gitlab::list_known_gitlab_accounts().unwrap_or_default();
     let bitbucket = but_api::bitbucket::list_known_bitbucket_accounts().unwrap_or_default();
+    let azure = but_api::azure::list_known_azure_accounts().unwrap_or_default();
     let github = github.into_iter().map(|id| {
         let (label, name, how) = match &id {
             GitHub::OAuthUsername { username } => (
@@ -90,7 +93,25 @@ pub fn accounts() -> Vec<Account> {
             id: AccountId::Bitbucket(id),
         }
     });
-    github.chain(gitlab).chain(bitbucket).collect()
+    let azure = azure.into_iter().map(|id| {
+        let Azure::Pat {
+            organization,
+            username,
+        } = &id;
+        let name = format!("{username} in {organization}");
+        Account {
+            forge: Forge::Azure,
+            label: name.clone(),
+            name,
+            how: "Azure DevOps · token",
+            id: AccountId::Azure(id),
+        }
+    });
+    github
+        .chain(gitlab)
+        .chain(bitbucket)
+        .chain(azure)
+        .collect()
 }
 
 pub fn forget(account: AccountId) -> Result<()> {
@@ -98,12 +119,14 @@ pub fn forget(account: AccountId) -> Result<()> {
         AccountId::GitHub(id) => but_api::github::forget_github_account(id),
         AccountId::GitLab(id) => but_api::gitlab::forget_gitlab_account(id),
         AccountId::Bitbucket(id) => but_api::bitbucket::forget_bitbucket_account(id),
+        AccountId::Azure(id) => but_api::azure::forget_azure_account(id),
     }
 }
 
-/// Check `token` with the forge and store it. Bitbucket also needs the account's `email`, which
-/// the form asks for first. Returns who it signed in as.
-pub fn add_token(forge: Forge, token: String, email: String) -> Result<String> {
+/// Check `token` with the forge and store it. Bitbucket also needs the account's email, and
+/// Azure DevOps the organization, as `other`, which the form asks for first. Returns who it
+/// signed in as.
+pub fn add_token(forge: Forge, token: String, other: String) -> Result<String> {
     let token = Sensitive(token.trim().to_owned());
     let handle = runtime().handle();
     Ok(match forge {
@@ -120,7 +143,7 @@ pub fn add_token(forge: Forge, token: String, email: String) -> Result<String> {
                 .username
         }
         Forge::Bitbucket => {
-            let email = email.trim().to_owned();
+            let email = other.trim().to_owned();
             handle
                 .block_on(but_api::bitbucket::store_bitbucket_api_token(
                     email.clone(),
@@ -129,7 +152,13 @@ pub fn add_token(forge: Forge, token: String, email: String) -> Result<String> {
                 .map_err(|err| rejected(forge, err))?;
             email
         }
-        Forge::Azure | Forge::GitButler => {
+        Forge::Azure => {
+            let organization = other.trim().to_owned();
+            handle
+                .block_on(but_api::azure::store_azure_pat(organization, token))?
+                .username
+        }
+        Forge::GitButler => {
             bail!("GitButler can't sign in to {} here yet", forge.name())
         }
     })

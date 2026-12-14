@@ -1,3 +1,4 @@
+import { useAzureForgeUser } from "$lib/forge/azure/hooks.svelte";
 import { useBitbucketForgeUser } from "$lib/forge/bitbucket/hooks.svelte";
 import { FORGE_INFO_SERVICE } from "$lib/forge/forgeInfo.svelte";
 import { useGitHubForgeUser } from "$lib/forge/github/hooks.svelte";
@@ -9,8 +10,8 @@ import type { Reactive } from "@gitbutler/shared/storeUtils";
 /**
  * Per-project forge auth state. `authenticated` is true when the
  * project's preferred forge user has a usable account configured.
- * For forges with no Rust-side user support (Azure), `authenticated`
- * is always false.
+ * For forges with no Rust-side user support, `authenticated` is
+ * always false.
  */
 export function useForgeAuth(projectId: Reactive<string>): {
 	authenticated: Reactive<boolean>;
@@ -27,6 +28,7 @@ export function useForgeAuth(projectId: Reactive<string>): {
 	const githubUser = useGitHubForgeUser(projectId);
 	const gitlabUser = useGitLabForgeUser(projectId);
 	const bitbucketUser = useBitbucketForgeUser(projectId);
+	const azureUser = useAzureForgeUser(projectId);
 
 	const authenticated = $derived(
 		forgeName === "github"
@@ -35,7 +37,9 @@ export function useForgeAuth(projectId: Reactive<string>): {
 				? gitlabUser.user.current !== undefined
 				: forgeName === "bitbucket"
 					? bitbucketUser.user.current !== undefined
-					: false,
+					: forgeName === "azure"
+						? azureUser.user.current !== undefined
+						: false,
 	);
 	const isLoading = $derived(
 		forgeName === "github"
@@ -44,7 +48,9 @@ export function useForgeAuth(projectId: Reactive<string>): {
 				? gitlabUser.isLoading.current
 				: forgeName === "bitbucket"
 					? bitbucketUser.isLoading.current
-					: false,
+					: forgeName === "azure"
+						? azureUser.isLoading.current
+						: false,
 	);
 
 	return {

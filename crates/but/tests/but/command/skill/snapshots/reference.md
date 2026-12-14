@@ -286,5 +286,5 @@ Create an empty Git repository in the current directory
 Check if a new version of the GitButler CLI is available
 
 ### but config forge auth
-Authenticate with the forge (GitHub, GitLab, or Bitbucket)
+Authenticate with the forge (GitHub, GitLab, Bitbucket, or Azure DevOps)
 - `--with-token` Read a GitHub token from stdin and store it as a Personal Access Token, without prompts

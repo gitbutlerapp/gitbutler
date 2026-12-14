@@ -146,7 +146,7 @@ impl Forge {
             Forge::GitHub => "GitHub",
             Forge::GitLab => "GitLab",
             Forge::Bitbucket => "Bitbucket",
-            Forge::Azure => "Azure",
+            Forge::Azure => "Azure DevOps",
             Forge::GitButler => "GitButler Code",
         }
     }

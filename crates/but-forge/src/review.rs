@@ -288,6 +288,20 @@ impl From<but_bitbucket::BitbucketUser> for ForgeReviewUser {
     }
 }
 
+impl From<but_azure::AzureUser> for ForgeReviewUser {
+    fn from(user: but_azure::AzureUser) -> Self {
+        ForgeReviewUser {
+            id: user.id,
+            login: user.username,
+            name: user.name,
+            email: user.email,
+            // Azure DevOps avatar URLs need the user's credentials to load.
+            avatar_url: None,
+            is_bot: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -491,6 +505,56 @@ impl From<but_bitbucket::BitbucketPullRequest> for ForgeReview {
             // Bitbucket Cloud has no auto-merge.
             auto_merge_enabled: false,
             unit_symbol: "#".to_string(),
+            last_sync_at: chrono::Local::now().naive_local(),
+        }
+    }
+}
+
+impl From<but_azure::AzurePullRequest> for ForgeReview {
+    fn from(pr: but_azure::AzurePullRequest) -> Self {
+        let merged_at = pr.merged_at();
+        let closed_at = if pr.is_open() {
+            None
+        } else {
+            pr.closed_at.clone()
+        };
+        ForgeReview {
+            html_url: pr.html_url,
+            number: pr.id,
+            title: pr.title,
+            body: pr.description,
+            author: pr.author.map(ForgeReviewUser::from),
+            labels: pr
+                .labels
+                .into_iter()
+                .map(|name| ForgeReviewLabel {
+                    name,
+                    description: None,
+                    color: None,
+                })
+                .collect(),
+            draft: pr.draft,
+            source_branch: pr.source_branch,
+            target_branch: pr.target_branch,
+            sha: pr.source_commit,
+            integration_commit_shas: pr.merge_commit.into_iter().collect(),
+            created_at: pr.created_at,
+            // Azure DevOps doesn't report when a pull request was last updated.
+            modified_at: None,
+            merged_at,
+            closed_at,
+            repository_ssh_url: None,
+            repository_https_url: None,
+            repo_owner: pr.repo_owner,
+            head_repo_is_fork: pr.head_repo_is_fork,
+            reviewers: pr
+                .reviewers
+                .into_iter()
+                .map(ForgeReviewUser::from)
+                .collect(),
+            auto_merge_enabled: pr.auto_complete_enabled,
+            // Azure DevOps refers to pull requests as `!123`; `#123` is a work item.
+            unit_symbol: "!".to_string(),
             last_sync_at: chrono::Local::now().naive_local(),
         }
     }
@@ -736,6 +800,31 @@ fn list_recently_settled_reviews(
 
             prs.into_iter().map(ForgeReview::from).collect()
         }
+        ForgeName::Azure => {
+            let preferred_account = preferred_forge_user
+                .as_ref()
+                .and_then(|user| user.azure().cloned());
+            let azure_repo = but_azure::AzureRepoRef::from_owner_and_repo(owner, repo)?;
+            let storage = storage.clone();
+
+            let prs = std::thread::spawn(move || {
+                tokio::runtime::Runtime::new()
+                    .map_err(|e| {
+                        anyhow::anyhow!(
+                            "Failed to create a runtime for the settled-review sweep: {e}"
+                        )
+                    })?
+                    .block_on(but_azure::pr::list_recently_closed(
+                        preferred_account.as_ref(),
+                        &azure_repo,
+                        &storage,
+                    ))
+            })
+            .join()
+            .map_err(|e| anyhow::anyhow!("Failed to join thread: {e:?}"))??;
+
+            prs.into_iter().map(ForgeReview::from).collect()
+        }
         _ => Vec::new(),
     };
     Ok(reviews)
@@ -805,6 +894,16 @@ impl From<but_bitbucket::CredentialCheckResult> for ForgeAccountValidity {
     }
 }
 
+impl From<but_azure::CredentialCheckResult> for ForgeAccountValidity {
+    fn from(value: but_azure::CredentialCheckResult) -> Self {
+        match value {
+            but_azure::CredentialCheckResult::Invalid => ForgeAccountValidity::Invalid,
+            but_azure::CredentialCheckResult::NoCredentials => ForgeAccountValidity::NoCredentials,
+            but_azure::CredentialCheckResult::Valid => ForgeAccountValidity::Valid,
+        }
+    }
+}
+
 /// Check whether there's an account that would be used for this repository is authenticated.
 pub async fn check_forge_account_is_valid(
     preferred_forge_user: Option<crate::ForgeUser>,
@@ -829,6 +928,9 @@ pub async fn check_forge_account_is_valid(
             .await
             .map(Into::into),
         crate::ForgeUser::Bitbucket(account) => but_bitbucket::check_credentials(&account, storage)
+            .await
+            .map(Into::into),
+        crate::ForgeUser::Azure(account) => but_azure::check_credentials(&account, storage)
             .await
             .map(Into::into),
         crate::ForgeUser::GitButler(account) => {
@@ -926,6 +1028,30 @@ fn list_forge_reviews(
                 .map(ForgeReview::from)
                 .collect::<Vec<ForgeReview>>()
         }
+        ForgeName::Azure => {
+            let preferred_account = preferred_forge_user
+                .as_ref()
+                .and_then(|user| user.azure().cloned());
+
+            let azure_repo = but_azure::AzureRepoRef::from_owner_and_repo(owner, repo)?;
+            let storage = storage.clone();
+
+            let prs = std::thread::spawn(move || {
+                tokio::runtime::Runtime::new()
+                    .unwrap()
+                    .block_on(but_azure::pr::list(
+                        preferred_account.as_ref(),
+                        &azure_repo,
+                        &storage,
+                    ))
+            })
+            .join()
+            .map_err(|e| anyhow::anyhow!("Failed to join thread: {e:?}"))??;
+
+            prs.into_iter()
+                .map(ForgeReview::from)
+                .collect::<Vec<ForgeReview>>()
+        }
         _ => {
             return Err(Error::msg(format!(
                 "Listing reviews for forge {forge:?} is not implemented yet.",
@@ -965,6 +1091,13 @@ async fn get_forge_review_inner(
                 .and_then(|user| user.bitbucket());
             let pr = but_bitbucket::pr::get(preferred_account, owner, repo, review_number, storage)
                 .await?;
+            Ok(ForgeReview::from(pr))
+        }
+        ForgeName::Azure => {
+            let preferred_account = preferred_forge_user.as_ref().and_then(|user| user.azure());
+            let azure_repo = but_azure::AzureRepoRef::from_owner_and_repo(owner, repo)?;
+            let pr =
+                but_azure::pr::get(preferred_account, &azure_repo, review_number, storage).await?;
             Ok(ForgeReview::from(pr))
         }
         _ => Err(Error::msg(format!(
@@ -1494,6 +1627,33 @@ pub async fn get_review_merge_status(
                 comments_count: pr.comment_count,
             })
         }
+        ForgeName::Azure => {
+            let preferred_account = preferred_forge_user.as_ref().and_then(|user| user.azure());
+            let azure_repo = but_azure::AzureRepoRef::from_owner_and_repo(owner, repo)?;
+            let (pr, comments_count) = but_azure::pr::get_with_comment_count(
+                preferred_account,
+                &azure_repo,
+                review_number,
+                storage,
+            )
+            .await?;
+            // Translate into the GitHub-style vocabulary the UI explains.
+            let mergeable_state = if pr.draft {
+                Some("draft")
+            } else {
+                match pr.merge_status.as_deref() {
+                    Some("conflicts") => Some("dirty"),
+                    Some("rejectedByPolicy") => Some("blocked"),
+                    Some("queued") => Some("unknown"),
+                    _ => None,
+                }
+            };
+            Ok(ReviewMergeStatus {
+                is_mergeable: pr.is_mergeable(),
+                mergeable_state: mergeable_state.map(str::to_owned),
+                comments_count,
+            })
+        }
         _ => Err(anyhow::anyhow!(
             "Merge status for forge {forge:?} is not implemented yet."
         )),
@@ -1558,6 +1718,15 @@ impl From<&ReviewMergeMethod> for but_github::MergeMethod {
             ReviewMergeMethod::Squash => but_github::MergeMethod::Squash,
             ReviewMergeMethod::Rebase => but_github::MergeMethod::Rebase,
         }
+    }
+}
+
+/// Azure DevOps needs an explicit strategy; without a choice, use a merge commit like its UI.
+fn azure_merge_strategy(method: Option<&ReviewMergeMethod>) -> but_azure::MergeStrategy {
+    match method {
+        Some(ReviewMergeMethod::Squash) => but_azure::MergeStrategy::Squash,
+        Some(ReviewMergeMethod::Rebase) => but_azure::MergeStrategy::Rebase,
+        Some(ReviewMergeMethod::Merge) | None => but_azure::MergeStrategy::NoFastForward,
     }
 }
 
@@ -1680,6 +1849,29 @@ pub async fn update_review(
             }
             Ok(())
         }
+        ForgeName::Azure => {
+            if !has_metadata_update && state.is_none() {
+                return Ok(());
+            }
+            let preferred_account = preferred_forge_user.as_ref().and_then(|user| user.azure());
+            let azure_repo = but_azure::AzureRepoRef::from_owner_and_repo(owner, repo)?;
+            let params = but_azure::UpdatePullRequestParams {
+                repo: &azure_repo,
+                id: review_number
+                    .try_into()
+                    .context("PR: Failed to cast usize to i64, somehow")?,
+                title: title.as_deref(),
+                description: body.as_deref(),
+                target_branch: target_base.as_deref(),
+                // Closing abandons the pull request, which Azure DevOps can reactivate.
+                status: state.as_ref().map(|state| match state {
+                    ReviewState::Open => but_azure::PullRequestStatus::Active,
+                    ReviewState::Closed => but_azure::PullRequestStatus::Abandoned,
+                }),
+            };
+            but_azure::pr::update(preferred_account, params, storage).await?;
+            Ok(())
+        }
         _ => Err(anyhow::anyhow!(
             "Updating pull requests for forge {forge:?} is not implemented yet."
         )),
@@ -1774,6 +1966,18 @@ pub async fn merge_review(
             };
             but_bitbucket::pr::merge(preferred_account, params, storage).await
         }
+        ForgeName::Azure => {
+            let preferred_account = preferred_forge_user.as_ref().and_then(|user| user.azure());
+            let azure_repo = but_azure::AzureRepoRef::from_owner_and_repo(owner, repo)?;
+            but_azure::pr::complete(
+                preferred_account,
+                &azure_repo,
+                review_number,
+                azure_merge_strategy(merge_method.as_ref()),
+                storage,
+            )
+            .await
+        }
         _ => Err(Error::msg(format!(
             "Merging reviews for forge {forge:?} is not implemented yet.",
         ))),
@@ -1832,6 +2036,19 @@ pub async fn set_review_auto_merge_state(
                 enabled: enable,
             };
             but_gitlab::mr::set_auto_merge(preferred_account, params, storage).await
+        }
+        ForgeName::Azure => {
+            let preferred_account = preferred_forge_user.as_ref().and_then(|user| user.azure());
+            let azure_repo = but_azure::AzureRepoRef::from_owner_and_repo(owner, repo)?;
+            but_azure::pr::set_auto_complete(
+                preferred_account,
+                &azure_repo,
+                review_number,
+                enable,
+                azure_merge_strategy(merge_method.as_ref()),
+                storage,
+            )
+            .await
         }
 
         _ => Err(Error::msg(format!(
@@ -1894,6 +2111,18 @@ pub async fn set_review_draftiness(
             };
             but_bitbucket::pr::set_draft_state(preferred_account, params, storage).await
         }
+        ForgeName::Azure => {
+            let preferred_account = preferred_forge_user.as_ref().and_then(|user| user.azure());
+            let azure_repo = but_azure::AzureRepoRef::from_owner_and_repo(owner, repo)?;
+            but_azure::pr::set_draft_state(
+                preferred_account,
+                &azure_repo,
+                review_number,
+                draft,
+                storage,
+            )
+            .await
+        }
         _ => Err(Error::msg(format!(
             "Setting the draftiness of reviews for forge {forge:?} is not implemented yet.",
         ))),
@@ -1943,7 +2172,7 @@ pub async fn create_forge_review(
 ) -> Result<ForgeReview> {
     if matches!(
         forge_repo_info.forge,
-        ForgeName::GitHub | ForgeName::GitLab | ForgeName::Bitbucket
+        ForgeName::GitHub | ForgeName::GitLab | ForgeName::Bitbucket | ForgeName::Azure
     ) && let Some(push) = forge_push_repo_info
         && !push.same_server(forge_repo_info)
     {
@@ -2025,6 +2254,27 @@ pub async fn create_forge_review(
                 draft: params.draft,
             };
             let pr = but_bitbucket::pr::create(preferred_account, pr_params, storage).await?;
+            Ok(ForgeReview::from(pr))
+        }
+        ForgeName::Azure => {
+            let preferred_account = preferred_forge_user.as_ref().and_then(|user| user.azure());
+            let azure_repo = but_azure::AzureRepoRef::from_owner_and_repo(owner, repo)?;
+            // When opening from a fork, the source repository is the push repo.
+            let source_repo = forge_push_repo_info
+                .as_ref()
+                .filter(|push| !push.same_repository(forge_repo_info))
+                .map(|push| but_azure::AzureRepoRef::from_owner_and_repo(&push.owner, &push.repo))
+                .transpose()?;
+            let pr_params = but_azure::CreatePullRequestParams {
+                repo: &azure_repo,
+                title: &params.title,
+                body: &params.body,
+                source_branch: &params.source_branch,
+                target_branch: &params.target_branch,
+                source_repo: source_repo.as_ref(),
+                draft: params.draft,
+            };
+            let pr = but_azure::pr::create(preferred_account, pr_params, storage).await?;
             Ok(ForgeReview::from(pr))
         }
         _ => Err(Error::msg(format!(
@@ -2635,6 +2885,55 @@ pub async fn sync_reviews(
                 }
             }
         }
+        ForgeName::Azure => {
+            let preferred_account = preferred_forge_user.as_ref().and_then(|user| user.azure());
+            let azure_repo = but_azure::AzureRepoRef::from_owner_and_repo(owner, repo)?;
+            let pr_ids: Vec<i64> = reviews.iter().map(|r| r.number).collect();
+
+            for review in reviews {
+                let current_body = if !review.update_description {
+                    match but_azure::pr::get(
+                        preferred_account,
+                        &azure_repo,
+                        review.number.try_into()?,
+                        storage,
+                    )
+                    .await
+                    {
+                        Ok(review) => Some(review.description),
+                        Err(err) => {
+                            errors.push(format!("PR !{} description: {err}", review.number));
+                            None
+                        }
+                    }
+                } else {
+                    Some(review.body.clone())
+                };
+                // Azure DevOps links `!123` to pull requests; `#123` would link work items.
+                let updated_body = current_body.map(|body| {
+                    update_body_with_mode(
+                        body.as_deref(),
+                        review.number,
+                        &pr_ids,
+                        "!",
+                        description_mode,
+                    )
+                });
+
+                let params = but_azure::UpdatePullRequestParams {
+                    repo: &azure_repo,
+                    id: review.number,
+                    title: None,
+                    description: updated_body.as_deref(),
+                    target_branch: review.target_branch.as_deref(),
+                    status: None,
+                };
+
+                if let Err(err) = but_azure::pr::update(preferred_account, params, storage).await {
+                    errors.push(format!("PR !{}: {err}", review.number));
+                }
+            }
+        }
         _ => {
             return Err(Error::msg(format!(
                 "Updating reviews for forge {forge:?} is not implemented yet.",
@@ -3074,7 +3373,12 @@ mod tests {
                 }
             }
             let storage = unusable_storage(&tmp);
-            for forge in [ForgeName::GitHub, ForgeName::GitLab, ForgeName::Bitbucket] {
+            for forge in [
+                ForgeName::GitHub,
+                ForgeName::GitLab,
+                ForgeName::Bitbucket,
+                ForgeName::Azure,
+            ] {
                 let mut base = repo_info("owner", "repo");
                 base.forge = forge;
                 base.host = "base.example.com".into();
@@ -3089,14 +3393,12 @@ mod tests {
                     "cross-instance publishing must fail before reading account storage: {error:#}"
                 );
             }
-            let azure = crate::derive_forge_repo_info(
-                "git@ssh.dev.azure.com:v3/org/project/repo.git",
-                None,
-            )
-            .unwrap();
+            let mut gitbutler = repo_info("owner", "repo");
+            gitbutler.forge = ForgeName::GitButler;
+            gitbutler.host = "code.gitbutler.com".into();
             let error = create_forge_review(
                 &None,
-                &azure,
+                &gitbutler,
                 &Some(repo_info("owner", "repo")),
                 &review_params(),
                 &storage,
@@ -3105,7 +3407,7 @@ mod tests {
             .unwrap_err();
             assert_eq!(
                 error.to_string(),
-                "Creating reviews for forge Azure is not implemented yet.",
+                "Creating reviews for forge GitButler is not implemented yet.",
                 "unsupported publishing must not read the push provider's account storage"
             );
             let storage = but_forge_storage::Controller::from_path(tmp.path());

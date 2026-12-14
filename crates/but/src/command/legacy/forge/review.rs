@@ -470,11 +470,6 @@ async fn ensure_forge_authentication(ctx: &mut Context) -> CliResult<()> {
     })?;
 
     let forge_display_name = match forge_repo_info.forge {
-        but_forge::ForgeName::Azure => {
-            return Err(bad_input("Azure is unsupported at the minute. Sorry 😞.")
-                .hint("Run `but push <branch>` and open the review on the Azure DevOps website")
-                .into());
-        }
         but_forge::ForgeName::GitButler => {
             return Err(
                 bad_input("GitButler Code doesn't support pull requests from `but` yet")
@@ -485,6 +480,7 @@ async fn ensure_forge_authentication(ctx: &mut Context) -> CliResult<()> {
         but_forge::ForgeName::GitHub => "GitHub",
         but_forge::ForgeName::GitLab => "GitLab",
         but_forge::ForgeName::Bitbucket => "Bitbucket",
+        but_forge::ForgeName::Azure => "Azure DevOps",
     };
 
     let account_validity =

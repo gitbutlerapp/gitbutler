@@ -54,7 +54,7 @@ pub enum Subcommands {
 
     /// View and manage forge configuration.
     ///
-    /// Shows configured forge accounts (GitHub, GitLab, Bitbucket) and authentication status.
+    /// Shows configured forge accounts (GitHub, GitLab, Bitbucket, Azure DevOps) and authentication status.
     /// Use subcommands to manage accounts or native GitHub stacked pull requests.
     ///
     /// ## Examples
@@ -460,7 +460,7 @@ impl UserConfigKey {
     strum(serialize_all = "kebab-case")
 )]
 pub enum ForgeSubcommand {
-    /// Authenticate with the forge (GitHub, GitLab, or Bitbucket).
+    /// Authenticate with the forge (GitHub, GitLab, Bitbucket, or Azure DevOps).
     ///
     /// This will guide you through the authentication process using either:
     /// GitHub
@@ -476,6 +476,10 @@ pub enum ForgeSubcommand {
     ///  - Atlassian API token with scopes (read:user:bitbucket,
     ///    read:repository:bitbucket, read:pullrequest:bitbucket,
     ///    write:pullrequest:bitbucket)
+    ///
+    /// Azure DevOps
+    ///  - Personal Access Token for an organization (Code: Read & write,
+    ///    Build: Read)
     ///
     /// Without a terminal, pass `--with-token` to store a GitHub token read from stdin:
     ///

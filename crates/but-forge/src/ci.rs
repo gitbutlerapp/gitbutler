@@ -220,7 +220,41 @@ fn ci_checks_for_ref(
                     .collect()
             }))
         }
-        ForgeName::Azure | ForgeName::GitButler => Err(anyhow::anyhow!(
+        ForgeName::Azure => {
+            let preferred_account = preferred_forge_user
+                .as_ref()
+                .and_then(|user| user.azure().cloned());
+
+            let azure_repo = but_azure::AzureRepoRef::from_owner_and_repo(owner, repo)?;
+            let storage = storage.clone();
+            let reference = reference.to_string();
+            let reference_for_checks = reference.clone();
+
+            let checks = std::thread::spawn(move || -> anyhow::Result<_> {
+                let runtime = tokio::runtime::Runtime::new()
+                    .map_err(|err| anyhow::anyhow!("Failed to create tokio runtime: {err}"))?;
+                runtime.block_on(but_azure::pr::list_checks_for_ref(
+                    preferred_account.as_ref(),
+                    &azure_repo,
+                    &reference,
+                    &storage,
+                ))
+            })
+            .join()
+            .map_err(|e| anyhow::anyhow!("Failed to join thread: {e:?}"))??;
+
+            Ok(checks.map(|checks| {
+                checks
+                    .into_iter()
+                    .map(|check| {
+                        let mut ci_check = CiCheck::from(check);
+                        ci_check.reference = reference_for_checks.to_string();
+                        ci_check
+                    })
+                    .collect()
+            }))
+        }
+        ForgeName::GitButler => Err(anyhow::anyhow!(
             "Listing ci checks for forge {forge:?} is not implemented yet."
         )),
     }
@@ -506,6 +540,52 @@ impl From<but_bitbucket::BitbucketBuildStatus> for CiCheck {
     }
 }
 
+impl From<but_azure::AzureCheck> for CiCheck {
+    fn from(check: but_azure::AzureCheck) -> Self {
+        use but_azure::AzureCheckState as State;
+
+        let parse = |s: Option<&str>| {
+            s.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.with_timezone(&chrono::Utc))
+        };
+        let started_at = parse(check.started_at.as_deref());
+        let completed_at = parse(check.completed_at.as_deref());
+        let complete = |conclusion| CiStatus::Complete {
+            conclusion,
+            completed_at,
+        };
+        let status = match check.state {
+            State::Queued => CiStatus::Queued,
+            State::InProgress => CiStatus::InProgress,
+            State::Succeeded => complete(CiConclusion::Success),
+            State::PartiallySucceeded => complete(CiConclusion::Neutral),
+            State::Failed => complete(CiConclusion::Failure),
+            State::Cancelled => complete(CiConclusion::Cancelled),
+            State::NotApplicable => complete(CiConclusion::Skipped),
+            State::Unknown => CiStatus::Unknown,
+        };
+
+        let url = check.url.unwrap_or_default();
+        CiCheck {
+            id: but_azure::stable_id_hash(&format!("{}\u{1f}{}", check.commit_hash, check.key)),
+            name: check.name,
+            output: CiOutput {
+                summary: check.description.unwrap_or_default(),
+                ..Default::default()
+            },
+            started_at,
+            status,
+            head_sha: check.commit_hash,
+            url: url.clone(),
+            html_url: url.clone(),
+            details_url: url,
+            pull_requests: Vec::new(),
+            reference: String::new(), // Will be set by the caller
+            last_sync_at: chrono::Local::now().naive_local(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -579,12 +659,12 @@ mod tests {
                 }
             }
         }
-        let azure = repo(ForgeName::Azure, "dev.azure.com");
-        let error = ci_checks_for_ref(None, &azure, &cache_storage, REFERENCE).unwrap_err();
+        let gitbutler = repo(ForgeName::GitButler, "code.gitbutler.com");
+        let error = ci_checks_for_ref(None, &gitbutler, &cache_storage, REFERENCE).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "Listing ci checks for forge Azure is not implemented yet.",
-            "unsupported Azure must not touch account storage"
+            "Listing ci checks for forge GitButler is not implemented yet.",
+            "unsupported forges must not touch account storage"
         );
     }
 
