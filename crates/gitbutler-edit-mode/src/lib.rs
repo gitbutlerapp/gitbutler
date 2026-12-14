@@ -21,10 +21,8 @@ use gitbutler_operating_modes::{
 };
 use gix::prelude::ObjectIdExt as _;
 use serde::Serialize;
-use workspace_tree::{WorkspaceTrees, checkout_uncommitted_changes};
 
 pub mod commands;
-mod workspace_tree;
 
 const UNCOMMITTED_CHANGES_REF: &str = "refs/gitbutler/edit-uncommitted-changes";
 
@@ -350,7 +348,7 @@ pub(crate) fn abort_and_return_to_workspace(
     Ok(())
 }
 
-pub(crate) fn save_and_return_to_workspace(ctx: &Context, perm: &mut RepoExclusive) -> Result<()> {
+pub(crate) fn save_and_return_to_workspace(ctx: &Context, _perm: &mut RepoExclusive) -> Result<()> {
     let edit_mode_metadata = read_edit_mode_metadata(ctx).context("Failed to read metadata")?;
     #[expect(deprecated, reason = "checkout/index materialization boundary")]
     let git2_repo = &*ctx.git2_repo.get()?;
@@ -377,11 +375,10 @@ pub(crate) fn save_and_return_to_workspace(ctx: &Context, perm: &mut RepoExclusi
         )?
     };
 
-    let old_workspace = {
-        let workspace_commit_id = repo
+    let old_workspace_tree = {
+        let workspace_commit = repo
             .find_reference(WORKSPACE_BRANCH_REF)?
-            .peel_to_commit()?
-            .id;
+            .peel_to_commit()?;
         let workspace_ref = gix::refs::FullName::try_from(WORKSPACE_BRANCH_REF)?;
         let mut meta = ctx.meta()?;
         let mut db = ctx.db.get_cache_mut()?;
@@ -391,13 +388,12 @@ pub(crate) fn save_and_return_to_workspace(ctx: &Context, perm: &mut RepoExclusi
             but_graph::init::Overlay::default(),
             ctx.project_meta()?,
             Some(workspace_ref.as_ref()),
-            Some(workspace_commit_id),
+            Some(workspace_commit.id),
             [],
             Vec::new(),
             false,
             but_graph::init::Options::limited().commits_limit_hint,
         )?;
-        let old_workspace = WorkspaceTrees::from_workspace(repo, &workspace)?;
         let mut editor = Editor::create(&mut workspace, &mut meta, repo, &mut db)?;
         let (target_selector, _commit) =
             editor.find_selectable_commit(edit_mode_metadata.commit_oid)?;
@@ -416,7 +412,7 @@ pub(crate) fn save_and_return_to_workspace(ctx: &Context, perm: &mut RepoExclusi
         // because there are none (they have been written to a tree earlier in this
         // function). Therefore, use `materialize_without_checkout`.
         outcome.materialize_without_checkout()?;
-        old_workspace
+        workspace_commit.tree_id()?.detach()
     };
     ctx.invalidate_workspace_cache()?;
 
@@ -425,17 +421,20 @@ pub(crate) fn save_and_return_to_workspace(ctx: &Context, perm: &mut RepoExclusi
         .context("Failed to set head reference")?;
     git2_repo.checkout_head(Some(CheckoutBuilder::new().force()))?;
 
-    let new_workspace = {
-        let (_repo, ws, _db) = ctx.workspace_and_db_with_perm(perm.read_permission())?;
-        WorkspaceTrees::from_workspace(repo, &ws)?
-    };
-    let uncommitted_changes = get_uncommitted_changes(repo)?;
-    checkout_uncommitted_changes(
-        ctx,
-        &old_workspace,
-        &new_workspace,
-        uncommitted_changes,
-        perm,
+    let mut index = git2_repo.merge_trees(
+        &git2_repo.find_tree(old_workspace_tree.to_git2())?,
+        &git2_repo.find_tree(get_uncommitted_changes(repo)?.to_git2())?,
+        &git2_repo.head()?.peel_to_tree()?,
+        None,
+    )?;
+    git2_repo.checkout_index(
+        Some(&mut index),
+        Some(
+            CheckoutBuilder::new()
+                .force()
+                .remove_untracked(true)
+                .conflict_style_diff3(true),
+        ),
     )?;
 
     // Currently if the index goes wonky then files don't appear quite right.
