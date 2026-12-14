@@ -386,8 +386,10 @@ commands! {
     crate::app::CopyTileDiagram => "Copy tile layout as a diagram" {
         aliases: &["Copy splits as ASCII", "Copy tiling diagram"],
     },
-    crate::navigator::Watch => "Unhide project" { aliases: &["Show project", "Watch"] },
-    crate::navigator::StopWatching => "Hide project" { aliases: &["Stop watching", "Unwatch"] },
+    crate::navigator::Watch => "Watch project" {
+        aliases: &["Unhide project", "Show project", "Watch"],
+    },
+    crate::navigator::StopWatching => "Stop watching" { aliases: &["Hide project", "Unwatch"] },
     crate::navigator::UnarchiveWorktree => "Unarchive worktree",
     crate::navigator::Reveal => (crate::ui::REVEAL),
     crate::navigator::OpenProjectSettings => "Project settings",

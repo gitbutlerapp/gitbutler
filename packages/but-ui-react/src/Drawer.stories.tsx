@@ -207,7 +207,7 @@ const HiddenHead: FC<{ count: number; folded: boolean; onToggleFolded?: () => vo
 		}}
 	>
 		<DrawerItem
-			name="Hidden projects"
+			name="Not watching"
 			icon="eye-closed"
 			count={count}
 			folded={folded}
@@ -229,7 +229,7 @@ const HiddenCard: FC<{ open?: boolean; opened?: boolean }> = ({ open = false, op
 	const [butDev, setButDev] = useState(opened);
 	return (
 		<section
-			aria-label="Hidden projects"
+			aria-label="Not watching"
 			style={{
 				flexShrink: 0,
 				overflow: "hidden",
@@ -549,7 +549,7 @@ const HideAndShow: FC = () => {
 						)
 					}
 				>
-					{isHidden ? "Unhide project" : "Hide project"}
+					{isHidden ? "Watch project" : "Stop watching"}
 				</MenuItem>
 			</MenuSection>
 		</ContextMenu>
@@ -569,7 +569,7 @@ const HideAndShow: FC = () => {
 				</div>
 			))}
 			<section
-				aria-label="Hidden projects"
+				aria-label="Not watching"
 				data-flip="hidden-card"
 				style={{
 					overflow: "hidden",
