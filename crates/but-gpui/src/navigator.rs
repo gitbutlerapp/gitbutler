@@ -2324,16 +2324,21 @@ impl Navigator {
         // Not while something's dragged, or the selection outshines what shows where it lands.
         let solid = selected && store.dragging.is_none() && self.keys.on_row_of(&self.list());
         let split = RefCell::new(self.split_of(item, selected && solid, theme, cx));
-        // Unread rows one after another join into one line. The rows draw top down, so the row
-        // above is drawn already, and the row below was last time, which a fold's frames keep
-        // up to date as they go.
+        // Unread rows one after another join into one line, within a project: the drawer rules
+        // its projects off from one another, and a bar reaching across the rule would break
+        // round it. The rows draw top down, so the row above is drawn already, and the row
+        // below was last time, which a fold's frames keep up to date as they go.
         let unread_at = |at: Option<usize>| match at.and_then(|at| rows.get(at)) {
             Some(Row::Item(other)) => {
                 (self.unread_rows.borrow().get(other).copied()).unwrap_or(false)
             }
             _ => false,
         };
-        let joins = (unread_at(ix.checked_sub(1)), unread_at(Some(ix + 1)));
+        let (starts, ends) = part_ends(rows, ix);
+        let joins = (
+            !starts && unread_at(ix.checked_sub(1)),
+            !ends && unread_at(Some(ix + 1)),
+        );
         let unread = Cell::new((joins, false));
         let style = RowStyle {
             theme,
