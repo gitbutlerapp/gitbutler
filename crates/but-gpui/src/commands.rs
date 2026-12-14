@@ -266,6 +266,8 @@ commands! {
     ChangeTheme => "Change theme" { aliases: &["Colour scheme", "Color scheme"] },
     crate::settings::OpenBriefsSettings => "Briefs settings" { listed: briefs_off },
     crate::app::OperationsHistory => "Operations history",
+    crate::app::GoBack => "Go back",
+    crate::app::GoForward => "Go forward",
     crate::app::NextProjectPage => "Next project tab" { aliases: &["Next project page"] },
     crate::app::PreviousProjectPage => "Previous project tab" {
         aliases: &["Previous project page"]

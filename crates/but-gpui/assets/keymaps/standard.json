@@ -66,6 +66,25 @@
       "secondary-n": "navigator::NewBranch"
     }
   },
+  // ⌃- and ⌃⇧- go back to where the selection was and forward again, as in Xcode and VS Code,
+  // and ⌥← and ⌥→ off macOS, as in VS Code there. Not while typing, nor in a terminal, which
+  // keeps them for the shell.
+  {
+    "os": ["macos"],
+    "context": "Workspace && !TextInput",
+    "bindings": {
+      "ctrl--": "app::GoBack",
+      "ctrl-shift--": "app::GoForward"
+    }
+  },
+  {
+    "os": ["windows", "linux"],
+    "context": "Workspace && !TextInput",
+    "bindings": {
+      "alt-left": "app::GoBack",
+      "alt-right": "app::GoForward"
+    }
+  },
   // A project's tabs, Overview, Branches, Operations history and Graph, as ⇧⌘] and ⇧⌘[ step
   // through tabs in Safari, Xcode and Zed, and Ctrl+PageDown and Ctrl+PageUp in browsers and VS
   // Code elsewhere. Only on the project's page, in whichever tile it's in: elsewhere, as in the

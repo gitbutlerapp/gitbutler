@@ -68,9 +68,8 @@ impl Navigator {
 }
 
 /// The button the Settings and account menu opens from: the account's 18px picture in a 24px
-/// box, as 🍑 But UI's SidebarHeader has it, else a button as the header's others are. The
-/// location bar has it too while the navigator is hidden.
-pub(crate) fn account_button(store: &Store, theme: &Theme) -> Button {
+/// box, as 🍑 But UI's SidebarHeader has it, else a button as the header's others are.
+fn account_button(store: &Store, theme: &Theme) -> Button {
     let account = &store.account;
     let button = match &account.user {
         Some(user) => picture_button(
@@ -84,7 +83,7 @@ pub(crate) fn account_button(store: &Store, theme: &Theme) -> Button {
 }
 
 /// What [`account_button`] opens: Settings, then signing in or out.
-pub(crate) fn settings_items(store: &Store, cx: &App) -> Vec<MenuItem> {
+fn settings_items(store: &Store, cx: &App) -> Vec<MenuItem> {
     let account = match &store.account.user {
         Some(user) => {
             let who = user.login.as_ref().unwrap_or(&user.name);

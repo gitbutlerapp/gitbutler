@@ -3,8 +3,9 @@
 
 use gpui::{App, ClickEvent, Div, Window, prelude::*};
 
-use crate::app::{ToggleDetail, ToggleNavigator};
+use crate::app::{GoBack, GoForward, ToggleDetail, ToggleNavigator};
 use crate::overlays::MenuItem;
+use crate::state::Store;
 use crate::theme::Theme;
 use crate::ui::{Icon, above_drag, crumb_menu_button, h_flex, icon_button};
 
@@ -100,6 +101,23 @@ pub(crate) fn layout_control(
                 .child(toggle),
         ))
         .child(above_drag(gpui::div().child(menu)))
+}
+
+/// Back and Forward, as a browser's, side by side: where the selection was before, and once
+/// it's gone back, after. Each says why it's off when there's nowhere to go.
+pub(crate) fn travel_buttons(store: &Store) -> Div {
+    let back = icon_button("go-back", Icon::ChevronLeft)
+        .tooltip_for("Back", &GoBack)
+        .disabled_because((!store.can_travel(true)).then_some("Nowhere to go back to"))
+        .dispatch(&GoBack);
+    let forward = icon_button("go-forward", Icon::ChevronRight)
+        .tooltip_for("Forward", &GoForward)
+        .disabled_because((!store.can_travel(false)).then_some("Nowhere to go forward to"))
+        .dispatch(&GoForward);
+    h_flex()
+        .flex_none()
+        .child(above_drag(gpui::div().child(back)))
+        .child(above_drag(gpui::div().child(forward)))
 }
 
 /// The hairline between the header's groups, 18px tall, as the navigator's against the bar.

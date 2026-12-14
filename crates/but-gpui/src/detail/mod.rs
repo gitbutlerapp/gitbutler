@@ -3365,13 +3365,16 @@ impl Detail {
         if tiled { crate::ui::TILE_BAR } else { 0. }
     }
 
-    /// How far the tiles' room sits in from the detail's left: as from its other edges, but
-    /// beside the navigator, whose column holds the whole gap to them, so their cards start
-    /// right at the detail's edge. It goes from one to the other as the navigator slides, so
-    /// the cards never touch the window's edge or jump, and the card the detail draws stays
-    /// with the tiles drawn over it in a frame that doesn't draw the detail again.
+    /// How far the tiles' room sits in from the detail's left: as from its other edges, the
+    /// navigator's pane ruled off by its own line.
     pub fn room_left(&self) -> f32 {
-        crate::ui::TILE_MARGIN * (1. - 2. * self.navigator_shown.get())
+        crate::ui::TILE_MARGIN
+    }
+
+    /// Whether the page fills the room under the location bar, flush, as the main view beside
+    /// the navigator's pane: while it's the only tile. Split, each tile is a card on the ground.
+    pub fn flush(&self, cx: &App) -> bool {
+        self.pinned.is_none() && self.store.read(cx).drawn_home().is_none()
     }
 
     /// How tall the location bar is: gone with the navigator across the top, which says where
@@ -3381,8 +3384,7 @@ impl Detail {
     }
 
     /// How far the tiles' room sits from the bottom of the location bar: up into it as far as
-    /// the cards sit in, so they start where it ends, as the navigator's under its own bar,
-    /// its controls as far above them as tiles are apart.
+    /// the cards sit in, so they start where it ends, level with the navigator's first card.
     pub fn room_top(&self) -> f32 {
         -crate::ui::TILE_MARGIN
     }
@@ -4507,10 +4509,10 @@ impl Render for Detail {
             })
             .size_full()
             // The ground the home tile's card is on, as the navigator's cards are; a pinned
-            // page is inside its card.
-            .bg(match self.pinned {
-                Some(_) => theme.background,
-                None => theme.canvas,
+            // page is inside its card, and a page alone is the ground.
+            .bg(match self.pinned.is_some() || self.flush(cx) {
+                true => theme.background,
+                false => theme.canvas,
             })
             // A pinned page goes in its tile, under the location bar across the home tile's.
             .when(
@@ -4524,6 +4526,7 @@ impl Render for Detail {
                     .relative()
                     .child(match self.pinned {
                         Some(_) => div().absolute().inset_0().child(body),
+                        None if self.flush(cx) => div().absolute().inset_0().child(body),
                         // On its card, in from the window's edges as tiles are from each other.
                         None => crate::ui::inset_by(div(), crate::ui::TILE_MARGIN)
                             .left(dp(self.room_left()))

@@ -11,9 +11,9 @@ use std::time::Instant;
 use but_tty::Status;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable,
-    Hsla, ListAlignment, ListOffset, ListState, Modifiers, MouseButton, MouseDownEvent,
-    PathBuilder, Pixels, Point, Role, SharedString, Stateful, Subscription, Task, Window, actions,
-    canvas, div, fill, list, point, prelude::*, relative,
+    Hsla, ListAlignment, ListOffset, ListState, Modifiers, MouseButton, MouseDownEvent, Pixels,
+    Point, Role, SharedString, Stateful, Subscription, Task, Window, actions, div, list,
+    prelude::*, relative,
 };
 
 use crate::app::{AddProject, AppHandle, UpdateFromTarget};
@@ -24,7 +24,7 @@ use crate::backend::{
     Target, Workspace,
 };
 use crate::detail::{ChecksChanged, Detail};
-use crate::layout_menu::{Layout, bar_rule, layout_control, layout_items};
+use crate::layout_menu::{Layout, layout_control, layout_items};
 use crate::overlays::MenuItem;
 use crate::state::{
     Part, Prefs, ProjectId, Section, Selection, Store, StoreEvent, Tile, WatchedOrder,
@@ -53,7 +53,6 @@ use crate::ui::{
 };
 
 mod account;
-pub(crate) use account::{account_button, settings_items};
 mod cursor;
 mod drop;
 mod frame;
@@ -96,14 +95,9 @@ use rows::{
 /// cards stacked in a column on every surface.
 pub(super) const CARD_GAP: f32 = tokens::GAP_STACK;
 
-/// How far the cards sit in from the list's sides, as far as the detail's cards are from the
-/// window's edges.
-const CARD_MARGIN: f32 = CARD_GAP;
-
-/// How far they sit in from its side beside the detail: with the navigator's edge, the whole
-/// gap to the detail's cards, as wide as the gaps between those, which the detail's cards sit
-/// right against, so the gap's divider and the list's scrollbar are the navigator's own.
-const CARD_MARGIN_BESIDE: f32 = CARD_GAP - 1.;
+/// How far the cards sit in from the list's sides, both of them, as 🍑 But UI's sidebar has
+/// them: the pane's own line beside the detail is past that.
+const CARD_MARGIN: f32 = 10.;
 
 const LIST_TOP: f32 = 0.;
 
@@ -316,13 +310,14 @@ pub(super) fn card_bar(
 }
 
 /// `bar` as a drawer's row at the navigator's foot, as but-ui-react's DrawerItem: a row tall,
-/// past its hairline and the room over it, with the room under it before its card.
+/// past its hairline and the room over it, with the room under it before its card, its last
+/// button flush with the card's edge.
 pub(super) fn drawer_bar(bar: Stateful<Div>) -> Stateful<Div> {
     bar.group(DRAWER_GROUP)
         .h(dp(DRAWER_ROW))
         .mt(dp(1. + DRAWER_BLOCK))
         .mb(dp(DRAWER_GAP))
-        .pr(dp(4.))
+        .pr_0()
 }
 
 /// The group a drawer's row is, so its chevron lights up under the pointer.
@@ -1814,13 +1809,9 @@ impl Navigator {
         .into_any_element()
     }
 
-    /// How far the cards sit in from the list's left and right: less on the right beside the
-    /// detail, whose cards they're as far from as those are from each other.
+    /// How far the cards sit in from the list's left and right.
     fn card_margins(&self) -> (f32, f32) {
-        match !self.floating && self.detail_shown.get() > 0. {
-            true => (CARD_MARGIN, CARD_MARGIN_BESIDE),
-            false => (CARD_MARGIN, CARD_MARGIN),
-        }
+        (CARD_MARGIN, CARD_MARGIN)
     }
 
     /// The row at `ix` of the list, drawn inside its card.
@@ -2688,9 +2679,11 @@ impl Navigator {
     /// The list's last item, after the cards: the hidden projects' card, as far from them as
     /// they are apart, as tall as [`Self::fit_footer`] works it out. With none hidden, nothing.
     fn drawer_footer(&self, theme: &Theme, cx: &Context<Self>) -> AnyElement {
+        // As far from the list's end as the cards are apart, scrolling with them, so the list
+        // runs on to the drawer under it, cutting what it reaches straight across.
         let (_, height) = self.footer.get();
         if height <= 0. {
-            return div().into_any_element();
+            return div().h(dp(CARD_GAP)).into_any_element();
         }
         let (left, right) = self.card_margins();
         // Sliding with the cards above it as one crossing to it or from it closes or opens.
@@ -2699,7 +2692,7 @@ impl Navigator {
         div()
             .pl(dp(left))
             .pr(dp(right))
-            .pt(dp(CARD_GAP))
+            .py(dp(CARD_GAP))
             .child(
                 div()
                     .h(dp(height))
@@ -2793,20 +2786,6 @@ impl Navigator {
             selection.and_then(|s| card_of(&self.built.drawer.rows, s));
     }
 
-    /// Each row, and how tall it's drawn in this frame: as tall as it is, or one a fold is
-    /// moving as far as the fold's open.
-    fn drawn_heights(&self) -> impl Iterator<Item = (&Row, f32)> {
-        self.built.rows.iter().enumerate().map(|(ix, row)| {
-            let moving = self.built.moving.get(ix).and_then(Option::as_ref);
-            let open = moving.and_then(|m| Some((m, self.folds.openness(&m.fold)?)));
-            let height = match open {
-                Some((m, open)) => curtain(open, m.extent, m.top, m.height),
-                None => row.height(self.row),
-            };
-            (row, height)
-        })
-    }
-
     /// How far row `ix` is drawn from where it's laid out in this frame: as far as a reorder
     /// slid it, but not while a fold moves it, which draws it as far as the fold's open.
     fn slid_by(&self, ix: usize) -> f32 {
@@ -2817,58 +2796,151 @@ impl Navigator {
         }
     }
 
-    /// Where the list's top and bottom edges cut a card off as it's scrolled in this frame,
-    /// the drawer's too: there the card's edge is drawn along the list's, rounded as its own,
-    /// so it keeps its shape. GPUI cuts what the list draws to a rectangle, so the ground the
-    /// cards are on is painted past the corners. The list is `height` tall in this frame, as
-    /// [`Self::fit_footer`] works out.
-    fn card_caps(&self, height: f32, theme: &Theme, cx: &App) -> Vec<Div> {
-        let scale = Theme::get(cx).scale;
-        let top = -f32::from(self.list.scroll_px_offset_for_scrollbar().y) / scale;
-        // Each card's top and bottom, from the list's top, as `cards_height` counts them, where
-        // it's drawn in this frame: from its highest row to its lowest as they slide, as the
-        // card's slices hold together between them.
-        let mut cards = Vec::new();
-        let mut y = LIST_TOP + CARD_EDGE;
-        // The top of the card's highest row and the bottom of its lowest, as drawn.
-        let mut card: Option<(f32, f32)> = None;
-        let white = (theme.background, theme.background);
-        let edged = |(top, bottom): (f32, f32)| (top - CARD_EDGE, bottom + CARD_EDGE, white);
-        for (ix, (row, height)) in self.drawn_heights().enumerate() {
-            if matches!(row, Row::Gap) {
-                cards.extend(card.take().map(edged));
-            } else {
-                let top = y + self.slid_by(ix);
-                let (highest, lowest) = card.unwrap_or((top, top + height));
-                card = Some((highest.min(top), lowest.max(top + height)));
-            }
-            y += height;
+    /// Whether anything has gone up under the header: once the cards scroll, unless it's only
+    /// the first card's rows, under its heading resting at the top.
+    fn under_header(&self, theme: &Theme) -> bool {
+        match self.list_top(theme) {
+            ListTop::Stuck(stuck) => stuck.first > 0 || stuck.at < 0.,
+            _ => self.scrolled_by(theme) > 0.,
         }
-        cards.extend(card.map(edged));
-        // The hidden projects' card after them, as `drawer_footer` sets it: its head on the
-        // canvas, which is all of it while it's folded.
-        let (spacer, drawer) = self.footer.get();
-        if drawer > 0. {
-            let drawer_top = y + CARD_EDGE + spacer + CARD_GAP;
-            let bottom = match self.drawer_rows_height() + self.footer_room() > 0. {
-                true => theme.background,
-                false => theme.canvas,
-            };
-            cards.push((drawer_top, drawer_top + drawer, (theme.canvas, bottom)));
+    }
+
+    /// How far the cards are scrolled from their top, in design pixels.
+    fn scrolled_by(&self, theme: &Theme) -> f32 {
+        -f32::from(self.list.scroll_px_offset_for_scrollbar().y) / theme.scale
+    }
+
+    /// What the list's top cuts as the cards scroll, as 🍑 But UI's sidebar has it: the heading
+    /// of the card it cuts stays at the top, ruled off by a line across the card from its rows
+    /// passing under it, until the card's end comes up to it. Then the card closes under the
+    /// heading and pushes it up and away. Not while rows slide or a card is dragged, which move
+    /// the cards' edges, nor for what has no heading.
+    fn list_top(&self, theme: &Theme) -> ListTop {
+        if self.scrolled_by(theme) <= 0. {
+            return ListTop::Clear;
         }
-        // Which card the selection's, while it's edged, counting them as `cards` does: the
-        // drawer, the last of them, edges as `drawer_card` does.
-        let focused = (self.built.focused_card.borrow().as_ref())
-            .map(|rows| {
-                (self.built.rows.iter().take(rows.start))
-                    .filter(|row| matches!(row, Row::Gap))
-                    .count()
-            })
-            .or_else(|| {
-                let in_drawer = drawer > 0. && self.built.focused_drawer_card.borrow().is_some();
-                in_drawer.then(|| cards.len() - 1)
-            });
-        card_caps(&cards, top, height, focused, self.card_margins(), theme)
+        let still = self.scope.is_none()
+            && !self.reorder.any()
+            && !self.steps.any()
+            && self.crossing.is_none()
+            && self.built.held_card.is_none();
+        // The card at the list's top, or coming up through the gap there, from its first row to
+        // its last, and how far down the list its bottom edge is drawn, as far as the list has
+        // measured it: past what it has, the card goes on beyond the list's bottom.
+        let rows = &self.built.rows;
+        let cut = self.list.logical_scroll_top().item_ix;
+        let gap = |ix: &usize| matches!(rows.get(*ix), Some(Row::Gap));
+        if !still || cut >= rows.len() {
+            return ListTop::Cut;
+        }
+        let list_top = self.list.viewport_bounds().top();
+        let down = |y: Pixels| f32::from(y - list_top) / theme.scale;
+        let top_of = |ix: usize| self.list.bounds_for_item(ix).map(|row| down(row.top()));
+        let first = match gap(&cut) {
+            true => cut + 1,
+            false => (0..cut).rev().find(gap).map_or(0, |ix| ix + 1),
+        };
+        if first >= rows.len() {
+            return ListTop::Cut;
+        }
+        let last = (first..rows.len()).find(gap).unwrap_or(rows.len()) - 1;
+        let bottom =
+            (self.list.bounds_for_item(last)).map_or(f32::INFINITY, |row| down(row.bottom()));
+        // Where its heading stays: the first card's at the list's top, where it starts, and
+        // each after it as far under it as the cards are apart. Nothing's held until the card's
+        // top has come up past that.
+        let rest = match first {
+            0 => 0.,
+            _ => CARD_GAP,
+        };
+        if top_of(first).is_some_and(|at| at >= rest) {
+            return ListTop::Clear;
+        }
+        let Some(Row::Item(Selection::Project(_))) = rows.get(first) else {
+            return ListTop::Cut;
+        };
+        let ruled = matches!(rows.get(first + 1), Some(Row::HeaderRule(_)));
+        // How tall the heading's block is, open onto the rows under its rule, ending on a line
+        // across the card where the heading's rule is drawn, and closed round the heading alone.
+        let open = CARD_EDGE + HEADING_HEIGHT + if ruled { HEADER_RULE / 2. + 0.5 } else { 0. };
+        let closed = HEADING_HEIGHT + 2. * CARD_EDGE;
+        let shows = bottom - rest;
+        let (at, height, closes) = match shows {
+            _ if ruled && shows > open + CARD_EDGE => (rest, open, false),
+            _ if shows >= closed => (rest, shows, true),
+            _ => (bottom - closed, closed, true),
+        };
+        ListTop::Stuck(Stuck {
+            first,
+            ruled,
+            at,
+            height,
+            closes,
+            room: rest + open.max(closed),
+        })
+    }
+
+    /// The heading [`Self::list_top`] keeps at the list's top, if it keeps one.
+    fn stuck_heading(&self, theme: &Theme, cx: &Context<Self>) -> Option<AnyElement> {
+        let ListTop::Stuck(Stuck {
+            first,
+            ruled,
+            at,
+            height,
+            closes,
+            room,
+        }) = self.list_top(theme)
+        else {
+            return None;
+        };
+        let focused =
+            (self.built.focused_card.borrow().as_ref()).is_some_and(|card| card.contains(&first));
+        let edge = match focused {
+            true => theme.focus_edge(),
+            false => theme.border_subtle,
+        };
+        let (left, right) = self.card_margins();
+        let block = div()
+            .absolute()
+            .top(dp(at))
+            .left(dp(left))
+            .right(dp(right))
+            .h(dp(height))
+            .occlude()
+            .bg(theme.background)
+            .border_color(edge)
+            .border_l_1()
+            .border_r_1()
+            .border_t_1()
+            .rounded_t(dp(theme.shape.card))
+            .pt(dp(CARD_PADDING))
+            .when(closes, |el| el.rounded_b(dp(theme.shape.card)))
+            .when(closes || ruled, |el| el.border_b_1())
+            .child(self.render_item(&self.built.rows, first, 0., theme, cx));
+        Some(
+            div()
+                .id("stuck-heading")
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(dp(room))
+                .overflow_hidden()
+                // The pane's ground under its top corners, which what's passing under it would
+                // otherwise square off.
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(dp((at + theme.shape.card).max(0.)))
+                        .occlude()
+                        .bg(theme.canvas),
+                )
+                .child(block)
+                .into_any_element(),
+        )
     }
 
     /// The hidden projects' card's head, as 🍑 But UI's: a drawer's row, as but-ui-react's
@@ -4782,30 +4854,47 @@ impl Render for Navigator {
         // along its bottom as the cards scroll under it, as the bar has none either.
         let filter_open = self.filter.focus_handle(cx).is_focused(window)
             || !self.filter.read(cx).text().is_empty();
-        let ruled = !self.floating && detail_shown >= 1.;
         let header = h_flex()
             .h(dp(HEADER_HEIGHT))
             .flex_none()
+            // Ruled off from the cards once they scroll, level with the location bar's line
+            // beside it.
+            .when(!self.floating && self.under_header(&theme), |el| {
+                el.border_b_1().border_color(theme.border_subtle)
+            })
             // Room for macOS's traffic lights and the menu bar's button; the window's buttons are
             // at its other end. A card out over the detail has them out of its way, and isn't the
             // window's title bar.
             .map(|el| match top_left.filter(|_| !self.floating) {
                 Some(room) => el.pl(room),
-                None => el.pl(dp(8.)),
+                None => el.pl(dp(CARD_MARGIN)),
             })
-            // Clear of the window's buttons, where the app draws them over its right end, as the
-            // detail slides away from under them. Beside the detail, its line is at its end.
+            // Its last button flush with the cards' edge under it, clear of the window's buttons
+            // where the app draws them over its right end, as the detail slides away from under
+            // them.
             .map(
                 |el| match crate::ui::draws_window_controls(window) && detail_shown < 1. {
-                    true => {
-                        el.pr(theme.scaled(8.) + fixed(WINDOW_CONTROLS_WIDTH * (1. - detail_shown)))
-                    }
-                    false if ruled => el,
-                    false => el.pr(dp(8.)),
+                    true => el.pr(theme.scaled(CARD_MARGIN)
+                        + fixed(WINDOW_CONTROLS_WIDTH * (1. - detail_shown))),
+                    false => el.pr(dp(CARD_MARGIN)),
                 },
             )
             .when(!self.floating, crate::ui::drags_window)
             .gap(dp(4.))
+            // As 🍑 But UI's SidebarHeader: the window's layout control by the traffic lights.
+            .when(!self.floating, |el| {
+                let layout = match detail_shown < 0.5 {
+                    true => Layout::Navigator,
+                    false => Layout::Both,
+                };
+                el.child(layout_control(
+                    layout,
+                    cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        this.open_menu(event.position(), move |_, cx| layout_items(layout, cx), cx)
+                    }),
+                    None,
+                ))
+            })
             // Out over the detail, with the room the window's buttons took, adding a project
             // leads the header and says what it does.
             .when(self.floating, |el| {
@@ -4852,33 +4941,6 @@ impl Render for Navigator {
             // Out over the detail, the location bar has Settings and the account.
             .when(!self.floating, |el| {
                 el.child(above_drag(div().child(self.settings_button(&theme, cx))))
-            })
-            // With the detail folded away, the window's layout control the location bar has,
-            // after a line, so the detail can come back.
-            .when(!self.floating && detail_shown < 0.5, |el| {
-                el.child(bar_rule(&theme).mx(dp(8.))).child(layout_control(
-                    Layout::Navigator,
-                    cx.listener(|this, event: &ClickEvent, _, cx| {
-                        this.open_menu(
-                            event.position(),
-                            |_, cx| layout_items(Layout::Navigator, cx),
-                            cx,
-                        )
-                    }),
-                    None,
-                ))
-            })
-            // The line at the sidebar's end, setting it apart from the location bar beside it, 10
-            // from the avatar.
-            .when(ruled, |el| {
-                el.child(
-                    div()
-                        .flex_none()
-                        .ml(dp(6.))
-                        .w(fixed(1.))
-                        .h(dp(18.))
-                        .bg(theme.border),
-                )
             });
         let store = self.store.read(cx);
         let moving = store.moving.is_some();
@@ -4924,14 +4986,9 @@ impl Render for Navigator {
             .relative()
             // Out over the detail, it's in a popover's card, which has the edge, with the
             // terminal overview under it. GPUI cuts what's inside to a rectangle, so the drawer
-            // along its bottom rounds its own corners.
-            .map(|el| match self.floating {
-                true => el.rounded(dp(theme.shape.popup)),
-                // On the detail's ground, which its cards edge, nothing to edge against, but the
-                // room an edge took stays, so what's against the right doesn't move. The column
-                // it's in paints the ground, under the line along its edge.
-                false => el.border_r_1().border_color(gpui::transparent_black()),
-            })
+            // along its bottom rounds its own corners. Beside it, the column it's in paints the
+            // ground and draws the pane's line.
+            .when(self.floating, |el| el.rounded(dp(theme.shape.popup)))
             .child(header)
             .map(|el| {
                 // With no projects, the welcome beside it says what to do.
@@ -4947,28 +5004,21 @@ impl Render for Navigator {
                     )
                     .size_full()
                     .pt(dp(LIST_TOP));
-                    let height = self.fit_footer(window, cx);
+                    self.fit_footer(window, cx);
                     self.find_focused_card(cx);
                     let scroll = Scroll::List(self.list.clone());
                     el.child(
-                        // Its thumb in the middle of the gap to the detail's cards, beside it
-                        // only while it scrolls.
+                        // Its thumb in the middle of the room beside the cards, there only while
+                        // it scrolls.
                         scrolled_in_gap(
                             rows,
                             "navigator-scrollbar",
                             scroll,
-                            theme.scaled(match self.card_margins().1 == CARD_MARGIN_BESIDE {
-                                true => (CARD_MARGIN_BESIDE - 1.) / 2.,
-                                false => CARD_MARGIN / 2.,
-                            }),
+                            theme.scaled(CARD_MARGIN / 2.),
                             &theme,
                         )
-                        .children(self.card_caps(height, &theme, cx))
+                        .children(self.stuck_heading(&theme, cx))
                         .children(self.drag_divider(&theme, cx))
-                        // Ending level with the detail's cards, so what scrolls past is cut
-                        // where they end, and as far from the terminals' drawer under it as
-                        // 🍑 But UI's sidebar has its cards and drawers apart.
-                        .mb(dp(CARD_GAP))
                         .map(|el| on_any_drag_move(el, cx, Navigator::scroll_near_edge)),
                     )
                 }
@@ -4977,6 +5027,30 @@ impl Render for Navigator {
         // A card out over the detail goes back once the pointer leaves it, so it's resized
         // only beside the detail, once it's all there.
     }
+}
+
+/// What the navigator's list's top cuts as its cards scroll.
+enum ListTop {
+    /// Nothing held: the list's at its top, or the next card is still coming up to where its
+    /// heading stays.
+    Clear,
+    /// A card whose heading stays at the top.
+    Stuck(Stuck),
+    /// A card that keeps no heading there.
+    Cut,
+}
+
+/// A card's heading kept at the list's top: the card's first row, whether a rule follows it,
+/// and its block's top and height from the list's top, whether that's closed round the heading
+/// alone, and how tall the room it moves in is.
+#[derive(Clone, Copy)]
+struct Stuck {
+    first: usize,
+    ruled: bool,
+    at: f32,
+    height: f32,
+    closes: bool,
+    room: f32,
 }
 
 /// Whether the hidden projects' row `ix` starts a project's part of their card, and whether it
@@ -5026,142 +5100,6 @@ fn row_guides<'a>(
         }
         .into_any_element()
     })
-}
-
-/// Where a list's top and bottom edges cut a card off as it's scrolled, `top` down its `cards`
-/// (each's top and bottom, from the list's top, and the ground at each of those ends) and
-/// `height` tall: there the card's edge is
-/// drawn along the list's, rounded as its own, so it keeps its shape. GPUI cuts what a list
-/// draws to a rectangle, so the ground the cards are on is painted past the corners. The
-/// `focused` card is edged in the focus's colour, and the cards are in from the list's sides by
-/// `margins`.
-fn card_caps(
-    cards: &[(f32, f32, (Hsla, Hsla))],
-    top: f32,
-    height: f32,
-    focused: Option<usize>,
-    (left, right): (f32, f32),
-    theme: &Theme,
-) -> Vec<Div> {
-    // How much of the card an edge cuts shows on the list's side of it, if it cuts one past
-    // its edge.
-    let cut = |at: f32, at_top: bool| {
-        (cards.iter())
-            .position(|&(card_top, bottom, _)| at > card_top + 1. && at < bottom - 1.)
-            .and_then(|ix| Some((ix, *cards.get(ix)?)))
-            .map(
-                |(ix, (card_top, bottom, (top_ground, bottom_ground)))| match at_top {
-                    // The list's top shows the card's bottom end, and its bottom the card's top.
-                    true => (ix, bottom - at, bottom_ground),
-                    false => (ix, at - card_top, top_ground),
-                },
-            )
-    };
-    let ground = theme.canvas;
-    let cap = |at_top: bool, (card, shows, own_ground): (usize, f32, Hsla)| {
-        let line = match focused == Some(card) {
-            true => theme.focus_edge(),
-            false => theme.border_subtle,
-        };
-        // Too little of the card shows for a corner at each of its ends: it's drawn whole,
-        // as a rounded box is that's shorter than two corners, over its own corners.
-        let sliver = shows < 2. * theme.shape.card;
-        let radius = if sliver { shows / 2. } else { theme.shape.card };
-        let edge = div()
-            .absolute()
-            .left(dp(left))
-            .right(dp(right))
-            .border_color(line)
-            .border_l_1()
-            .border_r_1();
-        // Otherwise its edge along the list's, two corners tall, as GPUI rounds a box no
-        // further than half its height, cut where the card's own corners start.
-        let (edge, shown) = match (sliver, at_top) {
-            (true, _) => (
-                (edge.h(dp(shows)).border_t_1().border_b_1()).rounded(dp(radius)),
-                shows,
-            ),
-            (false, true) => (
-                edge.border_t_1().rounded_t(dp(theme.shape.card)),
-                shows - theme.shape.card,
-            ),
-            (false, false) => (
-                edge.border_b_1().rounded_b(dp(theme.shape.card)),
-                shows - theme.shape.card,
-            ),
-        };
-        let edge = edge.when(!sliver, |el| el.h(dp(2. * theme.shape.card)));
-        let band = div()
-            .absolute()
-            .left_0()
-            .right_0()
-            .h(dp(shown.min(2. * theme.shape.card)))
-            .overflow_hidden();
-        let edge = match at_top {
-            true => band.top_0().child(edge.top_0()),
-            false => band.bottom_0().child(edge.bottom_0()),
-        };
-        // The ground past its corners, painted as their shape: GPUI rounds only a border's
-        // outer edge, so no border's inner one could cover them.
-        let corners = canvas(
-            |_, _, _| {},
-            move |bounds, _, window, cx| {
-                let theme = Theme::get(cx);
-                let (r, out) = (theme.scaled(radius), theme.scaled(1.));
-                let (x0, x1) = (
-                    bounds.left() + theme.scaled(left),
-                    bounds.right() - theme.scaled(right),
-                );
-                // The list's edge, and the way into it.
-                let (y, toward) = match at_top {
-                    true => (bounds.top(), r),
-                    false => (bounds.bottom(), -r),
-                };
-                let mut ends = vec![(y, toward)];
-                if sliver {
-                    // The card's own end, its corners under the card's ground at that end,
-                    // rounder than the sliver's.
-                    let end = y + toward / r * theme.scaled(shows);
-                    let (top, bottom) = (y.min(end), y.max(end));
-                    let wide = theme.scaled(theme.shape.card);
-                    for x in [x0, x1 - wide] {
-                        let under = Bounds::from_corners(point(x, top), point(x + wide, bottom));
-                        window.paint_quad(fill(under, own_ground));
-                    }
-                    ends.push((end, -toward));
-                }
-                // A quarter circle's control points, as a cubic Bézier draws it.
-                let k = r * 0.5523;
-                for (y, toward) in ends {
-                    for (x, inward) in [(x0, r), (x1, -r)] {
-                        let mut path = PathBuilder::fill();
-                        let side = |dx: Pixels, dy: Pixels| point(x + dx, y + dy);
-                        let (outward, beyond) = (-inward / r * out, -toward / r * out);
-                        path.move_to(side(outward, toward));
-                        path.line_to(side(outward, beyond));
-                        path.line_to(side(inward, beyond));
-                        path.line_to(side(inward, Pixels::ZERO));
-                        path.cubic_bezier_to(
-                            side(Pixels::ZERO, toward),
-                            side(inward - inward / r * k, Pixels::ZERO),
-                            side(Pixels::ZERO, toward - toward / r * k),
-                        );
-                        path.close();
-                        if let Ok(path) = path.build() {
-                            window.paint_path(path, ground);
-                        }
-                    }
-                }
-            },
-        )
-        .absolute()
-        .inset_0();
-        div().absolute().inset_0().child(corners).child(edge)
-    };
-    let ends = [(cut(top, true), true), (cut(top + height, false), false)];
-    (ends.into_iter())
-        .filter_map(|(cut, at_top)| Some(cap(at_top, cut?)))
-        .collect()
 }
 
 #[cfg(test)]

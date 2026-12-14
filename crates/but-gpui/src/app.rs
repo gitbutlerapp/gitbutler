@@ -80,6 +80,8 @@ actions!(
         StartAmend,
         ToggleNavigator,
         ToggleNavigatorPlace,
+        GoBack,
+        GoForward,
         ToggleDetail,
         ToggleTerminalOverview,
         CommandPalette,
@@ -274,7 +276,7 @@ pub struct AppView {
 const PEEK_EDGE: f32 = 6.;
 /// How far the terminal overview's card is in from the column's edges, as the navigator's cards
 /// are, and the most of the column it takes fitting its rows, which scroll past that.
-const TERMINALS_MARGIN: f32 = 8.;
+pub(crate) const TERMINALS_MARGIN: f32 = 10.;
 const TERMINALS_MOST: f32 = 0.45;
 /// The most of the column it takes once its line's dragged, leaving the navigator its header.
 const TERMINALS_MOST_DRAGGED: f32 = 0.85;
@@ -2383,6 +2385,14 @@ impl AppView {
         self.set_navigator(!self.navigator_open, window, cx);
     }
 
+    /// Select where the selection was before, `back`, or after once it's gone back, as the
+    /// location bar's Back and Forward do, with the keys on the page as a click there leaves
+    /// them.
+    fn travel(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.store.update(cx, |store, cx| store.travel(back, cx));
+        self.focus_main(window, cx);
+    }
+
     fn toggle_detail(&mut self, _: &ToggleDetail, window: &mut Window, cx: &mut Context<Self>) {
         self.set_detail(!self.detail_open, window, cx);
     }
@@ -2876,14 +2886,20 @@ impl AppView {
                     .inset_0()
                     .child(terminal.cached(StyleRefinement::default().size_full()))
             }));
-        // The detail draws the card under it; a terminal's edge is drawn over it here.
+        // The detail draws the card under it; a terminal's edge is drawn over it here. Alone,
+        // it has no card: the page fills the room.
+        let flush = self.detail.read(cx).flush(cx);
         let home = placed(home)
             .when_some(close_home, |el, close| {
                 el.on_action(move |_: &CloseWindow, window, cx| close(window, cx))
             })
-            .child(tile_content().child(page).children(home_bar))
-            .children(crate::ui::tile_corners(theme))
-            .children(self.tile_edge(&Tile::Home, window, theme, cx))
+            .map(|el| match flush {
+                true => el.child(div().absolute().inset_0().child(page).children(home_bar)),
+                false => el
+                    .child(tile_content().child(page).children(home_bar))
+                    .children(crate::ui::tile_corners(theme))
+                    .children(self.tile_edge(&Tile::Home, window, theme, cx)),
+            })
             .when(self.shown_terminal(cx).is_some(), |el| {
                 el.child(self.paste_outline(theme))
             });
@@ -2938,14 +2954,25 @@ impl AppView {
                     .cached(StyleRefinement::default().size_full()),
             )
             .child(
-                // The cards' room, in from its edges as far as they are from each other.
+                // The cards' room, in from its edges as far as they are from each other; alone,
+                // the page's, all of what's under the location bar.
                 div()
                     .absolute()
-                    .top(dp(self.detail.read(cx).location_bar_height()
-                        + self.detail.read(cx).room_top()))
-                    .bottom(dp(TILE_MARGIN))
-                    .left(dp(self.detail.read(cx).room_left()))
-                    .right(dp(TILE_MARGIN))
+                    .map(|el| {
+                        let detail = self.detail.read(cx);
+                        match flush {
+                            true => el
+                                .top(dp(detail.location_bar_height()))
+                                .bottom_0()
+                                .left_0()
+                                .right_0(),
+                            false => el
+                                .top(dp(detail.location_bar_height() + detail.room_top()))
+                                .bottom(dp(TILE_MARGIN))
+                                .left(dp(detail.room_left()))
+                                .right(dp(TILE_MARGIN)),
+                        }
+                    })
                     .on_drag_move({
                         let store = store.clone();
                         move |event: &DragMoveEvent<Divider>, _, cx| {
@@ -4809,9 +4836,9 @@ impl AppView {
             .h(dp(2. * TILE_MARGIN))
             .on_drag(Pane::Terminals, mark_dragged(&self.store, which))
             .on_click(reset);
-            // Folded out over the detail, its bar's own room under its row ends the card, as
-            // much as over it; open, its card keeps off the card's edge.
-            let margin = match shut && at == Column::Out {
+            // Folded, its bar's own room under its row ends the pane, as much as over it; open,
+            // its card keeps off the pane's foot, inside what its rows scroll in.
+            let margin = match shut {
                 true => 0.,
                 false => TERMINALS_MARGIN,
             };
@@ -4820,13 +4847,17 @@ impl AppView {
                 .flex_none()
                 .h(dp(height + margin))
                 .max_h(relative(most))
-                .pl(dp(TERMINALS_MARGIN))
-                .pr(dp(match at {
-                    Column::Beside => TERMINALS_MARGIN - 1.,
-                    Column::Alone | Column::Out => TERMINALS_MARGIN,
-                }))
-                .pb(dp(margin))
                 .bg(theme.canvas)
+                // Its line straight across the pane, as the pane's other lines run.
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(fixed(1.))
+                        .bg(theme.border_subtle),
+                )
                 .when(at == Column::Out, |el| el.rounded_b(dp(theme.shape.popup)))
                 .child((self.terminals.clone()).cached(StyleRefinement::default().size_full()))
                 // Folded to its bar, it has no height to drag.
@@ -4868,6 +4899,10 @@ impl AppView {
             .relative()
             .bg(theme.canvas)
             .when(at == Column::Out, |el| el.rounded(dp(theme.shape.popup)))
+            // Beside the detail, a pane its full height, its line along its side.
+            .when(beside, |el| {
+                el.border_r_1().border_color(theme.border_subtle)
+            })
             .children(width_divider)
             .on_drag_move(move |event: &DragMoveEvent<Pane>, _, cx| {
                 if *event.drag(cx) == Pane::Terminals {
@@ -5889,6 +5924,10 @@ impl Render for AppView {
                 this.update_selected_project(UpdateScope::Worktrees, cx)
             }))
             .on_action(cx.listener(Self::toggle_navigator))
+            .on_action(cx.listener(|this, _: &GoBack, window, cx| this.travel(true, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &GoForward, window, cx| this.travel(false, window, cx)),
+            )
             .on_action(cx.listener(Self::toggle_terminal_overview))
             .on_action(cx.listener(Self::focus_terminals))
             .on_action(cx.listener(Self::toggle_navigator_place))
@@ -5988,7 +6027,7 @@ impl Render for AppView {
             .flex_col()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .font_family(theme.ui_font)
+            .font_family(theme.ui_font.clone())
             // Only a font the user picks has ligatures (`liga`), so this leaves ours as they are.
             .when(!ligatures, |el| {
                 el.font_features(FontFeatures(std::sync::Arc::new(vec![("liga".into(), 0)])))
@@ -6002,6 +6041,9 @@ impl Render for AppView {
                         .relative()
                         .h(dp(HEADER_HEIGHT * tabs_share))
                         .overflow_hidden()
+                        // Ruled off from the page under it, as the location bar is.
+                        .border_b_1()
+                        .border_color(theme.border_subtle)
                         // The keys on the tabs do to the selection what they do in the navigator.
                         .map(|el| self.edit_actions(el, cx))
                         .child(

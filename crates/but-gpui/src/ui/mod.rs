@@ -191,7 +191,9 @@ pub use window_controls::WINDOW_CONTROLS_WIDTH;
 pub const ROW_HEIGHT: f32 = 28.;
 /// A header: its 28px controls with 8 above and below, as 🍑 But UI's SidebarHeader and LocationBar.
 pub const HEADER_HEIGHT: f32 = 44.;
-pub const STATUS_BAR_HEIGHT: f32 = 30.;
+/// The status bar: as 🍑 But UI's, its line of notes 8 from its top and bottom, and the hairline
+/// over it across the window.
+pub const STATUS_BAR_HEIGHT: f32 = 37.;
 
 /// Which of `len` tabs comes after the one at `at`, going round, if there's another.
 pub fn tab_after(len: usize, at: usize, forward: bool) -> Option<usize> {

@@ -415,9 +415,9 @@ impl AppView {
         )
         .flex_none()
         .h(dp(STATUS_BAR_HEIGHT))
-        // Its controls as far above the window's bottom as below the cards, as the top bars'
-        // are from the window's top, the cards' own gap above them.
-        .pt(dp(0.))
+        // Ruled off from the panes over it, straight across the window.
+        .border_t_1()
+        .border_color(theme.border_subtle)
     }
 
     /// The bar's start while nothing is under way or picked: what in the selected project
