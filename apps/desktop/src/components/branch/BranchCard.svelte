@@ -281,6 +281,7 @@
 									<CIChecksBadge
 										{projectId}
 										branchName={pr.sourceBranch}
+										prNumber={pr.number}
 										prUpdatedAt={pr.modifiedAt}
 										mergeableState={mergeStatusQuery?.response?.mergeableState ?? undefined}
 										isFork={pr.headRepoIsFork}

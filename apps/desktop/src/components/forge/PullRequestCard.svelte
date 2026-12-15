@@ -3,7 +3,7 @@
 	import ReduxResult from "$components/shared/ReduxResult.svelte";
 	import { CLIPBOARD_SERVICE } from "$lib/backend/clipboard";
 	import { URL_SERVICE } from "$lib/backend/url";
-	import { CHECKS_MONITOR } from "$lib/forge/checksMonitor.svelte";
+	import { CHECKS_MONITOR, checksReference } from "$lib/forge/checksMonitor.svelte";
 	import { FORGE_INFO_SERVICE } from "$lib/forge/forgeInfo.svelte";
 	import { PR_SERVICE } from "$lib/forge/prService.svelte";
 	import { REPO_SERVICE } from "$lib/forge/repoService.svelte";
@@ -225,7 +225,11 @@
 							prService.fetch(projectId, pr.number, { forceRefetch: true });
 							prService.fetchMergeStatus(projectId, pr.number, { forceRefetch: true });
 							if (hasChecks && checksEnabled) {
-								checksMonitor.fetch(projectId, pr.sourceBranch, { forceRefetch: true });
+								checksMonitor.fetch(
+									projectId,
+									checksReference(forgeName, pr.sourceBranch, pr.number),
+									{ forceRefetch: true },
+								);
 							}
 						}}
 					/>

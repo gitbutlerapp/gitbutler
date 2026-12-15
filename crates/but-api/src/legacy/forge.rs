@@ -1288,11 +1288,11 @@ pub fn list_ci_checks_for_ref(
     ci_checks(ctx, reference, None, cache_config)
 }
 
-/// Look up checks using the linked fork review when available.
+/// Look up checks using the linked review when available.
 fn ci_checks(
     ctx: &Context,
     reference: &str,
-    fork_review: Option<&but_forge::ForgeReview>,
+    linked_review: Option<&but_forge::ForgeReview>,
     cache_config: Option<but_forge::CacheConfig>,
 ) -> Result<Vec<but_forge::CiCheck>> {
     let (storage, forge_repo_info, preferred_forge_user) = {
@@ -1314,7 +1314,8 @@ fn ci_checks(
     // Direct refreshes only supply a branch. Match by recorded PR number,
     // never by name against unrelated incoming forks.
     let linked = if info.forge == ForgeName::Azure
-        && fork_review.is_none()
+        && linked_review.is_none()
+        && !reference.starts_with("refs/pull/")
         && !matches!(cache_config, Some(but_forge::CacheConfig::CacheOnly))
     {
         let name = reference.strip_prefix("refs/heads/").unwrap_or(reference);
@@ -1323,7 +1324,7 @@ fn ci_checks(
         if let Some(number) = number {
             but_forge::list_cached_forge_reviews(&*ctx.db.get_cache()?)?
                 .into_iter()
-                .find(|r| r.number as usize == number && r.head_repo_is_fork)
+                .find(|r| r.number as usize == number)
         } else {
             None
         }
@@ -1337,7 +1338,7 @@ fn ci_checks(
         &info,
         &storage,
         reference,
-        fork_review.or(linked.as_ref()),
+        linked_review.or(linked.as_ref()),
         db,
         cache_config,
     )
@@ -2432,14 +2433,13 @@ pub fn warm_ci_checks_cache(ctx: &Context) -> Result<()> {
         else {
             continue;
         };
-        // A fork's branch may only exist in the source repository.
-        let fork_review = (reviews.iter())
-            .find(|review| review.number as usize == number && review.head_repo_is_fork);
+        // Several reviews can share a source branch but have different validation builds.
+        let linked_review = (reviews.iter()).find(|review| review.number as usize == number);
 
         let _ = ci_checks(
             ctx,
             &name,
-            fork_review,
+            linked_review,
             Some(but_forge::CacheConfig::NoCache),
         );
         // Ignore errors for individual branches to ensure we process all branches

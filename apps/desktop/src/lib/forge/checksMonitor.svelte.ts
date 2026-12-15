@@ -8,6 +8,11 @@ import type { CiCheck } from "@gitbutler/but-sdk";
 
 export const CHECKS_MONITOR = new InjectionToken<ChecksMonitor>("ChecksMonitor");
 
+// Azure validates the merge ref separately for each target of a source branch.
+export function checksReference(forge: string | undefined, branch: string, number: number) {
+	return forge === "azure" ? `refs/pull/${number}/merge` : branch;
+}
+
 export class ChecksMonitor {
 	private api: ReturnType<typeof injectEndpoints>;
 

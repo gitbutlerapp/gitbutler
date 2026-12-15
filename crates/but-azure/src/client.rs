@@ -498,44 +498,48 @@ impl AzureClient {
         &self,
         repo: &AzureRepoRef,
         reference: &str,
-        fork_number: Option<i64>,
+        review_number: Option<i64>,
     ) -> Result<Option<Vec<AzureCheck>>> {
-        let branch = branch_ref(reference);
+        let review_number = review_number.or_else(|| validation_pr(reference));
         let repository_id = self.get_repository(repo).await?.id;
-        let (head, active_pr, source_branch) = if let Some(number) = fork_number {
+        let (head, active_pr, source_branch) = if let Some(number) = review_number {
             let pr = self.get_pull_request(repo, number).await?;
-            if !pr.is_open() || !pr.head_repo_is_fork || pr.source_commit.is_empty() {
+            if !pr.is_open() || pr.source_commit.is_empty() {
                 return Ok(None);
             }
-            // Only the validation ref and PR statuses belong to the target repo.
-            (pr.source_commit, Some(number), None)
+            // Only same-repository PRs have branch builds and commit statuses here.
+            let source = (!pr.head_repo_is_fork).then(|| branch_ref(&pr.source_branch));
+            (pr.source_commit, Some(number), source)
         } else {
+            let branch = branch_ref(reference);
             let Some(head) = self.resolve_ref(repo, &branch).await? else {
                 return Ok(None);
             };
 
             // Fork pull requests can share the branch name, so pin the source repository.
-            let active_pr = self
+            let candidates = self
                 .get_json::<ListResponse<ApiPullRequest>>(
                     &self.git_url(repo, "/pullrequests"),
                     &[
                         ("searchCriteria.status", "active"),
                         ("searchCriteria.sourceRefName", &branch),
                         ("searchCriteria.sourceRepositoryId", &repository_id),
-                        ("$top", "1"),
+                        ("$top", "2"),
                     ],
                     "Failed to find the pull request for the branch",
                 )
                 .await?
-                .value
-                .into_iter()
-                .next()
-                .map(|pr| pr.pull_request_id);
-
-            (head, active_pr, Some(branch.as_str()))
+                .value;
+            (head, unique_pr(&candidates), Some(branch))
         };
         let mut checks = self
-            .builds_for_head(repo, &repository_id, source_branch, &head, active_pr)
+            .builds_for_head(
+                repo,
+                &repository_id,
+                source_branch.as_deref(),
+                &head,
+                active_pr,
+            )
             .await?;
 
         if source_branch.is_some() {
@@ -772,6 +776,22 @@ pub(crate) fn resolve_account(
         default_account
     };
     Ok(account.to_owned())
+}
+
+fn validation_pr(reference: &str) -> Option<i64> {
+    reference
+        .strip_prefix("refs/pull/")?
+        .strip_suffix("/merge")?
+        .parse()
+        .ok()
+}
+
+// Without a recorded PR number, only include validation if the branch is unambiguous.
+fn unique_pr(candidates: &[ApiPullRequest]) -> Option<i64> {
+    match candidates {
+        [pr] => Some(pr.pull_request_id),
+        _ => None,
+    }
 }
 
 /// The target repo has a validation ref for a fork PR, but no source branch.
