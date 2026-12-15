@@ -139,3 +139,34 @@ fn land_refuses_branch_outside_the_workspace() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn selection_accepts_a_disclosed_side_branch_without_making_it_a_root() -> anyhow::Result<()> {
+    let (repo, tmp) = repo_with_feature_branch()?;
+    let git = || git_at_dir(tmp.path());
+    git().args(["branch", "--unset-upstream", "main"]).run();
+    git().args(["checkout", "-qb", "side"]).run();
+    git().args(["commit", "--allow-empty", "-m", "side"]).run();
+    git().args(["checkout", "-qb", "top", "main"]).run();
+    git().args(["commit", "--allow-empty", "-m", "top"]).run();
+    git()
+        .args(["merge", "--no-ff", "-m", "include side", "side"])
+        .run();
+    set_project_target_to_feature(&repo)?;
+    let tip = repo.head_id()?.detach();
+    let mut ctx = but_ctx::Context::from_repo_for_testing(repo)?.with_memory_app_cache();
+    let lower = but_api::land::lower_stack(&mut ctx, "top")?;
+    assert_eq!(lower.segments, ["side"]);
+    let undisclosed = [("top".into(), but_api::land::LowerStack::default())];
+    let err = but_api::land::land_selection(&mut ctx, &undisclosed, vec![tip]).unwrap_err();
+    assert!(
+        err.to_string().contains("Review the landing again"),
+        "{err}"
+    );
+    but_api::land::land_selection(&mut ctx, &[("top".into(), lower)], vec![tip])?;
+    assert_eq!(
+        git().args(["rev-parse", "main"]).output()?.stdout,
+        git().args(["rev-parse", &tip.to_string()]).output()?.stdout
+    );
+    Ok(())
+}

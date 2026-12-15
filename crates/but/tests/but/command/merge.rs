@@ -559,6 +559,33 @@ Error: Refusing to land `top-seg`: it is stacked on top of 1 other segment(s) (b
 }
 
 #[test]
+fn merge_empty_top_still_requires_consent_for_the_bottom_at_the_same_tip() {
+    let env = Sandbox::open_with_default_settings("merge-gb-local-two-branches");
+    env.but("config target main").assert().success();
+    env.but("switch --workspace").assert().success();
+    env.but("branch new bottom-seg").assert().success();
+    env.file("bottom.txt", "bottom");
+    env.but("commit -b bottom-seg -m bottom").assert().success();
+    env.but("branch new top-seg --above bottom-seg")
+        .assert()
+        .success();
+    let tip = env.invoke_git("rev-parse bottom-seg");
+    assert_eq!(tip, env.invoke_git("rev-parse top-seg"));
+    let before = env.invoke_git("rev-parse gb-local/main");
+    let refused = env.but("merge top-seg --yes").assert().failure();
+    let stderr = String::from_utf8_lossy(&refused.get_output().stderr);
+    assert!(stderr.contains("bottom-seg"), "{stderr}");
+    assert_eq!(before, env.invoke_git("rev-parse gb-local/main"));
+    let landed = env
+        .but("merge top-seg --whole-stack --yes")
+        .assert()
+        .success();
+    let stdout = String::from_utf8_lossy(&landed.get_output().stdout);
+    assert!(stdout.contains("bottom-seg"), "{stdout}");
+    assert_eq!(tip, env.invoke_git("rev-parse gb-local/main"));
+}
+
+#[test]
 fn merge_refuses_unnamed_ancestors_in_a_detached_worktree() {
     let env = Sandbox::open_with_default_settings("merge-gb-local-two-branches");
     env.but("config target main").assert().success();
