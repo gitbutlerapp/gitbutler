@@ -781,7 +781,7 @@ fn nothing_applied(theme: &Theme) -> Div {
 fn filtered(theme: &Theme) -> Div {
     let header = repo_item("repo", "berlin-brutalism", theme)
         .fold(Fold::Open)
-        .found([11..13]);
+        .found(std::iter::once(11..13));
     let rows = vec![
         (
             0,
@@ -805,7 +805,7 @@ fn filtered(theme: &Theme) -> Div {
                 false,
                 theme,
             )
-            .found([24..26]),
+            .found(std::iter::once(24..26)),
         ),
     ];
     repo_card(theme, header, rows)
