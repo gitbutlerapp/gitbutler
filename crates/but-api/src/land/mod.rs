@@ -404,18 +404,8 @@ fn land_with_scope(
     // Fetch only the target's remote: landing needs a fresh target tracking ref and nothing else,
     // and an unreachable unrelated remote must not block the land.
     fetch_target_remote(ctx, &fetch_remote_name)?;
-    {
-        let mut guard = ctx.exclusive_worktree_access();
-        ctx.reload_repo_and_invalidate_workspace(guard.write_permission())?;
-    }
-    // Safety guards a non-CLI caller must not be able to bypass: never publish lower stack segments
-    // the user did not opt into, and never publish conflicted commits onto the target. Every branch
-    // is validated before anything mutates, and the names being landed are captured now: their
-    // remote copies are deleted after a successful land.
-    let mut landed_branch_names = validate_landing(ctx, &branches, &target_display, scope)?;
-    // Landing the target branch's own name must never delete the target on the remote.
-    landed_branch_names.retain(|name| *name != target_branch_name);
-
+    let mut landed_branch_names = Vec::new();
+    let mut previous_target = None;
     let fetch_target_ref: gix::refs::FullName =
         format!("refs/remotes/{fetch_remote_name}/{target_branch_name}").try_into()?;
 
@@ -426,17 +416,25 @@ fn land_with_scope(
         // Recompute the plan against the freshly-fetched target on every attempt — a branch can go
         // from fast-forwardable to divergent between retries.
         let plan = {
-            let _guard = ctx.exclusive_worktree_access();
-            let repo = ctx.repo.get()?;
-            merge::plan_land(
+            let mut guard = ctx.exclusive_worktree_access();
+            ctx.reload_repo_and_invalidate_workspace(guard.write_permission())?;
+            let (repo, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
+            // A retry may publish a different set of commits. Validate and derive
+            // cleanup names from the same locked workspace used for this plan.
+            landed_branch_names = validate_landing(&repo, &ws, &branches, &target_display, scope)?;
+            landed_branch_names.retain(|name| *name != target_branch_name);
+            let plan = merge::plan_land(
                 &repo,
                 &branches,
                 &expected_tips,
                 fetch_target_ref.as_ref(),
                 no_ff,
                 ff_only,
-            )
-        }?;
+            )?;
+            ensure_target_progress(&repo, previous_target, plan.target_oid)?;
+            previous_target = Some(plan.target_oid);
+            plan
+        };
         already_integrated = plan.already_integrated;
 
         let (new_target_oid, prev_target_oid) = (plan.new_target_oid, plan.target_oid);
@@ -579,11 +577,11 @@ fn land_locally(
 ) -> anyhow::Result<BranchLandResult> {
     let target_ref = target.as_local_full_name_ref();
     let target_branch_name = target_ref.shorten().to_string();
-    validate_landing(ctx, branches, &target_branch_name, scope)?;
 
     let mut guard = ctx.exclusive_worktree_access();
     let plan = {
-        let repo = ctx.repo.get()?;
+        let (repo, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
+        validate_landing(&repo, &ws, branches, &target_branch_name, scope)?;
         merge::plan_land(&repo, branches, expected_tips, target_ref, no_ff, ff_only)?
     };
     let landed = if plan.new_target_oid == plan.target_oid {
@@ -682,14 +680,16 @@ pub fn ensure_landable_checkout(ws: &but_graph::Workspace) -> anyhow::Result<()>
 /// requested branches and the named segments landing with them. Their remote copies are deleted
 /// after a successful land.
 fn validate_landing(
-    ctx: &mut Context,
+    repo: &gix::Repository,
+    ws: &but_graph::Workspace,
     branches: &[String],
     target_display: &str,
     scope: LandScope<'_>,
 ) -> anyhow::Result<Vec<String>> {
     let mut landed = Vec::new();
     for branch in branches {
-        let lower_segments = validate_branch_landing(ctx, branch, branches, target_display, scope)?;
+        let lower_segments =
+            validate_branch_landing(repo, ws, branch, branches, target_display, scope)?;
         for name in std::iter::once(branch.clone()).chain(lower_segments) {
             if !landed.contains(&name) {
                 landed.push(name);
@@ -714,13 +714,14 @@ fn validate_landing(
 /// Returns the named segments that land together with `branch`. A branch outside every lane is
 /// refused, as none of these checks could run on it.
 fn validate_branch_landing(
-    ctx: &mut Context,
+    repo: &gix::Repository,
+    ws: &but_graph::Workspace,
     branch: &str,
     requested: &[String],
     target_display: &str,
     scope: LandScope<'_>,
 ) -> anyhow::Result<Vec<String>> {
-    let Some(scan) = scan_stack(ctx, branch)? else {
+    let Some(scan) = scan_stack(repo, ws, branch)? else {
         bail_precondition!(
             "Refusing to land `{branch}`: it is not in the workspace. Apply or check out the branch first."
         );
@@ -873,7 +874,9 @@ pub fn lower_stack(ctx: &mut Context, branch: &str) -> anyhow::Result<LowerStack
         let mut guard = ctx.exclusive_worktree_access();
         ctx.reload_repo_and_invalidate_workspace(guard.write_permission())?;
     }
-    Ok(scan_stack(ctx, branch)?
+    let guard = ctx.exclusive_worktree_access();
+    let (repo, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
+    Ok(scan_stack(&repo, &ws, branch)?
         .map(|scan| LowerStack {
             segments: scan.lower_segments,
             unnamed_commits: scan.unnamed_below_commits,
@@ -908,9 +911,11 @@ struct StackScan {
 /// push, doesn't: it's everything reachable from the branch but not from the target, walked in
 /// Git, and the branches landing with it are every local branch in the graph that points into that
 /// set. So a branch the lossy projection drops can't slip onto the target unrequested.
-fn scan_stack(ctx: &mut Context, branch: &str) -> anyhow::Result<Option<StackScan>> {
-    let guard = ctx.exclusive_worktree_access();
-    let (repo, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
+fn scan_stack(
+    repo: &gix::Repository,
+    ws: &but_graph::Workspace,
+    branch: &str,
+) -> anyhow::Result<Option<StackScan>> {
     // Segments are ordered top of the stack first, so everything after `pos` is published along
     // with the branch's tip and everything before it sits on top of the branch.
     for segments in ws.lanes().map(|lane| lane.segments()) {
@@ -921,13 +926,14 @@ fn scan_stack(ctx: &mut Context, branch: &str) -> anyhow::Result<Option<StackSca
             continue;
         };
 
-        let published = published_commits(&repo, &ws.graph.project_meta, branch)?;
+        let published = published_commits(repo, &ws.graph.project_meta, branch)?;
         let upper_segments: Vec<String> = segments[..pos]
             .iter()
             .filter_map(segment_short_name)
             .collect();
         let mut lower_segments = Vec::new();
         let published_ids: std::collections::HashSet<_> = published.iter().copied().collect();
+        let mut named_tips: Vec<_> = published.first().copied().into_iter().collect();
         let target_branch = ws
             .graph
             .project_meta
@@ -940,13 +946,14 @@ fn scan_stack(ctx: &mut Context, branch: &str) -> anyhow::Result<Option<StackSca
             if name == branch || target_branch.as_deref() == Some(name.as_str()) {
                 continue;
             }
-            if peel_ref(&repo, &format!("refs/heads/{name}"))?.is_some_and(|tip| {
-                published_ids.contains(&tip)
-                    && (published.first() != Some(&tip)
-                        || segments[pos + 1..]
-                            .iter()
-                            .any(|segment| segment_short_name(segment).as_ref() == Some(&name)))
-            }) {
+            if let Some(tip) = peel_ref(repo, &format!("refs/heads/{name}"))?
+                && published_ids.contains(&tip)
+                && (published.first() != Some(&tip)
+                    || segments[pos + 1..]
+                        .iter()
+                        .any(|segment| segment_short_name(segment).as_ref() == Some(&name)))
+            {
+                named_tips.push(tip);
                 lower_segments.push(name);
             }
         }
@@ -958,10 +965,36 @@ fn scan_stack(ctx: &mut Context, branch: &str) -> anyhow::Result<Option<StackSca
                 .position(|segment| segment_short_name(segment).as_ref() == Some(name))
                 .unwrap_or(usize::MAX)
         });
+        // Follow the first-parent history of each named tip. Anything else
+        // published (including deleted merge parents) has no disclosed name.
+        // Anonymous worktree boundaries remain unnamed even on a named path.
+        let mut unnamed = published_ids;
+        for tip in named_tips {
+            let mut next = Some(tip);
+            while let Some(id) = next {
+                if !unnamed.remove(&id) {
+                    break;
+                }
+                next = repo
+                    .find_commit(id)?
+                    .parent_ids()
+                    .next()
+                    .map(|id| id.detach());
+            }
+        }
+        let anonymous: std::collections::HashSet<_> = ws
+            .segments()
+            .filter(|segment| segment_short_name(segment).is_none())
+            .flat_map(|segment| segment.commits.iter().map(|commit| commit.id))
+            .collect();
+        let unnamed_below_commits = published
+            .iter()
+            .filter(|id| unnamed.contains(*id) || anonymous.contains(*id))
+            .count();
         let mut conflicted = Vec::new();
         for id in &published {
-            if but_core::Commit::from_id(id.attach(&repo))?.is_conflicted() {
-                conflicted.push(id.attach(&repo).shorten_or_id().to_string());
+            if but_core::Commit::from_id(id.attach(repo))?.is_conflicted() {
+                conflicted.push(id.attach(repo).shorten_or_id().to_string());
             }
         }
 
@@ -972,15 +1005,7 @@ fn scan_stack(ctx: &mut Context, branch: &str) -> anyhow::Result<Option<StackSca
                 .iter()
                 .any(|s| segment_short_name(s).is_none()),
             lower_segments,
-            // A lane can rest partway through a detached worktree segment. Intersect
-            // every anonymous segment with the actual publication set so neither the
-            // worktree tip above the junction nor integrated history is counted.
-            unnamed_below_commits: ws
-                .segments()
-                .filter(|segment| segment_short_name(segment).is_none())
-                .flat_map(|segment| &segment.commits)
-                .filter(|commit| published_ids.contains(&commit.id))
-                .count(),
+            unnamed_below_commits,
             conflicted,
         }));
     }
@@ -1073,6 +1098,45 @@ fn peel_ref(repo: &gix::Repository, name: &str) -> anyhow::Result<Option<gix::Ob
         Some(reference) => Some(reference.into_fully_peeled_id()?.detach()),
         None => None,
     })
+}
+
+/// A rewritten target can expose previously integrated work even when the
+/// confirmed branch tips are unchanged. Whole-stack requests need this guard too.
+fn ensure_target_progress(
+    repo: &gix::Repository,
+    previous: Option<gix::ObjectId>,
+    current: gix::ObjectId,
+) -> anyhow::Result<()> {
+    if let Some(previous) = previous
+        && !repo.is_ancestor(previous, current)?
+    {
+        bail_precondition!("Target history changed. Review the landing again.");
+    }
+    Ok(())
+}
+
+#[test]
+fn retry_accepts_advances_but_refuses_a_rewind() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    gix::init(tmp.path())?;
+    let repo = but_testsupport::open_repo(tmp.path())?;
+    let tree = repo.object_hash().empty_tree();
+    let base = repo
+        .commit(
+            "refs/heads/base",
+            "base",
+            tree,
+            std::iter::empty::<gix::ObjectId>(),
+        )?
+        .detach();
+    let integrated = repo
+        .commit("refs/heads/main", "integrated lower branch", tree, [base])?
+        .detach();
+    ensure_target_progress(&repo, None, base)?;
+    ensure_target_progress(&repo, Some(base), integrated)?;
+    ensure_target_progress(&repo, Some(integrated), integrated)?;
+    assert!(ensure_target_progress(&repo, Some(integrated), base).is_err());
+    Ok(())
 }
 
 /// Peel the fetch remote's target tracking ref to its commit, if it exists.
