@@ -213,3 +213,65 @@ fn open_pull_requests_with_conflicts_or_drafts_are_not_mergeable() {
             .is_mergeable()
     );
 }
+
+#[test]
+fn reruns_do_not_hide_a_failed_pipeline_on_the_next_page() -> Result<()> {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let mut client = client();
+    client.base_url = format!("http://{}", listener.local_addr()?);
+    client.client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()?;
+    let server = std::thread::spawn(move || -> Result<()> {
+        for page in 0..2 {
+            let (mut socket, _) = listener.accept()?;
+            socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+            let mut lines = BufReader::new(&socket).lines();
+            let request = lines.next().unwrap()?;
+            assert_eq!(request.contains("continuationToken=next"), page == 1);
+            for line in lines {
+                if line?.is_empty() {
+                    break;
+                }
+            }
+            let build = |id: i64, pipeline: i64, result: &str| {
+                serde_json::json!({
+                    "id": id, "definition": {"id": pipeline}, "sourceVersion": "abc",
+                    "status": "completed", "result": result
+                })
+            };
+            let (header, builds) = if page == 0 {
+                (
+                    "x-ms-continuationtoken: next\r\n",
+                    (3..103)
+                        .rev()
+                        .map(|id| build(id, 1, "succeeded"))
+                        .collect::<Vec<_>>(),
+                )
+            } else {
+                ("", vec![build(2, 1, "failed"), build(1, 2, "failed")])
+            };
+            let body = serde_json::json!({"value": builds}).to_string();
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\n{header}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )?;
+        }
+        Ok(())
+    });
+    let checks = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(client.builds_for_head(&repo(), "repo", Some("refs/heads/topic"), "abc", None))?;
+    assert_eq!(checks.len(), 2);
+    server.join().unwrap()?;
+    assert_eq!(checks[0].key, "build/102");
+    assert_eq!(checks[1].state, AzureCheckState::Failed);
+    Ok(())
+}

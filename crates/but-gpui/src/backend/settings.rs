@@ -160,7 +160,7 @@ pub fn set_forge_override(id: &str, forge: Option<Forge>) -> Result<()> {
     let id = id.parse().context("Invalid project id")?;
     let mut request = gitbutler_project::UpdateRequest::default_with_id(id);
     match forge {
-        Some(forge) => request.forge_override = Some(forge.name().to_lowercase()),
+        Some(forge) => request.forge_override = Some(forge.override_key().to_owned()),
         None => request.unset_forge_override = true,
     }
     projects::update_project(request).map(|_| ())
@@ -489,6 +489,21 @@ pub(super) fn app_settings() -> Result<AppSettingsWithDiskSync> {
 #[cfg(test)]
 mod tests {
     use crate::backend::ops::tests::{git, repo_with};
+
+    #[test]
+    fn forge_picker_keys_round_trip() {
+        use super::Forge;
+        for forge in [
+            Forge::GitHub,
+            Forge::GitLab,
+            Forge::Bitbucket,
+            Forge::Azure,
+            Forge::GitButler,
+        ] {
+            let saved = but_forge::ForgeName::from_override_str(forge.override_key()).unwrap();
+            assert_eq!(crate::backend::reviews::app_forge(saved), forge);
+        }
+    }
 
     #[test]
     fn a_legacy_target_no_branch_tracks_is_picked_by_the_branch_named_as_it_tracking_it() {

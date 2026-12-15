@@ -8,7 +8,7 @@ import { PROJECTS_SERVICE } from "$lib/project/projectsService";
 import { inject } from "@gitbutler/core/context";
 import { reactive } from "@gitbutler/shared/reactiveUtils.svelte";
 import type { ForgeUserQuery } from "$lib/forge/interface/types";
-import type { AzureAccountIdentifier } from "@gitbutler/but-sdk";
+import type { AzureAccountIdentifier, ForgeUser } from "@gitbutler/but-sdk";
 import type { Reactive } from "@gitbutler/shared/storeUtils";
 
 type AzurePreferences = {
@@ -67,31 +67,32 @@ export function usePreferredAzureAccount(projectId: Reactive<string>): AzurePref
 	});
 
 	// The backend refuses to fall back from a saved account that was forgotten or
-	// belongs to another organization, and the account picker is disabled with a
+	// belongs to another forge or organization, and the account picker is disabled with a
 	// single account, so save the account shown instead of leaving one that fails.
 	// Suppress duplicate writes only while the same stale preference is visible.
-	let repair:
-		| { projectId: string; saved: AzureAccountIdentifier; fallback: AzureAccountIdentifier }
-		| undefined;
+	let repair: { projectId: string; saved: ForgeUser; fallback: AzureAccountIdentifier } | undefined;
 	$effect(() => {
 		const saved = project?.preferred_forge_user;
 		const fallback = preferredUser;
 		if (
 			!project ||
-			saved?.provider !== "azure" ||
+			!saved ||
 			!fallback ||
-			isSameAzureAccountIdentifier(fallback, saved.details)
+			(saved.provider === "azure" && isSameAzureAccountIdentifier(fallback, saved.details))
 		) {
 			repair = undefined;
 			return;
 		}
 		if (
 			repair?.projectId === project.id &&
-			isSameAzureAccountIdentifier(repair.saved, saved.details) &&
+			repair.saved.provider === saved.provider &&
+			(saved.provider !== "azure" ||
+				(repair.saved.provider === "azure" &&
+					isSameAzureAccountIdentifier(repair.saved.details, saved.details))) &&
 			isSameAzureAccountIdentifier(repair.fallback, fallback)
 		)
 			return;
-		repair = { projectId: project.id, saved: saved.details, fallback };
+		repair = { projectId: project.id, saved, fallback };
 		projectsService.updatePreferredForgeUser(project.id, { provider: "azure", details: fallback });
 	});
 
