@@ -212,10 +212,10 @@ impl Controller {
             .azure
             .known_accounts
             .iter()
-            .map(|account| account.access_token_key().to_string())
+            .filter_map(|account| account.access_token_key().map(str::to_owned))
             .collect::<Vec<String>>();
-        for key in &access_tokens_to_delete {
-            settings.cached_profiles.remove(key);
+        for account in &settings.azure.known_accounts {
+            settings.cached_profiles.remove(account.profile_key());
         }
         settings.azure.known_accounts.clear();
         self.save_settings(&settings)?;
@@ -229,7 +229,7 @@ impl Controller {
         account: &crate::settings::AzureAccount,
     ) -> anyhow::Result<()> {
         let mut settings = self.read_settings()?;
-        settings.cached_profiles.remove(account.access_token_key());
+        settings.cached_profiles.remove(account.profile_key());
         settings.azure.known_accounts.retain(|a| a != account);
         self.save_settings(&settings)
     }

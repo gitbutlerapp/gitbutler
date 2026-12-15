@@ -141,6 +141,7 @@ export type Author = {
   gravatarUrl: string;
 };
 
+/** An Azure DevOps account. Identities are per organization, so accounts are too. */
 export type AzureAccountIdentifier = {
   type: "pat";
   info: {
@@ -149,6 +150,30 @@ export type AzureAccountIdentifier = {
     /** The sign-in name of the token's owner, usually an email address. */
     username: string;
   };
+} | {
+  type: "gitCredentialManager";
+  info: {
+    /** The organization signed in to (`dev.azure.com/{organization}`). */
+    organization: string;
+    /** The sign-in name of the user, usually an email address. */
+    username: string;
+  };
+} | {
+  type: "azureCli";
+  info: {
+    /** The organization signed in to (`dev.azure.com/{organization}`). */
+    organization: string;
+    /** The sign-in name of the user, usually an email address. */
+    username: string;
+  };
+};
+
+/** Which of the external sign-in methods can be used on this machine. */
+export type AzureAuthMethods = {
+  /** Git Credential Manager is Git's credential helper for Azure DevOps. */
+  gitCredentialManager: boolean;
+  /** The Azure CLI is installed. */
+  azureCli: boolean;
 };
 
 /**
@@ -163,7 +188,7 @@ export type AzureAuthStatusResponse = {
 
 /** Serializable version of [`AuthenticatedUser`] with exposed access token. */
 export type AzureAuthenticatedUserSensitive = {
-  /** The Azure DevOps personal access token as a plain string (sensitive data). */
+  /** The token GitButler authenticates with, as a plain string (sensitive data). */
   accessToken: string;
   /** The sign-in name of the token's owner. */
   username: string;

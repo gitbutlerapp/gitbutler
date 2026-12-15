@@ -29,6 +29,58 @@ pub async fn store_azure_pat(
     but_azure::store_pat(&organization, &access_token, &storage).await
 }
 
+/// Reports which external Azure DevOps sign-in methods are available on this machine.
+///
+/// # Returns
+///
+/// * `Ok(AzureAuthMethods)` - Whether Git Credential Manager and the Azure CLI can be used
+#[but_api]
+#[instrument(err(Debug))]
+pub fn azure_auth_methods() -> Result<but_azure::AzureAuthMethods> {
+    Ok(but_azure::available_auth_methods())
+}
+
+/// Signs in to an Azure DevOps organization through Git Credential Manager.
+///
+/// Git Credential Manager keeps the credentials and may show its own sign-in window; only the
+/// account is stored.
+///
+/// # Arguments
+///
+/// * `organization` - The Azure DevOps organization, as a name or URL
+///
+/// # Returns
+///
+/// * `Ok(_)` - The signed-in user
+/// * `Err(_)` - If Git Credential Manager has no credentials or they're rejected
+#[but_api(json::AzureAuthStatusResponse)]
+#[instrument(err(Debug))]
+pub async fn sign_in_azure_with_git_credential_manager(
+    organization: String,
+) -> Result<AuthStatusResponse> {
+    let storage = but_forge_storage::Controller::from_path(but_path::app_data_dir()?);
+    but_azure::sign_in_with_git_credential_manager(&organization, &storage).await
+}
+
+/// Signs in to an Azure DevOps organization with the Azure CLI's current sign-in (`az login`).
+///
+/// The Azure CLI keeps the credentials; only the account is stored.
+///
+/// # Arguments
+///
+/// * `organization` - The Azure DevOps organization, as a name or URL
+///
+/// # Returns
+///
+/// * `Ok(_)` - The signed-in user
+/// * `Err(_)` - If the Azure CLI isn't signed in or the user can't access the organization
+#[but_api(json::AzureAuthStatusResponse)]
+#[instrument(err(Debug))]
+pub async fn sign_in_azure_with_cli(organization: String) -> Result<AuthStatusResponse> {
+    let storage = but_forge_storage::Controller::from_path(but_path::app_data_dir()?);
+    but_azure::sign_in_with_azure_cli(&organization, &storage).await
+}
+
 /// Removes stored credentials for a specific Azure DevOps account.
 ///
 /// # Arguments

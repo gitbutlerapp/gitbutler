@@ -7,7 +7,11 @@ fn repo() -> AzureRepoRef {
 }
 
 fn client() -> AzureClient {
-    AzureClient::with_base_url(&Sensitive("token".to_owned()), "https://dev.azure.com/").unwrap()
+    AzureClient::with_base_url(
+        &crate::credential::AzureCredential::pat(Sensitive("token".to_owned())),
+        "https://dev.azure.com/",
+    )
+    .unwrap()
 }
 
 #[test]

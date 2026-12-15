@@ -183,26 +183,64 @@ pub enum AzureAccount {
         // Key to retrieve the access token from secure storage.
         access_token_key: String,
     },
+    /// Signed in through Git Credential Manager, which keeps the credentials;
+    /// GitButler asks it for a token whenever one is needed.
+    GitCredentialManager {
+        organization: String,
+        username: String,
+        // Key of the cached profile.
+        profile_key: String,
+    },
+    /// Signed in through the Azure CLI (`az login`), which keeps the credentials;
+    /// GitButler asks it for a token whenever one is needed.
+    AzureCli {
+        organization: String,
+        username: String,
+        // Key of the cached profile.
+        profile_key: String,
+    },
 }
 
 impl AzureAccount {
-    pub fn access_token_key(&self) -> &str {
+    /// The key of the secret GitButler stores for this account, if it stores one.
+    pub fn access_token_key(&self) -> Option<&str> {
         match self {
             AzureAccount::Pat {
                 access_token_key, ..
-            } => access_token_key,
+            } => Some(access_token_key),
+            AzureAccount::GitCredentialManager { .. } | AzureAccount::AzureCli { .. } => None,
+        }
+    }
+
+    /// The key of this account's cached profile.
+    pub fn profile_key(&self) -> &str {
+        match self {
+            AzureAccount::Pat {
+                access_token_key: key,
+                ..
+            }
+            | AzureAccount::GitCredentialManager {
+                profile_key: key, ..
+            }
+            | AzureAccount::AzureCli {
+                profile_key: key, ..
+            } => key,
         }
     }
 
     pub fn username(&self) -> &str {
         match self {
-            AzureAccount::Pat { username, .. } => username,
+            AzureAccount::Pat { username, .. }
+            | AzureAccount::GitCredentialManager { username, .. }
+            | AzureAccount::AzureCli { username, .. } => username,
         }
     }
 
     pub fn organization(&self) -> &str {
         match self {
-            AzureAccount::Pat { organization, .. } => organization,
+            AzureAccount::Pat { organization, .. }
+            | AzureAccount::GitCredentialManager { organization, .. }
+            | AzureAccount::AzureCli { organization, .. } => organization,
         }
     }
 }

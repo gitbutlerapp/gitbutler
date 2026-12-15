@@ -1436,6 +1436,7 @@ dependencies = [
  "but-http",
  "but-schemars",
  "but-secret",
+ "gix",
  "reqwest",
  "schemars 1.2.1",
  "serde",
