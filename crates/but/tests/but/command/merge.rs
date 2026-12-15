@@ -389,7 +389,7 @@ fn merge_refuses_self_remote_target_checked_out_in_worktree() {
         .assert()
         .success();
     let worktree = env.app_data_dir().join("main-worktree");
-    env.invoke_git(&format!("worktree add -q {} main", worktree.display()));
+    env.invoke_git(&format!("worktree add -q {} main", git_path(&worktree)));
     let main_before = env.invoke_git("rev-parse main");
 
     env.but("merge first-branch --yes")
@@ -558,6 +558,29 @@ Error: Refusing to land `top-seg`: it is stacked on top of 1 other segment(s) (b
     );
 }
 
+#[test]
+fn merge_refuses_unnamed_ancestors_in_a_detached_worktree() {
+    let env = Sandbox::open_with_default_settings("merge-gb-local-two-branches");
+    env.but("config target main").assert().success();
+    env.but("switch --workspace").assert().success();
+    // Discover the worktrees after initialization so they are not archived.
+    let wt = env.app_data_dir().join("worktrees");
+    let top = git_path(&wt.join("wt-top"));
+    let detached = git_path(&wt.join("wt-mid"));
+    env.invoke_git(&format!("worktree add -q -b top '{top}' main"));
+    env.invoke_git(&format!("-C '{top}' commit --allow-empty -m MID1"));
+    env.invoke_git(&format!("-C '{top}' commit --allow-empty -m MID2"));
+    env.invoke_git("branch mid top");
+    env.invoke_git(&format!("-C '{top}' commit --allow-empty -m TOP1"));
+    env.invoke_git(&format!("worktree add -q --detach '{detached}' mid~1"));
+    let output = env.but("merge top mid --yes").assert().failure();
+    let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+    assert!(
+        stderr.contains("1 commit(s) on unnamed segment(s)"),
+        "{stderr}"
+    );
+}
+
 /// `--whole-stack` is the explicit opt-in: naming the top segment lands the entire stack, and the
 /// pre-flight warning names the lower segments being published so `--yes` runs stay honest.
 #[test]
@@ -579,6 +602,9 @@ fn merge_whole_stack_lands_top_segment() {
         .assert()
         .success();
     let top_tip = env.invoke_git("rev-parse top-seg");
+
+    // The confirmation must recover the tracking ref before scanning ancestry.
+    env.invoke_git("update-ref -d refs/remotes/gb-local/main");
 
     let output = env
         .but("merge top-seg --whole-stack --yes")
@@ -858,14 +884,14 @@ fn merge_ff_only_refuses_diverged_branch() {
     let _ = std::fs::remove_dir_all(&wt);
     env.invoke_git(&format!(
         "worktree add --detach {} {}",
-        wt.display(),
+        git_path(&wt),
         target_tip
     ));
     std::fs::write(wt.join("other.txt"), "other\n").unwrap();
-    env.invoke_git(&format!("-C {} add -A", wt.display()));
-    env.invoke_git(&format!("-C {} commit -m 'target moves on'", wt.display()));
-    let diverged = env.invoke_git(&format!("-C {} rev-parse HEAD", wt.display()));
-    env.invoke_git(&format!("worktree remove --force {}", wt.display()));
+    env.invoke_git(&format!("-C {} add -A", git_path(&wt)));
+    env.invoke_git(&format!("-C {} commit -m 'target moves on'", git_path(&wt)));
+    let diverged = env.invoke_git(&format!("-C {} rev-parse HEAD", git_path(&wt)));
+    env.invoke_git(&format!("worktree remove --force {}", git_path(&wt)));
     env.invoke_git(&format!("update-ref refs/heads/main {diverged}"));
     env.invoke_git(&format!("update-ref refs/remotes/gb-local/main {diverged}"));
 
@@ -1219,9 +1245,8 @@ fn merge_without_remote_redo_removes_branches_with_the_same_changes() {
     env.file("shared.txt", "shared\n");
     env.but("commit -b A -m 'add shared'").assert().success();
     // B has its own commit with exactly the same change as A's.
-    env.invoke_bash(
-        r#"git update-ref refs/heads/B "$(git commit-tree 'A^{tree}' -p 'A^' -m 'add shared too')""#,
-    );
+    let other = env.invoke_git("commit-tree A^{tree} -p A^ -m 'add shared too'");
+    env.invoke_git(&format!("update-ref refs/heads/B {other}"));
     env.but("apply B").assert().success();
     let log_before = env.git_log();
 
@@ -1282,7 +1307,7 @@ fn merge_target_without_upstream_lands_locally() {
     env.but("commit -b topic -m topic").assert().success();
     env.invoke_git("config --remove-section branch.main");
     let topic_tip = env.invoke_git("rev-parse topic");
-    let remote_refs = format!("--git-dir={} show-ref", remote.display());
+    let remote_refs = format!("--git-dir={} show-ref", git_path(&remote));
     let remote_before = env.invoke_git(&remote_refs);
     let origin_main_before = env.invoke_git("rev-parse origin/main");
 
@@ -1359,7 +1384,7 @@ fn assert_target_rejection_preserves_repository(
     let head_before = env.invoke_git("symbolic-ref HEAD");
     let config_before = env.invoke_git("config --local --list");
     let diff_before = env.invoke_git("diff HEAD");
-    let remote_refs = format!("--git-dir={} show-ref", remote.display());
+    let remote_refs = format!("--git-dir={} show-ref", git_path(remote));
     let remote_before = env.invoke_git(&remote_refs);
     env.but("merge topic")
         .assert()

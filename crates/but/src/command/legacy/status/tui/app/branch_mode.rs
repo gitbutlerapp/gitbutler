@@ -264,46 +264,33 @@ impl App {
             }
         };
 
-        // Look below every branch: one sitting on other segments publishes them too, and the
-        // confirmation must name what that is.
-        let landings = messaging::landings(ctx, &branch_names, true)?;
-        // Each mark lands with the named segments below it, so those are requested by name,
-        // bottom first, and no mark needs `whole_stack` — which would also refuse any mark that
-        // isn't the top of its stack. Only commits on unnamed segments can't be named.
-        let mut land_names: Vec<String> = Vec::new();
-        for landing in &landings {
-            for name in landing
-                .lower
-                .segments
-                .iter()
-                .rev()
-                .chain(std::iter::once(&landing.branch))
-            {
-                if !land_names.contains(name) {
-                    land_names.push(name.clone());
-                }
-            }
-        }
-        let whole_stack = landings
-            .iter()
-            .any(|landing| landing.lower.unnamed_commits > 0);
-        let warning = messaging::direct_target_update_warning(ctx, &landings, &target_display)?;
-
-        // The tips the user is asked about: the land refuses if a branch moves before it's decided,
-        // as when an agent commits while the confirmation is open.
-        let tips = {
+        // Pin local tips before discovering which ancestors need to be requested.
+        // A concurrent commit must not be accepted against the old disclosure.
+        let local_tips = {
             let _guard = ctx.exclusive_worktree_access();
             let repo = ctx.repo.get()?;
-            land_names
-                .iter()
-                .map(|branch_name| {
-                    let mut reference = repo
-                        .try_find_reference(&format!("refs/heads/{branch_name}"))?
-                        .with_context(|| format!("Branch {branch_name} not found"))?;
-                    anyhow::Ok(reference.peel_to_id()?.detach())
+            let refs = repo.references()?;
+            refs.local_branches()?
+                .map(|reference| {
+                    let reference = reference?;
+                    let name = reference.name().shorten().to_string();
+                    anyhow::Ok((name, reference.into_fully_peeled_id()?.detach()))
                 })
-                .collect::<anyhow::Result<Vec<_>>>()?
+                .collect::<anyhow::Result<std::collections::HashMap<_, _>>>()?
         };
+        let landings = messaging::landings(ctx, &branch_names, true)?;
+        let warning = messaging::direct_target_update_warning(ctx, &landings, &target_display)?;
+
+        let (land_names, whole_stacks) = landing_roots(&landings);
+        let tips = land_names
+            .iter()
+            .map(|name| {
+                local_tips
+                    .get(name)
+                    .copied()
+                    .with_context(|| format!("Branch {name} not found"))
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
 
         let body = format!(
             "{warning}\n\nLand {} onto {target_display}?",
@@ -312,12 +299,10 @@ impl App {
         let branch_names = land_names;
 
         let confirm = Confirm::new_wrapped(body, self.theme, move |ctx, messages| {
-            let result = but_api::land::branch_land(
+            let result = but_api::land::land_selection(
                 ctx,
                 branch_names.clone(),
-                false,
-                false,
-                whole_stack,
+                &whole_stacks,
                 tips.clone(),
             )?;
             let text = match result.landed {
@@ -563,4 +548,55 @@ impl FuzzyPickerItem for SwitchBranchItem {
     fn secondary_style(&self, theme: &Theme) -> Style {
         theme.hint
     }
+}
+
+fn landing_roots(landings: &[messaging::Landing]) -> (Vec<String>, Vec<String>) {
+    // Only a root with anonymous ancestors needs whole-stack permission.
+    // Its lower refs stay in the disclosure but must not be submitted as
+    // independent roots, even if the user also marked them.
+    let covered = |name: &str| {
+        landings.iter().any(|landing| {
+            landing.lower.unnamed_commits > 0
+                && landing.lower.segments.iter().any(|lower| lower == name)
+        })
+    };
+    let mut whole_stacks = Vec::new();
+    let mut land_names = Vec::new();
+    for landing in landings {
+        if covered(&landing.branch) {
+            continue;
+        }
+        if landing.lower.unnamed_commits > 0 {
+            whole_stacks.push(landing.branch.clone());
+        } else {
+            for name in landing.lower.segments.iter().rev() {
+                if !covered(name) && !land_names.contains(name) {
+                    land_names.push(name.clone());
+                }
+            }
+        }
+        if !land_names.contains(&landing.branch) {
+            land_names.push(landing.branch.clone());
+        }
+    }
+
+    (land_names, whole_stacks)
+}
+
+#[test]
+fn landing_roots_keep_whole_stack_consent_local_to_the_covering_top() {
+    let landing = |branch: &str, lower: &[&str], unnamed_commits| messaging::Landing {
+        branch: branch.into(),
+        lower: but_api::land::LowerStack {
+            segments: lower.iter().map(|name| name.to_string()).collect(),
+            unnamed_commits,
+        },
+    };
+    let (roots, whole) = landing_roots(&[
+        landing("bottom", &[], 0),
+        landing("top", &["bottom"], 1),
+        landing("middle", &["base"], 0),
+    ]);
+    assert_eq!(roots, ["top", "base", "middle"]);
+    assert_eq!(whole, ["top"]);
 }
