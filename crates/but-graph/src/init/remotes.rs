@@ -25,6 +25,24 @@ pub fn configured_remote_tracking_branches(
     Ok(out)
 }
 
+/// The remotes on which a local branch without a configured upstream pairs with the
+/// remote-tracking branch of the same name, like in a traversal: the push remote, then the
+/// remote of the target's upstream `target_upstream_ref`.
+pub fn symbolic_remote_names(
+    push_remote: Option<&str>,
+    target_upstream_ref: Option<&gix::refs::FullNameRef>,
+    remote_names: &gix::remote::Names,
+) -> Vec<String> {
+    let mut names: Vec<String> = push_remote.map(ToOwned::to_owned).into_iter().collect();
+    if let Some((target_remote, _short_name)) = target_upstream_ref
+        .and_then(|name| but_core::extract_remote_name_and_short_name(name, remote_names))
+        .filter(|(remote, _)| !names.contains(remote))
+    {
+        names.push(target_remote);
+    }
+    names
+}
+
 // Note that despite having multiple candidates for remote names, there can only be one
 // remote per branch.
 // TODO: remove deduction entirely by properly setting up remotes.

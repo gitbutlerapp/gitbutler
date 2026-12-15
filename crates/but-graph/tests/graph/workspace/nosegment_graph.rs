@@ -184,18 +184,20 @@ fn worktree_lane_lands_on_the_target_commit_beside_another_worktree() -> anyhow:
     Ok(())
 }
 
-#[test]
-fn stack_orders_of_branches_not_checked_out_are_not_walked() -> anyhow::Result<()> {
-    use but_core::RefMetadata as _;
+/// The subjects of the commits in the graph seen from `HEAD` of the `stale-stack-orders`
+/// scenario, after `set_orders` persisted branch stack orders.
+fn stale_stack_orders_subjects(
+    set_orders: impl FnOnce(
+        &mut but_meta::BranchOrderMetadata,
+        &dyn Fn(&str) -> anyhow::Result<gix::refs::FullName>,
+    ) -> anyhow::Result<()>,
+) -> anyhow::Result<Vec<String>> {
     let (repo, _tmp) = but_testsupport::writable_scenario("stale-stack-orders");
     let mut meta = but_meta::BranchOrderMetadata::from_path(repo.path())?;
     let r = |name: &str| -> anyhow::Result<gix::refs::FullName> {
         Ok(format!("refs/heads/{name}").try_into()?)
     };
-    meta.set_branch_stack_order(&[r("A-top")?, r("A")?])?;
-    for n in 1..=20 {
-        meta.set_branch_stack_order(&[r(&format!("stale-{n}-top"))?, r(&format!("stale-{n}"))?])?;
-    }
+    set_orders(&mut meta, &r)?;
     let project_meta = but_core::ref_metadata::ProjectMeta {
         target_commit_id: Some(id_by_rev(&repo, "main").detach()),
         target_ref: Some(but_core::ref_metadata::LocalRefName::new(
@@ -224,11 +226,55 @@ fn stack_orders_of_branches_not_checked_out_are_not_walked() -> anyhow::Result<(
         }
     }
     subjects.sort();
+    Ok(subjects)
+}
+
+#[test]
+fn stack_orders_of_branches_not_checked_out_are_not_walked() -> anyhow::Result<()> {
+    use but_core::RefMetadata as _;
+    let subjects = stale_stack_orders_subjects(|meta, r| {
+        meta.set_branch_stack_order(&[r("A-top")?, r("A")?])?;
+        for n in 1..=20 {
+            meta.set_branch_stack_order(&[
+                r(&format!("stale-{n}-top"))?,
+                r(&format!("stale-{n}"))?,
+            ])?;
+        }
+        Ok(())
+    })?;
     assert_eq!(
         subjects,
         ["A", "A-top", "M49", "M50"],
         "the stack of the checked-out `A` is walked up to `A-top`, but the stale stacks are not, \
          or the walk would go down all of `main` to where they forked off"
+    );
+    Ok(())
+}
+
+#[test]
+fn branches_below_the_checked_out_one_in_its_stack_order_are_not_walked() -> anyhow::Result<()> {
+    use but_core::RefMetadata as _;
+    let subjects = stale_stack_orders_subjects(|meta, r| {
+        meta.set_branch_stack_order(&[r("A-top")?, r("A")?, r("passed-on-main")?])?;
+        Ok(())
+    })?;
+    assert_eq!(
+        subjects,
+        ["A", "A-top", "M49", "M50"],
+        "`passed-on-main` is only reached through `A`, which ends below the target commit, \
+         so the walk doesn't go down `main` to it"
+    );
+    Ok(())
+}
+
+#[test]
+fn only_the_remote_tracking_branch_of_a_local_branch_is_walked() -> anyhow::Result<()> {
+    let subjects = stale_stack_orders_subjects(|_meta, _r| Ok(()))?;
+    assert_eq!(
+        subjects,
+        ["A", "M49", "M50"],
+        "reaching `main` walks its upstream `origin/main`, but not `other/main`, \
+         which would walk all of `main` down to the fork point"
     );
     Ok(())
 }

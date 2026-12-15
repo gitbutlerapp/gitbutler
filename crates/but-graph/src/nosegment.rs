@@ -61,6 +61,7 @@ pub(crate) fn graph(
     target_ref: &FullNameRef,
     target_ref_is_configured: bool,
     target_upstream_ref: Option<&FullNameRef>,
+    push_remote: Option<&str>,
     target_commit_id: Option<gix::ObjectId>,
     commits_limit: Option<usize>,
 ) -> Result<WorkspaceGraph> {
@@ -89,18 +90,6 @@ pub(crate) fn graph(
                 continue;
             };
             let full_name = reference.name().to_owned();
-            if let Some((_remote, short_name)) =
-                but_core::extract_remote_name_and_short_name(full_name.as_ref(), remote_names)
-                && let local_name =
-                    gix::refs::Category::LocalBranch.to_full_name(&short_name[..])?
-                && !is_workspace_ref_name(local_name.as_ref())
-                && let Some(local_id) = ref_to_oid.get(&local_name)
-            {
-                local_tip_to_remote_tips
-                    .entry(*local_id)
-                    .or_default()
-                    .push(id.detach());
-            }
             ref_to_oid.insert(full_name.clone(), id.detach());
             oid_to_refs.entry(id.detach()).or_default().push(full_name);
         }
@@ -114,6 +103,37 @@ pub(crate) fn graph(
                 oid_to_refs.entry(commit.id).or_default().push(full_name);
             }
         }
+        // Once the walk reaches a local branch, it walks the remote-tracking branch it's paired
+        // with too, the same one the segments link it to below. Pairing it with the branch of
+        // the same name on every remote would walk down to wherever any remote's branch was left.
+        let symbolic_remote_names = crate::init::remotes::symbolic_remote_names(
+            push_remote,
+            target_upstream_ref,
+            remote_names,
+        );
+        let configured_remote_tracking_branches =
+            crate::init::remotes::configured_remote_tracking_branches(overlay_repo)?;
+        for (local_name, local_id) in &ref_to_oid {
+            if local_name.category() != Some(gix::refs::Category::LocalBranch)
+                || is_workspace_ref_name(local_name.as_ref())
+            {
+                continue;
+            }
+            if let Some(remote_tracking_branch_name) =
+                crate::init::remotes::lookup_remote_tracking_branch_or_deduce_it(
+                    overlay_repo,
+                    local_name.as_ref(),
+                    &symbolic_remote_names,
+                    &configured_remote_tracking_branches,
+                )?
+                && let Some(remote_id) = ref_to_oid.get(&remote_tracking_branch_name)
+            {
+                local_tip_to_remote_tips
+                    .entry(*local_id)
+                    .or_default()
+                    .push(*remote_id);
+            }
+        }
         (
             workspace_commit,
             local_tip_to_remote_tips,
@@ -125,22 +145,42 @@ pub(crate) fn graph(
     struct Stack {
         branches: NonEmpty<FullName>,
         tip: gix::ObjectId,
-        /// Whether the walk starts from the branches, rather than only stacking those it reaches.
-        is_walked: bool,
+        /// How many of the branches, from the top, the walk starts from. The others are only
+        /// stacked if the walk reaches them anyway.
+        walked_branches: usize,
     }
     let workspace_ref_name: &FullNameRef = WORKSPACE_REF_NAME.try_into()?;
     let (mut workspace_stacks, other_stacks, unstacked_workspace_branches) = {
-        let live_stack = |branches: Vec<FullName>, is_walked: bool| {
+        let is_checked_out = |name: &FullName| {
+            Some(name.as_ref()) == head_ref
+                || worktree_tips
+                    .iter()
+                    .any(|tip| tip.ref_name.as_ref() == Some(name))
+        };
+        // The persisted order of a branch that isn't checked out isn't kept up to date, and that
+        // of a checked-out one also lists the branches it passed on its way down into the target.
+        // Walking from those would walk the target's history down to them, so only the branches
+        // of the order down to the checked-out one are walked, which reaches the others it still
+        // stacks on.
+        let live_stack = |branches: Vec<FullName>, is_persisted_order: bool| {
             let branches = NonEmpty::collect(
                 branches
                     .into_iter()
                     .filter(|name| ref_to_oid.contains_key(name)),
             )?;
             let tip = ref_to_oid[branches.first()];
+            let walked_branches = if is_persisted_order {
+                branches
+                    .iter()
+                    .rposition(is_checked_out)
+                    .map_or(0, |position| position + 1)
+            } else {
+                branches.len()
+            };
             Some(Stack {
                 branches,
                 tip,
-                is_walked,
+                walked_branches,
             })
         };
 
@@ -157,7 +197,7 @@ pub(crate) fn graph(
                     .into_iter()
                     .map(|branch| branch.ref_name)
                     .collect();
-                let Some(stack) = live_stack(branches, true) else {
+                let Some(stack) = live_stack(branches, false) else {
                     continue;
                 };
                 // Seen from the workspace, a stack outside of it is no lane, so like after a
@@ -187,15 +227,6 @@ pub(crate) fn graph(
         // aren't, so they stay with whichever stack reaches them. Seen from elsewhere, a
         // traversal ignores the workspace's stacks, so their branches are stacked like
         // any other.
-        // Only the orders of the checked-out branches are kept up to date, so only their stacks
-        // are walked: the order of a branch checked out long ago would otherwise walk the target's
-        // history all the way down to where that branch forked off.
-        let is_checked_out = |name: &FullName| {
-            Some(name.as_ref()) == head_ref
-                || worktree_tips
-                    .iter()
-                    .any(|tip| tip.ref_name.as_ref() == Some(name))
-        };
         for full_name in ref_to_oid.keys() {
             if full_name.category() != Some(gix::refs::Category::LocalBranch)
                 || (unstacked_workspace_branches.contains(full_name)
@@ -208,8 +239,7 @@ pub(crate) fn graph(
                 continue;
             }
             if let Some(branches) = overlay_meta.branch_stack_order(full_name.as_ref())? {
-                let is_walked = branches.iter().any(is_checked_out);
-                other_stacks.extend(live_stack(branches, is_walked));
+                other_stacks.extend(live_stack(branches, true));
             }
         }
         (workspace_stacks, other_stacks, unstacked_workspace_branches)
@@ -222,8 +252,7 @@ pub(crate) fn graph(
         workspace_stacks
             .iter()
             .chain(&other_stacks)
-            .filter(|stack| stack.is_walked)
-            .flat_map(|stack| &stack.branches)
+            .flat_map(|stack| stack.branches.iter().take(stack.walked_branches))
             .chain(&unstacked_workspace_branches)
             .filter_map(|name| ref_to_oid.get(name)),
     );
@@ -1672,20 +1701,11 @@ impl WorkspaceGraph {
             }
         }
 
-        // Like a traversal, a local branch without a configured upstream pairs with the
-        // remote-tracking branch of the same name on the push remote or the target's remote.
-        let remote_names = overlay_repo.remote_names();
-        let mut symbolic_remote_names: Vec<String> =
-            project_meta.push_remote.iter().cloned().collect();
-        if let Some((target_remote, _short_name)) = target_upstream_ref
-            .as_ref()
-            .and_then(|name| {
-                but_core::extract_remote_name_and_short_name(name.as_ref(), &remote_names)
-            })
-            .filter(|(remote, _)| !symbolic_remote_names.contains(remote))
-        {
-            symbolic_remote_names.push(target_remote);
-        }
+        let symbolic_remote_names = crate::init::remotes::symbolic_remote_names(
+            project_meta.push_remote.as_deref(),
+            target_upstream_ref.as_ref().map(|name| name.as_ref()),
+            &overlay_repo.remote_names(),
+        );
         let configured_remote_tracking_branches =
             crate::init::remotes::configured_remote_tracking_branches(overlay_repo)?;
         for (segment_index, full_name) in local_branches {
@@ -2060,6 +2080,7 @@ pub fn segment_graph(
         target_ref,
         project_meta.target_ref.is_some(),
         target_upstream_ref.as_ref().map(|name| name.as_ref()),
+        project_meta.push_remote.as_deref(),
         target_commit_id,
         // Cutting short a walk the target commit bounds could leave out that commit, and
         // where the lanes meet its history.
