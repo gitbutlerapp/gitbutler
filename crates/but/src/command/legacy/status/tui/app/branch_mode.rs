@@ -228,45 +228,13 @@ impl App {
             Marks::Commits(_) | Marks::Hunks(_) | Marks::Committed(_) => return Ok(()),
         };
 
-        let target_display = {
-            let mut guard = ctx.exclusive_worktree_access();
-            let local_target = {
-                let (repo, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
-                but_api::land::ensure_landable_checkout(&ws)?;
-                but_api::land::ensure_supported_target_upstream(&ws.graph.project_meta, &repo)?;
-                let project_meta = &ws.graph.project_meta;
-                match project_meta.remote_target_ref(&repo)? {
-                    Some(_) => None,
-                    None => Some(
-                        project_meta
-                            .target_ref_or_err()?
-                            .as_local_full_name_ref()
-                            .shorten()
-                            .to_string(),
-                    ),
-                }
-            };
-            match local_target {
-                Some(local_target) => local_target,
-                None => {
-                    let base_branch = but_api::legacy::virtual_branches::get_base_branch_data(
-                        ctx,
-                        guard.write_permission(),
-                    )?
-                    .context("No base branch configured")?;
-                    let push_remote_name = base_branch
-                        .push_remote_name
-                        .filter(|name| !name.is_empty())
-                        .or(base_branch.remote_name)
-                        .context("The target has no remote")?;
-                    format!("{push_remote_name}/{}", base_branch.short_name)
-                }
-            }
-        };
-
-        // Pin the target and selected tips before disclosure so a concurrent change cannot
-        // be accepted against the old ancestry.
-        let expected_target = but_api::land::landing_target_tip(ctx)?;
+        {
+            let guard = ctx.exclusive_worktree_access();
+            let (_, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
+            but_api::land::ensure_landable_checkout(&ws)?;
+        }
+        let expected_target = but_api::land::landing_target(ctx)?;
+        let target_display = expected_target.display_name();
         let selected_tips = {
             let _guard = ctx.exclusive_worktree_access();
             let repo = ctx.repo.get()?;
@@ -279,10 +247,7 @@ impl App {
                 .collect::<anyhow::Result<std::collections::HashMap<_, _>>>()?
         };
         let landings = messaging::landings(ctx, &branch_names, true)?;
-        anyhow::ensure!(
-            but_api::land::landing_target_tip(ctx)? == expected_target,
-            "Target changed while preparing the confirmation. Review the landing again."
-        );
+        expected_target.verify_disclosure(ctx)?;
         let warning = messaging::direct_target_update_warning(ctx, &landings, &target_display)?;
 
         let selection = landing_roots(&landings);
@@ -305,7 +270,7 @@ impl App {
 
         let confirm = Confirm::new_wrapped(body, self.theme, move |ctx, messages| {
             let result =
-                but_api::land::land_selection(ctx, &selection, expected_target, tips.clone())?;
+                but_api::land::land_selection(ctx, &selection, &expected_target, tips.clone())?;
             let text = match result.landed {
                 but_api::land::BranchLandKind::AlreadyIntegrated => {
                     format!("Already on {target_display}: {}", branch_names.join(", "))
