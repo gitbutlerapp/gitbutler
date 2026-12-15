@@ -253,7 +253,16 @@ pub fn branch_land(
 #[derive(Clone, Copy)]
 enum LandScope<'a> {
     Branches { whole_stack: bool },
-    Selection(&'a [(String, LowerStack)]),
+    Selection(&'a [(String, LowerStack)], gix::ObjectId),
+}
+
+impl LandScope<'_> {
+    fn expected_target(self) -> Option<gix::ObjectId> {
+        match self {
+            Self::Selection(_, target) => Some(target),
+            Self::Branches { .. } => None,
+        }
+    }
 }
 
 /// Land only the selected roots. The lower refs disclosed for each root may
@@ -261,6 +270,7 @@ enum LandScope<'a> {
 pub fn land_selection(
     ctx: &mut Context,
     selection: &[(String, LowerStack)],
+    expected_target: gix::ObjectId,
     expected_tips: Vec<gix::ObjectId>,
 ) -> anyhow::Result<BranchLandResult> {
     land_with_scope(
@@ -268,7 +278,7 @@ pub fn land_selection(
         selection.iter().map(|(name, _)| name.clone()).collect(),
         false,
         false,
-        LandScope::Selection(selection),
+        LandScope::Selection(selection, expected_target),
         expected_tips,
     )
 }
@@ -405,7 +415,7 @@ fn land_with_scope(
     // and an unreachable unrelated remote must not block the land.
     fetch_target_remote(ctx, &fetch_remote_name)?;
     let mut landed_branch_names = Vec::new();
-    let mut previous_target = None;
+    let mut previous_target = scope.expected_target();
     let fetch_target_ref: gix::refs::FullName =
         format!("refs/remotes/{fetch_remote_name}/{target_branch_name}").try_into()?;
 
@@ -582,7 +592,9 @@ fn land_locally(
     let plan = {
         let (repo, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
         validate_landing(&repo, &ws, branches, &target_branch_name, scope)?;
-        merge::plan_land(&repo, branches, expected_tips, target_ref, no_ff, ff_only)?
+        let plan = merge::plan_land(&repo, branches, expected_tips, target_ref, no_ff, ff_only)?;
+        ensure_target_progress(&repo, scope.expected_target(), plan.target_oid)?;
+        plan
     };
     let landed = if plan.new_target_oid == plan.target_oid {
         BranchLandKind::AlreadyIntegrated
@@ -736,7 +748,7 @@ fn validate_landing_scope(
     scope: LandScope<'_>,
     scan: StackScan,
 ) -> anyhow::Result<Vec<String>> {
-    if let LandScope::Selection(selection) = scope {
+    if let LandScope::Selection(selection, _) = scope {
         let (_, disclosed) = selection
             .iter()
             .find(|(name, _)| name == branch)
@@ -1012,6 +1024,29 @@ fn scan_stack(
     Ok(None)
 }
 
+/// Capture the target used to determine which commits a landing would publish.
+pub fn landing_target_tip(ctx: &Context) -> anyhow::Result<gix::ObjectId> {
+    let repo = ctx.repo.get()?;
+    target_tip(&repo, &ctx.project_meta()?)
+}
+
+fn target_tip(
+    repo: &gix::Repository,
+    project_meta: &but_core::ref_metadata::ProjectMeta,
+) -> anyhow::Result<gix::ObjectId> {
+    let target_ref = match project_meta.remote_target_ref(repo)? {
+        Some(remote) => remote,
+        None => project_meta
+            .target_ref_or_err()?
+            .as_local_full_name_ref()
+            .to_owned(),
+    };
+    match repo.try_find_reference(target_ref.as_ref())? {
+        Some(reference) => Ok(reference.into_fully_peeled_id()?.detach()),
+        None => bail!("Missing landing target {target_ref}"),
+    }
+}
+
 /// The commits landing `branch` publishes, tip first: those reachable from it but not from the
 /// target as it is now. The target is its remote-tracking ref, or the local target branch when it
 /// has no upstream.
@@ -1023,17 +1058,7 @@ fn published_commits(
     let Some(tip) = peel_ref(repo, &format!("refs/heads/{branch}"))? else {
         bail!("Branch {branch} not found");
     };
-    let target_ref = match project_meta.remote_target_ref(repo)? {
-        Some(remote) => remote,
-        None => project_meta
-            .target_ref_or_err()?
-            .as_local_full_name_ref()
-            .to_owned(),
-    };
-    let target_tip = match repo.try_find_reference(target_ref.as_ref())? {
-        Some(reference) => reference.into_fully_peeled_id()?.detach(),
-        None => bail!("Missing landing target {target_ref}"),
-    };
+    let target_tip = target_tip(repo, project_meta)?;
     Ok(repo
         .rev_walk([tip])
         .with_hidden([target_tip])
@@ -1232,8 +1257,9 @@ fn middle_selection_can_confirm_unnamed_ancestors_without_landing_the_top() {
             unnamed_commits: 1,
         },
     )];
+    let target = gix::ObjectId::null(gix::hash::Kind::Sha1);
     assert_eq!(
-        validate(LandScope::Selection(&selection)).unwrap(),
+        validate(LandScope::Selection(&selection, target)).unwrap(),
         ["bottom"]
     );
     let stale = [(
@@ -1243,7 +1269,7 @@ fn middle_selection_can_confirm_unnamed_ancestors_without_landing_the_top() {
             unnamed_commits: 0,
         },
     )];
-    assert!(validate(LandScope::Selection(&stale)).is_err());
+    assert!(validate(LandScope::Selection(&stale, target)).is_err());
     let err = validate(LandScope::Branches { whole_stack: true }).unwrap_err();
     assert!(
         err.to_string().contains("not the top of its stack"),

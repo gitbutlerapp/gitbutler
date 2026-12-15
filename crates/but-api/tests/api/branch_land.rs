@@ -159,13 +159,14 @@ fn deleted_merge_parent_requires_an_unnamed_commit_disclosure() -> anyhow::Resul
     let lower = but_api::land::lower_stack(&mut ctx, "top")?;
     assert!(lower.segments.is_empty());
     assert_eq!(lower.unnamed_commits, 1);
+    let target = but_api::land::landing_target_tip(&ctx)?;
     let undisclosed = [("top".into(), but_api::land::LowerStack::default())];
-    let err = but_api::land::land_selection(&mut ctx, &undisclosed, vec![tip]).unwrap_err();
+    let err = but_api::land::land_selection(&mut ctx, &undisclosed, target, vec![tip]).unwrap_err();
     assert!(
         err.to_string().contains("Review the landing again"),
         "{err}"
     );
-    but_api::land::land_selection(&mut ctx, &[("top".into(), lower)], vec![tip])?;
+    but_api::land::land_selection(&mut ctx, &[("top".into(), lower)], target, vec![tip])?;
     Ok(())
 }
 
@@ -186,16 +187,71 @@ fn selection_accepts_a_disclosed_side_branch_without_making_it_a_root() -> anyho
     let mut ctx = but_ctx::Context::from_repo_for_testing(repo)?.with_memory_app_cache();
     let lower = but_api::land::lower_stack(&mut ctx, "top")?;
     assert_eq!(lower.segments, ["side"]);
+    let target = but_api::land::landing_target_tip(&ctx)?;
     let undisclosed = [("top".into(), but_api::land::LowerStack::default())];
-    let err = but_api::land::land_selection(&mut ctx, &undisclosed, vec![tip]).unwrap_err();
+    let err = but_api::land::land_selection(&mut ctx, &undisclosed, target, vec![tip]).unwrap_err();
     assert!(
         err.to_string().contains("Review the landing again"),
         "{err}"
     );
-    but_api::land::land_selection(&mut ctx, &[("top".into(), lower)], vec![tip])?;
+    but_api::land::land_selection(&mut ctx, &[("top".into(), lower)], target, vec![tip])?;
     assert_eq!(
         git().args(["rev-parse", "main"]).output()?.stdout,
         git().args(["rev-parse", &tip.to_string()]).output()?.stdout
     );
+    Ok(())
+}
+
+#[test]
+fn selection_rejects_a_remote_rewind_before_the_first_fetch() -> anyhow::Result<()> {
+    // Fetch records a timestamp in the application project registry. Isolate it
+    // without changing the environment of concurrent tests.
+    if std::env::var_os("E2E_TEST_APP_DATA_DIR").is_none() {
+        let data = tempfile::tempdir()?;
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .env("E2E_TEST_APP_DATA_DIR", data.path())
+            .args([
+                "--exact",
+                "branch_land::selection_rejects_a_remote_rewind_before_the_first_fetch",
+            ])
+            .status()?;
+        assert!(status.success());
+        return Ok(());
+    }
+    crate::support::disable_askpass();
+    let (repo, tmp) = repo_with_feature_branch()?;
+    gitbutler_project::add(tmp.path())?;
+    let remote = tempfile::tempdir()?;
+    let git = || git_at_dir(tmp.path());
+    git_at_dir(remote.path()).args(["init", "--bare"]).run();
+    git()
+        .args(["remote", "set-url", "origin"])
+        .arg(remote.path())
+        .run();
+    git().args(["push", "origin", "main"]).run();
+    git().args(["checkout", "-qb", "top"]).run();
+    // Only the tracking ref names the commit that will be removed.
+    git().args(["branch", "-f", "main", "main~1"]).run();
+    git().args(["commit", "--allow-empty", "-m", "top"]).run();
+    set_project_target_to_feature(&repo)?;
+    let tip = repo.head_id()?.detach();
+    let mut ctx = but_ctx::Context::from_repo_for_testing(repo)?.with_memory_app_cache();
+    let target = but_api::land::landing_target_tip(&ctx)?;
+    let lower = but_api::land::lower_stack(&mut ctx, "top")?;
+
+    // Another client rewinds main without updating our tracking ref.
+    let refs = || git_at_dir(remote.path()).args(["show-ref"]).output();
+    git_at_dir(remote.path())
+        .args(["update-ref", "refs/heads/main", "main~1"])
+        .run();
+    let before = refs()?.stdout;
+    assert_eq!(but_api::land::landing_target_tip(&ctx)?, target);
+    let err = but_api::land::land_selection(&mut ctx, &[("top".into(), lower)], target, vec![tip])
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("Target history changed"),
+        "{err:#}"
+    );
+    assert_eq!(refs()?.stdout, before);
     Ok(())
 }

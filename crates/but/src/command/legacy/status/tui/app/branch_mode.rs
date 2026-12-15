@@ -264,8 +264,9 @@ impl App {
             }
         };
 
-        // Pin the selected tips before disclosure so a concurrent commit cannot
+        // Pin the target and selected tips before disclosure so a concurrent change cannot
         // be accepted against the old ancestry.
+        let expected_target = but_api::land::landing_target_tip(ctx)?;
         let selected_tips = {
             let _guard = ctx.exclusive_worktree_access();
             let repo = ctx.repo.get()?;
@@ -278,6 +279,10 @@ impl App {
                 .collect::<anyhow::Result<std::collections::HashMap<_, _>>>()?
         };
         let landings = messaging::landings(ctx, &branch_names, true)?;
+        anyhow::ensure!(
+            but_api::land::landing_target_tip(ctx)? == expected_target,
+            "Target changed while preparing the confirmation. Review the landing again."
+        );
         let warning = messaging::direct_target_update_warning(ctx, &landings, &target_display)?;
 
         let selection = landing_roots(&landings);
@@ -299,7 +304,8 @@ impl App {
         let branch_names = land_names;
 
         let confirm = Confirm::new_wrapped(body, self.theme, move |ctx, messages| {
-            let result = but_api::land::land_selection(ctx, &selection, tips.clone())?;
+            let result =
+                but_api::land::land_selection(ctx, &selection, expected_target, tips.clone())?;
             let text = match result.landed {
                 but_api::land::BranchLandKind::AlreadyIntegrated => {
                     format!("Already on {target_display}: {}", branch_names.join(", "))
