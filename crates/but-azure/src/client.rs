@@ -2,9 +2,10 @@ use std::{borrow::Cow, collections::HashMap, time::Duration};
 
 use anyhow::{Context as _, Result, bail};
 use base64::Engine as _;
-use but_secret::Sensitive;
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+use crate::credential::{AuthScheme, AzureCredential};
 
 const AZURE_DEVOPS_BASE_URL: &str = "https://dev.azure.com";
 const API_VERSION: &str = "7.1";
@@ -69,20 +70,25 @@ pub struct AzureClient {
 }
 
 impl AzureClient {
-    /// Build a client authenticating with a personal access token over HTTP Basic.
-    ///
-    /// Azure DevOps ignores the Basic-auth username for PATs, so it is left empty.
-    pub fn new(access_token: &Sensitive<String>) -> Result<Self> {
-        Self::with_base_url(access_token, AZURE_DEVOPS_BASE_URL)
+    /// Build a client authenticating with `credential`.
+    pub fn new(credential: &AzureCredential) -> Result<Self> {
+        Self::with_base_url(credential, AZURE_DEVOPS_BASE_URL)
     }
 
-    pub(crate) fn with_base_url(access_token: &Sensitive<String>, base_url: &str) -> Result<Self> {
+    pub(crate) fn with_base_url(credential: &AzureCredential, base_url: &str) -> Result<Self> {
         let mut headers = HeaderMap::new();
         headers.insert(USER_AGENT, HeaderValue::from_static("gb-azure-integration"));
         headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
-        let basic =
-            base64::engine::general_purpose::STANDARD.encode(format!(":{}", access_token.0));
-        let mut auth_value = HeaderValue::from_str(&format!("Basic {basic}"))?;
+        let auth = match credential.scheme {
+            // Azure DevOps ignores the Basic-auth username for PATs, so it is left empty.
+            AuthScheme::Basic => format!(
+                "Basic {}",
+                base64::engine::general_purpose::STANDARD
+                    .encode(format!(":{}", credential.token.0))
+            ),
+            AuthScheme::Bearer => format!("Bearer {}", credential.token.0),
+        };
+        let mut auth_value = HeaderValue::from_str(&auth)?;
         auth_value.set_sensitive(true);
         headers.insert(AUTHORIZATION, auth_value);
         // Without this, Azure DevOps answers bad credentials with a 203 and a sign-in page.
@@ -107,11 +113,11 @@ impl AzureClient {
         preferred_account: Option<&crate::AzureAccountIdentifier>,
     ) -> Result<Self> {
         let account_id = resolve_account(preferred_account, storage)?;
-        if let Some(access_token) = crate::token::get_azure_access_token(&account_id, storage)? {
-            account_id.client(&access_token)
+        if let Some(credential) = crate::token::get_azure_credential(&account_id, storage)? {
+            Self::new(&credential)
         } else {
             Err(anyhow::anyhow!(
-                "No Azure DevOps access token found for account '{account_id}'.\nRun 'but config forge auth' to re-authenticate."
+                "No Azure DevOps credentials found for account '{account_id}'.\nRun 'but config forge auth' to re-authenticate."
             )
             .context(NOT_AUTHENTICATED))
         }

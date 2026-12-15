@@ -167,6 +167,8 @@ export enum OnboardingEvent {
 	BitbucketStoreApiTokenFailed = "onboarding_bitbucket_store_api_token_failed",
 	AzureStorePat = "onboarding_azure_store_pat",
 	AzureStorePatFailed = "onboarding_azure_store_pat_failed",
+	AzureSignIn = "onboarding_azure_sign_in",
+	AzureSignInFailed = "onboarding_azure_sign_in_failed",
 	GitCheckCredentials = "onboarding_git_check_credentials",
 	GitCheckCredentialsFailed = "onboarding_git_check_credentials_failed",
 	GitAuthenticationContinue = "onboarding_git_authentication_continue",

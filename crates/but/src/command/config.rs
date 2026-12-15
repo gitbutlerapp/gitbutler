@@ -1144,18 +1144,16 @@ impl ForgeAccount {
     }
 
     fn azure(account: &but_azure::AzureAccountIdentifier) -> Self {
-        let (username, account_type) = match account {
-            but_azure::AzureAccountIdentifier::Pat {
-                organization,
-                username,
-            } => (
-                format!("{username} ({organization})"),
-                "Personal Access Token",
-            ),
+        let account_type = match account {
+            but_azure::AzureAccountIdentifier::Pat { .. } => "Personal Access Token",
+            but_azure::AzureAccountIdentifier::GitCredentialManager { .. } => {
+                "Git Credential Manager"
+            }
+            but_azure::AzureAccountIdentifier::AzureCli { .. } => "Azure CLI",
         };
         ForgeAccount {
             provider: "Azure DevOps".to_string(),
-            username,
+            username: format!("{} ({})", account.username(), account.organization()),
             account_type: account_type.to_string(),
         }
     }
@@ -1359,47 +1357,100 @@ async fn bitbucket_auth(out: &mut OutputChannel) -> Result<()> {
     Ok(())
 }
 
-/// Authenticate with Azure DevOps Services using a personal access token.
+/// Authenticate with Azure DevOps Services through Git Credential Manager, the Azure CLI,
+/// or a personal access token.
 async fn azure_auth(out: &mut OutputChannel) -> Result<()> {
-    use but_azure::AuthStatusResponse;
+    #[derive(Debug, Clone)]
+    enum AuthMethod {
+        GitCredentialManager,
+        AzureCli,
+        Pat,
+    }
 
-    let t = theme::get();
+    impl From<AuthMethod> for String {
+        fn from(method: AuthMethod) -> String {
+            match method {
+                AuthMethod::GitCredentialManager => "Git Credential Manager".to_string(),
+                AuthMethod::AzureCli => "Azure CLI".to_string(),
+                AuthMethod::Pat => "Personal Access Token (PAT)".to_string(),
+            }
+        }
+    }
+
+    let available = but_api::azure::azure_auth_methods()?;
     let mut inout = out
         .prepare_for_terminal_input()
         .context("Human input required - run this in a terminal")?;
 
-    writeln!(
-        inout,
-        "Create a personal access token at {} (User settings → Personal access tokens), granting:",
-        t.command_suggestion
-            .paint("https://dev.azure.com/<organization>/_usersSettings/tokens")
-    )?;
-    writeln!(
-        inout,
-        "  • Code (Read & write)   repositories and pull requests"
-    )?;
-    writeln!(inout, "  • Build (Read)          pipeline checks")?;
-    writeln!(inout)?;
+    let mut auth_methods = Vec::new();
+    if available.git_credential_manager {
+        auth_methods.push((
+            "Git Credential Manager (recommended)",
+            AuthMethod::GitCredentialManager,
+        ));
+    }
+    if available.azure_cli {
+        auth_methods.push(("Azure CLI (reuse `az login`)", AuthMethod::AzureCli));
+    }
+    auth_methods.push(("Personal Access Token (PAT)", AuthMethod::Pat));
+    let auth_methods =
+        nonempty::NonEmpty::from_vec(auth_methods).expect("the PAT option is always there");
+    let method = if auth_methods.len() == 1 {
+        AuthMethod::Pat
+    } else {
+        inout
+            .prompt_select("Select an authentication method", &auth_methods)?
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("Could not determine authentication method"))?
+    };
+
+    if matches!(method, AuthMethod::Pat) {
+        let t = theme::get();
+        writeln!(
+            inout,
+            "Create a personal access token at {} (User settings → Personal access tokens), granting:",
+            t.command_suggestion
+                .paint("https://dev.azure.com/<organization>/_usersSettings/tokens")
+        )?;
+        writeln!(
+            inout,
+            "  • Code (Read & write)   repositories and pull requests"
+        )?;
+        writeln!(inout, "  • Build (Read)          pipeline checks")?;
+        writeln!(inout)?;
+    }
 
     let organization = inout
         .prompt("Please enter your Azure DevOps organization (name or URL) and hit enter:")?
         .context("No organization provided. Aborting authentication.")?;
 
-    let token = inout
-        .prompt_secret("Now, please enter your personal access token and hit enter:")?
-        .context("No personal access token provided. Aborting authentication.")?;
-
-    let AuthStatusResponse {
+    let response = match method {
+        AuthMethod::GitCredentialManager => {
+            writeln!(
+                inout,
+                "Asking Git Credential Manager to sign in. It may open a sign-in window…"
+            )?;
+            but_api::azure::sign_in_azure_with_git_credential_manager(organization).await
+        }
+        AuthMethod::AzureCli => but_api::azure::sign_in_azure_with_cli(organization).await,
+        AuthMethod::Pat => {
+            let token = inout
+                .prompt_secret("Now, please enter your personal access token and hit enter:")?
+                .context("No personal access token provided. Aborting authentication.")?;
+            but_api::azure::store_azure_pat(organization, token)
+                .await
+                .map_err(|err| {
+                    err.context(
+                        "Authentication failed. Check that the token belongs to this organization and has not expired.",
+                    )
+                })
+        }
+    };
+    let but_azure::AuthStatusResponse {
         username,
         organization,
         ..
-    } = but_api::azure::store_azure_pat(organization, token)
-        .await
-        .map_err(|err| {
-            err.context(
-                "Authentication failed. Check that the token belongs to this organization and has not expired.",
-            )
-        })?;
+    } = response?;
 
     writeln!(
         inout,
@@ -1407,7 +1458,6 @@ async fn azure_auth(out: &mut OutputChannel) -> Result<()> {
     )?;
     Ok(())
 }
-
 async fn gitlab_auth(out: &mut OutputChannel) -> Result<()> {
     #[derive(Debug, Clone)]
     enum AuthMethod {

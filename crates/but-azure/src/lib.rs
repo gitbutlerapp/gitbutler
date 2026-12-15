@@ -1,8 +1,9 @@
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use but_secret::Sensitive;
 use serde::Serialize;
 
 mod client;
+mod credential;
 pub mod pr;
 mod token;
 pub use client::{
@@ -11,6 +12,7 @@ pub use client::{
     HttpStatusError, MAX_DESCRIPTION_CHARS, MergeStrategy, PullRequestStatus,
     UpdatePullRequestParams,
 };
+pub use credential::{AuthScheme, AzureAuthMethods, AzureCredential, available_auth_methods};
 pub use token::AzureAccountIdentifier;
 
 #[derive(Debug, Clone)]
@@ -51,22 +53,96 @@ pub async fn store_pat(
 ) -> Result<AuthStatusResponse> {
     let organization = normalize_organization(organization)
         .context("Enter the Azure DevOps organization the token belongs to")?;
-    let client = AzureClient::new(access_token).context("Failed to create Azure DevOps client")?;
-    let user = client
-        .get_authenticated(&organization)
-        .await
-        .with_context(|| {
-            format!("Failed to sign in to the Azure DevOps organization '{organization}'")
-        })?;
+    let credential = AzureCredential::pat(access_token.clone());
+    let user = verify(&credential, &organization).await?;
     let account_id = AzureAccountIdentifier::pat(&organization, &user.unique_name);
     token::persist_azure_access_token(&account_id, access_token, storage)
         .context("Failed to persist access token")?;
-    cache_user_profile(&account_id, &user, storage);
-    Ok(AuthStatusResponse {
+    Ok(signed_in(&account_id, user, storage))
+}
+
+/// Sign in to `organization` with the credentials Git Credential Manager has for it.
+///
+/// If it has none, Git Credential Manager shows its own sign-in window. The credentials stay
+/// with Git Credential Manager; only the account is stored.
+pub async fn sign_in_with_git_credential_manager(
+    organization: &str,
+    storage: &but_forge_storage::Controller,
+) -> Result<AuthStatusResponse> {
+    let organization = normalize_organization(organization)
+        .context("Enter the Azure DevOps organization to sign in to")?;
+    let credential = {
+        let organization = organization.clone();
+        tokio::task::spawn_blocking(move || credential::git_credential_fill(&organization, true))
+            .await??
+    };
+    let Some((_, credential)) = credential else {
+        bail!(
+            "Git Credential Manager has no credentials for 'dev.azure.com/{organization}'. Clone or fetch a repository there with Git to sign in, then try again."
+        );
+    };
+    let user = verify(&credential, &organization).await?;
+    let account_id =
+        AzureAccountIdentifier::git_credential_manager(&organization, &user.unique_name);
+    token::persist_external_azure_account(&account_id, storage)
+        .context("Failed to store the Azure DevOps account")?;
+    Ok(signed_in(&account_id, user, storage))
+}
+
+/// Sign in to `organization` with the Azure CLI's current sign-in (`az login`).
+///
+/// The credentials stay with the Azure CLI; only the account is stored.
+pub async fn sign_in_with_azure_cli(
+    organization: &str,
+    storage: &but_forge_storage::Controller,
+) -> Result<AuthStatusResponse> {
+    let organization = normalize_organization(organization)
+        .context("Enter the Azure DevOps organization to sign in to")?;
+    let (credential, _) = tokio::task::spawn_blocking(credential::azure_cli_token).await??;
+    let user = verify(&credential, &organization).await?;
+    let account_id = AzureAccountIdentifier::azure_cli(&organization, &user.unique_name);
+    token::persist_external_azure_account(&account_id, storage)
+        .context("Failed to store the Azure DevOps account")?;
+    Ok(signed_in(&account_id, user, storage))
+}
+
+async fn verify(
+    credential: &AzureCredential,
+    organization: &str,
+) -> Result<client::AuthenticatedUser> {
+    let client = AzureClient::new(credential).context("Failed to create Azure DevOps client")?;
+    client
+        .get_authenticated(organization)
+        .await
+        .with_context(|| {
+            format!("Failed to sign in to the Azure DevOps organization '{organization}'")
+        })
+}
+
+fn signed_in(
+    account_id: &AzureAccountIdentifier,
+    user: client::AuthenticatedUser,
+    storage: &but_forge_storage::Controller,
+) -> AuthStatusResponse {
+    cache_user_profile(account_id, &user, storage);
+    AuthStatusResponse {
         username: user.unique_name,
         name: user.display_name,
-        organization,
-    })
+        organization: account_id.organization().to_owned(),
+    }
+}
+
+/// The credential for `account`, fetched off the async runtime because Git Credential Manager
+/// and Azure CLI accounts may start a process.
+async fn credential_for(
+    account: &AzureAccountIdentifier,
+    storage: &but_forge_storage::Controller,
+) -> Result<Option<AzureCredential>> {
+    if matches!(account, AzureAccountIdentifier::Pat { .. }) {
+        return token::get_azure_credential(account, storage);
+    }
+    let (account, storage) = (account.clone(), storage.clone());
+    tokio::task::spawn_blocking(move || token::get_azure_credential(&account, &storage)).await?
 }
 
 /// Cache the user profile so it's available offline.
@@ -117,12 +193,11 @@ pub async fn get_azure_user(
     account: &AzureAccountIdentifier,
     storage: &but_forge_storage::Controller,
 ) -> Result<Option<AuthenticatedUser>> {
-    let Some(access_token) = token::get_azure_access_token(account, storage)? else {
+    let Some(credential) = credential_for(account, storage).await? else {
         return Ok(None);
     };
-    let client = account
-        .client(&access_token)
-        .context("Failed to create Azure DevOps client")?;
+    let access_token = credential.token.clone();
+    let client = AzureClient::new(&credential).context("Failed to create Azure DevOps client")?;
     match client.get_authenticated(account.organization()).await {
         Ok(user) => {
             cache_user_profile(account, &user, storage);
@@ -167,9 +242,11 @@ pub async fn get_azure_user(
                     http_err.status,
                     reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
                 )
-                && let Err(err) = storage.set_cached_profile(&cache_key, None)
             {
-                tracing::warn!("Failed to clear cached Azure DevOps profile: {err}");
+                credential::forget_cached_token(&cache_key);
+                if let Err(err) = storage.set_cached_profile(&cache_key, None) {
+                    tracing::warn!("Failed to clear cached Azure DevOps profile: {err}");
+                }
             }
             Err(client_err.context("Failed to get authenticated user"))
         }
@@ -220,15 +297,23 @@ pub async fn check_credentials(
     account: &AzureAccountIdentifier,
     storage: &but_forge_storage::Controller,
 ) -> Result<CredentialCheckResult> {
-    let Some(access_token) = token::get_azure_access_token(account, storage)? else {
-        return Ok(CredentialCheckResult::NoCredentials);
+    let credential = match credential_for(account, storage).await {
+        Ok(Some(credential)) => credential,
+        Ok(None) => return Ok(CredentialCheckResult::NoCredentials),
+        // Git Credential Manager or the Azure CLI couldn't provide a token, e.g. after a sign-out.
+        Err(err) if !matches!(account, AzureAccountIdentifier::Pat { .. }) => {
+            tracing::debug!(?account, "No Azure DevOps token: {err:#}");
+            return Ok(CredentialCheckResult::Invalid);
+        }
+        Err(err) => return Err(err),
     };
-    let client = account
-        .client(&access_token)
-        .context("Failed to create Azure DevOps client")?;
+    let client = AzureClient::new(&credential).context("Failed to create Azure DevOps client")?;
     match client.get_authenticated(account.organization()).await {
         Ok(_) => Ok(CredentialCheckResult::Valid),
-        Err(_) => Ok(CredentialCheckResult::Invalid),
+        Err(_) => {
+            credential::forget_cached_token(&account.cache_key());
+            Ok(CredentialCheckResult::Invalid)
+        }
     }
 }
 
@@ -283,7 +368,7 @@ pub mod json {
     #[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
     #[serde(rename_all = "camelCase")]
     pub struct AzureAuthenticatedUserSensitive {
-        /// The Azure DevOps personal access token as a plain string (sensitive data).
+        /// The token GitButler authenticates with, as a plain string (sensitive data).
         pub access_token: String,
         /// The sign-in name of the token's owner.
         pub username: String,

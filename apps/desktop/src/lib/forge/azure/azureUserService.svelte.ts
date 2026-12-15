@@ -4,6 +4,7 @@ import type { BackendApi } from "$lib/state/backendApi";
 import type { ReactiveQuery } from "$lib/state/butlerModule";
 import type {
 	AzureAccountIdentifier,
+	AzureAuthMethods,
 	AzureAuthStatusResponse,
 	AzureAuthenticatedUserSensitive,
 } from "@gitbutler/but-sdk";
@@ -14,16 +15,11 @@ export function isSameAzureAccountIdentifier(
 	a: AzureAccountIdentifier,
 	b: AzureAccountIdentifier,
 ): boolean {
-	if (a.type !== b.type) {
-		return false;
-	}
-	switch (a.type) {
-		case "pat":
-			return (
-				a.info.organization.toLowerCase() === (b as typeof a).info.organization.toLowerCase() &&
-				a.info.username === (b as typeof a).info.username
-			);
-	}
+	return (
+		a.type === b.type &&
+		a.info.organization.toLowerCase() === b.info.organization.toLowerCase() &&
+		a.info.username === b.info.username
+	);
 }
 
 export type AzureAccountIdentifierType = AzureAccountIdentifier["type"];
@@ -32,6 +28,8 @@ type ExhaustiveAzureMap = Record<AzureAccountIdentifierType, true>;
 
 const exhaustiveAzureMap: ExhaustiveAzureMap = {
 	pat: true,
+	gitCredentialManager: true,
+	azureCli: true,
 };
 
 function isAzureAccountIdentifierType(text: unknown): text is AzureAccountIdentifierType {
@@ -45,10 +43,7 @@ function isAzureAccountIdentifierType(text: unknown): text is AzureAccountIdenti
 const UNIT_SEP = "\u001F";
 
 export function azureAccountIdentifierToString(account: AzureAccountIdentifier): string {
-	switch (account.type) {
-		case "pat":
-			return `${account.type}${UNIT_SEP}${account.info.organization}${UNIT_SEP}${account.info.username}`;
-	}
+	return `${account.type}${UNIT_SEP}${account.info.organization}${UNIT_SEP}${account.info.username}`;
 }
 
 export function stringToAzureAccountIdentifier(str: string): AzureAccountIdentifier | null {
@@ -62,18 +57,9 @@ export function stringToAzureAccountIdentifier(str: string): AzureAccountIdentif
 		return null;
 	}
 
-	switch (type) {
-		case "pat":
-			if (infoParts.length < 2) return null;
-
-			return {
-				type: "pat",
-				info: {
-					organization: infoParts[0]!,
-					username: infoParts[1]!,
-				},
-			};
-	}
+	if (infoParts.length < 2) return null;
+	// Every kind of account is identified by the same organization and username.
+	return { type, info: { organization: infoParts[0]!, username: infoParts[1]! } };
 }
 
 /** The account as people read it: who, in which organization. */
@@ -102,6 +88,19 @@ export class AzureUserService {
 
 	get storeAzurePat() {
 		return this.backendApi.endpoints.storeAzurePat.useMutation();
+	}
+
+	get signInWithGitCredentialManager() {
+		return this.backendApi.endpoints.signInAzureWithGitCredentialManager.useMutation();
+	}
+
+	get signInWithAzureCli() {
+		return this.backendApi.endpoints.signInAzureWithCli.useMutation();
+	}
+
+	/** Which external sign-in methods this machine has. */
+	authMethods() {
+		return this.backendApi.endpoints.azureAuthMethods.useQuery();
 	}
 
 	get forgetAzureAccount() {
@@ -154,7 +153,7 @@ function injectBackendEndpoints(api: BackendApi) {
 					providesList(ReduxTag.AzureUserList),
 					...providesItem(
 						ReduxTag.ForgeUser,
-						`azure:${account.info.organization}:${account.info.username}`,
+						`azure:${account.type}:${account.info.organization}:${account.info.username}`,
 					),
 				],
 			}),
@@ -171,6 +170,39 @@ function injectBackendEndpoints(api: BackendApi) {
 					actionName: "Clear All Azure DevOps Accounts",
 				},
 				query: () => ({}),
+				invalidatesTags: [
+					providesList(ReduxTag.AzureUserList),
+					invalidatesList(ReduxTag.PullRequests),
+					invalidatesList(ReduxTag.Checks),
+				],
+			}),
+			azureAuthMethods: build.query<AzureAuthMethods, void>({
+				extraOptions: {
+					command: "azure_auth_methods",
+				},
+				query: () => ({}),
+			}),
+			signInAzureWithGitCredentialManager: build.mutation<
+				AzureAuthStatusResponse,
+				{ organization: string }
+			>({
+				extraOptions: {
+					command: "sign_in_azure_with_git_credential_manager",
+					actionName: "Sign In to Azure DevOps with Git Credential Manager",
+				},
+				query: (args) => args,
+				invalidatesTags: [
+					providesList(ReduxTag.AzureUserList),
+					invalidatesList(ReduxTag.PullRequests),
+					invalidatesList(ReduxTag.Checks),
+				],
+			}),
+			signInAzureWithCli: build.mutation<AzureAuthStatusResponse, { organization: string }>({
+				extraOptions: {
+					command: "sign_in_azure_with_cli",
+					actionName: "Sign In to Azure DevOps with the Azure CLI",
+				},
+				query: (args) => args,
 				invalidatesTags: [
 					providesList(ReduxTag.AzureUserList),
 					invalidatesList(ReduxTag.PullRequests),

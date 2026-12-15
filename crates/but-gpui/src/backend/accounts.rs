@@ -94,16 +94,17 @@ pub fn accounts() -> Vec<Account> {
         }
     });
     let azure = azure.into_iter().map(|id| {
-        let Azure::Pat {
-            organization,
-            username,
-        } = &id;
-        let name = format!("{username} in {organization}");
+        let name = format!("{} in {}", id.username(), id.organization());
+        let how = match &id {
+            Azure::Pat { .. } => "Azure DevOps · token",
+            Azure::GitCredentialManager { .. } => "Azure DevOps · Git Credential Manager",
+            Azure::AzureCli { .. } => "Azure DevOps · Azure CLI",
+        };
         Account {
             forge: Forge::Azure,
             label: name.clone(),
             name,
-            how: "Azure DevOps · token",
+            how,
             id: AccountId::Azure(id),
         }
     });

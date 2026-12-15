@@ -33,6 +33,16 @@ describe("azure account identifier serialization", () => {
 		expect(stringToAzureAccountIdentifier(serialized)).toStrictEqual(account);
 	});
 
+	test("round-trips accounts signed in through other tools", () => {
+		for (const type of ["gitCredentialManager", "azureCli"] as const) {
+			const other: AzureAccountIdentifier = { type, info: account.info };
+			expect(stringToAzureAccountIdentifier(azureAccountIdentifierToString(other))).toStrictEqual(
+				other,
+			);
+			expect(isSameAzureAccountIdentifier(account, other)).toBe(false);
+		}
+	});
+
 	test("returns null for malformed or unsupported values", () => {
 		expect(stringToAzureAccountIdentifier(`pat${UNIT_SEP}contoso`)).toBeNull();
 		expect(stringToAzureAccountIdentifier(`oauth${UNIT_SEP}contoso${UNIT_SEP}a`)).toBeNull();
