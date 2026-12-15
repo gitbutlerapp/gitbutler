@@ -75,6 +75,7 @@ pub fn handle(
     let target = but_api::land::landing_target(ctx)?;
     let target_display = target.display_name();
 
+    let landings = messaging::landings(ctx, &branch_names, whole_stack)?;
     // Publishing to a remote is hard to reverse, so it is confirmed. A local land is undoable.
     if target.remote().is_some() {
         // The command the refusal hints at quotes the names and repeats the flags, so it lands
@@ -93,7 +94,6 @@ pub fn handle(
             .collect::<Vec<_>>()
             .join(" ");
 
-        let landings = messaging::landings(ctx, &branch_names, whole_stack)?;
         target.verify_disclosure(ctx)?;
         messaging::confirm_direct_target_update(
             out,
@@ -116,9 +116,13 @@ pub fn handle(
     }
 
     let head_before = ctx.repo.get()?.head_name()?;
+    let roots = landings
+        .into_iter()
+        .map(|landing| (landing.branch, landing.lower))
+        .collect::<Vec<_>>();
     let result = but_api::land::land_confirmed_branches(
         ctx,
-        branch_names.clone(),
+        &roots,
         no_ff,
         ff_only,
         whole_stack,
