@@ -702,10 +702,9 @@ fn validate_landing(
 /// Refuse landing `branch` if it would publish stack segments the request didn't opt into, or
 /// conflicted commits. `requested` is every branch of the land request.
 ///
-/// The segments below `branch` are published along with its tip. That's fine when each of them is
-/// itself requested, as in `but merge bottom top`; otherwise `whole_stack` must opt into publishing
-/// them. Commits on unnamed segments below (their branch refs were deleted) can't be requested by
-/// name, so they always need `whole_stack`.
+/// Explicit branch requests must name every lower segment or opt into the whole stack.
+/// A TUI selection instead confirms the named and unnamed ancestors of each selected tip.
+/// It leaves segments above the selection applied.
 ///
 /// With `whole_stack`, `branch` must be the top of its stack, or have only requested segments above
 /// it, so `--whole-stack` always means "the entire stack lands", never a partial land that strands
@@ -726,32 +725,39 @@ fn validate_branch_landing(
             "Refusing to land `{branch}`: it is not in the workspace. Apply or check out the branch first."
         );
     };
-    let whole_stack = match scope {
-        LandScope::Branches { whole_stack } => whole_stack,
-        LandScope::Selection(selection) => {
-            let (_, disclosed) = selection
+    validate_landing_scope(branch, requested, target_display, scope, scan)
+}
+
+fn validate_landing_scope(
+    branch: &str,
+    requested: &[String],
+    target_display: &str,
+    scope: LandScope<'_>,
+    scan: StackScan,
+) -> anyhow::Result<Vec<String>> {
+    if let LandScope::Selection(selection) = scope {
+        let (_, disclosed) = selection
+            .iter()
+            .find(|(name, _)| name == branch)
+            .context("Missing landing disclosure")?;
+        if scan.unnamed_below_commits != disclosed.unnamed_commits
+            || scan
+                .lower_segments
                 .iter()
-                .find(|(name, _)| name == branch)
-                .context("Missing landing disclosure")?;
-            if scan.unnamed_below_commits != disclosed.unnamed_commits
-                || scan
-                    .lower_segments
-                    .iter()
-                    .any(|name| !disclosed.segments.contains(name))
-            {
-                bail_precondition!(
-                    "The branches below `{branch}` changed. Review the landing again."
-                );
-            }
-            disclosed.unnamed_commits > 0
+                .any(|name| !disclosed.segments.contains(name))
+        {
+            bail_precondition!("The branches below `{branch}` changed. Review the landing again.");
         }
-    };
+    }
     let is_requested = |name: &String| requested.contains(name);
 
     // Judge "top of the stack" by position, not by names: a segment whose branch ref was deleted
     // still holds commits that "land the entire stack" would have to include.
     let covered_from_above = !scan.unnamed_upper && scan.upper_segments.iter().all(is_requested);
-    if whole_stack && scan.has_upper && !covered_from_above {
+    if matches!(scope, LandScope::Branches { whole_stack: true })
+        && scan.has_upper
+        && !covered_from_above
+    {
         if let Some(top) = scan.upper_segments.first() {
             bail_precondition!(
                 "Refusing to land `{branch}` with --whole-stack: it is not the top of its stack. \
@@ -1138,4 +1144,43 @@ fn remote_points_at_current_repo(repo: &gix::Repository, remote_url: &str) -> an
     let git_dir = repo.git_dir().canonicalize()?;
 
     Ok(remote_path == workdir || remote_path == git_dir)
+}
+
+#[test]
+fn middle_selection_can_confirm_unnamed_ancestors_without_landing_the_top() {
+    let scan = || StackScan {
+        upper_segments: vec!["top".into()],
+        has_upper: true,
+        unnamed_upper: false,
+        lower_segments: vec!["bottom".into()],
+        unnamed_below_commits: 1,
+        conflicted: vec![],
+    };
+    let requested = ["middle".into()];
+    let validate =
+        |scope| validate_landing_scope("middle", &requested, "origin/main", scope, scan());
+    let selection = [(
+        "middle".into(),
+        LowerStack {
+            segments: vec!["bottom".into()],
+            unnamed_commits: 1,
+        },
+    )];
+    assert_eq!(
+        validate(LandScope::Selection(&selection)).unwrap(),
+        ["bottom"]
+    );
+    let stale = [(
+        "middle".into(),
+        LowerStack {
+            segments: vec!["bottom".into()],
+            unnamed_commits: 0,
+        },
+    )];
+    assert!(validate(LandScope::Selection(&stale)).is_err());
+    let err = validate(LandScope::Branches { whole_stack: true }).unwrap_err();
+    assert!(
+        err.to_string().contains("not the top of its stack"),
+        "{err}"
+    );
 }
