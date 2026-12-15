@@ -206,9 +206,9 @@ pub fn ensure_supported_target_upstream(
 /// Land `branches` directly onto the configured target ref with a single target update.
 ///
 /// `branches` are the short names of the branches to land (their `refs/heads/<branch>` refs), in
-/// landing order; duplicates are ignored. Each branch must be the bottom segment of its stack — or,
-/// with `whole_stack`, the top segment, which publishes every segment below it as well — and the
-/// landed segments must be free of conflicted commits. HEAD must be the managed workspace or, in
+/// landing order; duplicates are ignored. Name every lower segment that would be published, or
+/// pass `whole_stack` with the stack top to include all lower segments (including unnamed work).
+/// Landed segments must be free of conflicted commits. HEAD must be the managed workspace or, in
 /// single-branch mode, the checked-out branch (see [`ensure_landable_checkout`]), and a target
 /// remote must be non-triangular.
 ///
@@ -238,6 +238,41 @@ pub fn branch_land(
     no_ff: bool,
     ff_only: bool,
     whole_stack: bool,
+    expected_tips: Vec<gix::ObjectId>,
+) -> anyhow::Result<BranchLandResult> {
+    land_with_scope(
+        ctx,
+        branches,
+        no_ff,
+        ff_only,
+        &|_| whole_stack,
+        expected_tips,
+    )
+}
+
+/// Land a TUI selection with whole-stack consent limited to the disclosed roots.
+pub fn land_selection(
+    ctx: &mut Context,
+    branches: Vec<String>,
+    whole_stacks: &[String],
+    expected_tips: Vec<gix::ObjectId>,
+) -> anyhow::Result<BranchLandResult> {
+    land_with_scope(
+        ctx,
+        branches,
+        false,
+        false,
+        &|name| whole_stacks.iter().any(|root| root == name),
+        expected_tips,
+    )
+}
+
+fn land_with_scope(
+    ctx: &mut Context,
+    branches: Vec<String>,
+    no_ff: bool,
+    ff_only: bool,
+    whole_stack: &dyn Fn(&str) -> bool,
     expected_tips: Vec<gix::ObjectId>,
 ) -> anyhow::Result<BranchLandResult> {
     if no_ff && ff_only {
@@ -348,6 +383,13 @@ pub fn branch_land(
         remote_points_at_current_repo(&repo, push_remote_url)?
     };
 
+    // Fetch only the target's remote: landing needs a fresh target tracking ref and nothing else,
+    // and an unreachable unrelated remote must not block the land.
+    fetch_target_remote(ctx, &fetch_remote_name)?;
+    {
+        let mut guard = ctx.exclusive_worktree_access();
+        ctx.reload_repo_and_invalidate_workspace(guard.write_permission())?;
+    }
     // Safety guards a non-CLI caller must not be able to bypass: never publish lower stack segments
     // the user did not opt into, and never publish conflicted commits onto the target. Every branch
     // is validated before anything mutates, and the names being landed are captured now: their
@@ -356,9 +398,6 @@ pub fn branch_land(
     // Landing the target branch's own name must never delete the target on the remote.
     landed_branch_names.retain(|name| *name != target_branch_name);
 
-    // Fetch only the target's remote: landing needs a fresh target tracking ref and nothing else,
-    // and an unreachable unrelated remote must not block the land.
-    fetch_target_remote(ctx, &fetch_remote_name)?;
     let fetch_target_ref: gix::refs::FullName =
         format!("refs/remotes/{fetch_remote_name}/{target_branch_name}").try_into()?;
 
@@ -518,7 +557,7 @@ fn land_locally(
     target: but_core::ref_metadata::LocalRefName,
     no_ff: bool,
     ff_only: bool,
-    whole_stack: bool,
+    whole_stack: &dyn Fn(&str) -> bool,
 ) -> anyhow::Result<BranchLandResult> {
     let target_ref = target.as_local_full_name_ref();
     let target_branch_name = target_ref.shorten().to_string();
@@ -628,12 +667,12 @@ fn validate_landing(
     ctx: &mut Context,
     branches: &[String],
     target_display: &str,
-    whole_stack: bool,
+    whole_stack: &dyn Fn(&str) -> bool,
 ) -> anyhow::Result<Vec<String>> {
     let mut landed = Vec::new();
     for branch in branches {
         let lower_segments =
-            validate_branch_landing(ctx, branch, branches, target_display, whole_stack)?;
+            validate_branch_landing(ctx, branch, branches, target_display, whole_stack(branch))?;
         for name in std::iter::once(branch.clone()).chain(lower_segments) {
             if !landed.contains(&name) {
                 landed.push(name);
@@ -769,6 +808,28 @@ pub struct LowerStack {
 
 /// The [`LowerStack`] landing `branch` would publish along with it.
 pub fn lower_stack(ctx: &mut Context, branch: &str) -> anyhow::Result<LowerStack> {
+    // Confirmation runs before branch_land performs its normal fetch. Recover a
+    // missing tracking ref before computing which ancestors would be published.
+    let missing_remote = {
+        let guard = ctx.exclusive_worktree_access();
+        let (repo, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
+        match ws.graph.project_meta.remote_target_ref(&repo)? {
+            Some(remote) if repo.try_find_reference(remote.as_ref())?.is_none() => {
+                let (name, _) = but_core::extract_remote_name_and_short_name(
+                    remote.as_ref(),
+                    &repo.remote_names(),
+                )
+                .context("Missing target fetch remote")?;
+                Some(name)
+            }
+            _ => None,
+        }
+    };
+    if let Some(remote) = missing_remote {
+        fetch_target_remote(ctx, &remote)?;
+        let mut guard = ctx.exclusive_worktree_access();
+        ctx.reload_repo_and_invalidate_workspace(guard.write_permission())?;
+    }
     Ok(scan_stack(ctx, branch)?
         .map(|scan| LowerStack {
             segments: scan.lower_segments,
@@ -807,19 +868,9 @@ struct StackScan {
 fn scan_stack(ctx: &mut Context, branch: &str) -> anyhow::Result<Option<StackScan>> {
     let guard = ctx.exclusive_worktree_access();
     let (repo, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
-    let head_info = but_workspace::graph_to_ref_info(
-        &ws,
-        &repo,
-        but_workspace::ref_info::Options {
-            project_meta: ws.graph.project_meta.clone(),
-            traversal: but_graph::init::Options::limited(),
-            ..Default::default()
-        },
-    )?;
-
     // Segments are ordered top of the stack first, so everything after `pos` is published along
     // with the branch's tip and everything before it sits on top of the branch.
-    for segments in head_info.lanes().map(|lane| lane.segments) {
+    for segments in ws.lanes().map(|lane| lane.segments()) {
         let Some(pos) = segments
             .iter()
             .position(|s| segment_short_name(s).as_deref() == Some(branch))
@@ -832,10 +883,8 @@ fn scan_stack(ctx: &mut Context, branch: &str) -> anyhow::Result<Option<StackSca
             .iter()
             .filter_map(segment_short_name)
             .collect();
-        let mut lower_segments: Vec<String> = segments[pos + 1..]
-            .iter()
-            .filter_map(segment_short_name)
-            .collect();
+        let mut lower_segments = Vec::new();
+        let published_ids: std::collections::HashSet<_> = published.iter().copied().collect();
         let target_branch = ws
             .graph
             .project_meta
@@ -845,20 +894,23 @@ fn scan_stack(ctx: &mut Context, branch: &str) -> anyhow::Result<Option<StackSca
         for name in graph_local_branches(&ws.graph) {
             // A branch on the tip itself, like an empty segment stacked above it, publishes
             // nothing the branch doesn't.
-            if name == branch
-                || target_branch.as_deref() == Some(name.as_str())
-                || lower_segments.contains(&name)
-                || upper_segments.contains(&name)
-            {
+            if name == branch || target_branch.as_deref() == Some(name.as_str()) {
                 continue;
             }
             if peel_ref(&repo, &format!("refs/heads/{name}"))?
-                .is_some_and(|tip| published.first() != Some(&tip) && published.contains(&tip))
+                .is_some_and(|tip| published.first() != Some(&tip) && published_ids.contains(&tip))
             {
                 lower_segments.push(name);
             }
         }
 
+        // Use lane order only for presentation, after verifying membership in Git.
+        lower_segments.sort_by_key(|name| {
+            segments[pos + 1..]
+                .iter()
+                .position(|segment| segment_short_name(segment).as_ref() == Some(name))
+                .unwrap_or(usize::MAX)
+        });
         let mut conflicted = Vec::new();
         for id in &published {
             if but_core::Commit::from_id(id.attach(&repo))?.is_conflicted() {
@@ -873,11 +925,15 @@ fn scan_stack(ctx: &mut Context, branch: &str) -> anyhow::Result<Option<StackSca
                 .iter()
                 .any(|s| segment_short_name(s).is_none()),
             lower_segments,
-            unnamed_below_commits: segments[pos + 1..]
-                .iter()
-                .filter(|s| segment_short_name(s).is_none())
-                .map(|s| s.commits.len())
-                .sum(),
+            // A lane can rest partway through a detached worktree segment. Intersect
+            // every anonymous segment with the actual publication set so neither the
+            // worktree tip above the junction nor integrated history is counted.
+            unnamed_below_commits: ws
+                .segments()
+                .filter(|segment| segment_short_name(segment).is_none())
+                .flat_map(|segment| &segment.commits)
+                .filter(|commit| published_ids.contains(&commit.id))
+                .count(),
             conflicted,
         }));
     }
@@ -903,12 +959,12 @@ fn published_commits(
             .to_owned(),
     };
     let target_tip = match repo.try_find_reference(target_ref.as_ref())? {
-        Some(reference) => Some(reference.into_fully_peeled_id()?.detach()),
-        None => None,
+        Some(reference) => reference.into_fully_peeled_id()?.detach(),
+        None => bail!("Missing landing target {target_ref}"),
     };
     Ok(repo
         .rev_walk([tip])
-        .with_hidden(target_tip)
+        .with_hidden([target_tip])
         .all()?
         .map(|info| info.map(|info| info.id))
         .collect::<Result<_, _>>()?)
@@ -940,7 +996,7 @@ fn graph_local_branches(graph: &but_graph::Graph) -> Vec<String> {
 }
 
 /// The short local-branch name of a segment, or `None` if the segment isn't a named local branch.
-fn segment_short_name(segment: &but_workspace::ref_info::Segment) -> Option<String> {
+fn segment_short_name(segment: &but_graph::workspace::StackSegment) -> Option<String> {
     let ref_name = &segment.ref_info.as_ref()?.ref_name;
     (ref_name.category() == Some(gix::refs::Category::LocalBranch))
         .then(|| ref_name.shorten().to_string())
