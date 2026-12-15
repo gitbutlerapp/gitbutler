@@ -1,4 +1,3 @@
-use anyhow::Context as _;
 use but_ctx::Context;
 use gix::refs::Category;
 use ratatui::{style::Style, text::Span};
@@ -251,26 +250,14 @@ impl App {
         let warning = messaging::direct_target_update_warning(ctx, &landings, &target_display)?;
 
         let selection = landing_roots(&landings);
-        let land_names: Vec<_> = selection.iter().map(|(name, _)| name.clone()).collect();
-        let tips = land_names
-            .iter()
-            .map(|name| {
-                selected_tips
-                    .get(name)
-                    .copied()
-                    .with_context(|| format!("Branch {name} not found"))
-            })
-            .collect::<anyhow::Result<Vec<_>>>()?;
-
         let body = format!(
             "{warning}\n\nLand {} onto {target_display}?",
             branch_names.join(", ")
         );
-        let branch_names = land_names;
 
         let confirm = Confirm::new_wrapped(body, self.theme, move |ctx, messages| {
             let result =
-                but_api::land::land_selection(ctx, &selection, &expected_target, tips.clone())?;
+                but_api::land::land_selection(ctx, &selection, &expected_target, &selected_tips)?;
             let text = match result.landed {
                 but_api::land::BranchLandKind::AlreadyIntegrated => {
                     format!("Already on {target_display}: {}", branch_names.join(", "))

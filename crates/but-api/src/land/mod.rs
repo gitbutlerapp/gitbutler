@@ -248,6 +248,7 @@ pub fn branch_land(
         LandScope::Branches {
             whole_stack,
             target: None,
+            disclosure: None,
         },
         expected_tips,
     )
@@ -323,7 +324,7 @@ impl LandingTarget {
 /// Land the CLI branches against the destination used for disclosure.
 pub fn land_confirmed_branches(
     ctx: &mut Context,
-    branches: Vec<String>,
+    roots: &[(String, LowerStack)],
     no_ff: bool,
     ff_only: bool,
     whole_stack: bool,
@@ -332,12 +333,13 @@ pub fn land_confirmed_branches(
 ) -> anyhow::Result<BranchLandResult> {
     land_with_scope(
         ctx,
-        branches,
+        roots.iter().map(|(name, _)| name.clone()).collect(),
         no_ff,
         ff_only,
         LandScope::Branches {
             whole_stack,
             target: Some(target),
+            disclosure: whole_stack.then_some(roots),
         },
         expected_tips,
     )
@@ -348,14 +350,19 @@ enum LandScope<'a> {
     Branches {
         whole_stack: bool,
         target: Option<&'a LandingTarget>,
+        disclosure: Option<&'a [(String, LowerStack)]>,
     },
-    Selection(&'a [(String, LowerStack)], &'a LandingTarget),
+    Selection(
+        &'a [(String, LowerStack)],
+        &'a LandingTarget,
+        &'a std::collections::HashMap<String, gix::ObjectId>,
+    ),
 }
 
 impl<'a> LandScope<'a> {
     fn expected_target(self) -> Option<&'a LandingTarget> {
         match self {
-            Self::Selection(_, target) => Some(target),
+            Self::Selection(_, target, _) => Some(target),
             Self::Branches { target, .. } => target,
         }
     }
@@ -386,14 +393,23 @@ pub fn land_selection(
     ctx: &mut Context,
     selection: &[(String, LowerStack)],
     expected_target: &LandingTarget,
-    expected_tips: Vec<gix::ObjectId>,
+    marked_tips: &std::collections::HashMap<String, gix::ObjectId>,
 ) -> anyhow::Result<BranchLandResult> {
+    let expected_tips = selection
+        .iter()
+        .map(|(name, _)| {
+            marked_tips
+                .get(name)
+                .copied()
+                .with_context(|| format!("Missing confirmed tip for {name}"))
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
     land_with_scope(
         ctx,
         selection.iter().map(|(name, _)| name.clone()).collect(),
         false,
         false,
-        LandScope::Selection(selection, expected_target),
+        LandScope::Selection(selection, expected_target, marked_tips),
         expected_tips,
     )
 }
@@ -826,6 +842,14 @@ fn validate_landing(
     scope: LandScope<'_>,
 ) -> anyhow::Result<Vec<String>> {
     scope.check_destination(repo, &ws.graph.project_meta)?;
+    // Covered marks are not independent roots, but the user confirmed their tips too.
+    if let LandScope::Selection(_, _, marked) = scope {
+        for (name, tip) in marked {
+            if peel_ref(repo, &format!("refs/heads/{name}"))? != Some(*tip) {
+                bail_precondition!("Marked branch `{name}` changed. Review the landing again.");
+            }
+        }
+    }
     let mut landed = Vec::new();
     for branch in branches {
         let lower_segments =
@@ -876,7 +900,12 @@ fn validate_landing_scope(
     scope: LandScope<'_>,
     scan: StackScan,
 ) -> anyhow::Result<Vec<String>> {
-    if let LandScope::Selection(selection, _) = scope {
+    if let LandScope::Selection(selection, _, _)
+    | LandScope::Branches {
+        disclosure: Some(selection),
+        ..
+    } = scope
+    {
         let (_, disclosed) = selection
             .iter()
             .find(|(name, _)| name == branch)
@@ -1069,14 +1098,15 @@ fn scan_stack(
             .as_ref()
             .map(|target| target.as_local_full_name_ref().shorten().to_string());
         for name in graph_local_branches(&ws.graph) {
-            // Equal tips do not establish direction. Only a lower segment in
-            // this lane is included, never an empty upper branch or a peer.
-            if name == branch || target_branch.as_deref() == Some(name.as_str()) {
+            // Disclose unpublished local target work even at an equal tip.
+            // Other equal tips require a lower segment rather than a peer.
+            if name == branch {
                 continue;
             }
             if let Some(tip) = peel_ref(repo, &format!("refs/heads/{name}"))?
                 && published_ids.contains(&tip)
-                && (published.first() != Some(&tip)
+                && (target_branch.as_ref() == Some(&name)
+                    || published.first() != Some(&tip)
                     || segments[pos + 1..]
                         .iter()
                         .any(|segment| segment_short_name(segment).as_ref() == Some(&name)))
@@ -1406,6 +1436,7 @@ fn middle_selection_can_confirm_unnamed_ancestors_without_landing_the_top() {
             unnamed_commits: 1,
         },
     )];
+    let marked = std::collections::HashMap::new();
     let target = &LandingTarget {
         branch: "main".into(),
         remote: None,
@@ -1414,7 +1445,7 @@ fn middle_selection_can_confirm_unnamed_ancestors_without_landing_the_top() {
         tip: gix::ObjectId::null(gix::hash::Kind::Sha1),
     };
     assert_eq!(
-        validate(LandScope::Selection(&selection, target)).unwrap(),
+        validate(LandScope::Selection(&selection, target, &marked)).unwrap(),
         ["bottom"]
     );
     let stale = [(
@@ -1424,10 +1455,11 @@ fn middle_selection_can_confirm_unnamed_ancestors_without_landing_the_top() {
             unnamed_commits: 0,
         },
     )];
-    assert!(validate(LandScope::Selection(&stale, target)).is_err());
+    assert!(validate(LandScope::Selection(&stale, target, &marked)).is_err());
     let err = validate(LandScope::Branches {
         whole_stack: true,
         target: None,
+        disclosure: None,
     })
     .unwrap_err();
     assert!(
