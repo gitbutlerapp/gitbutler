@@ -192,13 +192,28 @@ fn with_askpass(
             but_error::Context::new(format!("failed to initialize async runtime for {command}"))
                 .with_code(Code::Unknown),
         )?;
-        let executor = crate::tokio::TokioExecutor;
-        Ok(runtime.block_on(async {
-            match call {
-                RemoteCall::Fetch => crate::fetch(repo_path, executor, &remote, on_prompt).await,
-                RemoteCall::Prune => crate::prune(repo_path, executor, &remote, on_prompt).await,
+        let run = || {
+            runtime.block_on(async {
+                let (executor, on_prompt) = (crate::tokio::TokioExecutor, on_prompt.clone());
+                match call {
+                    RemoteCall::Fetch => {
+                        crate::fetch(&repo_path, executor, &remote, on_prompt).await
+                    }
+                    RemoteCall::Prune => {
+                        crate::prune(&repo_path, executor, &remote, on_prompt).await
+                    }
+                }
+            })
+        };
+        Ok(match run() {
+            // Another process fetching this repository at once, as an agent's `but` or `git`,
+            // moved a ref this one meant to move. Once that's done, running again works.
+            Err(err) if lost_ref_race(&err) => {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                run()
             }
-        }))
+            done => done,
+        })
     })
     .join()
     .map_err(|panic| {
@@ -220,6 +235,16 @@ fn with_askpass(
 
 /// The concrete error type produced by fetch/push through the tokio executor.
 type GitError = crate::Error<crate::repository::Error<crate::tokio::TokioExecutor>>;
+
+/// Whether Git refused to move a ref because another process moved it meanwhile, as it says
+/// with "cannot lock ref '…': is at … but expected …".
+fn lost_ref_race(err: &GitError) -> bool {
+    matches!(
+        err,
+        crate::Error::Backend(crate::repository::RepositoryError::Failed { stderr, .. })
+            if stderr.lines().any(|line| line.contains("cannot lock ref") && line.contains("but expected"))
+    )
+}
 
 /// Convert the error into an anyhow error, giving `NeedsAuthorization` failures a message that
 /// tells the user what to do about it (see [`needs_authorization_message`]); every other error
@@ -426,7 +451,7 @@ mod tests {
     use but_error::{AnyhowContextExt, Code};
     use but_testsupport::{gix_testtools, open_repo};
 
-    use super::{map_needs_authorization, remote_tracking_branch_parts};
+    use super::{lost_ref_race, map_needs_authorization, remote_tracking_branch_parts};
 
     fn repo_with_registered_remotes() -> anyhow::Result<gix::Repository> {
         let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -434,6 +459,31 @@ mod tests {
         let root = gix_testtools::scripted_fixture_read_only(fixture_path)
             .map_err(anyhow::Error::from_boxed)?;
         Ok(open_repo(&root)?.with_object_memory())
+    }
+
+    #[test]
+    fn only_a_ref_another_process_moved_is_fetched_again() {
+        let failed = |stderr: &str| {
+            crate::Error::Backend(crate::repository::RepositoryError::Failed {
+                status: 1,
+                args: vec![],
+                stdout: String::new(),
+                stderr: stderr.to_owned(),
+            })
+        };
+        assert!(
+            lost_ref_race(&failed(
+                "error: cannot lock ref 'refs/remotes/origin/main': is at 1111111 but expected 2222222"
+            )),
+            "another fetch moved it, so the next one works"
+        );
+        assert!(
+            !lost_ref_race(&failed(
+                "error: cannot lock ref 'refs/remotes/origin/topic/sub': 'refs/remotes/origin/topic' \
+                 exists; cannot create 'refs/remotes/origin/topic/sub'"
+            )),
+            "a ref in the way stays in the way, so fetching again can't help"
+        );
     }
 
     #[test]
