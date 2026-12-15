@@ -2,6 +2,7 @@
 //! [`sidebar_row`], and the kinds the Workspace tree builds from it, as `RepoItem`, `BranchItem`
 //! and the rest, each setting the row's glyph and words as React's does.
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
@@ -69,6 +70,14 @@ impl Ink {
 /// A part of what a row says, drawn as the row is built.
 enum Part {
     Element(AnyElement),
+    /// The row's name, 14px or `small` at 13px, in `ink` or the row's own, faded a step while it
+    /// `recedes`: the words a filter's finds are underlined in.
+    Name {
+        text: SharedString,
+        small: bool,
+        ink: Option<Ink>,
+        recedes: bool,
+    },
     /// Words in an [`Ink`].
     Inked(Box<Div>, Ink),
     Badge(BadgeVariant, SharedString),
@@ -114,6 +123,7 @@ pub struct SidebarRow {
     fold_room: bool,
     muted_text: bool,
     label: Vec<Part>,
+    found: Vec<Range<usize>>,
     meta: Vec<Meta>,
     actions: Vec<AnyElement>,
     split: Option<AnyElement>,
@@ -149,6 +159,7 @@ pub fn sidebar_row(id: impl Into<ElementId>) -> SidebarRow {
         fold_room: false,
         muted_text: false,
         label: Vec::new(),
+        found: Vec::new(),
         meta: Vec::new(),
         actions: Vec::new(),
         split: None,
@@ -349,6 +360,25 @@ impl SidebarRow {
     /// What the row says, its name and any badge before it, laid out 6px apart.
     pub fn label(mut self, part: impl IntoElement) -> Self {
         self.label.push(Part::Element(part.into_any_element()));
+        self
+    }
+
+    /// The row's name, as [`item_name`] draws it, with what a filter [`found`](Self::found)
+    /// in it underlined.
+    pub fn name(mut self, text: impl Into<SharedString>) -> Self {
+        self.label.push(Part::Name {
+            text: text.into(),
+            small: false,
+            ink: None,
+            recedes: false,
+        });
+        self
+    }
+
+    /// What a filter found in the row's [`name`](Self::name), as byte ranges of it, underlined
+    /// as a file list's finds are.
+    pub fn found(mut self, found: impl IntoIterator<Item = Range<usize>>) -> Self {
+        self.found = found.into_iter().collect();
         self
     }
 
@@ -608,8 +638,26 @@ impl SidebarRow {
         });
         let gives_way = self.meta_gives_way;
         let solid = self.solid;
+        let mut found = Some(self.found);
         let labels = self.label.into_iter().map(|part| match part {
             Part::Element(el) => el,
+            Part::Name {
+                text,
+                small,
+                ink,
+                recedes,
+            } => div()
+                .min_w_0()
+                .truncate()
+                .map(|el| match small {
+                    true => el.text_13(),
+                    false => el.text_14(),
+                })
+                .line_height(dp(17.))
+                .when(recedes, |el| el.opacity(0.8))
+                .when_some(ink, |el, ink| el.text_color(faded(ink).of(inks)))
+                .child(matched(text, found.take().unwrap_or_default()))
+                .into_any_element(),
             Part::Inked(words, ink) => (*words).text_color(faded(ink).of(inks)).into_any_element(),
             Part::Badge(variant, words) => badge(variant, BadgeSize::Regular, inks)
                 .child(words)
@@ -974,7 +1022,7 @@ pub fn machine_item(
     picture: impl IntoElement,
     status: Option<AnyElement>,
 ) -> SidebarRow {
-    let row = sidebar_row(id).glyph(picture).label(item_name(machine));
+    let row = sidebar_row(id).glyph(picture).name(machine);
     match status {
         Some(status) => row.label(status),
         None => row,
@@ -987,9 +1035,7 @@ pub fn repo_item(
     repo: impl Into<SharedString>,
     theme: &Theme,
 ) -> SidebarRow {
-    sidebar_row(id)
-        .icon(Icon::Repo, theme)
-        .label(item_name(repo))
+    sidebar_row(id).icon(Icon::Repo, theme).name(repo)
 }
 
 /// A repository whose folder isn't there any more, as but-ui-react's RepoItem `missing`: the
@@ -1001,7 +1047,7 @@ pub fn missing_repo_item(
 ) -> SidebarRow {
     sidebar_row(id)
         .inked_icon(Icon::RepoCross, 14., Ink::Danger)
-        .label(item_name(repo))
+        .name(repo)
 }
 
 /// A worktree: the main one's folder, a linked one's doubled folder, or a fork's, which says
@@ -1023,7 +1069,7 @@ pub fn worktree_item(
         true => row.badge(BadgeVariant::LightGray, "Fork"),
         false => row,
     };
-    row.label(item_name(worktree))
+    row.name(worktree)
 }
 
 /// A branch: its glyph, and with a pull request, the request's glyph in its state's colour and
@@ -1062,11 +1108,15 @@ pub fn branch_item(
         }
         None => row,
     };
-    let title = item_name(title);
-    match state == Some(PullRequestState::Merged) && !selected {
-        true => row.inked_label(title.opacity(0.8), Ink::DoneText),
-        false => row.label(title),
-    }
+    let recedes = state == Some(PullRequestState::Merged) && !selected;
+    let mut row = row;
+    row.label.push(Part::Name {
+        text: title.into(),
+        small: false,
+        ink: recedes.then_some(Ink::DoneText),
+        recedes,
+    });
+    row
 }
 
 /// A commit's glyph and its ink: the hollow glyph while it's only here, the solid one once
@@ -1097,14 +1147,14 @@ pub fn commit_item(
     _theme: &Theme,
 ) -> SidebarRow {
     let (glyph, ink) = commit_glyph(place, merge, conflicted);
-    sidebar_row(id).inked_icon(glyph, 14., ink).label(
-        div()
-            .min_w_0()
-            .truncate()
-            .text_13()
-            .line_height(dp(17.))
-            .child(message.into()),
-    )
+    let mut row = sidebar_row(id).inked_icon(glyph, 14., ink);
+    row.label.push(Part::Name {
+        text: message.into(),
+        small: true,
+        ink: None,
+        recedes: false,
+    });
+    row
 }
 
 /// The heading over the commits a branch's remote has that it doesn't: "New on" the remote, and
@@ -1117,7 +1167,7 @@ pub fn upstream_item(
 ) -> SidebarRow {
     let row = sidebar_row(id)
         .inked_icon(Icon::ArrowInBox, 14., Ink::CommitUpstream)
-        .label(item_name(format!("New on {remote}")));
+        .name(format!("New on {remote}"));
     // Without one, its next step says how many.
     match count {
         Some(count) => row.count(MetaCountType::Behind, Some(count.to_string().into()), None),
@@ -1138,7 +1188,7 @@ pub fn uncommitted_item(
     };
     sidebar_row(id)
         .icon(Icon::FileCopy, theme)
-        .label(item_name("Uncommitted changes"))
+        .name("Uncommitted changes")
         .count(kind, Some(count.to_string().into()), tip)
 }
 

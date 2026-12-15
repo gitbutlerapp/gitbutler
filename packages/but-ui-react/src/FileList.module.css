@@ -426,12 +426,6 @@
 
 /* What a filter found, as the GPUI client marks it: 1px, close under the letters, so the
    row's line box doesn't clip it. */
-.match {
-	text-decoration: underline;
-	text-decoration-thickness: 1px;
-	text-underline-offset: 1px;
-}
-
 .directoryTrail {
 	margin-inline-start: 6px;
 }

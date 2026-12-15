@@ -455,7 +455,7 @@ fn upstream(heading_open: bool, branch_open: bool, theme: &Theme) -> Div {
 }
 
 /// The stories of `SidebarRow.stories.tsx` this client can draw so far.
-pub(super) const EXAMPLES: [Example; 9] = [
+pub(super) const EXAMPLES: [Example; 10] = [
     Example {
         id: "components-sidebarrow--selection",
         name: "Selection",
@@ -508,6 +508,11 @@ pub(super) const EXAMPLES: [Example; 9] = [
         id: "components-sidebarrow--nothing-applied",
         name: "Nothing Applied",
         draw: |theme| nothing_applied(theme).into_any_element(),
+    },
+    Example {
+        id: "components-sidebarrow--filtered",
+        name: "Filtered",
+        draw: |theme| filtered(theme).into_any_element(),
     },
     Example {
         id: "components-sidebarrow--divided-header",
@@ -769,6 +774,41 @@ fn no_commits(theme: &Theme) -> Div {
 /// Nothing applied, with branches to apply or without, as the `NothingApplied` story.
 fn nothing_applied(theme: &Theme) -> Div {
     empty_repo_card(theme, "Nothing applied")
+}
+
+/// The tree while a filter lists what it finds, here "al", as the `Filtered` story: each row's
+/// name underlines where it has the words typed, and a branch shown only for its commit, nothing.
+fn filtered(theme: &Theme) -> Div {
+    let header = repo_item("repo", "berlin-brutalism", theme)
+        .fold(Fold::Open)
+        .found([11..13]);
+    let rows = vec![
+        (
+            0,
+            branch_item(
+                "branch",
+                "Sidebar empty states: quiet lines",
+                Some((17595, PullRequestState::Open)),
+                false,
+                false,
+                theme,
+            )
+            .fold(Fold::Open),
+        ),
+        (
+            1,
+            commit_item(
+                "commit",
+                "feat(gpui): quiet, left-aligned sidebar empty states",
+                CommitPlace::Local,
+                false,
+                false,
+                theme,
+            )
+            .found([24..26]),
+        ),
+    ];
+    repo_card(theme, header, rows)
 }
 
 /// What a terminal's program is at, as `TerminalItem.stories.tsx`'s `Statuses` gives each.

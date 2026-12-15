@@ -6,6 +6,7 @@ import { classes } from "./classes.ts";
 import { Icon } from "./Icon.tsx";
 import { MachineStatus } from "./MachineStatus.tsx";
 import type { IconName } from "./iconNames.ts";
+import { marked, type Ranges } from "./marked.tsx";
 import { MetaCount } from "./MetaCount.tsx";
 import styles from "./SidebarRow.module.css";
 import { SkeletonBone } from "./SkeletonBone.tsx";
@@ -63,6 +64,11 @@ type RowProps = {
 	 * the row moves when it comes. Its icon says what a press does, as its tooltip does. */
 	glyphAction?: ReactNode;
 } & useRender.ComponentProps<"div">;
+
+/** What a filter found in an item's name, as `[start, end)` offsets into it, underlined as a
+ * `FileList`'s finds are: wherever the name has the words typed. Leave it out while nothing
+ * filters the tree. */
+type Found = { found?: Ranges };
 
 const Steps: FC<{
 	depth: number;
@@ -279,8 +285,8 @@ const Row: FC<
  * @import import { MachineItem } from "@gitbutler/but-ui-react/SidebarRow.tsx";
  */
 export const MachineItem: FC<
-	{ name: string; icon: ReactNode; online: boolean; statusTooltip?: ReactNode } & RowProps
-> = ({ name, icon, online, statusTooltip, tooltip, ...props }) => (
+	{ name: string; icon: ReactNode; online: boolean; statusTooltip?: ReactNode } & Found & RowProps
+> = ({ name, icon, online, statusTooltip, found, tooltip, ...props }) => (
 	<Row
 		{...props}
 		name={name}
@@ -288,7 +294,7 @@ export const MachineItem: FC<
 		label={
 			<>
 				<Name tooltip={tooltip} className={classes("text-14", styles.name)}>
-					{name}
+					{marked(name, found)}
 				</Name>
 				<Tooltip content={statusTooltip ?? (online ? "Online" : "Offline")}>
 					<MachineStatus online={online} />
@@ -313,13 +319,9 @@ export const MachineItem: FC<
  *
  * @import import { RepoItem } from "@gitbutler/but-ui-react/SidebarRow.tsx";
  */
-export const RepoItem: FC<{ name: string; icon?: ReactNode; missing?: boolean } & RowProps> = ({
-	name,
-	icon,
-	missing = false,
-	tooltip,
-	...props
-}) => (
+export const RepoItem: FC<
+	{ name: string; icon?: ReactNode; missing?: boolean } & Found & RowProps
+> = ({ name, icon, missing = false, found, tooltip, ...props }) => (
 	<Row
 		{...props}
 		name={name}
@@ -334,7 +336,7 @@ export const RepoItem: FC<{ name: string; icon?: ReactNode; missing?: boolean } 
 		}
 		label={
 			<Name tooltip={tooltip} className={classes("text-14", styles.name)}>
-				{name}
+				{marked(name, found)}
 			</Name>
 		}
 	/>
@@ -354,13 +356,9 @@ export const RepoItem: FC<{ name: string; icon?: ReactNode; missing?: boolean } 
  * @see packages/but-ui/design/components/sidebar-trees.md
  * @import import { WorktreeItem } from "@gitbutler/but-ui-react/SidebarRow.tsx";
  */
-export const WorktreeItem: FC<{ name: string; main?: boolean; fork?: boolean } & RowProps> = ({
-	name,
-	main = false,
-	fork = false,
-	tooltip,
-	...props
-}) => (
+export const WorktreeItem: FC<
+	{ name: string; main?: boolean; fork?: boolean } & Found & RowProps
+> = ({ name, main = false, fork = false, found, tooltip, ...props }) => (
 	<Row
 		{...props}
 		name={name}
@@ -373,7 +371,7 @@ export const WorktreeItem: FC<{ name: string; main?: boolean; fork?: boolean } &
 					</Badge>
 				)}
 				<Name tooltip={tooltip} className={classes("text-14", styles.name)}>
-					{name}
+					{marked(name, found)}
 				</Name>
 			</>
 		}
@@ -453,8 +451,9 @@ export const BranchItem: FC<
 		/** Who the commits on its remote that it doesn't have yet come from, shown while it's folded
 		 * after its counts, as its {@link UpstreamItem} shows them while that is. */
 		authors?: ReadonlyArray<CommitAuthor>;
-	} & RowProps
-> = ({ title, pr, merged = false, authors = [], tooltip, meta, ...props }) => {
+	} & Found &
+		RowProps
+> = ({ title, pr, merged = false, authors = [], found, tooltip, meta, ...props }) => {
 	const state = pr?.state ?? (merged ? "merged" : undefined);
 	const glyph = (name: IconName) => (
 		<Icon
@@ -491,7 +490,7 @@ export const BranchItem: FC<
 				<>
 					{badge}
 					<Name tooltip={tooltip} className={classes("text-14", styles.name, styles.title)}>
-						{title}
+						{marked(title, found)}
 					</Name>
 				</>
 			}
@@ -533,7 +532,8 @@ export const CommitItem: FC<
 		author?: CommitAuthor;
 		/** A merge's: who the commits it brought in come from, shown while it's folded. */
 		authors?: ReadonlyArray<CommitAuthor>;
-	} & RowProps
+	} & Found &
+		RowProps
 > = ({
 	message,
 	pushed = true,
@@ -543,6 +543,7 @@ export const CommitItem: FC<
 	conflicted = false,
 	author,
 	authors = [],
+	found,
 	tooltip,
 	meta,
 	...props
@@ -594,7 +595,7 @@ export const CommitItem: FC<
 			}
 			label={
 				<Name tooltip={tooltip} className={classes("text-13", styles.name)}>
-					{message}
+					{marked(message, found)}
 				</Name>
 			}
 		/>
@@ -617,8 +618,9 @@ export const CommitItem: FC<
  * @import import { UpstreamItem } from "@gitbutler/but-ui-react/SidebarRow.tsx";
  */
 export const UpstreamItem: FC<
-	{ remote: string; count: number; authors?: ReadonlyArray<CommitAuthor> } & Omit<RowProps, "meta">
-> = ({ remote, count, authors = [], actions, tooltip, folded, ...props }) => (
+	{ remote: string; count: number; authors?: ReadonlyArray<CommitAuthor> } & Found &
+		Omit<RowProps, "meta">
+> = ({ remote, count, authors = [], actions, found, tooltip, folded, ...props }) => (
 	<Row
 		{...props}
 		folded={folded}
@@ -626,7 +628,7 @@ export const UpstreamItem: FC<
 		icon={<Icon name="arrow-in-box" className={styles.upstream} />}
 		label={
 			<Name tooltip={tooltip} className={classes("text-14", styles.name)}>
-				New on {remote}
+				{marked(`New on ${remote}`, found)}
 			</Name>
 		}
 		meta={
@@ -649,15 +651,15 @@ export const UpstreamItem: FC<
  * @import import { UncommittedItem } from "@gitbutler/but-ui-react/SidebarRow.tsx";
  */
 export const UncommittedItem: FC<
-	{ count: number } & Omit<RowProps, "folded" | "onToggleFolded" | "meta" | "actions">
-> = ({ count, tooltip, ...props }) => (
+	{ count: number } & Found & Omit<RowProps, "folded" | "onToggleFolded" | "meta" | "actions">
+> = ({ count, found, tooltip, ...props }) => (
 	<Row
 		{...props}
 		name="Uncommitted changes"
 		icon={<Icon name="file-copy" />}
 		label={
 			<Name tooltip={tooltip} className={classes("text-14", styles.name)}>
-				Uncommitted changes
+				{marked("Uncommitted changes", found)}
 			</Name>
 		}
 		meta={<MetaCount type={count > 0 ? "uncommitted" : "clean"}>{count}</MetaCount>}
