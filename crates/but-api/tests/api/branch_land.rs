@@ -172,6 +172,12 @@ fn deleted_merge_parent_requires_an_unnamed_commit_disclosure() -> anyhow::Resul
         err.to_string().contains("Review the landing again"),
         "{err}"
     );
+    // The target integrates the deleted side parent after disclosure.
+    git().args(["branch", "-f", "main", "top^2"]).run();
+    assert_eq!(
+        but_api::land::lower_stack(&mut ctx, "top")?.unnamed_commits,
+        0
+    );
     but_api::land::land_selection(
         &mut ctx,
         &[("top".into(), lower)],
@@ -370,4 +376,74 @@ fn confirmed_roots_reject_new_ancestors_and_moved_marks() -> anyhow::Result<()> 
     assert!(err.to_string().contains("Marked branch"), "{err:#}");
     assert_eq!(git().args(["show-ref"]).output()?.stdout, before);
     Ok(())
+}
+
+#[test]
+fn desktop_whole_stack_keeps_undisclosed_remote_branches() -> anyhow::Result<()> {
+    but_testsupport::isolated_app_data_dir(|| {
+        crate::support::disable_askpass();
+        let (repo, tmp) = repo_with_feature_branch()?;
+        gitbutler_project::add(tmp.path())?;
+        let remote = tempfile::tempdir()?;
+        let git = || git_at_dir(tmp.path());
+        git_at_dir(remote.path()).args(["init", "--bare"]).run();
+        git()
+            .args(["remote", "set-url", "origin"])
+            .arg(remote.path())
+            .run();
+        git().args(["push", "origin", "main"]).run();
+        git().args(["checkout", "-qb", "side"]).run();
+        git().args(["commit", "--allow-empty", "-m", "side"]).run();
+        git().args(["push", "-u", "origin", "side"]).run();
+        git().args(["checkout", "-qb", "top", "main"]).run();
+        git().args(["commit", "--allow-empty", "-m", "top"]).run();
+        git()
+            .args(["merge", "--no-ff", "-m", "include side", "side"])
+            .run();
+        set_project_target_to_feature(&repo)?;
+        let tip = repo.head_id()?.detach();
+        let mut ctx = but_ctx::Context::from_repo_for_testing(repo)?.with_memory_app_cache();
+        assert_eq!(
+            but_api::land::lower_stack(&mut ctx, "top")?.segments,
+            ["side"]
+        );
+        // Switch targets during the fetch, after the API has chosen main.
+        git().args(["branch", "release", "main"]).run();
+        git().args(["config", "remote.origin.uploadpack",
+            "git config --local gitbutler.project.targetRef refs/heads/release && git upload-pack"]).run();
+        let before = git_at_dir(remote.path())
+            .args(["show-ref"])
+            .output()?
+            .stdout;
+        let err =
+            but_api::land::branch_land(&mut ctx, vec!["top".into()], false, false, true, vec![tip])
+                .unwrap_err();
+        assert!(err.to_string().contains("destination changed"), "{err:#}");
+        assert_eq!(
+            git_at_dir(remote.path())
+                .args(["show-ref"])
+                .output()?
+                .stdout,
+            before
+        );
+        git()
+            .args(["config", "--unset", "remote.origin.uploadpack"])
+            .run();
+        git()
+            .args(["config", "gitbutler.project.targetRef", "refs/heads/main"])
+            .run();
+        let result = but_api::land::branch_land(
+            &mut ctx,
+            vec!["top".into()],
+            false,
+            false,
+            true,
+            vec![tip],
+        )?;
+        assert!(result.deleted_remote_branches.is_empty());
+        git_at_dir(remote.path())
+            .args(["show-ref", "--verify", "refs/heads/side"])
+            .run();
+        Ok(())
+    })
 }
