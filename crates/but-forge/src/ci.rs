@@ -9,7 +9,7 @@ pub fn ci_checks_for_ref_with_cache(
     forge_repo_info: &crate::forge::ForgeRepoInfo,
     storage: &but_forge_storage::Controller,
     reference: &str,
-    fork_review: Option<&crate::ForgeReview>,
+    linked_review: Option<&crate::ForgeReview>,
     db: &mut but_db::DbHandle,
     cache_config: Option<crate::CacheConfig>,
 ) -> anyhow::Result<Vec<CiCheck>> {
@@ -29,7 +29,7 @@ pub fn ci_checks_for_ref_with_cache(
                 forge_repo_info,
                 storage,
                 reference,
-                fork_review,
+                linked_review,
                 db,
             )?
         }
@@ -38,7 +38,7 @@ pub fn ci_checks_for_ref_with_cache(
             forge_repo_info,
             storage,
             reference,
-            fork_review,
+            linked_review,
             db,
         )?,
     };
@@ -58,11 +58,12 @@ fn fetch_and_refresh_cache(
     forge_repo_info: &crate::forge::ForgeRepoInfo,
     storage: &but_forge_storage::Controller,
     reference: &str,
-    fork_review: Option<&crate::ForgeReview>,
+    linked_review: Option<&crate::ForgeReview>,
     db: &mut but_db::DbHandle,
 ) -> anyhow::Result<Vec<CiCheck>> {
     let asked = match forge_repo_info.forge {
-        ForgeName::GitHub => fork_review
+        ForgeName::GitHub => linked_review
+            .filter(|r| r.head_repo_is_fork)
             .map(|r| r.sha.as_str())
             .filter(|sha| !sha.is_empty())
             .unwrap_or(reference),
@@ -75,7 +76,7 @@ fn fetch_and_refresh_cache(
         forge_repo_info,
         storage,
         asked,
-        fork_review.map(|r| r.number),
+        linked_review.map(|r| r.number),
     )?;
     Ok(refresh_cache_with_fetched(db, reference, fetched))
 }
@@ -115,7 +116,7 @@ fn ci_checks_for_ref(
     forge_repo_info: &crate::forge::ForgeRepoInfo,
     storage: &but_forge_storage::Controller,
     reference: &str,
-    fork_number: Option<i64>,
+    review_number: Option<i64>,
 ) -> anyhow::Result<Option<Vec<CiCheck>>> {
     let crate::forge::ForgeRepoInfo {
         forge, owner, repo, ..
@@ -245,7 +246,7 @@ fn ci_checks_for_ref(
                     preferred_account.as_ref(),
                     &azure_repo,
                     &reference,
-                    fork_number,
+                    review_number,
                     &storage,
                 ))
             })

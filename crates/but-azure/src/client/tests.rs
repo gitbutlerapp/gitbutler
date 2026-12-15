@@ -77,6 +77,29 @@ fn only_the_newest_status_per_context_is_kept() {
 }
 
 #[test]
+fn reviews_with_the_same_source_branch_have_distinct_validation() {
+    let pr = |number: i64, target: &str| -> ApiPullRequest {
+        serde_json::from_value(serde_json::json!({
+            "pullRequestId": number, "title": "change", "status": "active",
+            "sourceRefName": "refs/heads/topic", "targetRefName": target
+        }))
+        .unwrap()
+    };
+    let prs = [pr(41, "refs/heads/main"), pr(42, "refs/heads/release")];
+    assert_eq!(unique_pr(&prs), None);
+    assert_eq!(unique_pr(&prs[..1]), Some(41));
+    for number in [41, 42] {
+        let reference = format!("refs/pull/{number}/merge");
+        assert_eq!(validation_pr(&reference), Some(number));
+        assert_eq!(
+            build_refs(Some("refs/heads/topic"), Some(number))[1],
+            reference
+        );
+    }
+    assert_eq!(validation_pr("refs/heads/topic"), None);
+}
+
+#[test]
 fn fork_builds_only_use_the_linked_validation_ref() {
     assert_eq!(build_refs(None, Some(42)), ["refs/pull/42/merge"]);
     assert_eq!(

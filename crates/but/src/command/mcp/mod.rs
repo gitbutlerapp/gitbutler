@@ -878,10 +878,9 @@ impl ForgeRepository {
             return ReviewCi::unsupported();
         }
 
-        // A review card can show an incoming fork with no local branch.
-        // Keep its results separate from any same-named branch in the workspace.
-        let fork = review.head_repo_is_fork && self.repository.forge == but_forge::ForgeName::Azure;
-        let reference = if fork {
+        // Azure validation is specific to a PR, even when source branches match.
+        let azure = self.repository.forge == but_forge::ForgeName::Azure;
+        let reference = if azure {
             format!("refs/pull/{}/merge", review.number)
         } else {
             review.source_branch.clone()
@@ -893,7 +892,7 @@ impl ForgeRepository {
                 &self.repository,
                 &self.storage,
                 &reference,
-                fork.then_some(review),
+                azure.then_some(review),
                 db,
                 Some(but_forge::CacheConfig::NoCache),
             )

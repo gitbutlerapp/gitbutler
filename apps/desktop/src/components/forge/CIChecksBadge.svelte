@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { classify } from "$lib/error/errorClassification";
-	import { CHECKS_MONITOR } from "$lib/forge/checksMonitor.svelte";
+	import { CHECKS_MONITOR, checksReference } from "$lib/forge/checksMonitor.svelte";
 	import { FORGE_INFO_SERVICE } from "$lib/forge/forgeInfo.svelte";
 	import { createPollBackoff } from "$lib/forge/shared/pollErrorBackoff.svelte";
 	import { UI_STATE } from "$lib/state/uiState.svelte";
@@ -12,6 +12,7 @@
 	type Props = {
 		projectId: string;
 		branchName: string;
+		prNumber: number;
 		prUpdatedAt?: string;
 		mergeableState?: string;
 		hasChecks?: boolean;
@@ -32,6 +33,7 @@
 	let {
 		projectId,
 		branchName,
+		prNumber,
 		prUpdatedAt,
 		mergeableState,
 		isFork,
@@ -53,11 +55,10 @@
 	const projectState = $derived(uiState.project(projectId));
 	const isDone = $derived(!projectState.branchesToPoll.current.includes(branchName));
 
-	// Do not create a checks monitor if pull request is merged or from a fork.
-	// For more information about unavailability of check-runs for forked repos,
-	// see GitHub docs at:
-	// https://docs.github.com/en/rest/checks/runs?apiVersion=2022-11-28#list-check-runs-in-a-check-suite
-	const enabled = $derived(!isFork && !isMerged); // Deduplication.
+	// Azure exposes fork validation on the target repository's PR ref.
+	const unsupportedFork = $derived(isFork && forgeInfo?.name !== "azure");
+	const reference = $derived(checksReference(forgeInfo?.name, branchName, prNumber));
+	const enabled = $derived(!unsupportedFork && !isMerged);
 
 	// Backs polling off while the checks query is failing (offline, rate-limited,
 	// repo access lost) and restores the schedule on recovery. A transient 422
@@ -70,7 +71,7 @@
 	});
 	const pollingInterval = $derived(backoff.pollingInterval);
 
-	const checksQuery = $derived(enabled ? checksService?.get(projectId, branchName) : undefined);
+	const checksQuery = $derived(enabled ? checksService?.get(projectId, reference) : undefined);
 	// In place rather than by re-creating the query: see `SubscribedQuery`.
 	$effect(() => {
 		checksQuery?.updateSubscriptionOptions({ pollingInterval });
@@ -80,7 +81,7 @@
 
 	const checksTagInfo: StatusInfo = $derived.by(() => {
 		const checks = checksQuery?.response;
-		if (isFork) {
+		if (unsupportedFork) {
 			return {
 				style: "gray",
 				icon: undefined,
