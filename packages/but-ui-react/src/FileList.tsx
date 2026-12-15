@@ -133,7 +133,7 @@ export const FileList: FC<
 									? undefined
 									: { paddingInlineEnd: `calc(${found.length}ch + 8px)` }
 							}
-							icon={<Icon name="filter" />}
+							icon={<Icon name="search" />}
 							aria-label="Filter files"
 							placeholder="Filter files"
 							value={shownValue}
@@ -163,11 +163,11 @@ export const FileList: FC<
 								aria-label={filter ? "Close files filter" : "Filter files"}
 								onClick={filter ? filter.onClose : onOpenFilter}
 							>
-								{/* The filter glyph becomes the cross: the icon crossfade from motion.md. */}
+								{/* The magnifier becomes the cross: the icon crossfade from motion.md. */}
 								<span className={styles.toggleIcons}>
 									{/* Wrapped, so the fade isn't overruled by the button's own icon opacity. */}
 									<span className={classes(styles.toggleIcon, filtering && styles.toggleIconGone)}>
-										<Icon name="filter" />
+										<Icon name="search" />
 									</span>
 									<span className={classes(styles.toggleIcon, !filtering && styles.toggleIconGone)}>
 										<Icon name="cross" />

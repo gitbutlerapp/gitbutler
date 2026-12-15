@@ -27,7 +27,7 @@ fn placeholder_field(placeholder: &'static str, theme: &Theme) -> Div {
         .bg(theme.background)
         .text_13()
         .text_color(theme.subtle_foreground)
-        .child(icon_at(Icon::Filter, 16.).text_color(theme.subtle_foreground))
+        .child(icon_at(Icon::Search, 16.).text_color(theme.subtle_foreground))
         .child(placeholder)
 }
 

@@ -371,7 +371,7 @@ impl Detail {
             )
     }
 
-    /// A list's filter field, over the list, leading with the filter glyph for the words typed.
+    /// A list's filter field, over the list, leading with the magnifier for the words typed.
     pub(super) fn filter_field(
         &self,
         input: &Entity<TextInput>,
@@ -385,7 +385,7 @@ impl Detail {
             .flex_row()
             .items_center()
             .gap(dp(4.))
-            .child(field_leading(input, Icon::Filter, focused, theme.sizes.control, theme).flex_1())
+            .child(field_leading(input, Icon::Search, focused, theme.sizes.control, theme).flex_1())
     }
 
     /// A side list's filter field, then its [`filter_menu`], whose menu of `items` picks what the

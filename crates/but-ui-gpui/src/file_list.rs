@@ -383,7 +383,7 @@ impl RenderOnce for FileListHeader {
             None => (
                 None,
                 (self.on_open_filter.filter(|_| self.count > 0)).map(|on_open| {
-                    let button = icon_button("filter-toggle", Icon::Filter);
+                    let button = icon_button("filter-toggle", Icon::Search);
                     match &self.filter_keys {
                         Some(action) => button.tooltip_for("Filter files", action.as_ref()),
                         None => button.tooltip("Filter files"),
@@ -414,7 +414,7 @@ impl RenderOnce for FileListHeader {
 }
 
 /// The filter field over the header: the panel's 12px in from the start, up to 4px before the
-/// button that closes it, with the filter glyph inside its start and `found` at its end.
+/// button that closes it, with the magnifier inside its start and `found` at its end.
 fn filter_field(field: AnyElement, found: Option<String>, focused: bool, theme: &Theme) -> Div {
     let control = theme.sizes.control;
     h_flex()
@@ -442,7 +442,7 @@ fn filter_field(field: AnyElement, found: Option<String>, focused: bool, theme: 
                 .bottom_0()
                 .flex()
                 .items_center()
-                .child(icon(Icon::Filter).text_color(theme.subtle_foreground)),
+                .child(icon(Icon::Search).text_color(theme.subtle_foreground)),
         )
         .gap(dp(8.))
         .child(div().flex_1().min_w_0().child(field))

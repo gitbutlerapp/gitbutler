@@ -1738,7 +1738,7 @@ impl Detail {
         let narrowed = self.menu_narrows(branches, cx);
         let field = h_flex()
             .gap(dp(4.))
-            .child(field_leading(input, Icon::Filter, focused, theme.sizes.control, theme).flex_1())
+            .child(field_leading(input, Icon::Search, focused, theme.sizes.control, theme).flex_1())
             .child(
                 filter_menu("list-filters", "Branch filters", narrowed).on_click(cx.listener(
                     |this, event: &ClickEvent, _, cx| {

@@ -18,7 +18,7 @@ import { Menu } from "./Menu.tsx";
  *
  * `menu` adds a ghost button after the field, with the mixer glyph, whose {@link Menu} picks what
  * the list shows: whose branches, how recent, by their pull request. It stays pressed while
- * `narrowed`, those picks leaving some of the list out. The field leads with the filter glyph,
+ * `narrowed`, those picks leaving some of the list out. The field leads with the magnifier,
  * for words typed, and the menu takes the mixer, so the two never show one glyph for two things.
  *
  * @figma `Variant=Filters` is the field with `tags`; `Empty` without. `menu` shows the button; set
@@ -41,7 +41,7 @@ export const FilterInput: FC<
 	} & ComponentProps<"input">
 > = ({ tags, onClearAll, menu, menuLabel = "Filters", narrowed = false, className, ...props }) => {
 	const filtered = tags !== undefined && tags !== null && tags !== false;
-	const field = <FieldControlWithIcon {...props} type="search" icon={<Icon name="filter" />} />;
+	const field = <FieldControlWithIcon {...props} type="search" icon={<Icon name="search" />} />;
 	return (
 		<div className={classes(styles.filterInput, className)}>
 			{menu === undefined ? (

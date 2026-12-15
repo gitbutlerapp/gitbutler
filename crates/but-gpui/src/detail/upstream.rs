@@ -1350,7 +1350,7 @@ impl Detail {
         let theme = Theme::get(cx);
         let input = &self.target_filter;
         let focused = gpui::Focusable::focus_handle(input, cx).is_focused(window);
-        let field = field_leading(input, Icon::Filter, focused, theme.sizes.control, theme);
+        let field = field_leading(input, Icon::Search, focused, theme.sizes.control, theme);
         let let_go = |id: &'static str,
                       label: String,
                       clear: fn(&mut Self, &ProjectId, &mut Context<Self>)| {
