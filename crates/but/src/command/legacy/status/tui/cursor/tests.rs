@@ -1079,6 +1079,23 @@ fn select_first_file_in_commit_uses_first_matching_file_when_multiple_exist() {
 }
 
 #[test]
+fn owning_branch_stops_at_an_anonymous_header_in_the_same_lane() {
+    let lines = [
+        branch_line("unrelated", "ab"),
+        line(StatusOutputLineData::Branch {
+            cli_id: Arc::new(CliId::AnonymousSegment(crate::id::AnonymousSegmentId {
+                id: "cd".into(),
+                lane: LaneId::Stack(None),
+                anchor_commit_id: None,
+            })),
+            is_merged_upstream: false,
+        }),
+        commit_line("1111111111111111111111111111111111111111", "ef"),
+    ];
+    assert_eq!(Cursor(2).owning_branch_name(&lines), None);
+}
+
+#[test]
 fn select_branch_finds_branch_line_by_name() {
     let lines = vec![
         line(StatusOutputLineData::Commit {

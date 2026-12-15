@@ -432,18 +432,14 @@ impl Cursor {
         let mut commit_lane: Option<&LaneId> = None;
         for line in lines.get(..=self.0)?.iter().rev() {
             match (&line.data, commit_lane) {
-                (StatusOutputLineData::Branch { cli_id, .. }, None) => {
+                (StatusOutputLineData::Branch { cli_id, .. }, lane)
+                    if lane.is_none() || cli_id.lane() == lane =>
+                {
+                    // Anonymous stacks can share a lane ID. Their header still ends the search.
                     return match &**cli_id {
                         CliId::Branch(branch) => Some(branch.name.clone()),
                         _ => None,
                     };
-                }
-                (StatusOutputLineData::Branch { cli_id, .. }, Some(lane)) => {
-                    if let CliId::Branch(branch) = &**cli_id
-                        && branch.lane == *lane
-                    {
-                        return Some(branch.name.clone());
-                    }
                 }
                 (StatusOutputLineData::Commit { lane, .. }, None) => {
                     commit_lane = Some(lane);
