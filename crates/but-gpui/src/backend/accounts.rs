@@ -110,20 +110,23 @@ pub fn add_token(forge: Forge, token: String, email: String) -> Result<String> {
         Forge::GitHub => {
             handle
                 .block_on(but_api::github::store_github_pat(token))
-                .map_err(rejected_by_github)?
+                .map_err(|err| rejected(forge, err))?
                 .login
         }
         Forge::GitLab => {
             handle
-                .block_on(but_api::gitlab::store_gitlab_pat(token))?
+                .block_on(but_api::gitlab::store_gitlab_pat(token))
+                .map_err(|err| rejected(forge, err))?
                 .username
         }
         Forge::Bitbucket => {
             let email = email.trim().to_owned();
-            handle.block_on(but_api::bitbucket::store_bitbucket_api_token(
-                email.clone(),
-                token,
-            ))?;
+            handle
+                .block_on(but_api::bitbucket::store_bitbucket_api_token(
+                    email.clone(),
+                    token,
+                ))
+                .map_err(|err| rejected(forge, err))?;
             email
         }
         Forge::Azure | Forge::GitButler => {
@@ -141,12 +144,13 @@ pub fn add_self_hosted_token(forge: Forge, url: String, token: String) -> Result
         Forge::GitHub => {
             handle
                 .block_on(but_api::github::store_github_enterprise_pat(token, url))
-                .map_err(rejected_by_github)?
+                .map_err(|err| rejected(forge, err))?
                 .login
         }
         Forge::GitLab => {
             handle
-                .block_on(but_api::gitlab::store_gitlab_selfhosted_pat(token, url))?
+                .block_on(but_api::gitlab::store_gitlab_selfhosted_pat(token, url))
+                .map_err(|err| rejected(forge, err))?
                 .username
         }
         Forge::Bitbucket | Forge::Azure | Forge::GitButler => {
@@ -158,17 +162,33 @@ pub fn add_self_hosted_token(forge: Forge, url: String, token: String) -> Result
     })
 }
 
-/// `err` as a refusal when GitHub turned the token down, which pasting the right one fixes.
-fn rejected_by_github(err: anyhow::Error) -> anyhow::Error {
-    let rejected = (err.downcast_ref::<but_github::HttpStatusError>())
-        .is_some_and(|said| said.status == reqwest::StatusCode::UNAUTHORIZED);
-    match rejected {
-        true => err.context(but_error::Context::new_static(
-            but_error::Code::PreconditionFailed,
-            "GitHub didn't accept that token. Check it's copied whole and hasn't expired.",
-        )),
-        false => err,
+/// `err` as a refusal when `forge` turned the token down, which pasting the right one fixes.
+fn rejected(forge: Forge, err: anyhow::Error) -> anyhow::Error {
+    let status = match forge {
+        Forge::GitHub => {
+            (err.downcast_ref::<but_github::HttpStatusError>()).map(|said| said.status)
+        }
+        Forge::GitLab => {
+            (err.downcast_ref::<but_gitlab::HttpStatusError>()).map(|said| said.status)
+        }
+        Forge::Bitbucket => {
+            (err.downcast_ref::<but_bitbucket::HttpStatusError>()).map(|said| said.status)
+        }
+        Forge::Azure | Forge::GitButler => None,
+    };
+    if status != Some(reqwest::StatusCode::UNAUTHORIZED) {
+        return err;
     }
+    let fix = match forge {
+        Forge::Bitbucket => "Bitbucket didn't accept that email and API token. Check both, and \
+                             that the token hasn't expired."
+            .to_owned(),
+        _ => format!(
+            "{} didn't accept that token. Check it's copied whole and hasn't expired.",
+            forge.name()
+        ),
+    };
+    err.context(but_error::Context::new(fix).with_code(but_error::Code::PreconditionFailed))
 }
 
 /// Start signing in to GitHub in the browser. Returns the code to enter there, and the
@@ -287,4 +307,37 @@ pub fn gitbutler_log_out() -> Result<()> {
     but_api::legacy::users::delete_user()?;
     super::metrics::signed_out();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use but_error::{AnyhowContextExt as _, Code};
+
+    #[test]
+    fn a_token_a_forge_turns_down_is_a_refusal_naming_it() {
+        let turned_down = |status| {
+            anyhow::Error::from(but_gitlab::HttpStatusError { status })
+                .context("Failed to get authenticated user")
+        };
+        let err = rejected(
+            Forge::GitLab,
+            turned_down(reqwest::StatusCode::UNAUTHORIZED),
+        );
+        assert_eq!(
+            err.custom_context().map(|said| said.code),
+            Some(Code::PreconditionFailed),
+            "pasting the right token fixes it: {err:#}"
+        );
+        assert!(
+            crate::backend::failure_detail(&err).starts_with("GitLab didn't accept that token"),
+            "it says which forge turned it down: {err:#}"
+        );
+        let down = rejected(Forge::GitLab, turned_down(reqwest::StatusCode::BAD_GATEWAY));
+        assert_eq!(
+            down.custom_context().map(|said| said.code),
+            None,
+            "a forge that's down isn't the token's fault"
+        );
+    }
 }
