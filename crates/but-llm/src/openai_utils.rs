@@ -18,19 +18,39 @@ pub trait OpenAIClientProvider {
     fn client(&self) -> Result<Client<OpenAIConfig>>;
 }
 
-/// `err`, with the reason of an endpoint that answers errors as `{"error": "…"}`, as
-/// GitButler's proxy does, rather than in OpenAI's shape, which async-openai can't read.
+/// The words the endpoint answered with, when async-openai can only report that the body did
+/// not decode: GitButler's proxy answers `{"error": "…"}`, a proxy or WAF in front of it
+/// answers with a page, and a failed server error carries that page as its message.
 fn readable(err: OpenAIError) -> anyhow::Error {
     #[derive(serde::Deserialize)]
     struct Said {
         error: String,
     }
-    if let OpenAIError::JSONDeserialize(_, body) = &err
-        && let Ok(Said { error }) = serde_json::from_str(body)
-    {
-        return anyhow::anyhow!("The AI provider answered: {error}");
+    let said = match &err {
+        OpenAIError::JSONDeserialize(_, body) => match serde_json::from_str(body) {
+            Ok(Said { error }) => error,
+            Err(_) => body.clone(),
+        },
+        OpenAIError::ApiError(_) => err.to_string(),
+        _ => return err.into(),
+    };
+    let said = excerpt(&said);
+    if said.is_empty() {
+        return anyhow::anyhow!("The AI provider answered with nothing");
     }
-    err.into()
+    anyhow::anyhow!("The AI provider answered: {said}")
+}
+
+/// `body` on one line, cut short enough to read in a toast.
+fn excerpt(body: &str) -> String {
+    const KEPT: usize = 200;
+    let one_line = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one_line.chars().count() <= KEPT {
+        return one_line;
+    }
+    let mut cut: String = one_line.chars().take(KEPT).collect();
+    cut.push('…');
+    cut
 }
 
 impl From<ChatMessage> for ChatCompletionRequestMessage {
@@ -277,6 +297,88 @@ mod tests {
             "The AI provider answered: 401 Unauthorized",
             "the proxy's reason, not a decoding error"
         );
+    }
+
+    #[test]
+    fn a_page_instead_of_json_says_what_it_said() {
+        let body = "<html>\n<head><title>403 Forbidden</title></head>\n<body>\n<center><h1>403 Forbidden</h1></center>\n</body>\n</html>";
+        let unread =
+            serde_json::from_str::<serde_json::Value>(body).expect_err("a page is not JSON");
+        let err = super::readable(super::OpenAIError::JSONDeserialize(unread, body.into()));
+        assert_eq!(
+            err.to_string(),
+            "The AI provider answered: <html> <head><title>403 Forbidden</title></head> <body> <center><h1>403 Forbidden</h1></center> </body> </html>",
+            "the page's own words on one line, not a decoding error"
+        );
+    }
+
+    #[test]
+    fn a_page_too_long_for_a_toast_is_cut_short() {
+        let body = "a".repeat(10_000);
+        let unread = serde_json::from_str::<serde_json::Value>(&body)
+            .expect_err("a run of letters is not JSON");
+        let err = super::readable(super::OpenAIError::JSONDeserialize(unread, body));
+        let message = err.to_string();
+        assert!(message.ends_with('…'), "a cut is visible as one");
+        assert_eq!(
+            message.chars().count(),
+            "The AI provider answered: ".chars().count() + 200 + 1,
+            "200 characters of the page, kept whole, then one ellipsis"
+        );
+    }
+
+    #[test]
+    fn a_page_with_wide_characters_is_cut_between_them() {
+        let body = "é".repeat(400);
+        let unread = serde_json::from_str::<serde_json::Value>(&body)
+            .expect_err("a run of letters is not JSON");
+        let err = super::readable(super::OpenAIError::JSONDeserialize(unread, body));
+        let message = err.to_string();
+        assert!(
+            !message.contains('\u{fffd}'),
+            "a cut inside a two-byte character would show as a replacement character"
+        );
+        assert_eq!(
+            message.chars().count(),
+            "The AI provider answered: ".chars().count() + 200 + 1,
+            "the cut counts characters, not bytes"
+        );
+    }
+
+    #[test]
+    fn a_server_error_page_is_shown_like_any_other_answer() {
+        let body = "<html>\n<head><title>502 Bad Gateway</title></head>\n<body>\n<center><h1>502 Bad Gateway</h1></center>\n</body>\n</html>";
+        let err = super::readable(super::OpenAIError::ApiError(
+            async_openai::error::ApiError {
+                message: body.into(),
+                r#type: None,
+                param: None,
+                code: None,
+            },
+        ));
+        assert_eq!(
+            err.to_string(),
+            "The AI provider answered: <html> <head><title>502 Bad Gateway</title></head> <body> <center><h1>502 Bad Gateway</h1></center> </body> </html>",
+            "async-openai hands a server error's body back verbatim as the message"
+        );
+    }
+
+    #[test]
+    fn other_errors_keep_their_own_words() {
+        let err = super::readable(super::OpenAIError::InvalidArgument("no model given".into()));
+        assert_eq!(
+            err.to_string(),
+            "invalid args: no model given",
+            "an error that is not the endpoint's answer is passed through"
+        );
+    }
+
+    #[test]
+    fn an_empty_answer_says_it_was_empty() {
+        let unread =
+            serde_json::from_str::<serde_json::Value>("").expect_err("nothing is not JSON");
+        let err = super::readable(super::OpenAIError::JSONDeserialize(unread, String::new()));
+        assert_eq!(err.to_string(), "The AI provider answered with nothing");
     }
 
     #[test]
