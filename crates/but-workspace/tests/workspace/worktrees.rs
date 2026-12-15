@@ -566,6 +566,126 @@ fn remove_with_force_overrides_an_unreadable_lock() -> Result<()> {
     Ok(())
 }
 
+/// Add a worktree on a new branch and leave it the way an interrupted removal does: its `.git`
+/// file is deleted, but another file is left in its folder and git still has it registered.
+fn half_removed_worktree(
+    repo: &gix::Repository,
+    branch: &gix::refs::FullNameRef,
+) -> Result<(bstr::BString, std::path::PathBuf)> {
+    let path = repo.common_dir().join("half-removed");
+    let name = but_workspace::worktrees::add(
+        repo,
+        &path,
+        WorktreeBranch::New {
+            name: branch,
+            base: repo.head_id()?.detach(),
+        },
+    )?;
+    std::fs::remove_file(path.join(".git"))?;
+    std::fs::write(path.join("leftover"), b"kept")?;
+    Ok((name, path))
+}
+
+/// Whether `git worktree list` has a worktree whose folder is named like the one at `path`.
+fn git_lists_worktree(repo: &gix::Repository, path: &std::path::Path) -> bool {
+    let listing = but_testsupport::git(repo)
+        .args(["worktree", "list", "--porcelain"])
+        .output()
+        .expect("git runs")
+        .stdout;
+    let folder = path.file_name().expect("named folder").as_encoded_bytes();
+    listing.lines().any(|line| {
+        line.strip_prefix(b"worktree ")
+            .is_some_and(|listed| listed.ends_with(&[b"/".as_slice(), folder].concat()))
+    })
+}
+
+#[test]
+fn remove_forgets_a_worktree_that_lost_its_git_file_and_keeps_its_files() -> Result<()> {
+    let (repo, _tmp) = writable_scenario_slow("worktree-listing");
+    let (name, path) = half_removed_worktree(&repo, "refs/heads/half-removed".try_into()?)?;
+    assert!(
+        git_lists_worktree(&repo, &path),
+        "git still has the worktree registered"
+    );
+
+    but_workspace::worktrees::remove(&repo, name.as_bstr(), false)?;
+    assert!(
+        path.join("leftover").is_file(),
+        "what was left of the folder is kept"
+    );
+    assert!(repo.worktree_proxy_by_id(name.as_bstr())?.is_none());
+    assert!(
+        !git_lists_worktree(&repo, &path),
+        "git no longer lists the worktree"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_branch_whose_worktree_removal_was_interrupted_can_be_checked_out_again() -> Result<()> {
+    let (repo, _tmp) = writable_scenario_slow("worktree-listing");
+    let branch: &gix::refs::FullNameRef = "refs/heads/half-removed".try_into()?;
+    let (name, path) = half_removed_worktree(&repo, branch)?;
+
+    but_workspace::worktrees::prune_gone(&repo, branch)?;
+    assert!(
+        path.join("leftover").is_file(),
+        "what was left of the folder is kept"
+    );
+    assert!(repo.worktree_proxy_by_id(name.as_bstr())?.is_none());
+
+    let again = repo.common_dir().join("checked-out-again");
+    let name = but_workspace::worktrees::add(&repo, &again, WorktreeBranch::Existing(branch))?;
+    let wt_repo = but_workspace::worktrees::open_worktree_repo(&repo, name.as_bstr())?;
+    assert_eq!(
+        wt_repo.head_name()?.as_ref().map(|name| name.as_ref()),
+        Some(branch)
+    );
+    Ok(())
+}
+
+#[test]
+fn folders_that_are_not_registered_worktrees_are_left_alone() -> Result<()> {
+    let (repo, tmp) = writable_scenario_slow("worktree-listing");
+
+    let stray = repo.common_dir().join("stray");
+    std::fs::create_dir(&stray)?;
+    std::fs::write(stray.join("file"), b"keep")?;
+    assert!(but_workspace::worktrees::remove(&repo, BStr::new("stray"), true).is_err());
+    assert!(
+        stray.join("file").is_file(),
+        "an unregistered folder is kept"
+    );
+
+    // A registration that points at a folder holding another repository's checkout.
+    let worktree = repo
+        .worktree_proxy_by_id(BStr::new("wt-a"))?
+        .expect("fixture worktree");
+    let elsewhere = tmp.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere)?;
+    std::fs::write(elsewhere.join(".git"), b"gitdir: /somewhere/else\n")?;
+    std::fs::write(elsewhere.join("file"), b"keep")?;
+    std::fs::write(
+        worktree.git_dir().join("gitdir"),
+        elsewhere.join(".git").as_os_str().as_encoded_bytes(),
+    )?;
+    let branch = repo
+        .worktree_proxy_by_id(BStr::new("wt-a"))?
+        .expect("fixture worktree")
+        .into_repo_with_possibly_inaccessible_worktree()?
+        .head_name()?
+        .expect("wt-a is on a branch");
+    assert!(but_workspace::worktrees::remove(&repo, BStr::new("wt-a"), true).is_err());
+    but_workspace::worktrees::prune_gone(&repo, branch.as_ref())?;
+    assert!(
+        elsewhere.join("file").is_file(),
+        "a folder whose .git file points elsewhere is kept"
+    );
+
+    Ok(())
+}
+
 #[test]
 #[ignore = "scheduling-sensitive removal stress; run explicitly with --ignored --nocapture"]
 fn remove_finishes_when_a_bounded_writer_adds_files_during_deletion() -> Result<()> {
