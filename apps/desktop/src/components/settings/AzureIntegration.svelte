@@ -12,9 +12,9 @@
 	const azureUserService = inject(AZURE_USER_SERVICE);
 	const posthog = inject(POSTHOG_WRAPPER);
 
-	const [clearAll, clearingAllResult] = azureUserService.deleteAllAzureAccounts();
 	const [storePat, storePatResult] = azureUserService.storeAzurePat;
 	const accounts = azureUserService.accounts();
+	let refetchingAccounts = $state(false);
 
 	let showingFlow = $state<"pat">();
 
@@ -29,9 +29,14 @@
 		tokenError = undefined;
 	}
 
-	async function deleteAllAzureAccounts() {
-		await clearAll();
-		startPatFlow();
+	// Loading can fail transiently, so retrying must never touch stored credentials.
+	async function refetchAccounts() {
+		refetchingAccounts = true;
+		try {
+			await accounts.result.refetch();
+		} finally {
+			refetchingAccounts = false;
+		}
 	}
 
 	function startPatFlow() {
@@ -63,10 +68,8 @@
 					{#snippet title()}
 						Failed to load Azure DevOps accounts
 					{/snippet}
-					<Button
-						style="pop"
-						onclick={deleteAllAzureAccounts}
-						loading={clearingAllResult.current.isLoading}>Try again</Button
+					<Button style="pop" onclick={refetchAccounts} loading={refetchingAccounts}
+						>Try again</Button
 					>
 				</CardGroup.Item>
 			{/snippet}
@@ -114,7 +117,8 @@
 						Requires the Code (Read & write) scope, and Build (Read) to show pipeline checks. Create
 						one under User settings → Personal access tokens in your organization.
 						<br />
-						<Link href="https://learn.microsoft.com/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate"
+						<Link
+							href="https://learn.microsoft.com/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate"
 							>Learn how on learn.microsoft.com</Link
 						>
 					{/snippet}
