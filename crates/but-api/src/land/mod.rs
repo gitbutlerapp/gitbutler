@@ -245,23 +245,138 @@ pub fn branch_land(
         branches,
         no_ff,
         ff_only,
-        LandScope::Branches { whole_stack },
+        LandScope::Branches {
+            whole_stack,
+            target: None,
+        },
+        expected_tips,
+    )
+}
+
+/// The destination and history used to prepare a landing confirmation.
+#[derive(PartialEq)]
+pub struct LandingTarget {
+    branch: String,
+    remote: Option<String>,
+    fetch_url: Option<gix::Url>,
+    push_url: Option<gix::Url>,
+    tip: gix::ObjectId,
+}
+
+impl LandingTarget {
+    /// Reject changes while the client was collecting the disclosure.
+    pub fn verify_disclosure(&self, ctx: &mut Context) -> anyhow::Result<()> {
+        if &landing_target(ctx)? != self {
+            bail_precondition!(
+                "Target changed while preparing the confirmation. Review the landing again."
+            );
+        }
+        Ok(())
+    }
+
+    pub fn display_name(&self) -> String {
+        match &self.remote {
+            Some(remote) => format!("{remote}/{}", self.branch),
+            None => self.branch.clone(),
+        }
+    }
+
+    pub fn remote(&self) -> Option<&str> {
+        self.remote.as_deref()
+    }
+    pub fn branch(&self) -> &str {
+        &self.branch
+    }
+
+    fn read(
+        repo: &gix::Repository,
+        meta: &but_core::ref_metadata::ProjectMeta,
+    ) -> anyhow::Result<Self> {
+        ensure_supported_target_upstream(meta, repo)?;
+        let branch = meta.target_ref_or_err()?.shorten().to_string();
+        let remote = meta
+            .remote_target_ref(repo)?
+            .map(|upstream| {
+                but_core::extract_remote_name_and_short_name(
+                    upstream.as_ref(),
+                    &repo.remote_names(),
+                )
+                .map(|(name, _)| name)
+                .context("Missing target fetch remote")
+            })
+            .transpose()?;
+        let config = remote
+            .as_deref()
+            .map(|name| repo.find_remote(name))
+            .transpose()?;
+        let url = |direction| config.as_ref().and_then(|r| r.url(direction)).cloned();
+        Ok(Self {
+            branch,
+            remote,
+            fetch_url: url(gix::remote::Direction::Fetch),
+            push_url: url(gix::remote::Direction::Push),
+            tip: target_tip(repo, meta)?,
+        })
+    }
+}
+
+/// Land the CLI branches against the destination used for disclosure.
+pub fn land_confirmed_branches(
+    ctx: &mut Context,
+    branches: Vec<String>,
+    no_ff: bool,
+    ff_only: bool,
+    whole_stack: bool,
+    expected_tips: Vec<gix::ObjectId>,
+    target: &LandingTarget,
+) -> anyhow::Result<BranchLandResult> {
+    land_with_scope(
+        ctx,
+        branches,
+        no_ff,
+        ff_only,
+        LandScope::Branches {
+            whole_stack,
+            target: Some(target),
+        },
         expected_tips,
     )
 }
 
 #[derive(Clone, Copy)]
 enum LandScope<'a> {
-    Branches { whole_stack: bool },
-    Selection(&'a [(String, LowerStack)], gix::ObjectId),
+    Branches {
+        whole_stack: bool,
+        target: Option<&'a LandingTarget>,
+    },
+    Selection(&'a [(String, LowerStack)], &'a LandingTarget),
 }
 
-impl LandScope<'_> {
-    fn expected_target(self) -> Option<gix::ObjectId> {
+impl<'a> LandScope<'a> {
+    fn expected_target(self) -> Option<&'a LandingTarget> {
         match self {
             Self::Selection(_, target) => Some(target),
-            Self::Branches { .. } => None,
+            Self::Branches { target, .. } => target,
         }
+    }
+
+    fn check_destination(
+        self,
+        repo: &gix::Repository,
+        meta: &but_core::ref_metadata::ProjectMeta,
+    ) -> anyhow::Result<()> {
+        if let Some(expected) = self.expected_target() {
+            let current = LandingTarget::read(repo, meta)?;
+            // The plan checks history separately so fast-forward advances are allowed.
+            if current.branch != expected.branch
+                || current.remote != expected.remote
+                || current.fetch_url != expected.fetch_url
+                || current.push_url != expected.push_url
+            {
+                bail_precondition!("Landing destination changed. Review the landing again.");
+            }
+        }
+        Ok(())
     }
 }
 
@@ -270,7 +385,7 @@ impl LandScope<'_> {
 pub fn land_selection(
     ctx: &mut Context,
     selection: &[(String, LowerStack)],
-    expected_target: gix::ObjectId,
+    expected_target: &LandingTarget,
     expected_tips: Vec<gix::ObjectId>,
 ) -> anyhow::Result<BranchLandResult> {
     land_with_scope(
@@ -341,6 +456,7 @@ fn land_with_scope(
                 }
             }
             ensure_supported_target_upstream(&ws.graph.project_meta, &repo)?;
+            scope.check_destination(&repo, &ws.graph.project_meta)?;
             let project_meta = &ws.graph.project_meta;
             match project_meta.remote_target_ref(&repo)? {
                 Some(_) => None,
@@ -411,11 +527,18 @@ fn land_with_scope(
         remote_points_at_current_repo(&repo, push_remote_url)?
     };
 
+    // Clients without a confirmation snapshot can still detect a rewind during fetch.
+    let mut previous_target = match scope.expected_target() {
+        Some(target) => Some(target.tip),
+        None => {
+            let repo = ctx.repo.get()?;
+            peel_target_tip(&repo, &fetch_remote_name, &target_branch_name)?
+        }
+    };
     // Fetch only the target's remote: landing needs a fresh target tracking ref and nothing else,
     // and an unreachable unrelated remote must not block the land.
     fetch_target_remote(ctx, &fetch_remote_name)?;
     let mut landed_branch_names = Vec::new();
-    let mut previous_target = scope.expected_target();
     let fetch_target_ref: gix::refs::FullName =
         format!("refs/remotes/{fetch_remote_name}/{target_branch_name}").try_into()?;
 
@@ -593,7 +716,11 @@ fn land_locally(
         let (repo, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
         validate_landing(&repo, &ws, branches, &target_branch_name, scope)?;
         let plan = merge::plan_land(&repo, branches, expected_tips, target_ref, no_ff, ff_only)?;
-        ensure_target_progress(&repo, scope.expected_target(), plan.target_oid)?;
+        ensure_target_progress(
+            &repo,
+            scope.expected_target().map(|t| t.tip),
+            plan.target_oid,
+        )?;
         plan
     };
     let landed = if plan.new_target_oid == plan.target_oid {
@@ -698,6 +825,7 @@ fn validate_landing(
     target_display: &str,
     scope: LandScope<'_>,
 ) -> anyhow::Result<Vec<String>> {
+    scope.check_destination(repo, &ws.graph.project_meta)?;
     let mut landed = Vec::new();
     for branch in branches {
         let lower_segments =
@@ -767,8 +895,13 @@ fn validate_landing_scope(
     // Judge "top of the stack" by position, not by names: a segment whose branch ref was deleted
     // still holds commits that "land the entire stack" would have to include.
     let covered_from_above = !scan.unnamed_upper && scan.upper_segments.iter().all(is_requested);
-    if matches!(scope, LandScope::Branches { whole_stack: true })
-        && scan.has_upper
+    if matches!(
+        scope,
+        LandScope::Branches {
+            whole_stack: true,
+            ..
+        }
+    ) && scan.has_upper
         && !covered_from_above
     {
         if let Some(top) = scan.upper_segments.first() {
@@ -784,7 +917,13 @@ fn validate_landing_scope(
         );
     }
 
-    if matches!(scope, LandScope::Branches { whole_stack: false }) {
+    if matches!(
+        scope,
+        LandScope::Branches {
+            whole_stack: false,
+            ..
+        }
+    ) {
         let unrequested_lower: Vec<&str> = scan
             .lower_segments
             .iter()
@@ -862,28 +1001,7 @@ pub struct LowerStack {
 
 /// The [`LowerStack`] landing `branch` would publish along with it.
 pub fn lower_stack(ctx: &mut Context, branch: &str) -> anyhow::Result<LowerStack> {
-    // Confirmation runs before branch_land performs its normal fetch. Recover a
-    // missing tracking ref before computing which ancestors would be published.
-    let missing_remote = {
-        let guard = ctx.exclusive_worktree_access();
-        let (repo, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
-        match ws.graph.project_meta.remote_target_ref(&repo)? {
-            Some(remote) if repo.try_find_reference(remote.as_ref())?.is_none() => {
-                let (name, _) = but_core::extract_remote_name_and_short_name(
-                    remote.as_ref(),
-                    &repo.remote_names(),
-                )
-                .context("Missing target fetch remote")?;
-                Some(name)
-            }
-            _ => None,
-        }
-    };
-    if let Some(remote) = missing_remote {
-        fetch_target_remote(ctx, &remote)?;
-        let mut guard = ctx.exclusive_worktree_access();
-        ctx.reload_repo_and_invalidate_workspace(guard.write_permission())?;
-    }
+    recover_tracking_ref(ctx)?;
     let guard = ctx.exclusive_worktree_access();
     let (repo, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
     Ok(scan_stack(&repo, &ws, branch)?
@@ -1023,9 +1141,42 @@ fn scan_stack(
 }
 
 /// Capture the target used to determine which commits a landing would publish.
-pub fn landing_target_tip(ctx: &Context) -> anyhow::Result<gix::ObjectId> {
-    let repo = ctx.repo.get()?;
-    target_tip(&repo, &ctx.project_meta()?)
+pub fn landing_target(ctx: &mut Context) -> anyhow::Result<LandingTarget> {
+    {
+        let mut guard = ctx.exclusive_worktree_access();
+        ctx.reload_repo_and_invalidate_workspace(guard.write_permission())?;
+    }
+    recover_tracking_ref(ctx)?;
+    let guard = ctx.exclusive_worktree_access();
+    let (repo, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
+    LandingTarget::read(&repo, &ws.graph.project_meta)
+}
+
+fn recover_tracking_ref(ctx: &mut Context) -> anyhow::Result<()> {
+    // Confirmation runs before branch_land performs its normal fetch. Recover a
+    // missing tracking ref before computing which ancestors would be published.
+    let missing_remote = {
+        let guard = ctx.exclusive_worktree_access();
+        let (repo, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
+        ensure_supported_target_upstream(&ws.graph.project_meta, &repo)?;
+        match ws.graph.project_meta.remote_target_ref(&repo)? {
+            Some(remote) if repo.try_find_reference(remote.as_ref())?.is_none() => {
+                let (name, _) = but_core::extract_remote_name_and_short_name(
+                    remote.as_ref(),
+                    &repo.remote_names(),
+                )
+                .context("Missing target fetch remote")?;
+                Some(name)
+            }
+            _ => None,
+        }
+    };
+    if let Some(remote) = missing_remote {
+        fetch_target_remote(ctx, &remote)?;
+        let mut guard = ctx.exclusive_worktree_access();
+        ctx.reload_repo_and_invalidate_workspace(guard.write_permission())?;
+    }
+    Ok(())
 }
 
 fn target_tip(
@@ -1255,7 +1406,13 @@ fn middle_selection_can_confirm_unnamed_ancestors_without_landing_the_top() {
             unnamed_commits: 1,
         },
     )];
-    let target = gix::ObjectId::null(gix::hash::Kind::Sha1);
+    let target = &LandingTarget {
+        branch: "main".into(),
+        remote: None,
+        fetch_url: None,
+        push_url: None,
+        tip: gix::ObjectId::null(gix::hash::Kind::Sha1),
+    };
     assert_eq!(
         validate(LandScope::Selection(&selection, target)).unwrap(),
         ["bottom"]
@@ -1268,7 +1425,11 @@ fn middle_selection_can_confirm_unnamed_ancestors_without_landing_the_top() {
         },
     )];
     assert!(validate(LandScope::Selection(&stale, target)).is_err());
-    let err = validate(LandScope::Branches { whole_stack: true }).unwrap_err();
+    let err = validate(LandScope::Branches {
+        whole_stack: true,
+        target: None,
+    })
+    .unwrap_err();
     assert!(
         err.to_string().contains("not the top of its stack"),
         "{err}"

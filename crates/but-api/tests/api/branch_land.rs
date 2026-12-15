@@ -156,17 +156,18 @@ fn deleted_merge_parent_requires_an_unnamed_commit_disclosure() -> anyhow::Resul
     set_project_target_to_feature(&repo)?;
     let tip = repo.head_id()?.detach();
     let mut ctx = but_ctx::Context::from_repo_for_testing(repo)?.with_memory_app_cache();
+    let target = but_api::land::landing_target(&mut ctx)?;
     let lower = but_api::land::lower_stack(&mut ctx, "top")?;
     assert!(lower.segments.is_empty());
     assert_eq!(lower.unnamed_commits, 1);
-    let target = but_api::land::landing_target_tip(&ctx)?;
     let undisclosed = [("top".into(), but_api::land::LowerStack::default())];
-    let err = but_api::land::land_selection(&mut ctx, &undisclosed, target, vec![tip]).unwrap_err();
+    let err =
+        but_api::land::land_selection(&mut ctx, &undisclosed, &target, vec![tip]).unwrap_err();
     assert!(
         err.to_string().contains("Review the landing again"),
         "{err}"
     );
-    but_api::land::land_selection(&mut ctx, &[("top".into(), lower)], target, vec![tip])?;
+    but_api::land::land_selection(&mut ctx, &[("top".into(), lower)], &target, vec![tip])?;
     Ok(())
 }
 
@@ -185,16 +186,17 @@ fn selection_accepts_a_disclosed_side_branch_without_making_it_a_root() -> anyho
     set_project_target_to_feature(&repo)?;
     let tip = repo.head_id()?.detach();
     let mut ctx = but_ctx::Context::from_repo_for_testing(repo)?.with_memory_app_cache();
+    let target = but_api::land::landing_target(&mut ctx)?;
     let lower = but_api::land::lower_stack(&mut ctx, "top")?;
     assert_eq!(lower.segments, ["side"]);
-    let target = but_api::land::landing_target_tip(&ctx)?;
     let undisclosed = [("top".into(), but_api::land::LowerStack::default())];
-    let err = but_api::land::land_selection(&mut ctx, &undisclosed, target, vec![tip]).unwrap_err();
+    let err =
+        but_api::land::land_selection(&mut ctx, &undisclosed, &target, vec![tip]).unwrap_err();
     assert!(
         err.to_string().contains("Review the landing again"),
         "{err}"
     );
-    but_api::land::land_selection(&mut ctx, &[("top".into(), lower)], target, vec![tip])?;
+    but_api::land::land_selection(&mut ctx, &[("top".into(), lower)], &target, vec![tip])?;
     assert_eq!(
         git().args(["rev-parse", "main"]).output()?.stdout,
         git().args(["rev-parse", &tip.to_string()]).output()?.stdout
@@ -236,22 +238,66 @@ fn selection_rejects_a_remote_rewind_before_the_first_fetch() -> anyhow::Result<
     set_project_target_to_feature(&repo)?;
     let tip = repo.head_id()?.detach();
     let mut ctx = but_ctx::Context::from_repo_for_testing(repo)?.with_memory_app_cache();
-    let target = but_api::land::landing_target_tip(&ctx)?;
+    git()
+        .args(["update-ref", "-d", "refs/remotes/origin/main"])
+        .run();
+    let target = but_api::land::landing_target(&mut ctx)?;
     let lower = but_api::land::lower_stack(&mut ctx, "top")?;
 
+    assert_eq!(target.display_name(), "origin/main");
     // Another client rewinds main without updating our tracking ref.
     let refs = || git_at_dir(remote.path()).args(["show-ref"]).output();
     git_at_dir(remote.path())
         .args(["update-ref", "refs/heads/main", "main~1"])
         .run();
     let before = refs()?.stdout;
-    assert_eq!(but_api::land::landing_target_tip(&ctx)?, target);
-    let err = but_api::land::land_selection(&mut ctx, &[("top".into(), lower)], target, vec![tip])
+    assert!(but_api::land::landing_target(&mut ctx)? == target);
+    let err = but_api::land::land_selection(&mut ctx, &[("top".into(), lower)], &target, vec![tip])
         .unwrap_err();
     assert!(
         err.to_string().contains("Target history changed"),
         "{err:#}"
     );
+    let err = but_api::land::land_confirmed_branches(
+        &mut ctx,
+        vec!["top".into()],
+        false,
+        false,
+        true,
+        vec![tip],
+        &target,
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("Target history changed"),
+        "{err:#}"
+    );
     assert_eq!(refs()?.stdout, before);
+    Ok(())
+}
+
+#[test]
+fn selection_rejects_a_different_target_at_the_same_commit() -> anyhow::Result<()> {
+    let (repo, tmp) = repo_with_feature_branch()?;
+    let git = || git_at_dir(tmp.path());
+    git().args(["branch", "--unset-upstream", "main"]).run();
+    git().args(["branch", "release", "main"]).run();
+    git().args(["checkout", "-qb", "top"]).run();
+    git().args(["commit", "--allow-empty", "-m", "top"]).run();
+    set_project_target_to_feature(&repo)?;
+    let tip = repo.head_id()?.detach();
+    let mut ctx = but_ctx::Context::from_repo_for_testing(repo)?.with_memory_app_cache();
+    let target = but_api::land::landing_target(&mut ctx)?;
+    let lower = but_api::land::lower_stack(&mut ctx, "top")?;
+    let mut meta = ctx.project_meta()?;
+    meta.target_ref = Some(but_core::ref_metadata::LocalRefName::new(
+        "refs/heads/release".try_into()?,
+    )?);
+    meta.persist(&*ctx.repo.get()?)?;
+    let before = git().args(["show-ref"]).output()?.stdout;
+    let err = but_api::land::land_selection(&mut ctx, &[("top".into(), lower)], &target, vec![tip])
+        .unwrap_err();
+    assert!(err.to_string().contains("destination changed"), "{err:#}");
+    assert_eq!(git().args(["show-ref"]).output()?.stdout, before);
     Ok(())
 }

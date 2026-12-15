@@ -13,7 +13,6 @@ pub(crate) mod messaging;
 
 use std::fmt::Write;
 
-use anyhow::Context as _;
 use but_core::ChangeId;
 use but_ctx::Context;
 
@@ -37,25 +36,13 @@ pub fn handle(
     // here so the user is never asked to confirm a land that can't happen; the API enforces it
     // again, along with the bottom-segment, conflicted-commit, and triangular-remote guards, before
     // mutating anything.
-    let (branch_names, target_display, push_remote_name, target_branch_name, tips) = {
-        let mut guard = ctx.exclusive_worktree_access();
+    let (branch_names, tips) = {
+        let guard = ctx.exclusive_worktree_access();
 
-        let local_target = {
-            let (repo, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
+        {
+            let (_, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
             but_api::land::ensure_landable_checkout(&ws)?;
-            but_api::land::ensure_supported_target_upstream(&ws.graph.project_meta, &repo)?;
-            let project_meta = &ws.graph.project_meta;
-            match project_meta.remote_target_ref(&repo)? {
-                Some(_) => None,
-                None => Some(
-                    project_meta
-                        .target_ref_or_err()?
-                        .as_local_full_name_ref()
-                        .shorten()
-                        .to_string(),
-                ),
-            }
-        };
+        }
 
         let id_map = IdMap::new_from_context(ctx, guard.read_permission(), None)?;
         let mut branch_names: Vec<String> = Vec::new();
@@ -83,50 +70,13 @@ pub fn handle(
                 .collect::<anyhow::Result<Vec<_>>>()?
         };
 
-        // Display strings for the prompt and the final report. The API recomputes the
-        // target/remote configuration internally; the CLI only needs these names to describe
-        // what's about to happen.
-        match local_target {
-            Some(local_target) => (branch_names, local_target.clone(), None, local_target, tips),
-            None => {
-                let base_branch = but_api::legacy::virtual_branches::get_base_branch_data(
-                    ctx,
-                    guard.write_permission(),
-                )?
-                .ok_or_else(|| anyhow::anyhow!("No base branch configured"))?;
-                let target_branch_name = base_branch.short_name.clone();
-                let push_remote_name = if base_branch
-                    .push_remote_name
-                    .as_ref()
-                    .context("Merging without a remote isn't supported yet")?
-                    .is_empty()
-                {
-                    base_branch
-                        .remote_name
-                        .as_ref()
-                        .context("Merging without a remote isn't supported yet")?
-                        .clone()
-                } else {
-                    base_branch
-                        .push_remote_name
-                        .as_ref()
-                        .context("Merging without a remote isn't supported yet")?
-                        .clone()
-                };
-                let target_display = format!("{push_remote_name}/{target_branch_name}");
-                (
-                    branch_names,
-                    target_display,
-                    Some(push_remote_name),
-                    target_branch_name,
-                    tips,
-                )
-            }
-        }
+        (branch_names, tips)
     };
+    let target = but_api::land::landing_target(ctx)?;
+    let target_display = target.display_name();
 
     // Publishing to a remote is hard to reverse, so it is confirmed. A local land is undoable.
-    if push_remote_name.is_some() {
+    if target.remote().is_some() {
         // The command the refusal hints at quotes the names and repeats the flags, so it lands
         // what was asked for.
         let flags = [
@@ -144,6 +94,7 @@ pub fn handle(
             .join(" ");
 
         let landings = messaging::landings(ctx, &branch_names, whole_stack)?;
+        target.verify_disclosure(ctx)?;
         messaging::confirm_direct_target_update(
             out,
             ctx,
@@ -155,7 +106,7 @@ pub fn handle(
     }
 
     // A local land is instant, so only the headline reports it.
-    if push_remote_name.is_some() {
+    if target.remote().is_some() {
         let mut progress = out.progress_channel();
         writeln!(
             progress,
@@ -165,8 +116,15 @@ pub fn handle(
     }
 
     let head_before = ctx.repo.get()?.head_name()?;
-    let result =
-        but_api::land::branch_land(ctx, branch_names.clone(), no_ff, ff_only, whole_stack, tips)?;
+    let result = but_api::land::land_confirmed_branches(
+        ctx,
+        branch_names.clone(),
+        no_ff,
+        ff_only,
+        whole_stack,
+        tips,
+        &target,
+    )?;
 
     messaging::report_land_result(
         out,
@@ -174,8 +132,8 @@ pub fn handle(
         &result,
         &branch_names,
         &target_display,
-        push_remote_name.as_deref(),
-        &target_branch_name,
+        target.remote(),
+        target.branch(),
     )?;
 
     // In single-branch mode the reconcile checks out the target (or a generated branch) once the
