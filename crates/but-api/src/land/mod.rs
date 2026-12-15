@@ -245,24 +245,30 @@ pub fn branch_land(
         branches,
         no_ff,
         ff_only,
-        &|_| whole_stack,
+        LandScope::Branches { whole_stack },
         expected_tips,
     )
 }
 
-/// Land a TUI selection with whole-stack consent limited to the disclosed roots.
+#[derive(Clone, Copy)]
+enum LandScope<'a> {
+    Branches { whole_stack: bool },
+    Selection(&'a [(String, LowerStack)]),
+}
+
+/// Land only the selected roots. The lower refs disclosed for each root may
+/// include ancestors outside the workspace, which cannot be roots themselves.
 pub fn land_selection(
     ctx: &mut Context,
-    branches: Vec<String>,
-    whole_stacks: &[String],
+    selection: &[(String, LowerStack)],
     expected_tips: Vec<gix::ObjectId>,
 ) -> anyhow::Result<BranchLandResult> {
     land_with_scope(
         ctx,
-        branches,
+        selection.iter().map(|(name, _)| name.clone()).collect(),
         false,
         false,
-        &|name| whole_stacks.iter().any(|root| root == name),
+        LandScope::Selection(selection),
         expected_tips,
     )
 }
@@ -272,7 +278,7 @@ fn land_with_scope(
     branches: Vec<String>,
     no_ff: bool,
     ff_only: bool,
-    whole_stack: &dyn Fn(&str) -> bool,
+    scope: LandScope<'_>,
     expected_tips: Vec<gix::ObjectId>,
 ) -> anyhow::Result<BranchLandResult> {
     if no_ff && ff_only {
@@ -312,6 +318,18 @@ fn land_with_scope(
             ctx.reload_repo_and_invalidate_workspace(guard.write_permission())?;
             let (repo, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
             ensure_landable_checkout(&ws)?;
+            // Reject invalid roots before contacting a remote. Reachability still
+            // needs the freshly fetched target and is checked again below.
+            for branch in &branches {
+                if !ws
+                    .segments()
+                    .any(|segment| segment_short_name(segment).as_ref() == Some(branch))
+                {
+                    bail_precondition!(
+                        "Refusing to land `{branch}`: it is not in the workspace. Apply or check out the branch first."
+                    );
+                }
+            }
             ensure_supported_target_upstream(&ws.graph.project_meta, &repo)?;
             let project_meta = &ws.graph.project_meta;
             match project_meta.remote_target_ref(&repo)? {
@@ -328,7 +346,7 @@ fn land_with_scope(
                 local_target,
                 no_ff,
                 ff_only,
-                whole_stack,
+                scope,
             );
         }
         crate::legacy::virtual_branches::get_base_branch_data(ctx, guard.write_permission())?
@@ -394,7 +412,7 @@ fn land_with_scope(
     // the user did not opt into, and never publish conflicted commits onto the target. Every branch
     // is validated before anything mutates, and the names being landed are captured now: their
     // remote copies are deleted after a successful land.
-    let mut landed_branch_names = validate_landing(ctx, &branches, &target_display, whole_stack)?;
+    let mut landed_branch_names = validate_landing(ctx, &branches, &target_display, scope)?;
     // Landing the target branch's own name must never delete the target on the remote.
     landed_branch_names.retain(|name| *name != target_branch_name);
 
@@ -557,11 +575,11 @@ fn land_locally(
     target: but_core::ref_metadata::LocalRefName,
     no_ff: bool,
     ff_only: bool,
-    whole_stack: &dyn Fn(&str) -> bool,
+    scope: LandScope<'_>,
 ) -> anyhow::Result<BranchLandResult> {
     let target_ref = target.as_local_full_name_ref();
     let target_branch_name = target_ref.shorten().to_string();
-    validate_landing(ctx, branches, &target_branch_name, whole_stack)?;
+    validate_landing(ctx, branches, &target_branch_name, scope)?;
 
     let mut guard = ctx.exclusive_worktree_access();
     let plan = {
@@ -667,12 +685,11 @@ fn validate_landing(
     ctx: &mut Context,
     branches: &[String],
     target_display: &str,
-    whole_stack: &dyn Fn(&str) -> bool,
+    scope: LandScope<'_>,
 ) -> anyhow::Result<Vec<String>> {
     let mut landed = Vec::new();
     for branch in branches {
-        let lower_segments =
-            validate_branch_landing(ctx, branch, branches, target_display, whole_stack(branch))?;
+        let lower_segments = validate_branch_landing(ctx, branch, branches, target_display, scope)?;
         for name in std::iter::once(branch.clone()).chain(lower_segments) {
             if !landed.contains(&name) {
                 landed.push(name);
@@ -702,12 +719,32 @@ fn validate_branch_landing(
     branch: &str,
     requested: &[String],
     target_display: &str,
-    whole_stack: bool,
+    scope: LandScope<'_>,
 ) -> anyhow::Result<Vec<String>> {
     let Some(scan) = scan_stack(ctx, branch)? else {
         bail_precondition!(
             "Refusing to land `{branch}`: it is not in the workspace. Apply or check out the branch first."
         );
+    };
+    let whole_stack = match scope {
+        LandScope::Branches { whole_stack } => whole_stack,
+        LandScope::Selection(selection) => {
+            let (_, disclosed) = selection
+                .iter()
+                .find(|(name, _)| name == branch)
+                .context("Missing landing disclosure")?;
+            if scan.unnamed_below_commits != disclosed.unnamed_commits
+                || scan
+                    .lower_segments
+                    .iter()
+                    .any(|name| !disclosed.segments.contains(name))
+            {
+                bail_precondition!(
+                    "The branches below `{branch}` changed. Review the landing again."
+                );
+            }
+            disclosed.unnamed_commits > 0
+        }
     };
     let is_requested = |name: &String| requested.contains(name);
 
@@ -728,7 +765,7 @@ fn validate_branch_landing(
         );
     }
 
-    if !whole_stack {
+    if matches!(scope, LandScope::Branches { whole_stack: false }) {
         let unrequested_lower: Vec<&str> = scan
             .lower_segments
             .iter()
@@ -892,14 +929,18 @@ fn scan_stack(ctx: &mut Context, branch: &str) -> anyhow::Result<Option<StackSca
             .as_ref()
             .map(|target| target.as_local_full_name_ref().shorten().to_string());
         for name in graph_local_branches(&ws.graph) {
-            // A branch on the tip itself, like an empty segment stacked above it, publishes
-            // nothing the branch doesn't.
+            // Equal tips do not establish direction. Only a lower segment in
+            // this lane is included, never an empty upper branch or a peer.
             if name == branch || target_branch.as_deref() == Some(name.as_str()) {
                 continue;
             }
-            if peel_ref(&repo, &format!("refs/heads/{name}"))?
-                .is_some_and(|tip| published.first() != Some(&tip) && published_ids.contains(&tip))
-            {
+            if peel_ref(&repo, &format!("refs/heads/{name}"))?.is_some_and(|tip| {
+                published_ids.contains(&tip)
+                    && (published.first() != Some(&tip)
+                        || segments[pos + 1..]
+                            .iter()
+                            .any(|segment| segment_short_name(segment).as_ref() == Some(&name)))
+            }) {
                 lower_segments.push(name);
             }
         }

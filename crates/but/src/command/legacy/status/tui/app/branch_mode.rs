@@ -264,28 +264,28 @@ impl App {
             }
         };
 
-        // Pin local tips before discovering which ancestors need to be requested.
-        // A concurrent commit must not be accepted against the old disclosure.
-        let local_tips = {
+        // Pin the selected tips before disclosure so a concurrent commit cannot
+        // be accepted against the old ancestry.
+        let selected_tips = {
             let _guard = ctx.exclusive_worktree_access();
             let repo = ctx.repo.get()?;
-            let refs = repo.references()?;
-            refs.local_branches()?
-                .map(|reference| {
-                    let reference = reference?;
-                    let name = reference.name().shorten().to_string();
-                    anyhow::Ok((name, reference.into_fully_peeled_id()?.detach()))
+            branch_names
+                .iter()
+                .map(|name| {
+                    let reference = repo.find_reference(&format!("refs/heads/{name}"))?;
+                    anyhow::Ok((name.clone(), reference.into_fully_peeled_id()?.detach()))
                 })
                 .collect::<anyhow::Result<std::collections::HashMap<_, _>>>()?
         };
         let landings = messaging::landings(ctx, &branch_names, true)?;
         let warning = messaging::direct_target_update_warning(ctx, &landings, &target_display)?;
 
-        let (land_names, whole_stacks) = landing_roots(&landings);
+        let selection = landing_roots(&landings);
+        let land_names: Vec<_> = selection.iter().map(|(name, _)| name.clone()).collect();
         let tips = land_names
             .iter()
             .map(|name| {
-                local_tips
+                selected_tips
                     .get(name)
                     .copied()
                     .with_context(|| format!("Branch {name} not found"))
@@ -299,12 +299,7 @@ impl App {
         let branch_names = land_names;
 
         let confirm = Confirm::new_wrapped(body, self.theme, move |ctx, messages| {
-            let result = but_api::land::land_selection(
-                ctx,
-                branch_names.clone(),
-                &whole_stacks,
-                tips.clone(),
-            )?;
+            let result = but_api::land::land_selection(ctx, &selection, tips.clone())?;
             let text = match result.landed {
                 but_api::land::BranchLandKind::AlreadyIntegrated => {
                     format!("Already on {target_display}: {}", branch_names.join(", "))
@@ -546,37 +541,19 @@ impl FuzzyPickerItem for SwitchBranchItem {
     }
 }
 
-fn landing_roots(landings: &[messaging::Landing]) -> (Vec<String>, Vec<String>) {
-    // Only a root with anonymous ancestors needs whole-stack permission.
-    // Its lower refs stay in the disclosure but must not be submitted as
-    // independent roots, even if the user also marked them.
-    let covered = |name: &str| {
-        landings.iter().any(|landing| {
-            landing.lower.unnamed_commits > 0
-                && landing.lower.segments.iter().any(|lower| lower == name)
+fn landing_roots(landings: &[messaging::Landing]) -> Vec<(String, but_api::land::LowerStack)> {
+    // A covering whole-stack root already includes its marked lower branches.
+    // Unmarked ancestors are disclosed, but never submitted as extra roots.
+    landings
+        .iter()
+        .filter(|candidate| {
+            !landings.iter().any(|landing| {
+                landing.lower.unnamed_commits > 0
+                    && landing.lower.segments.contains(&candidate.branch)
+            })
         })
-    };
-    let mut whole_stacks = Vec::new();
-    let mut land_names = Vec::new();
-    for landing in landings {
-        if covered(&landing.branch) {
-            continue;
-        }
-        if landing.lower.unnamed_commits > 0 {
-            whole_stacks.push(landing.branch.clone());
-        } else {
-            for name in landing.lower.segments.iter().rev() {
-                if !covered(name) && !land_names.contains(name) {
-                    land_names.push(name.clone());
-                }
-            }
-        }
-        if !land_names.contains(&landing.branch) {
-            land_names.push(landing.branch.clone());
-        }
-    }
-
-    (land_names, whole_stacks)
+        .map(|landing| (landing.branch.clone(), landing.lower.clone()))
+        .collect()
 }
 
 #[test]
@@ -588,11 +565,15 @@ fn landing_roots_keep_whole_stack_consent_local_to_the_covering_top() {
             unnamed_commits,
         },
     };
-    let (roots, whole) = landing_roots(&[
+    let roots = landing_roots(&[
         landing("bottom", &[], 0),
         landing("top", &["bottom"], 1),
         landing("middle", &["base"], 0),
     ]);
-    assert_eq!(roots, ["top", "base", "middle"]);
-    assert_eq!(whole, ["top"]);
+    assert_eq!(roots.len(), 2);
+    assert_eq!(roots[0].0, "top");
+    assert_eq!(roots[0].1.unnamed_commits, 1);
+    assert_eq!(roots[1].0, "middle");
+    assert_eq!(roots[1].1.segments, ["base"]);
+    assert_eq!(roots[1].1.unnamed_commits, 0);
 }
