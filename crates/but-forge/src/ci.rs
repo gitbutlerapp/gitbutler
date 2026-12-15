@@ -246,11 +246,7 @@ fn ci_checks_for_ref(
             Ok(checks.map(|checks| {
                 checks
                     .into_iter()
-                    .map(|check| {
-                        let mut ci_check = CiCheck::from(check);
-                        ci_check.reference = reference_for_checks.to_string();
-                        ci_check
-                    })
+                    .map(|check| CiCheck::from_azure(check, reference_for_checks.clone()))
                     .collect()
             }))
         }
@@ -540,8 +536,10 @@ impl From<but_bitbucket::BitbucketBuildStatus> for CiCheck {
     }
 }
 
-impl From<but_azure::AzureCheck> for CiCheck {
-    fn from(check: but_azure::AzureCheck) -> Self {
+impl CiCheck {
+    /// The cache keys checks by `id` across all references, while Azure statuses
+    /// belong to a commit that several branches can share, so the reference is part of the id.
+    fn from_azure(check: but_azure::AzureCheck, reference: String) -> Self {
         use but_azure::AzureCheckState as State;
 
         let parse = |s: Option<&str>| {
@@ -567,7 +565,10 @@ impl From<but_azure::AzureCheck> for CiCheck {
 
         let url = check.url.unwrap_or_default();
         CiCheck {
-            id: but_azure::stable_id_hash(&format!("{}\u{1f}{}", check.commit_hash, check.key)),
+            id: but_azure::stable_id_hash(&format!(
+                "{reference}\u{1f}{}\u{1f}{}",
+                check.commit_hash, check.key
+            )),
             name: check.name,
             output: CiOutput {
                 summary: check.description.unwrap_or_default(),
@@ -580,7 +581,7 @@ impl From<but_azure::AzureCheck> for CiCheck {
             html_url: url.clone(),
             details_url: url,
             pull_requests: Vec::new(),
-            reference: String::new(), // Will be set by the caller
+            reference,
             last_sync_at: chrono::Local::now().naive_local(),
         }
     }
@@ -740,6 +741,31 @@ mod tests {
             cached_ids(&db),
             vec![1],
             "a fork review's checks, fetched by its head commit, must be found by its branch"
+        );
+    }
+
+    #[test]
+    fn azure_check_ids_differ_between_branches_sharing_a_commit() {
+        let check = || but_azure::AzureCheck {
+            key: "status/ci\u{1f}build".into(),
+            name: "build".into(),
+            description: None,
+            state: but_azure::AzureCheckState::Succeeded,
+            url: None,
+            commit_hash: "deadbeef".into(),
+            started_at: None,
+            completed_at: None,
+        };
+        let first = CiCheck::from_azure(check(), "refs/heads/a".into());
+        let second = CiCheck::from_azure(check(), "refs/heads/b".into());
+
+        assert_ne!(
+            first.id, second.id,
+            "the cache's ids are unique across references, so a shared status needs one per branch"
+        );
+        assert_eq!(
+            first.id,
+            CiCheck::from_azure(check(), "refs/heads/a".into()).id
         );
     }
 }
