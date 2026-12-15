@@ -122,7 +122,12 @@
 		if (!polled) return;
 
 		isClosed = !!polled.closedAt;
-		elapsedMs = Date.now() - Date.parse(polled.modifiedAt);
+		// Some forges (Azure DevOps) don't report modification times; an unparsable
+		// age would select the slowest schedule, so fall back to creation, then "now".
+		const touchedAt = [polled.modifiedAt, polled.createdAt]
+			.map((timestamp) => Date.parse(timestamp))
+			.find((parsed) => Number.isFinite(parsed));
+		elapsedMs = touchedAt === undefined ? 0 : Date.now() - touchedAt;
 	});
 	const repoQuery = $derived(repoInfoEnabled ? repoService.getInfo(projectId) : undefined);
 	const repoInfo = $derived(repoQuery?.response);
