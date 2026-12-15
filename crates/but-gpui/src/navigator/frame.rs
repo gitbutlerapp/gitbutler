@@ -286,6 +286,7 @@ impl Navigator {
             moving,
             drawer,
             first_hit,
+            hits,
             ..
         } = self.rows_now(cx);
         self.built.moving = moving;
@@ -293,6 +294,8 @@ impl Navigator {
         self.built.guides = guides;
         self.built.tips = tips;
         self.first_hit = first_hit;
+        self.found = hits;
+        self.terms = self.filter_terms(cx);
     }
 
     /// The rows as they're built now, any fold that opened or shut since they were last built

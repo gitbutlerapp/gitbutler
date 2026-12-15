@@ -133,7 +133,7 @@ impl Tag {
 /// The button after a [`filter_input`]'s field whose menu picks what the list shows, as the
 /// `menu` of React's `FilterInput`: whose branches, how recent, which kinds of operation. A ghost
 /// icon button with the mixer glyph, named by `label`, pressed while `narrowed`, those picks
-/// leaving some of the list out. The field leads with the filter glyph, for words typed, so the
+/// leaving some of the list out. The field leads with the magnifier, for words typed, so the
 /// two never show one glyph for two things. The host opens the menu `on_click`.
 pub fn filter_menu(
     id: impl Into<ElementId>,

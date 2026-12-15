@@ -330,6 +330,8 @@ pub(super) struct Rows {
     outer: Vec<f32>,
     /// The first item the filter found, which Enter in it selects.
     pub(super) first_hit: Option<Selection>,
+    /// How many items the filter found, which its field shows.
+    pub(super) hits: usize,
     pub(super) drawer: Drawer,
     /// How tall an item's row is, as the density has it, which a fold that moves counts by.
     pub(super) row: f32,
@@ -541,6 +543,7 @@ impl Rows {
         if hit && self.first_hit.is_none() {
             self.first_hit = Some(item.clone());
         }
+        self.hits += usize::from(hit);
         self.push(Row::Item(item));
     }
 
@@ -881,6 +884,7 @@ impl Navigator {
         {
             rows.first_hit = Some(first.clone());
         }
+        rows.hits += listed.len();
         rows.drawer = Drawer {
             listed: listed.len(),
             total,
@@ -1515,6 +1519,42 @@ pub(super) fn matches(terms: &[String], held: u64, own: u64) -> bool {
     own != 0 && held | own == u64::MAX >> (64 - terms.len())
 }
 
+/// Where `name` holds any of `terms` (lowercase), in any case, as byte ranges of it to
+/// underline: every place each is, those that overlap or touch joined.
+pub(super) fn found_in_name(terms: &[String], name: &str) -> Vec<Range<usize>> {
+    let mut found: Vec<Range<usize>> = (name.char_indices())
+        .flat_map(|(at, _)| {
+            let rest = name.get(at..).unwrap_or_default();
+            (terms.iter()).filter_map(move |term| Some(at..at + lead(rest, term)?))
+        })
+        .collect();
+    found.sort_by_key(|range| range.start);
+    let mut joined: Vec<Range<usize>> = Vec::new();
+    for range in found {
+        match joined.last_mut() {
+            Some(last) if last.end >= range.start => last.end = last.end.max(range.end),
+            _ => joined.push(range),
+        }
+    }
+    joined
+}
+
+/// How many bytes at the start of `text` spell `term` (lowercase), in any case, if they do.
+fn lead(text: &str, term: &str) -> Option<usize> {
+    let mut term = term.chars().peekable();
+    for (at, c) in text.char_indices() {
+        for lower in c.to_lowercase() {
+            if term.next() != Some(lower) {
+                return None;
+            }
+        }
+        if term.peek().is_none() {
+            return Some(at + c.len_utf8());
+        }
+    }
+    None
+}
+
 /// Whether `text` holds `term` (lowercase), in any case; without allocating for ASCII text,
 /// as most names and titles are, since the filter looks through every commit on each key.
 fn holds(text: &str, term: &str) -> bool {
@@ -1562,7 +1602,7 @@ mod active_first_tests {
 
 #[cfg(test)]
 mod filter_tests {
-    use super::{found, holds, matches};
+    use super::{found, found_in_name, holds, matches};
 
     #[test]
     fn a_row_matches_with_what_holds_it() {
@@ -1585,6 +1625,34 @@ mod filter_tests {
         assert!(
             holds("Über die Karte", "über"),
             "non-ASCII text folds case too"
+        );
+    }
+    #[test]
+    fn a_name_underlines_every_place_it_has_the_words() {
+        let terms = ["al".to_owned(), "ber".to_owned()];
+        let name = "berlin-brutalism";
+        let found: Vec<&str> = (found_in_name(&terms, name).into_iter())
+            .filter_map(|range| name.get(range))
+            .collect();
+        assert_eq!(
+            found,
+            ["ber", "al"],
+            "each word wherever it is, in the name's order"
+        );
+        let found = found_in_name(&["ll".to_owned()], "Allllow");
+        assert_eq!(
+            (found.len(), found.first()),
+            (1, Some(&(1..5))),
+            "places that overlap or touch join into one"
+        );
+        let name = "Die Über-Karte";
+        let found: Vec<&str> = (found_in_name(&["über".to_owned()], name).into_iter())
+            .filter_map(|range| name.get(range))
+            .collect();
+        assert_eq!(
+            found,
+            ["Über"],
+            "case folds beyond ASCII, by the name's own bytes"
         );
     }
 }

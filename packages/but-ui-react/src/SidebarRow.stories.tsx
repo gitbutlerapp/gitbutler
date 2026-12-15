@@ -1664,6 +1664,31 @@ export const NoCommits = meta.story({
 });
 
 /**
+ * The tree while a filter lists what it finds, here "al": each row's name underlines wherever it
+ * has the words typed, as a `FileList` underlines its finds. A branch shown only because a commit
+ * under it matched underlines nothing.
+ */
+export const Filtered = meta.story({
+	render: () => (
+		<RepoCard
+			label="berlin-brutalism"
+			header={<RepoItem name="berlin-brutalism" folded={false} found={[[11, 13]]} />}
+		>
+			<BranchItem
+				title="Sidebar empty states: quiet lines"
+				pr={{ number: 17595, state: "open" }}
+				folded={false}
+			/>
+			<CommitItem
+				message="feat(gpui): quiet, left-aligned sidebar empty states"
+				pushed={false}
+				found={[[24, 26]]}
+			/>
+		</RepoCard>
+	),
+});
+
+/**
  * Nothing applied: one quiet line, with branches to apply or without. Applying one is the Branches
  * page's job, not the card's.
  */

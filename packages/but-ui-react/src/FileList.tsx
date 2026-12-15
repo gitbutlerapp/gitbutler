@@ -17,6 +17,7 @@ import { FileIcon } from "./FileIcon.tsx";
 import { FileStatusBadge, type FileStatusType } from "./FileStatusBadge.tsx";
 import { FolderIcon } from "./FolderIcon.tsx";
 import { Icon } from "./Icon.tsx";
+import { marked, type Ranges } from "./marked.tsx";
 import { ScrollArea } from "./ScrollArea.tsx";
 import { Tooltip } from "./Tooltip.tsx";
 import styles from "./FileList.module.css";
@@ -133,7 +134,7 @@ export const FileList: FC<
 									? undefined
 									: { paddingInlineEnd: `calc(${found.length}ch + 8px)` }
 							}
-							icon={<Icon name="filter" />}
+							icon={<Icon name="search" />}
 							aria-label="Filter files"
 							placeholder="Filter files"
 							value={shownValue}
@@ -163,11 +164,11 @@ export const FileList: FC<
 								aria-label={filter ? "Close files filter" : "Filter files"}
 								onClick={filter ? filter.onClose : onOpenFilter}
 							>
-								{/* The filter glyph becomes the cross: the icon crossfade from motion.md. */}
+								{/* The magnifier becomes the cross: the icon crossfade from motion.md. */}
 								<span className={styles.toggleIcons}>
 									{/* Wrapped, so the fade isn't overruled by the button's own icon opacity. */}
 									<span className={classes(styles.toggleIcon, filtering && styles.toggleIconGone)}>
-										<Icon name="filter" />
+										<Icon name="search" />
 									</span>
 									<span className={classes(styles.toggleIcon, !filtering && styles.toggleIconGone)}>
 										<Icon name="cross" />
@@ -198,29 +199,6 @@ export const FileList: FC<
 			</ScrollArea>
 		</div>
 	);
-};
-
-type Ranges = ReadonlyArray<readonly [start: number, end: number]>;
-
-/** `text` with the letters `found` covers underlined; `offset` is where `text` starts in what was
- * matched. */
-const marked = (text: string, found: Ranges | undefined, offset = 0): ReactNode => {
-	if (found === undefined || found.length === 0) return text;
-	const parts: Array<ReactNode> = [];
-	let at = 0;
-	for (const [start, end] of found) {
-		const [from, to] = [Math.max(start - offset, at), Math.min(end - offset, text.length)];
-		if (to <= from) continue;
-		if (from > at) parts.push(text.slice(at, from));
-		parts.push(
-			<span key={from} className={styles.match}>
-				{text.slice(from, to)}
-			</span>,
-		);
-		at = to;
-	}
-	if (at < text.length) parts.push(text.slice(at));
-	return parts;
 };
 
 /** A row's folder, cut in the middle where the row is short of room, at the characters the GPUI
