@@ -83,3 +83,36 @@ fn long_land_confirmation_scrolls() {
         .assert_rendered_contains("Land A onto")
         .assert_rendered_not_contains("This lands A");
 }
+
+#[test]
+fn confirming_a_marked_middle_branch_lands_its_ancestors_and_resets_selection() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings(
+        "one-stack-three-dependent-branches",
+    );
+    env.setup_metadata(&["A", "B", "C"]);
+    // A local target exercises confirmation and reconciliation without a remote.
+    env.invoke_git("branch --unset-upstream main");
+    let bottom = env.invoke_git("rev-parse A");
+    let middle = env.invoke_git("rev-parse B");
+    let upper = env.invoke_git("rev-parse C");
+    let mut tui = test_status_tui(env);
+    tui.input('g');
+    tui.input(Shift('j'));
+    tui.input(Shift('j'));
+    tui.input(' ').assert_marks_count_eq(1);
+    tui.input('b');
+    tui.input(Shift('l'))
+        .assert_rendered_contains("Land B onto")
+        .assert_rendered_contains("(A)");
+    let result = tui
+        .input('y')
+        .assert_marks_count_eq(0)
+        .assert_rendered_contains("[C]");
+    assert!(matches!(
+        &*result.app().mode,
+        super::super::mode::Mode::Normal(_)
+    ));
+    assert_eq!(tui.env().invoke_git("rev-parse main"), middle);
+    assert_eq!(tui.env().invoke_git("rev-parse main^"), bottom);
+    assert_eq!(tui.env().invoke_git("rev-parse C"), upper);
+}
