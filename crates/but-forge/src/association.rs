@@ -96,6 +96,27 @@ pub fn without_unrelated_forks(
     reviews
 }
 
+/// All open reviews whose source branch could be on this remote. Deleting
+/// a branch can close several reviews targeting different base branches.
+pub fn open_reviews_for_remote(
+    db: &but_db::DbHandle,
+    repo: &gix::Repository,
+    remote: &str,
+) -> anyhow::Result<Vec<ForgeReview>> {
+    let Some((_, repos)) = remote_repos(repo)
+        .into_iter()
+        .find(|(name, _)| name == remote)
+    else {
+        return Ok(Vec::new());
+    };
+    let mut reviews = crate::list_cached_forge_reviews(db)?;
+    let mut forks = HashMap::new();
+    reviews.retain(|review| {
+        review.is_open() && remote_may_have(fork_repo(review, &mut forks).as_ref(), &repos)
+    });
+    Ok(reviews)
+}
+
 /// Each remote of `repo` by name, with the forge repositories it fetches from and
 /// pushes to, as a remote can fetch from one repository and push to a fork.
 fn remote_repos(repo: &gix::Repository) -> Vec<(String, Vec<crate::ForgeRepoInfo>)> {
@@ -261,6 +282,36 @@ mod tests {
     fn closed(mut review: ForgeReview) -> ForgeReview {
         review.closed_at = Some("2026-01-01T00:00:00Z".to_string());
         review
+    }
+
+    #[test]
+    fn landing_reviews_exclude_settled_and_unrelated_fork_heads() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut repo = gix::init(tmp.path())?;
+        {
+            let mut config = repo.config_snapshot_mut();
+            config.set_raw_value("remote.origin.url", "https://github.com/team/project.git")?;
+            config.set_raw_value("remote.fork.url", "https://github.com/other/project.git")?;
+        }
+        let mut db = but_db::DbHandle::new_in_directory(tmp.path())?;
+        let mut fork = from_fork(review(4, "side"));
+        fork.repository_https_url = Some("https://github.com/other/project.git".into());
+        for item in [
+            review(1, "side"),
+            closed(review(2, "side")),
+            merged(review(3, "side")),
+            fork,
+            review(5, "side"),
+        ] {
+            crate::cache_review(&mut db, &item)?;
+        }
+        let mut numbers: Vec<_> = super::open_reviews_for_remote(&db, &repo, "origin")?
+            .into_iter()
+            .map(|review| review.number)
+            .collect();
+        numbers.sort_unstable();
+        assert_eq!(numbers, [1, 5]);
+        Ok(())
     }
 
     #[test]

@@ -295,8 +295,7 @@ pub(crate) fn direct_target_update_warning(
         .collect::<Vec<_>>()
         .join(", ");
     Ok(format!(
-        "{action} This closes open pull request(s) {prs}: their remote branches are deleted after \
-         landing."
+        "{action} Deleting landed remote branches may close open pull request(s) {prs}."
     ))
 }
 
@@ -352,48 +351,58 @@ pub(super) fn confirm_direct_target_update(
     Ok(())
 }
 
-/// The open pull-request numbers attached to the landed branches or any of the segments landing
-/// with them. Landing deletes each landed branch's remote copy, which closes the attached reviews
-/// on the forge, so all are surfaced.
-///
-/// Only applied workspace segments can land, so this reads the forge review associations that
-/// `head_info` projects onto the workspace segments instead of computing the repository-wide
-/// branch listing. Only open reviews are surfaced: a segment's number can also be settled
-/// display identity (a landed review), which landing cannot close.
-fn attached_pr_numbers(
-    ctx: &Context,
-    landings: &[Landing],
-) -> anyhow::Result<Vec<(String, usize)>> {
-    let landed = |name: &str| {
-        landings.iter().any(|landing| {
-            landing.branch == name || landing.lower.segments.iter().any(|lower| lower == name)
-        })
+/// Cleanup can delete same-named remote branches outside applied stacks, including
+/// graph ancestors and linked worktrees. Match the disclosed names against the
+/// target remote's cached reviews, independent of workspace display metadata.
+fn attached_pr_numbers(ctx: &Context, landings: &[Landing]) -> anyhow::Result<Vec<(String, i64)>> {
+    let repo = ctx.repo.get()?;
+    let Some(target) = ctx.project_meta()?.remote_target_ref(&repo)? else {
+        return Ok(Vec::new());
     };
-    let info = but_api::legacy::workspace::head_info(ctx)?;
-    let open_reviews = but_api::legacy::forge::open_review_numbers(ctx)?;
-    // A segment shared between stacks is listed once per stack; dedup so the warning doesn't
-    // repeat it.
-    let mut seen = std::collections::HashSet::new();
-    Ok(info
-        .stacks
+    let (remote, _) =
+        but_core::extract_remote_name_and_short_name(target.as_ref(), &repo.remote_names())
+            .ok_or_else(|| anyhow::anyhow!("Could not determine the target upstream's remote"))?;
+    let db = ctx.db.get_cache()?;
+    let reviews = but_forge::open_reviews_for_remote(&db, &repo, &remote)?;
+    Ok(landed_reviews(
+        landings,
+        reviews
+            .into_iter()
+            .map(|review| (review.source_branch, review.number)),
+    ))
+}
+
+fn landed_reviews(
+    landings: &[Landing],
+    reviews: impl Iterator<Item = (String, i64)>,
+) -> Vec<(String, i64)> {
+    let names: std::collections::HashSet<_> = landings
         .iter()
-        .flat_map(|stack| &stack.segments)
-        .filter_map(|segment| {
-            let ref_name = &segment.ref_info.as_ref()?.ref_name;
-            if ref_name.category() != Some(gix::refs::Category::LocalBranch) {
-                return None;
-            }
-            let name = ref_name.shorten();
-            let name = std::str::from_utf8(name.as_ref()).ok()?;
-            if !landed(name) {
-                return None;
-            }
-            let pr = segment.metadata.as_ref()?.review.pull_request?;
-            if !open_reviews.contains(&(pr as i64)) {
-                return None;
-            }
-            Some((name.to_string(), pr))
-        })
-        .filter(|(name, _)| seen.insert(name.clone()))
-        .collect())
+        .flat_map(|landing| std::iter::once(&landing.branch).chain(&landing.lower.segments))
+        .collect();
+    let mut attached: Vec<_> = reviews.filter(|(name, _)| names.contains(name)).collect();
+    attached.sort_unstable();
+    attached.dedup();
+    attached
+}
+
+#[test]
+fn warnings_include_all_reviews_on_disclosed_ancestors_once() {
+    let landing = |branch: &str| Landing {
+        branch: branch.into(),
+        lower: but_api::land::LowerStack {
+            segments: vec!["side".into()],
+            unnamed_commits: 0,
+        },
+    };
+    let reviews = [
+        ("side".into(), 4),
+        ("other".into(), 7),
+        ("side".into(), 2),
+        ("top".into(), 6),
+    ];
+    assert_eq!(
+        landed_reviews(&[landing("top"), landing("second")], reviews.into_iter()),
+        [("side".into(), 2), ("side".into(), 4), ("top".into(), 6)]
+    );
 }
