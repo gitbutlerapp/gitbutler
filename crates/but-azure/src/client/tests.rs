@@ -216,6 +216,24 @@ fn open_pull_requests_with_conflicts_or_drafts_are_not_mergeable() {
 
 #[test]
 fn reruns_do_not_hide_a_failed_pipeline_on_the_next_page() -> Result<()> {
+    let checks = paginated_builds(2, false)?;
+    assert_eq!(checks.len(), 2);
+    assert_eq!(checks[0].key, "build/102");
+    assert_eq!(checks[1].state, AzureCheckState::Failed);
+    Ok(())
+}
+
+#[test]
+fn build_page_limit_preserves_results_and_marks_them_incomplete() -> Result<()> {
+    let checks = paginated_builds(MAX_PAGES, true)?;
+    assert_eq!(checks.len(), 3);
+    assert_eq!(checks[0].state, AzureCheckState::Succeeded);
+    assert_eq!(checks[1].state, AzureCheckState::Failed);
+    assert_eq!(checks[2].state, AzureCheckState::Unknown);
+    Ok(())
+}
+
+fn paginated_builds(pages: usize, more: bool) -> Result<Vec<AzureCheck>> {
     use std::{
         io::{BufRead, BufReader, Write},
         net::TcpListener,
@@ -228,12 +246,15 @@ fn reruns_do_not_hide_a_failed_pipeline_on_the_next_page() -> Result<()> {
         .timeout(Duration::from_secs(5))
         .build()?;
     let server = std::thread::spawn(move || -> Result<()> {
-        for page in 0..2 {
+        for page in 0..pages {
             let (mut socket, _) = listener.accept()?;
             socket.set_read_timeout(Some(Duration::from_secs(5)))?;
             let mut lines = BufReader::new(&socket).lines();
             let request = lines.next().unwrap()?;
-            assert_eq!(request.contains("continuationToken=next"), page == 1);
+            assert!(request.contains("minTime=2026-01-01T00%3A00%3A00Z"));
+            if page > 0 {
+                assert!(request.contains(&format!("continuationToken={page}")));
+            }
             for line in lines {
                 if line?.is_empty() {
                     break;
@@ -245,16 +266,20 @@ fn reruns_do_not_hide_a_failed_pipeline_on_the_next_page() -> Result<()> {
                     "status": "completed", "result": result
                 })
             };
-            let (header, builds) = if page == 0 {
-                (
-                    "x-ms-continuationtoken: next\r\n",
-                    (3..103)
-                        .rev()
-                        .map(|id| build(id, 1, "succeeded"))
-                        .collect::<Vec<_>>(),
-                )
+            let header = if page + 1 < pages || more {
+                format!("x-ms-continuationtoken: {}\r\n", page + 1)
             } else {
-                ("", vec![build(2, 1, "failed"), build(1, 2, "failed")])
+                String::new()
+            };
+            let builds = if page == 0 {
+                (3..103)
+                    .rev()
+                    .map(|id| build(id, 1, "succeeded"))
+                    .collect::<Vec<_>>()
+            } else if page + 1 == pages {
+                vec![build(2, 1, "failed"), build(1, 2, "failed")]
+            } else {
+                Vec::new()
             };
             let body = serde_json::json!({"value": builds}).to_string();
             write!(
@@ -268,10 +293,14 @@ fn reruns_do_not_hide_a_failed_pipeline_on_the_next_page() -> Result<()> {
     let checks = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(client.builds_for_head(&repo(), "repo", Some("refs/heads/topic"), "abc", None))?;
-    assert_eq!(checks.len(), 2);
+        .block_on(client.builds_for_head(
+            &repo(),
+            "repo",
+            Some("refs/heads/topic"),
+            "abc",
+            None,
+            Some("2026-01-01T00:00:00Z"),
+        ))?;
     server.join().unwrap()?;
-    assert_eq!(checks[0].key, "build/102");
-    assert_eq!(checks[1].state, AzureCheckState::Failed);
-    Ok(())
+    Ok(checks)
 }

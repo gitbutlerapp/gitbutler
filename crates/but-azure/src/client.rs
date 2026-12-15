@@ -541,6 +541,40 @@ impl AzureClient {
                 .value;
             (head, unique_pr(&candidates), Some(branch))
         };
+        let iterations = if let Some(pr) = active_pr {
+            let iterations: ListResponse<ApiIteration> = self
+                .get_json(
+                    &self.git_url(repo, &format!("/pullRequests/{pr}/iterations")),
+                    &[],
+                    "Failed to list pull request iterations",
+                )
+                .await?;
+            iterations.value
+        } else {
+            Vec::new()
+        };
+        // Use server timestamps, not the author or committer clock. A branch build
+        // can predate its PR, while a fork only has validation builds here.
+        let since = if source_branch.is_some() {
+            self.get_json::<CommitDetails>(
+                &self.git_url(repo, &format!("/commits/{head}")),
+                &[],
+                "Failed to get the head push date",
+            )
+            .await
+            .ok()
+            .and_then(|commit| commit.push?.date)
+        } else {
+            iterations
+                .iter()
+                .filter(|it| {
+                    it.source_ref_commit
+                        .as_ref()
+                        .is_some_and(|c| c.commit_id.eq_ignore_ascii_case(&head))
+                })
+                .min_by_key(|it| it.id)
+                .and_then(|it| it.created_date.clone())
+        };
         let mut checks = self
             .builds_for_head(
                 repo,
@@ -548,6 +582,7 @@ impl AzureClient {
                 source_branch.as_deref(),
                 &head,
                 active_pr,
+                since.as_deref(),
             )
             .await?;
 
@@ -566,14 +601,7 @@ impl AzureClient {
             );
         }
         if let Some(pr) = active_pr {
-            let iterations: ListResponse<ApiIteration> = self
-                .get_json(
-                    &self.git_url(repo, &format!("/pullRequests/{pr}/iterations")),
-                    &[],
-                    "Failed to list pull request iterations",
-                )
-                .await?;
-            let current_iteration = iterations.value.iter().map(|it| it.id).max();
+            let current_iteration = iterations.iter().map(|it| it.id).max();
             let pr_statuses: ListResponse<ApiStatus> = self
                 .get_json(
                     &self.git_url(repo, &format!("/pullRequests/{pr}/statuses")),
@@ -625,10 +653,12 @@ impl AzureClient {
         branch: Option<&str>,
         head: &str,
         active_pr: Option<i64>,
+        since: Option<&str>,
     ) -> Result<Vec<AzureCheck>> {
         let url = format!("{}/_apis/build/builds", self.project_url(repo));
         let branches = build_refs(branch, active_pr);
-        let mut latest: Vec<ApiBuild> = Vec::new();
+        let mut latest = Vec::new();
+        let mut incomplete = false;
         for branch_name in &branches {
             // Pages are newest first. Keep the first matching run per pipeline
             // across pages, but treat branch and PR validation as separate checks.
@@ -643,6 +673,9 @@ impl AzureClient {
                     ("queryOrder", "queueTimeDescending"),
                     ("$top", page_size.as_str()),
                 ];
+                if let Some(date) = since {
+                    query.push(("minTime", date));
+                }
                 if let Some(token) = &continuation {
                     query.push(("continuationToken", token));
                 }
@@ -679,15 +712,30 @@ impl AzureClient {
                     break;
                 }
                 if next == continuation || page + 1 == MAX_PAGES {
-                    bail!("Azure build history could not be fully paginated");
+                    // Preserve other pipelines and statuses without implying success.
+                    incomplete = true;
+                    break;
                 }
                 continuation = next;
             }
         }
-        Ok(latest
+        let mut checks: Vec<_> = latest
             .into_iter()
             .map(|build| AzureCheck::from_build(build, head))
-            .collect())
+            .collect();
+        if incomplete {
+            checks.push(AzureCheck {
+                key: "build/incomplete".into(),
+                name: "Azure Pipelines".into(),
+                description: Some("Azure returned more builds than could be checked.".into()),
+                state: AzureCheckState::Unknown,
+                commit_hash: head.to_owned(),
+                url: None,
+                started_at: None,
+                completed_at: None,
+            });
+        }
+        Ok(checks)
     }
 
     fn convert_pr(&self, repo: &AzureRepoRef, pr: ApiPullRequest) -> AzurePullRequest {
@@ -1243,8 +1291,21 @@ struct ApiStatus {
 }
 
 #[derive(Debug, Deserialize)]
+struct CommitDetails {
+    push: Option<CommitPush>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CommitPush {
+    date: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ApiIteration {
     id: i64,
+    created_date: Option<String>,
+    source_ref_commit: Option<ApiCommitRef>,
 }
 
 #[derive(Debug, Deserialize)]
