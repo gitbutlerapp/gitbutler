@@ -107,11 +107,7 @@ pub fn accounts() -> Vec<Account> {
             id: AccountId::Azure(id),
         }
     });
-    github
-        .chain(gitlab)
-        .chain(bitbucket)
-        .chain(azure)
-        .collect()
+    github.chain(gitlab).chain(bitbucket).chain(azure).collect()
 }
 
 pub fn forget(account: AccountId) -> Result<()> {
