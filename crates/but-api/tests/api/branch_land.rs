@@ -206,20 +206,11 @@ fn selection_accepts_a_disclosed_side_branch_without_making_it_a_root() -> anyho
 
 #[test]
 fn selection_rejects_a_remote_rewind_before_the_first_fetch() -> anyhow::Result<()> {
-    // Fetch records a timestamp in the application project registry. Isolate it
-    // without changing the environment of concurrent tests.
-    if std::env::var_os("E2E_TEST_APP_DATA_DIR").is_none() {
-        let data = tempfile::tempdir()?;
-        let status = std::process::Command::new(std::env::current_exe()?)
-            .env("E2E_TEST_APP_DATA_DIR", data.path())
-            .args([
-                "--exact",
-                "branch_land::selection_rejects_a_remote_rewind_before_the_first_fetch",
-            ])
-            .status()?;
-        assert!(status.success());
-        return Ok(());
-    }
+    // Fetch records a timestamp in the application project registry.
+    but_testsupport::isolated_app_data_dir(check_remote_rewind)
+}
+
+fn check_remote_rewind() -> anyhow::Result<()> {
     crate::support::disable_askpass();
     let (repo, tmp) = repo_with_feature_branch()?;
     gitbutler_project::add(tmp.path())?;
