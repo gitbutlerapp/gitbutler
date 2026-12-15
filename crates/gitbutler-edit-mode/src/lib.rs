@@ -26,9 +26,9 @@ pub mod commands;
 
 const UNCOMMITTED_CHANGES_REF: &str = "refs/gitbutler/edit-uncommitted-changes";
 
-fn commit_title_to_merge_conflict_label(commit: &gix::Commit<'_>) -> Result<String> {
-    Ok(gix::objs::commit::MessageRef::from_bytes(
-        but_core::commit::strip_conflict_markers(commit.message_raw()?).as_ref(),
+fn commit_title_to_merge_conflict_label(message: &bstr::BStr) -> String {
+    gix::objs::commit::MessageRef::from_bytes(
+        but_core::commit::strip_conflict_markers(message).as_ref(),
     )
     .title
     // For some reason, the title sometimes contains newlines at the end, so trim it.
@@ -36,7 +36,7 @@ fn commit_title_to_merge_conflict_label(commit: &gix::Commit<'_>) -> Result<Stri
     .to_str_lossy()
     .chars()
     .take(80)
-    .collect())
+    .collect()
 }
 
 /// Returns an index of the tree of `commit` if it is unconflicted, *or* produce a merged tree
@@ -115,27 +115,14 @@ fn conflict_presence(
     Ok(presence)
 }
 
-/// Returns a commit to be the HEAD of `gitbutler/edit`.
+/// Make the ours side of a conflicted commit the HEAD of the edit branch.
 ///
-/// If the edited commit is unconflicted, this is the edited commit itself.
-///
-/// If the edited commit is conflicted, this is the edited commit except that
-/// the root tree is `.conflict-side-0`. This is because the resulting merge is
-/// always based on top of `.conflict-side-0`, so this is the preferable base.
-fn find_or_create_base_commit(
+/// The conflict is always resolved on top of that side, so it is the base to edit from.
+fn create_base_commit(
     repo: &gix::Repository,
-    commit_id: gix::ObjectId,
+    concrete_commit: gix::objs::Commit,
+    base_tree: gix::ObjectId,
 ) -> Result<gix::ObjectId> {
-    let commit = repo.find_commit(commit_id)?;
-    let but_commit = but_core::Commit::try_from(commit.clone())?;
-
-    if !but_commit.is_conflicted() {
-        return Ok(commit_id);
-    };
-
-    let base_tree = but_commit.tree_id_or_kind(but_core::commit::TreeKind::Ours)?;
-
-    let concrete_commit = gix::objs::Commit::try_from(commit.decode()?)?;
     let extra_headers: Vec<(BString, BString)> = Headers::try_from_commit(&concrete_commit)
         .map(|commit_headers| {
             let headers = Headers {
@@ -147,7 +134,7 @@ fn find_or_create_base_commit(
         .unwrap_or_default();
     let message = but_core::commit::strip_conflict_markers(concrete_commit.message.as_ref());
     let commit = gix::objs::Commit {
-        tree: base_tree.into(),
+        tree: base_tree,
         extra_headers,
         message,
         ..concrete_commit
@@ -155,7 +142,7 @@ fn find_or_create_base_commit(
     Ok(repo.write_object(&commit)?.detach())
 }
 
-fn commit_uncommited_changes(repo: &gix::Repository) -> Result<()> {
+fn commit_uncommitted_changes(repo: &gix::Repository) -> Result<()> {
     #[expect(deprecated)]
     let uncommitted_changes = repo.create_wd_tree(0)?;
     repo.reference(
@@ -179,10 +166,20 @@ fn checkout_edit_branch(ctx: &Context, commit_id: gix::ObjectId) -> Result<()> {
     let repo = &*ctx.repo.get()?;
     #[expect(deprecated, reason = "checkout/index materialization boundary")]
     let git2_repo = &*ctx.git2_repo.get()?;
-    let commit = commit_id.attach(repo).object()?.try_into_commit()?;
-
-    let base_commit_id = find_or_create_base_commit(repo, commit_id)?;
-    let base_commit = base_commit_id.attach(repo).object()?.try_into_commit()?;
+    let commit = Commit::from_id(commit_id.attach(repo))?;
+    let their_label = format!(
+        "Current commit: {}",
+        commit_title_to_merge_conflict_label(commit.message.as_ref())
+    );
+    let parent_title = match commit.parents.first() {
+        Some(id) => commit_title_to_merge_conflict_label(repo.find_commit(*id)?.message_raw()?),
+        None => "(no commit)".to_owned(),
+    };
+    let our_label = format!("New base: {parent_title}");
+    let base_commit_id = match commit.conflicted_tree_ids()? {
+        Some((_, ours, _)) => create_base_commit(repo, commit.inner, ours.detach())?,
+        None => commit_id,
+    };
     let edit_branch_ref: gix::refs::FullName = EDIT_BRANCH_REF.try_into()?;
     repo.reference(
         edit_branch_ref.as_ref(),
@@ -202,18 +199,6 @@ fn checkout_edit_branch(ctx: &Context, commit_id: gix::ObjectId) -> Result<()> {
     // Checkout the commit as unstaged changes
     // TODO this may not be necessary if the commit is unconflicted
     let mut index = get_commit_index(ctx, commit_id)?;
-
-    let their_commit_msg = commit_title_to_merge_conflict_label(&commit)?;
-    let their_label = format!("Current commit: {their_commit_msg}");
-
-    let commit_parent_id = base_commit.parent_ids().next();
-    let our_label = if let Some(commit_parent_id) = commit_parent_id {
-        let our_commit_msg =
-            commit_title_to_merge_conflict_label(&commit_parent_id.object()?.try_into_commit()?)?;
-        format!("New base: {our_commit_msg}")
-    } else {
-        "New base: (no commit)".to_string()
-    };
 
     git2_repo.checkout_index(
         Some(&mut index),
@@ -294,7 +279,7 @@ pub(crate) fn enter_edit_mode(
         .context("Repository index is locked by another process")?,
     );
 
-    commit_uncommited_changes(repo)?;
+    commit_uncommitted_changes(repo)?;
     write_edit_mode_metadata(ctx, &edit_mode_metadata).context("Failed to persist metadata")?;
     checkout_edit_branch(ctx, commit_oid).context("Failed to checkout edit branch")?;
 
