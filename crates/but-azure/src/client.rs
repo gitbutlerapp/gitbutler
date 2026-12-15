@@ -498,48 +498,60 @@ impl AzureClient {
         &self,
         repo: &AzureRepoRef,
         reference: &str,
+        fork_number: Option<i64>,
     ) -> Result<Option<Vec<AzureCheck>>> {
         let branch = branch_ref(reference);
-        let Some(head) = self.resolve_ref(repo, &branch).await? else {
-            return Ok(None);
-        };
-
         let repository_id = self.get_repository(repo).await?.id;
-        // Fork pull requests can share the branch name, so pin the source repository.
-        let active_pr = self
-            .get_json::<ListResponse<ApiPullRequest>>(
-                &self.git_url(repo, "/pullrequests"),
-                &[
-                    ("searchCriteria.status", "active"),
-                    ("searchCriteria.sourceRefName", &branch),
-                    ("searchCriteria.sourceRepositoryId", &repository_id),
-                    ("$top", "1"),
-                ],
-                "Failed to find the pull request for the branch",
-            )
-            .await?
-            .value
-            .into_iter()
-            .next()
-            .map(|pr| pr.pull_request_id);
+        let (head, active_pr, source_branch) = if let Some(number) = fork_number {
+            let pr = self.get_pull_request(repo, number).await?;
+            if !pr.is_open() || !pr.head_repo_is_fork || pr.source_commit.is_empty() {
+                return Ok(None);
+            }
+            // Only the validation ref and PR statuses belong to the target repo.
+            (pr.source_commit, Some(number), None)
+        } else {
+            let Some(head) = self.resolve_ref(repo, &branch).await? else {
+                return Ok(None);
+            };
 
-        let mut checks = self
-            .builds_for_head(repo, &repository_id, &branch, &head, active_pr)
-            .await?;
-
-        let commit_statuses: ListResponse<ApiStatus> = self
-            .get_json(
-                &self.git_url(repo, &format!("/commits/{head}/statuses")),
-                &[("latestOnly", "true")],
-                "Failed to list commit statuses",
-            )
-            .await?;
-        checks.extend(
-            latest_statuses(commit_statuses.value)
+            // Fork pull requests can share the branch name, so pin the source repository.
+            let active_pr = self
+                .get_json::<ListResponse<ApiPullRequest>>(
+                    &self.git_url(repo, "/pullrequests"),
+                    &[
+                        ("searchCriteria.status", "active"),
+                        ("searchCriteria.sourceRefName", &branch),
+                        ("searchCriteria.sourceRepositoryId", &repository_id),
+                        ("$top", "1"),
+                    ],
+                    "Failed to find the pull request for the branch",
+                )
+                .await?
+                .value
                 .into_iter()
-                .map(|status| AzureCheck::from_status(status, &head, "status")),
-        );
+                .next()
+                .map(|pr| pr.pull_request_id);
 
+            (head, active_pr, Some(branch.as_str()))
+        };
+        let mut checks = self
+            .builds_for_head(repo, &repository_id, source_branch, &head, active_pr)
+            .await?;
+
+        if source_branch.is_some() {
+            let commit_statuses: ListResponse<ApiStatus> = self
+                .get_json(
+                    &self.git_url(repo, &format!("/commits/{head}/statuses")),
+                    &[("latestOnly", "true")],
+                    "Failed to list commit statuses",
+                )
+                .await?;
+            checks.extend(
+                latest_statuses(commit_statuses.value)
+                    .into_iter()
+                    .map(|status| AzureCheck::from_status(status, &head, "status")),
+            );
+        }
         if let Some(pr) = active_pr {
             let iterations: ListResponse<ApiIteration> = self
                 .get_json(
@@ -597,15 +609,12 @@ impl AzureClient {
         &self,
         repo: &AzureRepoRef,
         repository_id: &str,
-        branch: &str,
+        branch: Option<&str>,
         head: &str,
         active_pr: Option<i64>,
     ) -> Result<Vec<AzureCheck>> {
         let url = format!("{}/_apis/build/builds", self.project_url(repo));
-        let mut branches = vec![branch.to_owned()];
-        if let Some(pr) = active_pr {
-            branches.push(format!("refs/pull/{pr}/merge"));
-        }
+        let branches = build_refs(branch, active_pr);
         let mut latest: Vec<ApiBuild> = Vec::new();
         for branch_name in &branches {
             let result = self
@@ -763,6 +772,15 @@ pub(crate) fn resolve_account(
         default_account
     };
     Ok(account.to_owned())
+}
+
+/// The target repo has a validation ref for a fork PR, but no source branch.
+fn build_refs(source_branch: Option<&str>, active_pr: Option<i64>) -> Vec<String> {
+    source_branch
+        .into_iter()
+        .map(str::to_owned)
+        .chain(active_pr.map(|pr| format!("refs/pull/{pr}/merge")))
+        .collect()
 }
 
 /// The full ref name of a branch, accepting either a short or a full name.

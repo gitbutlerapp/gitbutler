@@ -2,16 +2,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::ForgeName;
 
-/// The CI checks of `reference`, cached under that name. When set, `head_commit`
-/// is what GitHub is asked about instead, as for a review from a fork, whose
-/// branch the base repository doesn't have. The other forges look checks up by
-/// branch, so they are always asked about `reference`.
+/// Cache under the local branch. GitHub uses the fork head SHA and Azure
+/// uses the linked PR number to fetch validation from the target repository.
 pub fn ci_checks_for_ref_with_cache(
     preferred_forge_user: Option<crate::ForgeUser>,
     forge_repo_info: &crate::forge::ForgeRepoInfo,
     storage: &but_forge_storage::Controller,
     reference: &str,
-    head_commit: Option<&str>,
+    fork_review: Option<&crate::ForgeReview>,
     db: &mut but_db::DbHandle,
     cache_config: Option<crate::CacheConfig>,
 ) -> anyhow::Result<Vec<CiCheck>> {
@@ -31,7 +29,7 @@ pub fn ci_checks_for_ref_with_cache(
                 forge_repo_info,
                 storage,
                 reference,
-                head_commit,
+                fork_review,
                 db,
             )?
         }
@@ -40,7 +38,7 @@ pub fn ci_checks_for_ref_with_cache(
             forge_repo_info,
             storage,
             reference,
-            head_commit,
+            fork_review,
             db,
         )?,
     };
@@ -60,16 +58,25 @@ fn fetch_and_refresh_cache(
     forge_repo_info: &crate::forge::ForgeRepoInfo,
     storage: &but_forge_storage::Controller,
     reference: &str,
-    head_commit: Option<&str>,
+    fork_review: Option<&crate::ForgeReview>,
     db: &mut but_db::DbHandle,
 ) -> anyhow::Result<Vec<CiCheck>> {
     let asked = match forge_repo_info.forge {
-        ForgeName::GitHub => head_commit.unwrap_or(reference),
+        ForgeName::GitHub => fork_review
+            .map(|r| r.sha.as_str())
+            .filter(|sha| !sha.is_empty())
+            .unwrap_or(reference),
         ForgeName::GitLab | ForgeName::Bitbucket | ForgeName::Azure | ForgeName::GitButler => {
             reference
         }
     };
-    let fetched = ci_checks_for_ref(preferred_forge_user, forge_repo_info, storage, asked)?;
+    let fetched = ci_checks_for_ref(
+        preferred_forge_user,
+        forge_repo_info,
+        storage,
+        asked,
+        fork_review.map(|r| r.number),
+    )?;
     Ok(refresh_cache_with_fetched(db, reference, fetched))
 }
 
@@ -108,6 +115,7 @@ fn ci_checks_for_ref(
     forge_repo_info: &crate::forge::ForgeRepoInfo,
     storage: &but_forge_storage::Controller,
     reference: &str,
+    fork_number: Option<i64>,
 ) -> anyhow::Result<Option<Vec<CiCheck>>> {
     let crate::forge::ForgeRepoInfo {
         forge, owner, repo, ..
@@ -237,6 +245,7 @@ fn ci_checks_for_ref(
                     preferred_account.as_ref(),
                     &azure_repo,
                     &reference,
+                    fork_number,
                     &storage,
                 ))
             })
@@ -634,7 +643,8 @@ mod tests {
             let repo = repo(account.forge_name(), "forge.example.com");
             for preferred in std::iter::once(None).chain(accounts.iter().cloned().map(Some)) {
                 assert_auth_error(
-                    ci_checks_for_ref(preferred.clone(), &repo, &storage, REFERENCE).unwrap_err(),
+                    ci_checks_for_ref(preferred.clone(), &repo, &storage, REFERENCE, None)
+                        .unwrap_err(),
                 );
                 for config in [
                     CacheConfig::CacheOnly,
@@ -661,7 +671,8 @@ mod tests {
             }
         }
         let gitbutler = repo(ForgeName::GitButler, "code.gitbutler.com");
-        let error = ci_checks_for_ref(None, &gitbutler, &cache_storage, REFERENCE).unwrap_err();
+        let error =
+            ci_checks_for_ref(None, &gitbutler, &cache_storage, REFERENCE, None).unwrap_err();
         assert_eq!(
             error.to_string(),
             "Listing ci checks for forge GitButler is not implemented yet.",

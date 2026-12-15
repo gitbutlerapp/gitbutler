@@ -869,23 +869,31 @@ impl ForgeRepository {
 
     fn get_review_card(&self, ctx: &but_ctx::Context, review_number: usize) -> Result<ReviewCard> {
         let review = self.get_review(ctx, review_number)?;
-        let ci = self.ci_for_ref(ctx, &review.source_branch);
+        let ci = self.ci_for_review(ctx, &review);
         Ok(ReviewCard::from_review(review, &self.display, ci))
     }
 
-    fn ci_for_ref(&self, ctx: &but_ctx::Context, reference: &str) -> ReviewCi {
+    fn ci_for_review(&self, ctx: &but_ctx::Context, review: &but_forge::ForgeReview) -> ReviewCi {
         if !self.display.capabilities.checks {
             return ReviewCi::unsupported();
         }
 
+        // A review card can show an incoming fork with no local branch.
+        // Keep its results separate from any same-named branch in the workspace.
+        let fork = review.head_repo_is_fork && self.repository.forge == but_forge::ForgeName::Azure;
+        let reference = if fork {
+            format!("refs/pull/{}/merge", review.number)
+        } else {
+            review.source_branch.clone()
+        };
         let result = (|| {
             let db = &mut *ctx.db.get_cache_mut()?;
             but_forge::ci_checks_for_ref_with_cache(
                 self.preferred_user.clone(),
                 &self.repository,
                 &self.storage,
-                reference,
-                None,
+                &reference,
+                fork.then_some(review),
                 db,
                 Some(but_forge::CacheConfig::NoCache),
             )

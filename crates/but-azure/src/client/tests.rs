@@ -77,6 +77,15 @@ fn only_the_newest_status_per_context_is_kept() {
 }
 
 #[test]
+fn fork_builds_only_use_the_linked_validation_ref() {
+    assert_eq!(build_refs(None, Some(42)), ["refs/pull/42/merge"]);
+    assert_eq!(
+        build_refs(Some("refs/heads/topic"), Some(42)),
+        ["refs/heads/topic", "refs/pull/42/merge"]
+    );
+}
+
+#[test]
 fn builds_match_the_head_they_validated() {
     let pr_build: ApiBuild = serde_json::from_value(serde_json::json!({
         "id": 7,
