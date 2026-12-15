@@ -171,6 +171,12 @@ fn open_pull_requests_with_conflicts_or_drafts_are_not_mergeable() {
     );
     assert!(
         !client
+            .convert_pr(&repo(), api("queued", false))
+            .is_mergeable(),
+        "the merge check is still running"
+    );
+    assert!(
+        !client
             .convert_pr(&repo(), api("succeeded", true))
             .is_mergeable()
     );

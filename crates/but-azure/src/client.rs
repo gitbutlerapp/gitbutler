@@ -504,12 +504,15 @@ impl AzureClient {
             return Ok(None);
         };
 
+        let repository_id = self.get_repository(repo).await?.id;
+        // Fork pull requests can share the branch name, so pin the source repository.
         let active_pr = self
             .get_json::<ListResponse<ApiPullRequest>>(
                 &self.git_url(repo, "/pullrequests"),
                 &[
                     ("searchCriteria.status", "active"),
                     ("searchCriteria.sourceRefName", &branch),
+                    ("searchCriteria.sourceRepositoryId", &repository_id),
                     ("$top", "1"),
                 ],
                 "Failed to find the pull request for the branch",
@@ -521,7 +524,7 @@ impl AzureClient {
             .map(|pr| pr.pull_request_id);
 
         let mut checks = self
-            .builds_for_head(repo, &branch, &head, active_pr)
+            .builds_for_head(repo, &repository_id, &branch, &head, active_pr)
             .await?;
 
         let commit_statuses: ListResponse<ApiStatus> = self
@@ -593,11 +596,11 @@ impl AzureClient {
     async fn builds_for_head(
         &self,
         repo: &AzureRepoRef,
+        repository_id: &str,
         branch: &str,
         head: &str,
         active_pr: Option<i64>,
     ) -> Result<Vec<AzureCheck>> {
-        let repository_id = self.get_repository(repo).await?.id;
         let url = format!("{}/_apis/build/builds", self.project_url(repo));
         let mut branches = vec![branch.to_owned()];
         if let Some(pr) = active_pr {
@@ -609,7 +612,7 @@ impl AzureClient {
                 .get_json::<ListResponse<ApiBuild>>(
                     &url,
                     &[
-                        ("repositoryId", &repository_id),
+                        ("repositoryId", repository_id),
                         ("repositoryType", "TfsGit"),
                         ("branchName", branch_name),
                         ("queryOrder", "queueTimeDescending"),
@@ -983,14 +986,9 @@ impl AzurePullRequest {
 
     /// Whether Azure DevOps would let this pull request be completed right now,
     /// as far as its own merge check goes. Branch policies are still enforced
-    /// when completing.
+    /// when completing. Until the merge check has succeeded, it isn't.
     pub fn is_mergeable(&self) -> bool {
-        self.is_open()
-            && !self.draft
-            && !matches!(
-                self.merge_status.as_deref(),
-                Some("conflicts" | "failure" | "rejectedByPolicy")
-            )
+        self.is_open() && !self.draft && self.merge_status.as_deref() == Some("succeeded")
     }
 }
 
@@ -1272,7 +1270,12 @@ impl AzureCheck {
         .then(|| status.updated_date.clone().or(status.creation_date.clone()))
         .flatten();
         AzureCheck {
-            key: format!("{scope}/{name}"),
+            // The display name can't tell genre `ci` + `lint` from name `ci/lint`.
+            key: format!(
+                "{scope}/{}\u{1f}{}",
+                status.context.genre.as_deref().unwrap_or_default(),
+                status.context.name
+            ),
             name,
             description: status.description,
             state,
