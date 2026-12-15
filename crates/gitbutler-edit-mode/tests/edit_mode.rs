@@ -234,6 +234,21 @@ created during edit mode
 }
 
 #[test]
+fn missing_commit_leaves_the_workspace_open_for_editing() -> Result<()> {
+    let (mut ctx, _tmp) = command_ctx("finish_merge")?;
+    let mut guard = ctx.exclusive_worktree_access();
+    let missing = gix::ObjectId::null(ctx.repo.get()?.object_hash());
+    let stack = StackId::from_number_for_testing(1);
+    enter_edit_mode(&mut ctx, missing, stack, guard.write_permission()).unwrap_err();
+    assert_edit_mode_cleaned_up(&ctx)?;
+    assert_eq!(
+        ctx.repo.get()?.head_name()?.unwrap().as_bstr(),
+        "refs/heads/gitbutler/workspace"
+    );
+    Ok(())
+}
+
+#[test]
 fn locked_index_rejects_enter_edit_mode_without_changes() -> Result<()> {
     assert_locked_index_rejects_enter_edit_mode(false)
 }

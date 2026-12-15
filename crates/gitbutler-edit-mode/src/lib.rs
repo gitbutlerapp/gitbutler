@@ -142,7 +142,7 @@ fn create_base_commit(
     Ok(repo.write_object(&commit)?.detach())
 }
 
-fn commit_uncommitted_changes(repo: &gix::Repository) -> Result<()> {
+fn commit_uncommitted_changes(repo: &gix::Repository) -> Result<gix::ObjectId> {
     #[expect(deprecated)]
     let uncommitted_changes = repo.create_wd_tree(0)?;
     repo.reference(
@@ -151,7 +151,7 @@ fn commit_uncommitted_changes(repo: &gix::Repository) -> Result<()> {
         gix::refs::transaction::PreviousValue::Any,
         "",
     )?;
-    Ok(())
+    Ok(uncommitted_changes)
 }
 
 fn get_uncommitted_changes(repo: &gix::Repository) -> Result<gix::ObjectId> {
@@ -162,7 +162,7 @@ fn get_uncommitted_changes(repo: &gix::Repository) -> Result<gix::ObjectId> {
     Ok(uncommitted_changes)
 }
 
-fn checkout_edit_branch(ctx: &Context, commit_id: gix::ObjectId) -> Result<()> {
+fn checkout_edit_branch(ctx: &Context, commit_id: gix::ObjectId) -> Result<gix::ObjectId> {
     let repo = &*ctx.repo.get()?;
     #[expect(deprecated, reason = "checkout/index materialization boundary")]
     let git2_repo = &*ctx.git2_repo.get()?;
@@ -180,22 +180,6 @@ fn checkout_edit_branch(ctx: &Context, commit_id: gix::ObjectId) -> Result<()> {
         Some((_, ours, _)) => create_base_commit(repo, commit.inner, ours.detach())?,
         None => commit_id,
     };
-    let edit_branch_ref: gix::refs::FullName = EDIT_BRANCH_REF.try_into()?;
-    repo.reference(
-        edit_branch_ref.as_ref(),
-        base_commit_id,
-        gix::refs::transaction::PreviousValue::Any,
-        "enter edit mode",
-    )?;
-    update_head_reference(
-        repo,
-        gix::refs::Target::Symbolic(edit_branch_ref),
-        false,
-        "enter edit mode",
-        EDIT_BRANCH_REF.into(),
-        0,
-    )?;
-
     // Checkout the commit as unstaged changes
     // TODO this may not be necessary if the commit is unconflicted
     let mut index = get_commit_index(ctx, commit_id)?;
@@ -213,7 +197,7 @@ fn checkout_edit_branch(ctx: &Context, commit_id: gix::ObjectId) -> Result<()> {
         ),
     )?;
 
-    Ok(())
+    Ok(base_commit_id)
 }
 
 fn open_workspace_ref<'repo>(repo: &'repo gix::Repository) -> Result<gix::Reference<'repo>> {
@@ -279,9 +263,33 @@ pub(crate) fn enter_edit_mode(
         .context("Repository index is locked by another process")?,
     );
 
-    commit_uncommitted_changes(repo)?;
+    let saved = commit_uncommitted_changes(repo)?;
+    let base_commit_id = match checkout_edit_branch(ctx, commit_oid) {
+        Ok(id) => id,
+        Err(err) => {
+            #[expect(deprecated)]
+            if repo.create_wd_tree(0).is_ok_and(|tree| tree == saved) {
+                repo.find_reference(UNCOMMITTED_CHANGES_REF)?.delete()?;
+            }
+            return Err(err.context("Failed to checkout edit branch"));
+        }
+    };
+    let edit_branch_ref: gix::refs::FullName = EDIT_BRANCH_REF.try_into()?;
+    repo.reference(
+        edit_branch_ref.as_ref(),
+        base_commit_id,
+        gix::refs::transaction::PreviousValue::Any,
+        "enter edit mode",
+    )?;
+    update_head_reference(
+        repo,
+        gix::refs::Target::Symbolic(edit_branch_ref),
+        false,
+        "enter edit mode",
+        EDIT_BRANCH_REF.into(),
+        0,
+    )?;
     write_edit_mode_metadata(ctx, &edit_mode_metadata).context("Failed to persist metadata")?;
-    checkout_edit_branch(ctx, commit_oid).context("Failed to checkout edit branch")?;
 
     Ok(edit_mode_metadata)
 }
