@@ -35,37 +35,40 @@ export function usePreferredAzureAccount(projectId: Reactive<string>): AzurePref
 		const forgeInfo = forgeInfoQuery.response;
 		return forgeInfo?.name === "azure" ? azureOrganizationFromUrl(forgeInfo.baseUrl) : undefined;
 	});
+	// A token only works in its own organization, so offer no account until the
+	// repository's organization is known, and only accounts from it after.
+	const repositoryAccounts = $derived(
+		repositoryOrganization === undefined
+			? []
+			: azureAccounts.filter(
+					(account) => account.info.organization.toLowerCase() === repositoryOrganization,
+				),
+	);
 	const preferredUser = $derived.by(() => {
-		if (azureAccounts.length === 0) {
+		if (repositoryAccounts.length === 0) {
 			return undefined;
 		}
-		// A token only works in its own organization, so never default to another one.
-		const usable =
-			repositoryOrganization === undefined
-				? azureAccounts
-				: azureAccounts.filter(
-						(account) => account.info.organization.toLowerCase() === repositoryOrganization,
-					);
 
 		if (
 			project === undefined ||
 			project.preferred_forge_user === null ||
 			project.preferred_forge_user.provider !== "azure"
 		) {
-			return usable.at(0);
+			return repositoryAccounts.at(0);
 		}
 
 		const preferredForgeUser = project.preferred_forge_user.details;
 
 		return (
-			usable.find((account) => isSameAzureAccountIdentifier(account, preferredForgeUser)) ??
-			usable.at(0)
+			repositoryAccounts.find((account) =>
+				isSameAzureAccountIdentifier(account, preferredForgeUser),
+			) ?? repositoryAccounts.at(0)
 		);
 	});
 
 	return {
 		preferredAzureAccount: reactive(() => preferredUser),
-		azureAccounts: reactive(() => azureAccounts),
+		azureAccounts: reactive(() => repositoryAccounts),
 	};
 }
 
