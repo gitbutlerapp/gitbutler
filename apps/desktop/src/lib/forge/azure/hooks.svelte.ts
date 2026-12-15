@@ -69,14 +69,29 @@ export function usePreferredAzureAccount(projectId: Reactive<string>): AzurePref
 	// The backend refuses to fall back from a saved account that was forgotten or
 	// belongs to another organization, and the account picker is disabled with a
 	// single account, so save the account shown instead of leaving one that fails.
-	let repairedFor: AzureAccountIdentifier | undefined;
+	// Suppress duplicate writes only while the same stale preference is visible.
+	let repair:
+		| { projectId: string; saved: AzureAccountIdentifier; fallback: AzureAccountIdentifier }
+		| undefined;
 	$effect(() => {
 		const saved = project?.preferred_forge_user;
 		const fallback = preferredUser;
-		if (!project || saved?.provider !== "azure" || fallback === undefined) return;
-		if (isSameAzureAccountIdentifier(fallback, saved.details)) return;
-		if (repairedFor && isSameAzureAccountIdentifier(repairedFor, fallback)) return;
-		repairedFor = fallback;
+		if (
+			!project ||
+			saved?.provider !== "azure" ||
+			!fallback ||
+			isSameAzureAccountIdentifier(fallback, saved.details)
+		) {
+			repair = undefined;
+			return;
+		}
+		if (
+			repair?.projectId === project.id &&
+			isSameAzureAccountIdentifier(repair.saved, saved.details) &&
+			isSameAzureAccountIdentifier(repair.fallback, fallback)
+		)
+			return;
+		repair = { projectId: project.id, saved: saved.details, fallback };
 		projectsService.updatePreferredForgeUser(project.id, { provider: "azure", details: fallback });
 	});
 
