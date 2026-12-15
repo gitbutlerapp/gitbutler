@@ -184,7 +184,8 @@ impl Navigator {
                     branch.status == BranchStatus::Integrated,
                     style.selected,
                     style.theme,
-                );
+                )
+                .found(style.found(name));
                 let row = self.folding(row, (n > 0).then_some(open), cx, toggle.clone());
                 let row = style
                     .unpushed(unpushed)

@@ -205,6 +205,8 @@ pub(crate) struct RowStyle<'a> {
     /// Whether the rows above and below draw an unread bar, which this row's joins, and whether
     /// this one draws one, as [`Self::draw`] finds it.
     unread: Option<&'a Cell<((bool, bool), bool)>>,
+    /// The words the filter looks for, which a row's name underlines where it has them.
+    terms: &'a [String],
 }
 
 /// What a row of a split carries for it: the map in its split cell, and before its counts the
@@ -424,7 +426,13 @@ impl<'a> RowStyle<'a> {
             linked: false,
             keyed: false,
             unread: None,
+            terms: &[],
         }
+    }
+
+    /// Where `name`, a row's, has the filter's words, to underline.
+    fn found(&self, name: &str) -> Vec<std::ops::Range<usize>> {
+        rows::found_in_name(self.terms, name)
     }
 
     /// `row`, a but-ui `SidebarRow`, drawn as this style draws an item: selected as it is, its
@@ -549,14 +557,17 @@ impl<'a> RowStyle<'a> {
         unread: bool,
         rename: Option<AnyElement>,
     ) -> SidebarRow {
+        let title = commit_title(title);
+        let found = self.found(&title);
         let row = commit_item(
             ElementId::Name(id.into()),
-            commit_title(title),
+            title,
             place,
             merge,
             conflicted,
             self.theme,
         )
+        .found(found)
         .unread(unread);
         match rename {
             Some(field) => row.rename(field),
@@ -716,6 +727,10 @@ pub struct Navigator {
     filter: Entity<TextInput>,
     /// The first item the filter found, which Enter in it selects.
     first_hit: Option<Selection>,
+    /// The words the filter looks for, as the rows were last built.
+    terms: Vec<String>,
+    /// How many items the filter found.
+    found: usize,
     pointer_over: bool,
     /// The keys moved the selection since the pointer last moved over the rows: the selected
     /// row shows its chevron.
@@ -935,6 +950,8 @@ impl Navigator {
             folded: HashSet::new(),
             filter,
             first_hit: None,
+            terms: Vec::new(),
+            found: 0,
             pointer_over: false,
             keys_point: false,
             pointer_at: None,
@@ -1462,19 +1479,27 @@ impl Navigator {
         .into_any_element()
     }
 
-    /// The filter opened in the header, as but-ui-react's field leading with an icon: the filter
-    /// glyph of the button that opened it, then the field, and after it a button that empties it
-    /// and closes it, where the button that opened it was.
+    /// The filter opened in the header, as but-ui-react's field leading with an icon: the
+    /// magnifier of the button that opened it, then the field, with how many items it found
+    /// at its end once it has words, and after it a button that empties it and closes it,
+    /// where the button that opened it was.
     fn header_filter(&self, window: &Window, theme: &Theme, cx: &Context<Self>) -> Div {
         let focused = self.filter.focus_handle(cx).is_focused(window);
+        let found = (self.filtering(cx)).then(|| self.found.to_string());
         let field = above_drag(
             field_leading(
                 &self.filter,
-                Icon::Filter,
+                Icon::Search,
                 focused,
                 theme.sizes.control,
                 theme,
             )
+            .children(found.map(|found| {
+                div()
+                    .flex_none()
+                    .text_color(theme.subtle_foreground)
+                    .child(found)
+            }))
             // Edged as the cards are, but while it has the keys.
             .when(!focused, |el| el.border_color(theme.border_subtle)),
         )
@@ -2352,6 +2377,7 @@ impl Navigator {
                 .is_some_and(|rows| rows.contains(&store.row_key(item))),
             keyed: solid && self.keys_point,
             unread: Some(&unread),
+            terms: &self.terms,
         };
         let el = match item {
             Selection::Project(id) => self.project_row(item, id, style, cx),
@@ -3273,6 +3299,7 @@ impl Navigator {
             true => missing_repo_item(row_id, entry.project.name.clone(), style.theme),
             false => repo_item(row_id, entry.project.name.clone(), style.theme).glyph(glyph),
         }
+        .found(style.found(&entry.project.name))
         .unread(unread && (card_folded || !expanded) && !open_here)
         .meta(summary)
         .meta_gives_way();
@@ -3486,6 +3513,7 @@ impl Navigator {
             false,
             style.theme,
         )
+        .found(style.found(&label))
         .unread(!open && unread);
         let row = self.folding(row, folds.then_some(open), cx, toggle.clone());
         let counts = (!open)
@@ -3775,6 +3803,7 @@ impl Navigator {
             style.selected,
             style.theme,
         )
+        .found(style.found(title))
         .unread(unread)
         .busy(publishing || merging);
         let row = match rename {
@@ -4824,7 +4853,7 @@ impl Render for Navigator {
             .when(!self.floating, crate::ui::drags_window)
             .gap(dp(4.))
             // As 🍑 But UI's SidebarHeader: the window's layout control by the traffic lights.
-            .when(!self.floating, |el| {
+            .when(!self.floating && !filter_open, |el| {
                 let layout = match detail_shown < 0.5 {
                     true => Layout::Navigator,
                     false => Layout::Both,
@@ -4839,7 +4868,7 @@ impl Render for Navigator {
             })
             // Out over the detail, with the room the window's buttons took, adding a project
             // leads the header and says what it does.
-            .when(self.floating, |el| {
+            .when(self.floating && !filter_open, |el| {
                 el.child(above_drag(
                     div().child(
                         button("add-project", "Add new project")
@@ -4850,14 +4879,15 @@ impl Render for Navigator {
                 ))
             })
             // As 🍑 But UI's SidebarHeader: the filter is a button until it's opened, then a
-            // field in the room before the buttons for as long as it has the keys or a filter.
+            // field across the header for as long as it has the keys or a filter, in the room
+            // of the buttons before it, with its close where the button was.
             .map(|el| match filter_open {
                 true => el.child(self.header_filter(window, &theme, cx)),
                 false => el.child(div().flex_1()),
             })
             // Beside the window's buttons, adding a project acts on the whole list, so it
             // comes first of the buttons, in reach whatever the cards are doing.
-            .when(!self.floating, |el| {
+            .when(!self.floating && !filter_open, |el| {
                 el.child(above_drag(
                     div().child(
                         icon_button("add-project", Icon::Plus)
@@ -4867,19 +4897,19 @@ impl Render for Navigator {
                 ))
             })
             .when(!filter_open, |el| {
-                el.child(above_drag(
-                    div().child(
-                        icon_button("open-filter", Icon::Filter)
-                            .tooltip_for("Filter", &FocusFilter)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                window.focus(&this.filter.focus_handle(cx), cx);
-                                cx.notify();
-                            })),
-                    ),
-                ))
+                el.children(self.update_button(cx).map(|el| above_drag(div().child(el))))
+                    .child(above_drag(div().child(self.view_button(cx))))
+                    .child(above_drag(
+                        div().child(
+                            icon_button("open-filter", Icon::Search)
+                                .tooltip_for("Filter", &FocusFilter)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    window.focus(&this.filter.focus_handle(cx), cx);
+                                    cx.notify();
+                                })),
+                        ),
+                    ))
             })
-            .children(self.update_button(cx).map(|el| above_drag(div().child(el))))
-            .child(above_drag(div().child(self.view_button(cx))))
             // Out over the detail, the location bar has Settings and the account.
             .when(!self.floating, |el| {
                 el.child(above_drag(div().child(self.settings_button(&theme, cx))))
