@@ -291,6 +291,16 @@ jobs:
           path: ./apps/desktop/build/
       - name: Build MCP apps
         run: pnpm --filter @gitbutler/but-mcp-app build
+      - name: Add swap for the LTO link
+        if: runner.os == 'Linux' && runner.arch == 'ARM64'
+        shell: bash
+        run: |
+          sudo fallocate -l 8G /lto-swapfile
+          sudo chmod 600 /lto-swapfile
+          sudo mkswap /lto-swapfile
+          sudo swapon /lto-swapfile
+          free -h
+          df -h /
       - name: Build binary
         shell: bash
         run: |
