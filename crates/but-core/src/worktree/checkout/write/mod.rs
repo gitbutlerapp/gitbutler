@@ -54,11 +54,12 @@ impl LockedIndex {
     /// Lock `.git/index` and read it. Like Git, checkout then refuses before touching anything
     /// while another process holds the lock, and nothing else changes the index meanwhile.
     pub fn acquire(repo: &gix::Repository) -> anyhow::Result<Self> {
-        let lock = gix::lock::File::acquire_to_update_resource(
+        let lock = gix::lock::File::acquire(
             repo.index_path(),
             gix::lock::acquire::Fail::Immediately,
             None,
             gix::fs::SharedPermissions::Umask,
+            Some(&gix::lock::acquire::resolve_symlink),
         )
         .context("Repository index is locked by another process")?;
         Ok(LockedIndex {
