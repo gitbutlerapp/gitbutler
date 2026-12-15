@@ -175,10 +175,11 @@ pub async fn list_checks_for_ref(
     preferred_account: Option<&AzureAccountIdentifier>,
     repo: &AzureRepoRef,
     reference: &str,
+    fork_number: Option<i64>,
     storage: &but_forge_storage::Controller,
 ) -> Result<Option<Vec<AzureCheck>>> {
     client(preferred_account, storage)?
-        .list_checks_for_ref(repo, reference)
+        .list_checks_for_ref(repo, reference, fork_number)
         .await
         .map_err(classify_forge_error)
         .context("Failed to list checks for ref")

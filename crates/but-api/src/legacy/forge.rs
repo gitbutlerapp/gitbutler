@@ -1288,12 +1288,11 @@ pub fn list_ci_checks_for_ref(
     ci_checks(ctx, reference, None, cache_config)
 }
 
-/// [`list_ci_checks_for_ref`], asking the forge about `head_commit` instead of
-/// `reference` when set.
+/// Look up checks using the linked fork review when available.
 fn ci_checks(
     ctx: &Context,
     reference: &str,
-    head_commit: Option<&str>,
+    fork_review: Option<&but_forge::ForgeReview>,
     cache_config: Option<but_forge::CacheConfig>,
 ) -> Result<Vec<but_forge::CiCheck>> {
     let (storage, forge_repo_info, preferred_forge_user) = {
@@ -1310,14 +1309,35 @@ fn ci_checks(
             ctx.legacy_project.preferred_forge_user.clone(),
         )
     };
+    let info =
+        forge_repo_info.context("No forge could be determined for this repository branch")?;
+    // Direct refreshes only supply a branch. Match by recorded PR number,
+    // never by name against unrelated incoming forks.
+    let linked = if info.forge == ForgeName::Azure
+        && fork_review.is_none()
+        && !matches!(cache_config, Some(but_forge::CacheConfig::CacheOnly))
+    {
+        let name = reference.strip_prefix("refs/heads/").unwrap_or(reference);
+        let branch: gix::refs::FullName = format!("refs/heads/{name}").try_into()?;
+        let number = ctx.meta()?.branch(branch.as_ref())?.review.pull_request;
+        if let Some(number) = number {
+            but_forge::list_cached_forge_reviews(&*ctx.db.get_cache()?)?
+                .into_iter()
+                .find(|r| r.number as usize == number && r.head_repo_is_fork)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let db = &mut *ctx.db.get_cache_mut()?;
 
     but_forge::ci_checks_for_ref_with_cache(
         preferred_forge_user,
-        &forge_repo_info.context("No forge could be determined for this repository branch")?,
+        &info,
         &storage,
         reference,
-        head_commit,
+        fork_review.or(linked.as_ref()),
         db,
         cache_config,
     )
@@ -2412,16 +2432,14 @@ pub fn warm_ci_checks_cache(ctx: &Context) -> Result<()> {
         else {
             continue;
         };
-        // A fork's branch isn't in the base repository, so ask about its review's head commit.
-        let head_commit = (reviews.iter())
-            .find(|review| review.number as usize == number && review.head_repo_is_fork)
-            .map(|review| review.sha.as_str())
-            .filter(|sha| !sha.is_empty());
+        // A fork's branch may only exist in the source repository.
+        let fork_review = (reviews.iter())
+            .find(|review| review.number as usize == number && review.head_repo_is_fork);
 
         let _ = ci_checks(
             ctx,
             &name,
-            head_commit,
+            fork_review,
             Some(but_forge::CacheConfig::NoCache),
         );
         // Ignore errors for individual branches to ensure we process all branches
