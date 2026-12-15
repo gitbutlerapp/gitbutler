@@ -149,3 +149,26 @@ function write_ref_safely() {
   cat >.git/tmp
   mv .git/tmp "${1:?first argument is the full path to the ref to write}"
 }
+
+# Filter `*.secret` files through a script in `.git`, found through `GIT_DIR`: Git runs
+# filters in the worktree root, gix sets GIT_DIR.
+setup_secret_filter() {
+  cat >.git/secret-filter <<'EOF'
+#!/usr/bin/env bash
+set -eu -o pipefail
+case "$1" in
+  clean)
+    printf 'SECRET\0'
+    tr 'A-Za-z' 'N-ZA-Mn-za-m'
+    ;;
+  smudge)
+    tail -c +8 | tr 'A-Za-z' 'N-ZA-Mn-za-m'
+    ;;
+esac
+EOF
+  git config filter.secret.clean 'bash "${GIT_DIR:-.git}/secret-filter" clean'
+  git config filter.secret.smudge 'bash "${GIT_DIR:-.git}/secret-filter" smudge'
+  git config filter.secret.required true
+
+  printf '*.secret filter=secret\n' >.gitattributes
+}
