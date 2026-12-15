@@ -180,17 +180,17 @@ fn land_onto(
         } else {
             format!(" Conflicting paths: {}.", paths.join(", "))
         };
+        let retry = retry_instruction(branch_name);
         if landed_before.is_empty() {
             bail_precondition!(
                 "Cannot merge {branch_name}: merging into {target_display} resulted in \
-                 conflicts.{detail} Rebase {branch_name} onto the target and resolve, then re-run \
-                 `but merge {branch_name}`."
+                 conflicts.{detail} Rebase {branch_name} onto the target and resolve, then {retry}."
             );
         }
         bail_precondition!(
             "Cannot merge {branch_name}: merging into {target_display} after landing {} resulted \
              in conflicts.{detail} Nothing was landed. Land the others first, then rebase \
-             {branch_name} onto the target, resolve, and run `but merge {branch_name}`.",
+             {branch_name} onto the target, resolve, and {retry}.",
             landed_before.join(", "),
         );
     }
@@ -326,5 +326,39 @@ mod tests {
             );
         }
         Ok(())
+    }
+}
+
+// Conflict messages are shared by clients on different shells. Only suggest a
+// literal command when the branch is a plain argument across those shells.
+fn retry_instruction(branch: &str) -> String {
+    if !branch.is_empty()
+        && !branch.starts_with('-')
+        && branch
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.'))
+    {
+        format!("re-run `but merge {branch}`")
+    } else {
+        "retry the merge for this branch".into()
+    }
+}
+
+#[test]
+fn retry_commands_only_include_plain_branch_arguments() {
+    assert_eq!(
+        retry_instruction("fix/a-1.2_b"),
+        "re-run `but merge fix/a-1.2_b`"
+    );
+    for name in [
+        "feature/$USER",
+        "a;b",
+        "a&b",
+        "a'b",
+        "a`b",
+        "%TEMP%",
+        "--help",
+    ] {
+        assert_eq!(retry_instruction(name), "retry the merge for this branch");
     }
 }
