@@ -1,4 +1,5 @@
 use anyhow::{Context as _, Result};
+use bstr::ByteSlice as _;
 use but_core::RefMetadata;
 use but_error::bail_precondition;
 use but_rebase::{
@@ -175,7 +176,14 @@ pub fn squash_commits<'ws, 'meta, M: RefMetadata, S: ToCommitSelector, T: ToComm
     let child_most = *lineage
         .last()
         .context("BUG: the lineage holds the target")?;
-    let squashed_tree = editor.find_selectable_commit(child_most)?.1.tree;
+    let (_, child_most_commit) = editor.find_selectable_commit(child_most)?;
+    let squashed_tree = child_most_commit.tree;
+    // The target can conflict on the subjects moved below it. Its tree is then a conflicted
+    // tree, which only reads as one while the message says so.
+    if child_most_commit.attach(editor.repo()).is_conflicted() {
+        combined_message =
+            but_core::commit::add_conflict_markers(combined_message.as_bstr()).into();
+    }
 
     editor.fold(subject_selectors, target_commit_selector)?;
 
