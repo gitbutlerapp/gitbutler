@@ -19,16 +19,26 @@ pub trait OpenAIClientProvider {
 }
 
 /// `err`, with the reason of an endpoint that answers errors as `{"error": "…"}`, as
-/// GitButler's proxy does, rather than in OpenAI's shape, which async-openai can't read.
+/// GitButler's proxy does, rather than in OpenAI's shape, which async-openai can't read, and
+/// without the page of one that isn't an API at all.
 fn readable(err: OpenAIError) -> anyhow::Error {
     #[derive(serde::Deserialize)]
     struct Said {
         error: String,
     }
-    if let OpenAIError::JSONDeserialize(_, body) = &err
-        && let Ok(Said { error }) = serde_json::from_str(body)
-    {
+    let body = match &err {
+        OpenAIError::JSONDeserialize(_, body) => body,
+        // A server error's body is kept as it came, whatever it is.
+        OpenAIError::ApiError(said) => &said.message,
+        _ => return err.into(),
+    };
+    if let Ok(Said { error }) = serde_json::from_str(body) {
         return anyhow::anyhow!("The AI provider answered: {error}");
+    }
+    if crate::is_web_page(body) {
+        return anyhow::anyhow!(
+            "The AI provider answered with a web page, not as an API. Check its address."
+        );
     }
     err.into()
 }
@@ -276,6 +286,36 @@ mod tests {
             err.to_string(),
             "The AI provider answered: 401 Unauthorized",
             "the proxy's reason, not a decoding error"
+        );
+    }
+
+    #[test]
+    fn a_web_page_in_place_of_an_answer_is_left_out() {
+        let page = "\u{feff}<!DOCTYPE html>\n<html><title>502 Bad Gateway</title></html>";
+        let unread =
+            serde_json::from_str::<serde_json::Value>(page).expect_err("a web page isn't JSON");
+        let server_error = async_openai::error::ApiError {
+            message: page.into(),
+            r#type: None,
+            param: None,
+            code: None,
+        };
+        for err in [
+            super::OpenAIError::JSONDeserialize(unread, page.into()),
+            super::OpenAIError::ApiError(server_error),
+        ] {
+            let err = super::readable(err);
+            assert!(
+                !err.to_string().contains("<html>"),
+                "its markup says nothing to the user: {err}"
+            );
+        }
+        let xml = "<Error><Code>AccessDenied</Code></Error>";
+        let unread = serde_json::from_str::<serde_json::Value>(xml).expect_err("XML isn't JSON");
+        let err = super::readable(super::OpenAIError::JSONDeserialize(unread, xml.into()));
+        assert!(
+            err.to_string().contains("AccessDenied"),
+            "an answer that isn't a page keeps its reason: {err}"
         );
     }
 

@@ -55,6 +55,9 @@ impl AnthropicClient {
         if !response.status().is_success() {
             let status = response.status();
             let error_text = response.text().await?;
+            if crate::is_web_page(&error_text) {
+                anyhow::bail!("Anthropic API error ({status})");
+            }
             anyhow::bail!("Anthropic API error ({status}): {error_text}");
         }
 

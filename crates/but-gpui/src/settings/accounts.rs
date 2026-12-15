@@ -286,11 +286,10 @@ impl SettingsView {
                 let asked = device.clone();
                 match run(move || accounts::github_signed_in(&asked)).await {
                     Ok(None) if waited.elapsed() < SIGN_IN_WAIT => continue,
-                    Ok(Some(who)) => break Ok(who),
+                    Ok(Some(who)) => break Ok(Some(who)),
                     Err(err) if !accounts::github_code_expired(&err) => break Err(err),
-                    _ if renewed || shown.is_none() => {
-                        break Err(anyhow::anyhow!("The sign-in wasn't finished in time"));
-                    }
+                    // Left unfinished, as when they added a token instead.
+                    _ if renewed || shown.is_none() => break Ok(None),
                     _ => {}
                 }
                 let (new, new_device) = match run(accounts::start_github_sign_in).await {
@@ -312,17 +311,20 @@ impl SettingsView {
                     (new, new_device, std::time::Instant::now(), true);
             };
             store.update(cx, |store, cx| match &outcome {
-                Ok(who) => {
+                Ok(Some(who)) => {
                     store.retry_forges();
                     store.snack(format!("Signed in to GitHub as {who}"), cx)
                 }
+                // Its code goes from Settings, and nothing more: a snackbar could take the place
+                // of one saying the account was added another way meanwhile.
+                Ok(None) => {}
                 Err(err) => store.failed("Couldn't sign in to GitHub", err, cx),
             });
             this.update(cx, |this, cx| {
                 if this.accounts.github_code.as_ref() == Some(&code) {
                     this.accounts.github_code = None;
                     // Signed in from its Connect page, which goes back to Integrations.
-                    if outcome.is_ok() {
+                    if matches!(outcome, Ok(Some(_))) {
                         this.accounts.adding = None;
                     }
                 }
