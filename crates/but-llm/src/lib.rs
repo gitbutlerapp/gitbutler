@@ -19,6 +19,16 @@ use serde::de::DeserializeOwned;
 
 use crate::client::LLMClient;
 
+/// Whether a provider answered with a web page, as a proxy or firewall on the way does,
+/// rather than as its API. The page's markup means nothing to the user.
+fn is_web_page(body: &str) -> bool {
+    let start: String = (body.trim_start_matches('\u{feff}').trim_start().chars())
+        .take(14)
+        .collect();
+    let start = start.to_ascii_lowercase();
+    start.starts_with("<!doctype html") || start.starts_with("<html")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LLMProviderKind {
