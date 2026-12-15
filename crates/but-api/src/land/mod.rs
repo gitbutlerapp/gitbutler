@@ -208,6 +208,7 @@ pub fn ensure_supported_target_upstream(
 /// `branches` are the short names of the branches to land (their `refs/heads/<branch>` refs), in
 /// landing order; duplicates are ignored. Name every lower segment that would be published, or
 /// pass `whole_stack` with the stack top to include all lower segments (including unnamed work).
+/// Only explicitly named branches are eligible for remote cleanup through this endpoint.
 /// Landed segments must be free of conflicted commits. HEAD must be the managed workspace or, in
 /// single-branch mode, the checked-out branch (see [`ensure_landable_checkout`]), and a target
 /// remote must be non-triangular.
@@ -257,11 +258,17 @@ pub fn branch_land(
 /// The destination and history used to prepare a landing confirmation.
 #[derive(PartialEq)]
 pub struct LandingTarget {
+    destination: LandingDestination,
+    tip: gix::ObjectId,
+}
+
+// The destination can be pinned even before the first fetch creates a tracking ref.
+#[derive(PartialEq)]
+struct LandingDestination {
     branch: String,
     remote: Option<String>,
     fetch_url: Option<gix::Url>,
     push_url: Option<gix::Url>,
-    tip: gix::ObjectId,
 }
 
 impl LandingTarget {
@@ -276,17 +283,30 @@ impl LandingTarget {
     }
 
     pub fn display_name(&self) -> String {
-        match &self.remote {
-            Some(remote) => format!("{remote}/{}", self.branch),
-            None => self.branch.clone(),
+        match &self.destination.remote {
+            Some(remote) => format!("{remote}/{}", self.destination.branch),
+            None => self.destination.branch.clone(),
         }
     }
 
     pub fn remote(&self) -> Option<&str> {
-        self.remote.as_deref()
+        self.destination.remote.as_deref()
     }
     pub fn branch(&self) -> &str {
-        &self.branch
+        &self.destination.branch
+    }
+}
+
+impl LandingDestination {
+    fn verify(
+        &self,
+        repo: &gix::Repository,
+        meta: &but_core::ref_metadata::ProjectMeta,
+    ) -> anyhow::Result<()> {
+        if &Self::read(repo, meta)? != self {
+            bail_precondition!("Landing destination changed. Review the landing again.");
+        }
+        Ok(())
     }
 
     fn read(
@@ -316,7 +336,6 @@ impl LandingTarget {
             remote,
             fetch_url: url(gix::remote::Direction::Fetch),
             push_url: url(gix::remote::Direction::Push),
-            tip: target_tip(repo, meta)?,
         })
     }
 }
@@ -365,25 +384,6 @@ impl<'a> LandScope<'a> {
             Self::Selection(_, target, _) => Some(target),
             Self::Branches { target, .. } => target,
         }
-    }
-
-    fn check_destination(
-        self,
-        repo: &gix::Repository,
-        meta: &but_core::ref_metadata::ProjectMeta,
-    ) -> anyhow::Result<()> {
-        if let Some(expected) = self.expected_target() {
-            let current = LandingTarget::read(repo, meta)?;
-            // The plan checks history separately so fast-forward advances are allowed.
-            if current.branch != expected.branch
-                || current.remote != expected.remote
-                || current.fetch_url != expected.fetch_url
-                || current.push_url != expected.push_url
-            {
-                bail_precondition!("Landing destination changed. Review the landing again.");
-            }
-        }
-        Ok(())
     }
 }
 
@@ -451,6 +451,7 @@ fn land_with_scope(
         bail!("No branch to land");
     }
 
+    let destination;
     let base_branch = {
         let mut guard = ctx.exclusive_worktree_access();
         let local_target = {
@@ -471,8 +472,12 @@ fn land_with_scope(
                     );
                 }
             }
-            ensure_supported_target_upstream(&ws.graph.project_meta, &repo)?;
-            scope.check_destination(&repo, &ws.graph.project_meta)?;
+            destination = LandingDestination::read(&repo, &ws.graph.project_meta)?;
+            if let Some(expected) = scope.expected_target()
+                && expected.destination != destination
+            {
+                bail_precondition!("Landing destination changed. Review the landing again.");
+            }
             let project_meta = &ws.graph.project_meta;
             match project_meta.remote_target_ref(&repo)? {
                 Some(_) => None,
@@ -570,6 +575,7 @@ fn land_with_scope(
             let (repo, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
             // A retry may publish a different set of commits. Validate and derive
             // cleanup names from the same locked workspace used for this plan.
+            destination.verify(&repo, &ws.graph.project_meta)?;
             landed_branch_names = validate_landing(&repo, &ws, &branches, &target_display, scope)?;
             landed_branch_names.retain(|name| *name != target_branch_name);
             let plan = merge::plan_land(
@@ -730,6 +736,9 @@ fn land_locally(
     let mut guard = ctx.exclusive_worktree_access();
     let plan = {
         let (repo, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
+        if let Some(expected) = scope.expected_target() {
+            expected.destination.verify(&repo, &ws.graph.project_meta)?;
+        }
         validate_landing(&repo, &ws, branches, &target_branch_name, scope)?;
         let plan = merge::plan_land(&repo, branches, expected_tips, target_ref, no_ff, ff_only)?;
         ensure_target_progress(
@@ -831,9 +840,7 @@ pub fn ensure_landable_checkout(ws: &but_graph::Workspace) -> anyhow::Result<()>
 }
 
 /// Validate every branch of a land request with [`validate_branch_landing`] before anything
-/// mutates. Returns every branch name the land publishes, once each and in landing order: the
-/// requested branches and the named segments landing with them. Their remote copies are deleted
-/// after a successful land.
+/// mutates. Return only requested or disclosed names eligible for remote cleanup.
 fn validate_landing(
     repo: &gix::Repository,
     ws: &but_graph::Workspace,
@@ -841,7 +848,6 @@ fn validate_landing(
     target_display: &str,
     scope: LandScope<'_>,
 ) -> anyhow::Result<Vec<String>> {
-    scope.check_destination(repo, &ws.graph.project_meta)?;
     // Covered marks are not independent roots, but the user confirmed their tips too.
     if let LandScope::Selection(_, _, marked) = scope {
         for (name, tip) in marked {
@@ -890,7 +896,10 @@ fn validate_branch_landing(
             "Refusing to land `{branch}`: it is not in the workspace. Apply or check out the branch first."
         );
     };
-    validate_landing_scope(branch, requested, target_display, scope, scan)
+    let lower = validate_landing_scope(branch, requested, target_display, scope, scan)?;
+    // It would stop the rebase of the remaining branches, which only comes once this landed.
+    but_core::branch::ensure_all_readable(repo)?;
+    Ok(lower)
 }
 
 fn validate_landing_scope(
@@ -910,7 +919,7 @@ fn validate_landing_scope(
             .iter()
             .find(|(name, _)| name == branch)
             .context("Missing landing disclosure")?;
-        if scan.unnamed_below_commits != disclosed.unnamed_commits
+        if scan.unnamed_below_commits > disclosed.unnamed_commits
             || scan
                 .lower_segments
                 .iter()
@@ -990,8 +999,17 @@ fn validate_landing_scope(
             scan.conflicted.join(", "),
         );
     }
-    // It would stop the rebase of the remaining branches, which only comes once this landed.
-    but_core::branch::ensure_all_readable(&*ctx.repo.get()?)?;
+    // Desktop callers authorize publishing a stack, but supply no list of
+    // lower refs approved for remote deletion. Only clean up explicit roots.
+    if matches!(
+        scope,
+        LandScope::Branches {
+            disclosure: None,
+            ..
+        }
+    ) {
+        return Ok(Vec::new());
+    }
     Ok(scan.lower_segments)
 }
 
@@ -1181,7 +1199,10 @@ pub fn landing_target(ctx: &mut Context) -> anyhow::Result<LandingTarget> {
     recover_tracking_ref(ctx)?;
     let guard = ctx.exclusive_worktree_access();
     let (repo, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
-    LandingTarget::read(&repo, &ws.graph.project_meta)
+    Ok(LandingTarget {
+        destination: LandingDestination::read(&repo, &ws.graph.project_meta)?,
+        tip: target_tip(&repo, &ws.graph.project_meta)?,
+    })
 }
 
 fn recover_tracking_ref(ctx: &mut Context) -> anyhow::Result<()> {
@@ -1440,10 +1461,12 @@ fn middle_selection_can_confirm_unnamed_ancestors_without_landing_the_top() {
     )];
     let marked = std::collections::HashMap::new();
     let target = &LandingTarget {
-        branch: "main".into(),
-        remote: None,
-        fetch_url: None,
-        push_url: None,
+        destination: LandingDestination {
+            branch: "main".into(),
+            remote: None,
+            fetch_url: None,
+            push_url: None,
+        },
         tip: gix::ObjectId::null(gix::hash::Kind::Sha1),
     };
     assert_eq!(
