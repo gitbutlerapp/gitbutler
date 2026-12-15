@@ -244,7 +244,8 @@ pub fn worktree_set_archived_with_perm(
 /// A locked worktree is removed like any other.
 ///
 /// This works on archived worktrees as well, and on those whose checkout is gone, which aren't
-/// listed but which Git keeps until they are removed.
+/// listed but which Git keeps until they are removed. An unlocked worktree whose checkout lost its
+/// `.git` file to an interrupted removal is forgotten, and what is left of its checkout is kept.
 #[but_api(refreshes)]
 #[instrument(err(Debug))]
 pub fn worktree_remove(ctx: &mut but_ctx::Context, name: String, force: bool) -> Result<()> {

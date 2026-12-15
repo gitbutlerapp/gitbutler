@@ -114,7 +114,9 @@ pub fn updated_at(repo: &gix::Repository, name: &BStr) -> anyhow::Result<Option<
 }
 
 /// Remove the linked worktree named `name`, refusing a dirty checkout unless `force`.
-/// If its checkout is gone already, this only forgets the worktree.
+/// If its checkout is gone already, this only forgets the worktree, as it does for an unlocked one
+/// whose checkout has lost its `.git` file, which is how an interrupted removal leaves it. What is
+/// left of such a checkout is kept, as nothing tells what it holds.
 /// Uses gix's bounded retries to handle files created during deletion.
 /// Forced removal overrides locks; otherwise a lock is released and restored if removal is refused.
 pub fn remove(repo: &gix::Repository, name: &BStr, force: bool) -> anyhow::Result<()> {
@@ -124,6 +126,11 @@ pub fn remove(repo: &gix::Repository, name: &BStr, force: bool) -> anyhow::Resul
         .into_iter()
         .find(|proxy| proxy.id().is_ok_and(|id| id == name))
         .with_context(|| format!("Worktree {name} does not exist"))?;
+    if !worktree.is_locked() && worktree.base().is_ok_and(|base| lost_git_file(&base)) {
+        // Git can't remove it then, so forget it the way `git worktree prune` does.
+        return fs::remove_dir_all(worktree.git_dir())
+            .with_context(|| format!("Could not forget the worktree {name}"));
+    }
     let remove = || {
         let result = worktree.clone().remove(
             if force {
@@ -166,8 +173,18 @@ pub fn remove(repo: &gix::Repository, name: &BStr, force: bool) -> anyhow::Resul
     })
 }
 
+/// Whether the checkout at `base` is a folder without its `.git` file.
+fn lost_git_file(base: &Path) -> bool {
+    base.is_dir()
+        && base
+            .join(".git")
+            .symlink_metadata()
+            .is_err_and(|err| err.kind() == io::ErrorKind::NotFound)
+}
+
 /// Forget the linked worktrees that have `branch` checked out while their checkout is gone, the way
 /// `git worktree prune` would, as Git otherwise keeps treating `branch` as checked out there.
+/// A checkout that has lost its `.git` file is gone too, but what is left of it is kept.
 ///
 /// Locked worktrees are kept, as they may only be unavailable, and so is every other worktree, as
 /// the entry of a detached one may be all that keeps its commits from being garbage collected.
@@ -177,7 +194,7 @@ pub fn prune_gone(repo: &gix::Repository, branch: &gix::refs::FullNameRef) -> an
         let gone = !worktree.is_locked()
             && worktree
                 .base()
-                .is_ok_and(|base| matches!(base.try_exists(), Ok(false)));
+                .is_ok_and(|base| matches!(base.try_exists(), Ok(false)) || lost_git_file(&base));
         if gone
             && worktree
                 .clone()
