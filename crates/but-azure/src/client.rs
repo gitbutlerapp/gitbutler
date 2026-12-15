@@ -150,6 +150,15 @@ impl AzureClient {
         query: &[(&str, &str)],
         action: &str,
     ) -> Result<T> {
+        Ok(self.get_response(url, query, action).await?.json().await?)
+    }
+
+    async fn get_response(
+        &self,
+        url: &str,
+        query: &[(&str, &str)],
+        action: &str,
+    ) -> Result<reqwest::Response> {
         let response = self
             .client
             .get(url)
@@ -157,7 +166,7 @@ impl AzureClient {
             .query(query)
             .send()
             .await?;
-        Ok(ensure_success(response, action).await?.json().await?)
+        ensure_success(response, action).await
     }
 
     async fn patch_json<B: Serialize, T: DeserializeOwned>(
@@ -621,47 +630,58 @@ impl AzureClient {
         let branches = build_refs(branch, active_pr);
         let mut latest: Vec<ApiBuild> = Vec::new();
         for branch_name in &branches {
-            let result = self
-                .get_json::<ListResponse<ApiBuild>>(
-                    &url,
-                    &[
-                        ("repositoryId", repository_id),
-                        ("repositoryType", "TfsGit"),
-                        ("branchName", branch_name),
-                        ("queryOrder", "queueTimeDescending"),
-                        ("$top", "50"),
-                    ],
-                    "Failed to list builds",
-                )
-                .await;
-            let builds = match result {
-                Ok(builds) => builds.value,
-                Err(err)
-                    if err.downcast_ref::<HttpStatusError>().is_some_and(|e| {
-                        matches!(
-                            e.status,
-                            reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
-                        )
-                    }) =>
-                {
-                    tracing::debug!("Skipping Azure Pipelines builds: {err:#}");
-                    return Ok(Vec::new());
+            // Pages are newest first. Keep the first matching run per pipeline
+            // across pages, but treat branch and PR validation as separate checks.
+            let mut seen = std::collections::HashSet::new();
+            let mut continuation = None::<String>;
+            let page_size = PAGE_SIZE.to_string();
+            for page in 0..MAX_PAGES {
+                let mut query = vec![
+                    ("repositoryId", repository_id),
+                    ("repositoryType", "TfsGit"),
+                    ("branchName", branch_name.as_str()),
+                    ("queryOrder", "queueTimeDescending"),
+                    ("$top", page_size.as_str()),
+                ];
+                if let Some(token) = &continuation {
+                    query.push(("continuationToken", token));
                 }
-                Err(err) => return Err(err),
-            };
-            // Branch builds and pull request validation of one pipeline are separate
-            // checks, so only collapse reruns within the branch they ran on.
-            let mut seen_definitions = Vec::new();
-            for build in builds {
-                if !build.built_head(head) {
-                    continue;
+                let result = self
+                    .get_response(&url, &query, "Failed to list builds")
+                    .await;
+                let response = match result {
+                    Ok(response) => response,
+                    Err(err)
+                        if err.downcast_ref::<HttpStatusError>().is_some_and(|e| {
+                            matches!(
+                                e.status,
+                                reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
+                            )
+                        }) =>
+                    {
+                        tracing::debug!("Skipping Azure Pipelines builds: {err:#}");
+                        return Ok(Vec::new());
+                    }
+                    Err(err) => return Err(err),
+                };
+                let next = response
+                    .headers()
+                    .get("x-ms-continuationtoken")
+                    .map(|value| value.to_str())
+                    .transpose()?
+                    .filter(|token| !token.is_empty())
+                    .map(str::to_owned);
+                let builds = response.json::<ListResponse<ApiBuild>>().await?;
+                latest.extend(builds.value.into_iter().filter(|build| {
+                    build.built_head(head) && seen.insert(build.definition.as_ref().map(|d| d.id))
+                }));
+                if next.is_none() {
+                    break;
                 }
-                let definition = build.definition.as_ref().map(|d| d.id);
-                if seen_definitions.contains(&definition) {
-                    continue;
+                if next == continuation || page + 1 == MAX_PAGES {
+                    bail!("Azure build history could not be fully paginated");
                 }
-                seen_definitions.push(definition);
-                latest.push(build);
+                continuation = next;
             }
         }
         Ok(latest

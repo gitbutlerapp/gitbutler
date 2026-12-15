@@ -18,10 +18,10 @@ test("repairs the same fallback again after a successful save or a project switc
 		};
 	}
 	const fallback = account("alice");
-	function project(id: string, username: string) {
+	function project(id: string, username: string, provider = "azure") {
 		return {
 			id,
-			preferred_forge_user: { provider: "azure", details: account(username) },
+			preferred_forge_user: { provider, details: account(username) },
 		};
 	}
 	let current = $state.raw(project("one", "forgotten"));
@@ -46,6 +46,8 @@ test("repairs the same fallback again after a successful save or a project switc
 			project("one", "alice"),
 			project("one", "forgotten"),
 			project("two", "forgotten"),
+			project("three", "old", "github"),
+			project("three", "old", "github"),
 		]) {
 			current = next;
 			flushSync();
@@ -55,6 +57,7 @@ test("repairs the same fallback again after a successful save or a project switc
 			["one", preference],
 			["one", preference],
 			["two", preference],
+			["three", preference],
 		]);
 	} finally {
 		dispose();
