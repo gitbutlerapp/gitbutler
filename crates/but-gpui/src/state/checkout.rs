@@ -13,8 +13,10 @@ impl Store {
     pub fn lane_for(&self, selection: &Selection) -> Option<(&Lane, usize)> {
         let workspace = self.workspace(selection.project())?;
         match selection {
-            Selection::Branch(_, ref_name) | Selection::Stack(_, ref_name) => {
-                workspace.lane_of(ref_name.as_ref())
+            // The branch being made, too, and a stack named by it at its bottom.
+            Selection::Branch(project, ref_name) | Selection::Stack(project, ref_name) => {
+                (workspace.lane_of(ref_name.as_ref()))
+                    .or_else(|| self.making_lane(project, ref_name.as_ref()))
             }
             Selection::Upstream(_, ref_name, _)
             | Selection::Section(_, Section::Upstream(ref_name)) => {

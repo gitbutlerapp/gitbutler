@@ -946,7 +946,12 @@ impl Store {
         let home = (self.selection.as_ref())
             .filter(|s| s.project() == id && rewritten.is_none() && instead.is_none())
             .filter(|s| match s {
-                Selection::Branch(_, branch) => workspace.find_branch(branch.as_ref()).is_none(),
+                // One being made isn't listed until it's made.
+                Selection::Branch(_, branch) => {
+                    workspace.find_branch(branch.as_ref()).is_none()
+                        && (self.new_branch(id))
+                            .is_none_or(|(new, _)| new.branch.ref_name != *branch)
+                }
                 Selection::Commit(_, commit) => workspace.find_commit(*commit).is_none(),
                 _ => false,
             })

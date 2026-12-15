@@ -37,8 +37,8 @@ use load::{Change, Reload};
 pub use mesh::{MeshBranch, MeshPick, MeshPickKind, MeshState};
 use mutation::Running;
 pub use mutation::{
-    Asked, BlockedCommit, Instead, Label, NewAt, NewCommit, Overlay, Rereads, SLOW, branch_moved,
-    conflicted_parts, marked_parts, up_to_date,
+    Asked, BlockedCommit, BranchAt, Instead, Label, NewAt, NewCommit, Overlay, Rereads, SLOW,
+    branch_moved, conflicted_parts, marked_parts, up_to_date,
 };
 pub use picks::Picks;
 pub use saved::{
@@ -444,9 +444,10 @@ pub struct Store {
     /// moves: a reload follows it by change id, as the workspace before it may never have had
     /// the commit to follow.
     made: Option<backend::Made>,
-    /// While an operation of a project the user has left finishes, which leaves the selection,
-    /// and what's picked with it, where the user is.
-    staying: bool,
+    /// While an operation the user has left finishes, gone to another project or off the
+    /// stand-in it selected, which leaves the selection, and what's picked with it, where the
+    /// user is.
+    pub staying: bool,
     /// Where the selection has been, for Back and Forward.
     history: history::History<Selection>,
     /// While Back or Forward moves the selection, which doesn't add to where it's been.
@@ -916,7 +917,12 @@ impl Store {
     pub fn branch_for(&self, selection: &Selection) -> Option<&Branch> {
         let workspace = self.workspace(selection.project())?;
         match selection {
-            Selection::Branch(_, ref_name) => workspace.find_branch(ref_name.as_ref()),
+            // The one being made, too, from the key press on.
+            Selection::Branch(project, ref_name) => (workspace.find_branch(ref_name.as_ref()))
+                .or_else(|| {
+                    let (new, _) = self.new_branch(project)?;
+                    (new.branch.ref_name == *ref_name).then_some(&new.branch)
+                }),
             Selection::Commit(_, id) => workspace.find_commit(*id).map(|(branch, _)| branch),
             Selection::Project(_)
             | Selection::Pending(..)
@@ -1117,7 +1123,7 @@ impl Store {
         };
         match selection {
             Selection::Project(_) | Selection::Checkout(_, Checkout::Main) => true,
-            Selection::Branch(_, ref_name) => workspace.find_branch(ref_name.as_ref()).is_some(),
+            Selection::Branch(..) => self.branch_for(selection).is_some(),
             Selection::Commit(_, id) => workspace.find_commit(*id).is_some(),
             Selection::Pending(project, op, _) => self.pending_commit(project, *op).is_some(),
             Selection::Checkout(_, Checkout::Linked(name)) => {

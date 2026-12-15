@@ -3670,7 +3670,7 @@ impl Navigator {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
-        let branches = store.after_deletes(id, &store.lane_for(item)?.0.branches);
+        let branches = store.pending_lane(id, &store.lane_for(item)?.0.branches);
         // Open even when folded while the selection's in it.
         let open = self.section_open(ix);
         let unread = (branches.iter()).any(|branch| store.branch_unread(id, branch));
@@ -3747,6 +3747,9 @@ impl Navigator {
             branch.review.is_none() && ref_name.is_some_and(|r| store.publishing(id, r));
         // A merge shows merged as it starts, the clock in its glyph's place until it's done.
         let merging = (branch.review.as_ref()).is_some_and(|review| store.merging(id, review));
+        // One being made gets the clock too, once that takes a while.
+        let making = (store.new_branch(id))
+            .is_some_and(|(made, slow)| slow && made.branch.ref_name == branch.ref_name);
         let state = match (&branch.review, branch.push) {
             (Some(review), _) => Some(store.review_state(id, review)),
             (None, _) if publishing => Some(ReviewState::Open),
@@ -3805,7 +3808,7 @@ impl Navigator {
         )
         .found(style.found(title))
         .unread(unread)
-        .busy(publishing || merging);
+        .busy(publishing || merging || making);
         let row = match rename {
             Some(field) => row.rename(field),
             None => row,
@@ -4578,9 +4581,9 @@ fn parent(store: &Store, selection: &Selection) -> Option<Selection> {
     if workspace.editing.is_some() {
         return None;
     }
-    if let Selection::Branch(_, ref_name) = selection
-        && let Some((lane, _)) = workspace.lane_of(ref_name.as_ref())
-        && let Some(caption) = caption(project, &store.after_deletes(project, &lane.branches))
+    if let Selection::Branch(..) = selection
+        && let Some((lane, _)) = store.lane_for(selection)
+        && let Some(caption) = caption(project, &store.pending_lane(project, &lane.branches))
     {
         return Some(caption);
     }

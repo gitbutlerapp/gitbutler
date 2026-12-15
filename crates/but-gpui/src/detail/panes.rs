@@ -1317,14 +1317,12 @@ impl Detail {
         cx: &Context<Self>,
     ) -> AnyElement {
         let store = self.store.read(cx);
-        let Some((ws, branch)) =
-            (store.workspace(project)).and_then(|ws| Some((ws, ws.find_branch(ref_name)?)))
-        else {
+        let target = Selection::Branch(project.clone(), ref_name.cloned());
+        let Some((ws, branch)) = (store.workspace(project)).zip(store.branch_for(&target)) else {
             return div().into_any_element();
         };
         let name = store.name_of(project, branch);
         let meta = branch_meta(ws, branch, theme);
-        let target = Selection::Branch(project.clone(), ref_name.cloned());
         // Not on a pinned page, as creating one goes to the selected branch.
         let offer = crate::pr::create_offer(store, &target).filter(|_| self.pinned.is_none());
         // In the corner beside the ⋯, the same size, as every button a header has.
@@ -1416,8 +1414,8 @@ impl Detail {
         cx: &Context<Self>,
     ) -> AnyElement {
         let store = self.store.read(cx);
-        let Some((ws, branch)) =
-            (store.workspace(project)).and_then(|ws| Some((ws, ws.find_branch(ref_name)?)))
+        let selection = Selection::Branch(project.clone(), ref_name.cloned());
+        let Some((ws, branch)) = (store.workspace(project)).zip(store.branch_for(&selection))
         else {
             return not_found("Branch not found", theme, cx);
         };

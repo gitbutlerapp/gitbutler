@@ -1127,7 +1127,13 @@ impl Navigator {
             .position(|stop| matches!(stop, Stop::In(Destination::Branch(b)) if own(b)))
             .or_else(|| (stops.iter()).position(|stop| matches!(stop, Stop::NewStack { .. })))
             .unwrap_or_default();
-        let at = (start.filter(|start| stops.contains(start)))
+        // The branch being made too, which takes it once it's made.
+        let making = |stop: &Stop| match stop {
+            Stop::In(Destination::Branch(b)) => (self.store.read(cx).new_branch(&project))
+                .is_some_and(|(new, _)| new.branch.ref_name.as_ref() == Some(b)),
+            _ => false,
+        };
+        let at = (start.filter(|start| stops.contains(start) || making(start)))
             .or_else(|| stops.into_iter().nth(topmost));
         let Some(at) = at else {
             snack(&self.store, "Nowhere to commit to", cx);

@@ -14,7 +14,9 @@ use crate::backend::{
     Branch, Checkout, Commit, CommitId, Destination, FullName, InactiveAfter, Lane, Workspace,
     Worktree,
 };
-use crate::state::{NewAt, NewCommit, ProjectEntry, ProjectId, Section, Selection, Store};
+use crate::state::{
+    BranchAt, NewAt, NewCommit, ProjectEntry, ProjectId, Section, Selection, Store,
+};
 use crate::terminal::TerminalId;
 use crate::transfer::{self, Dragged, Stop};
 use crate::ui::fold::{Folds, MOVING_ROWS};
@@ -796,6 +798,13 @@ impl Navigator {
             part(rows);
             self.lane_rows(store, id, &stack.branches, rows);
         }
+        // One being made as a stack of its own shows from the key press on, last, where it lands.
+        if let Some((new, _)) = store.new_branch(id)
+            && let BranchAt::Stack = new.at
+        {
+            part(rows);
+            self.lane_rows(store, id, std::slice::from_ref(&new.branch), rows);
+        }
         if let Some(moving) = landing_at(store, id, |at| *at == Stop::NewStack { before: None }) {
             part(rows);
             rows.push_ghosts(moving, true);
@@ -915,7 +924,7 @@ impl Navigator {
         {
             return;
         }
-        let branches = &*store.after_deletes(id, branches);
+        let branches = &*store.pending_lane(id, branches);
         let start = rows.rows.len();
         let caption = caption(id, branches);
         if let Some(caption) = &caption {
@@ -961,7 +970,7 @@ impl Navigator {
     /// them away unless the selection's in them, and they step in under it, as ui-react's
     /// StackCaption does; then each branch with its commits, up to the fold, unless it's closed.
     fn lane_rows(&self, store: &Store, id: &ProjectId, branches: &[Branch], rows: &mut Rows) {
-        let branches = &*store.after_deletes(id, branches);
+        let branches = &*store.pending_lane(id, branches);
         let Some(caption) = caption(id, branches) else {
             // A new branch landing beside a branch alone makes the two a stack, so they show
             // under the caption they'd have, stepped in as a stack's branches are.
