@@ -536,12 +536,7 @@ where
         side: InsertSide,
     ) -> anyhow::Result<()> {
         self.rebase(|editor, commit_mappings| {
-            let relative_to = match relative_to {
-                RelativeTo::Commit(object_id) => {
-                    RelativeTo::Commit(commit_mappings.current(object_id)?)
-                }
-                RelativeTo::Reference(full_name) => RelativeTo::Reference(full_name),
-            };
+            let relative_to = current_relative_to(commit_mappings, relative_to)?;
             let rebase =
                 but_workspace::branch::move_branch(editor, source_branch, relative_to, side)?;
             Ok(((), rebase))
@@ -682,12 +677,7 @@ where
     ) -> anyhow::Result<IntermediateCommitCreateResult> {
         let context_lines = self.inner.context_lines;
         self.rebase(|editor, commit_mappings| {
-            let relative_to = match relative_to {
-                RelativeTo::Commit(object_id) => {
-                    RelativeTo::Commit(commit_mappings.current(object_id)?)
-                }
-                RelativeTo::Reference(full_name) => RelativeTo::Reference(full_name),
-            };
+            let relative_to = current_relative_to(commit_mappings, relative_to)?;
 
             let but_workspace::commit::CommitCreateOutcome {
                 rebase,
@@ -724,12 +714,7 @@ where
         side: InsertSide,
     ) -> anyhow::Result<CommitIdentifiers> {
         self.rebase(|editor, commit_mappings| {
-            let relative_to = match relative_to {
-                RelativeTo::Commit(object_id) => {
-                    RelativeTo::Commit(commit_mappings.current(object_id)?)
-                }
-                RelativeTo::Reference(full_name) => RelativeTo::Reference(full_name),
-            };
+            let relative_to = current_relative_to(commit_mappings, relative_to)?;
 
             let (rebase, blank_commit_selector) =
                 but_workspace::commit::insert_blank_commit(editor, side, relative_to)?;
@@ -758,12 +743,7 @@ where
                 .into_iter()
                 .map(|commit| commit_mappings.current(commit))
                 .collect::<anyhow::Result<Vec<_>>>()?;
-            let relative_to = match relative_to {
-                RelativeTo::Commit(object_id) => {
-                    RelativeTo::Commit(commit_mappings.current(object_id)?)
-                }
-                RelativeTo::Reference(full_name) => RelativeTo::Reference(full_name),
-            };
+            let relative_to = current_relative_to(commit_mappings, relative_to)?;
 
             let source_commit_ids = if order_commits_by_parentage {
                 editor
@@ -804,12 +784,7 @@ where
                 .into_iter()
                 .map(|commit| commit_mappings.current(commit))
                 .collect::<anyhow::Result<Vec<_>>>()?;
-            let relative_to = match relative_to {
-                RelativeTo::Commit(object_id) => {
-                    RelativeTo::Commit(commit_mappings.current(object_id)?)
-                }
-                RelativeTo::Reference(full_name) => RelativeTo::Reference(full_name),
-            };
+            let relative_to = current_relative_to(commit_mappings, relative_to)?;
 
             let rebase =
                 but_workspace::commit::move_commits(editor, subject_commit_ids, relative_to, side)?;
@@ -868,12 +843,7 @@ where
     ) -> anyhow::Result<CommitIdentifiers> {
         let context_lines = self.context_lines();
         self.rebase(|editor, commit_mappings| {
-            let relative_to = match relative_to {
-                RelativeTo::Commit(object_id) => {
-                    RelativeTo::Commit(commit_mappings.current(object_id)?)
-                }
-                RelativeTo::Reference(full_name) => RelativeTo::Reference(full_name),
-            };
+            let relative_to = current_relative_to(commit_mappings, relative_to)?;
 
             let MoveChangesOutcome {
                 rebase,
@@ -987,6 +957,16 @@ pub trait TransactionOutcome: sealed::Sealed {
     /// `workspace` is `Some` exactly when [`Self::should_rollback`] returned `false`; a
     /// rolled-back transaction is never materialized and so has no workspace to report.
     fn into_outcome(self, workspace: Option<WorkspaceState>) -> Self::Outcome;
+}
+
+fn current_relative_to(
+    commit_mappings: &CommitMappings,
+    relative_to: RelativeTo,
+) -> anyhow::Result<RelativeTo> {
+    Ok(match relative_to {
+        RelativeTo::Commit(object_id) => RelativeTo::Commit(commit_mappings.current(object_id)?),
+        RelativeTo::Reference(full_name) => RelativeTo::Reference(full_name),
+    })
 }
 
 /// The workspace state that [`TransactionOutcome::into_outcome`] is handed whenever the
