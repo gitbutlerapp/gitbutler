@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use but_core::RefMetadata;
 use gix::reference::Category;
 
-use crate::{Segment, SegmentIndex, SegmentMetadata, Worktree, init::overlay::OverlayMetadata};
+use crate::{Segment, SegmentMetadata, Worktree, init::overlay::OverlayMetadata};
 
 pub(crate) type RefsById = gix::hashtable::HashMap<gix::ObjectId, Vec<gix::refs::FullName>>;
 
@@ -28,31 +28,12 @@ pub fn branch_segment_from_name_and_meta<T: RefMetadata>(
     refs_by_id_lookup: Option<(&RefsById, gix::ObjectId)>,
     worktree_by_branch: &WorktreeByBranch,
 ) -> anyhow::Result<Segment> {
-    branch_segment_from_name_and_meta_sibling(
-        ref_name,
-        None,
-        meta,
-        refs_by_id_lookup,
-        worktree_by_branch,
-    )
-}
-
-/// Like `branch_segment_from_name_and_meta`, but allows to set `sibling_sidx` as well to link
-/// a new remote tracking segment to a local tracking segment.
-pub fn branch_segment_from_name_and_meta_sibling<T: RefMetadata>(
-    ref_name: Option<(gix::refs::FullName, Option<SegmentMetadata>)>,
-    sibling_sidx: Option<SegmentIndex>,
-    meta: &OverlayMetadata<'_, T>,
-    refs_by_id_lookup: Option<(&RefsById, gix::ObjectId)>,
-    worktree_by_branch: &WorktreeByBranch,
-) -> anyhow::Result<Segment> {
     let commit_id = refs_by_id_lookup.map(|(_, id)| id);
     let (ref_name, metadata) =
         unambiguous_local_branch_and_segment_data(ref_name, meta, refs_by_id_lookup)?;
     Ok(Segment {
         metadata,
         ref_info: ref_name.map(|rn| crate::RefInfo::from_ref(rn, commit_id, worktree_by_branch)),
-        sibling_segment_id: sibling_sidx,
         ..Default::default()
     })
 }
