@@ -74,6 +74,44 @@ Hint: run `but branch new` to create a new branch to work on
 "#]]);
 }
 
+#[test]
+fn legacy_toml_target_is_ignored_when_main_can_be_inferred() {
+    let env = Sandbox::open_with_default_settings("single-branch-mode");
+
+    let target_commit_id = env.invoke_git("rev-parse origin/main");
+    let gitbutler_dir = env.projects_root().join(".git/gitbutler");
+    std::fs::create_dir_all(&gitbutler_dir).unwrap();
+    std::fs::write(
+        gitbutler_dir.join("virtual_branches.toml"),
+        format!(
+            "[default_target]\nremoteName = 'origin'\nbranchName = 'obsolete'\nsha = '{target_commit_id}'\n"
+        ),
+    )
+    .unwrap();
+
+    // found before main, as it sorts first
+    env.invoke_git("branch --track agent-worktree origin/main");
+
+    // The obsolete TOML target is ignored; ordinary inference chooses main.
+    env.but("status")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+╭┄ @ [uncommitted] (no changes)
+┊
+┴ b1540e5 (common base, main, origin/main, HEAD) 2000-01-02 M
+
+Hint: run `but branch new` to create a new branch to work on
+
+"#]]);
+
+    assert_eq!(
+        env.invoke_git("config gitbutler.project.targetRef"),
+        "refs/heads/main",
+        "ordinary inference chooses main without importing the obsolete TOML target"
+    );
+}
+
 /// Make `trunk` and `agent-worktree` track `origin/main`, so none of the branches tracking it is
 /// named as the branch on the remote.
 fn tracking_branches_not_named_as_on_remote(env: &Sandbox) {
@@ -103,6 +141,49 @@ fn migration_to_local_target_ref_with_multiple_tracking_branches() {
 Error: Multiple local branches track origin/main
 
 Hint: Choose a local target branch with `but config target <branch>`
+
+"#]]);
+
+    env.but("config target trunk").assert().success();
+
+    env.but("status")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+╭┄ @ [uncommitted] (no changes)
+┊
+┴ b1540e5 (common base, origin/main) 2000-01-02 M
+
+Hint: run `but branch new` to create a new branch to work on
+
+"#]]);
+}
+
+#[test]
+fn legacy_toml_does_not_resolve_multiple_tracking_branches() {
+    let env = Sandbox::open_with_default_settings("single-branch-mode");
+
+    // Retired TOML metadata cannot supply the target when normal inference is ambiguous.
+    let target_commit_id = env.invoke_git("rev-parse origin/main");
+    let gitbutler_dir = env.projects_root().join(".git/gitbutler");
+    std::fs::create_dir_all(&gitbutler_dir).unwrap();
+    std::fs::write(
+        gitbutler_dir.join("virtual_branches.toml"),
+        format!(
+            "[default_target]\nremoteName = 'origin'\nbranchName = 'main'\nsha = '{target_commit_id}'\n"
+        ),
+    )
+    .unwrap();
+
+    tracking_branches_not_named_as_on_remote(&env);
+
+    env.but("status")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: No target branch is configured and none could be inferred
+
+Hint: Run `but config target <remote>/<branch>` to configure one
 
 "#]]);
 
@@ -198,6 +279,58 @@ To point the workspace at a different branch entirely:
   but config target <branch_name>
 
 "#]]);
+
+    env.but("status")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+╭┄ @ [uncommitted] (no changes)
+┊
+┴ 85efbe4 (common base, 4.7, mycompany/4.7, HEAD) 2000-01-02 M
+
+Hint: run `but branch new` to create a new branch to work on
+
+"#]]);
+}
+
+#[test]
+fn legacy_toml_does_not_supply_a_missing_target() {
+    let env = Sandbox::open_with_default_settings("repo-with-remote-and-head");
+    local_branch_tracking_another_remote(&env);
+
+    let target_commit_id = env.invoke_git("rev-parse origin/4.7");
+    let gitbutler_dir = env.projects_root().join(".git/gitbutler");
+    std::fs::create_dir_all(&gitbutler_dir).unwrap();
+    std::fs::write(
+        gitbutler_dir.join("virtual_branches.toml"),
+        format!(
+            "[default_target]\nremoteName = 'origin'\nbranchName = '4.7'\nsha = '{target_commit_id}'\n"
+        ),
+    )
+    .unwrap();
+
+    env.but("status")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: No target branch is configured and none could be inferred
+
+Hint: Run `but config target <remote>/<branch>` to configure one
+
+"#]]);
+
+    env.but("config target 4.7").assert().success();
+
+    assert_eq!(
+        env.invoke_git("config gitbutler.project.targetRef"),
+        "refs/heads/4.7",
+        "the explicit choice configures the local target"
+    );
+    assert_eq!(
+        env.invoke_git("config gitbutler.project.targetCommitId"),
+        target_commit_id,
+        "the explicit choice derives its cutoff from the configured branch"
+    );
 
     env.but("status")
         .assert()

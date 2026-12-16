@@ -13,7 +13,7 @@ use bstr::{BStr, ByteSlice as _};
 use but_api::commit::json::ChangesSource;
 use but_core::commit::CommitIdentifiers;
 use but_core::tree::create_tree::RejectionReason;
-use but_core::{DiffSpec, DryRun, RefMetadata};
+use but_core::{DiffSpec, DryRun};
 use but_oplog::legacy::{OperationKind, SnapshotDetails, Trailer};
 use but_rebase::graph_rebase::mutate::{InsertSide, RelativeTo};
 use but_transaction::{DynamicOutcome, Transaction};
@@ -873,10 +873,8 @@ fn dry_run(
 ) -> Result<Option<NewlyConflicted>> {
     use but_transaction::DynamicOutcome;
     let before = but_api::legacy::workspace::head_info(ctx)?;
-    let mut meta = ctx.meta()?;
     let outcome = but_transaction::with_transaction_options(
         ctx,
-        &mut meta,
         perm,
         but_transaction::TransactionOptions {
             dry_run: DryRun::Yes,
@@ -1108,7 +1106,6 @@ fn commit_locked(
         .chain(worktree_branch.as_ref().map(|name| name.as_ref()))
         .collect();
     let details = SnapshotDetails::new(OperationKind::CreateCommit);
-    let mut meta = ctx.meta()?;
     let at = (&branch, below);
     let order = match &new_at {
         Some((None, before)) => stack_order(ctx, before.as_ref(), None)?,
@@ -1116,7 +1113,6 @@ fn commit_locked(
     };
     let outcome = but_transaction::with_transaction_with_perm(
         ctx,
-        &mut meta,
         perm,
         details,
         &refs,
@@ -1147,10 +1143,7 @@ fn commit_locked(
 
 /// Stack in `tx` as `restack` says, if it's given, before a commit goes on the branch on top:
 /// each branch moved directly above the one before it, the first above its `onto`.
-fn stack_in<M: RefMetadata>(
-    tx: &mut Transaction<'_, '_, M>,
-    restack: Option<&Stacking>,
-) -> Result<()> {
+fn stack_in(tx: &mut Transaction<'_, '_>, restack: Option<&Stacking>) -> Result<()> {
     let Some(stacking) = restack else {
         return Ok(());
     };
@@ -1167,8 +1160,8 @@ fn stack_in<M: RefMetadata>(
 /// can't take roll it back, leaving no branch made for it behind, unless `leave_out`; the
 /// rollback says whether it would have taken the rest. Those that don't merge there it takes as
 /// `conflicts` says.
-fn commit_in<M: RefMetadata>(
-    tx: &mut Transaction<'_, '_, M>,
+fn commit_in(
+    tx: &mut Transaction<'_, '_>,
     (branch, below): (&FullName, Option<CommitId>),
     specs: Vec<DiffSpec>,
     message: String,
@@ -1247,10 +1240,9 @@ impl Intent for CreateBranch {
             // It lists the new branch, so undo deletes it again.
             let details = SnapshotDetails::new(OperationKind::CreateBranch)
                 .with_trailers([Trailer::Name(new_ref.to_string())]);
-            let mut meta = ctx.meta()?;
+
             but_transaction::with_transaction_with_perm(
                 ctx,
-                &mut meta,
                 perm,
                 details,
                 &[new_ref.as_ref()],
@@ -1277,10 +1269,9 @@ impl Intent for CreateDependentBranch {
             // It lists the new branch, so undo deletes it again.
             let details = SnapshotDetails::new(OperationKind::CreateBranch)
                 .with_trailers([Trailer::Name(new_ref.to_string())]);
-            let mut meta = ctx.meta()?;
+
             but_transaction::with_transaction_with_perm(
                 ctx,
-                &mut meta,
                 perm,
                 details,
                 &[new_ref.as_ref()],
@@ -1320,10 +1311,9 @@ impl Intent for CreateBranchAtCommit {
             // It lists the new branch, so undo deletes it again.
             let details = SnapshotDetails::new(OperationKind::CreateBranch)
                 .with_trailers([Trailer::Name(new_ref.to_string())]);
-            let mut meta = ctx.meta()?;
+
             but_transaction::with_transaction_with_perm(
                 ctx,
-                &mut meta,
                 perm,
                 details,
                 &[new_ref.as_ref()],
@@ -1409,10 +1399,9 @@ fn move_branch(
             BranchTo::Apart(before) => stack_order(ctx, before.as_ref(), Some(branch))?,
             BranchTo::Beside(..) => None,
         };
-        let mut meta = ctx.meta()?;
+
         let moved = but_transaction::with_transaction_with_perm(
             ctx,
-            &mut meta,
             perm,
             SnapshotDetails::new(kind),
             &[],
@@ -1495,10 +1484,8 @@ impl Intent for InsertEmptyCommit {
     fn apply(self, run: &mut Run) -> Result<CommitId> {
         let (relative_to, side) = self.at.relative_to();
         let (made, _workspace) = run.locked(|ctx, perm| {
-            let mut meta = ctx.meta()?;
             but_transaction::with_transaction_with_perm(
                 ctx,
-                &mut meta,
                 perm,
                 SnapshotDetails::new(OperationKind::InsertBlankCommit),
                 &[],
@@ -1528,10 +1515,8 @@ impl Intent for CherryPick {
         let Self { commits, to } = self;
         let (relative_to, side) = to.relative_to();
         let (newest, workspace) = run.locked(|ctx, perm| {
-            let mut meta = ctx.meta()?;
             but_transaction::with_transaction_with_perm(
                 ctx,
-                &mut meta,
                 perm,
                 SnapshotDetails::new(OperationKind::CherryPick).with_count(commits.len()),
                 &[],
@@ -1639,10 +1624,9 @@ impl Intent for DeleteBranchAndCommits {
                     short_ref(&branch)
                 );
             }
-            let mut meta = ctx.meta()?;
+
             but_transaction::with_transaction_with_perm(
                 ctx,
-                &mut meta,
                 perm,
                 SnapshotDetails::new(OperationKind::DeleteBranch)
                     .with_trailers([Trailer::Name(branch.to_string())]),
@@ -1759,10 +1743,8 @@ impl Intent for Amend {
                 Some(name) => ctx.worktree_head(name)?.and_then(|head| head.ref_name),
                 None => None,
             };
-            let mut meta = ctx.meta()?;
             let outcome = but_transaction::with_transaction_with_perm(
                 ctx,
-                &mut meta,
                 perm,
                 SnapshotDetails::new(OperationKind::AmendCommit),
                 worktree_branch
@@ -1833,10 +1815,8 @@ impl Intent for MoveCommits {
         let Self { commits, to } = self;
         let (relative_to, side) = to.relative_to();
         let workspace = run.locked(|ctx, perm| {
-            let mut meta = ctx.meta()?;
             but_transaction::with_transaction_with_perm(
                 ctx,
-                &mut meta,
                 perm,
                 SnapshotDetails::new(OperationKind::MoveCommit).with_count(commits.len()),
                 &[],
@@ -1884,10 +1864,8 @@ impl Intent for Squash {
             Messages::Target => MessageCombinationStrategy::KeepTarget,
         };
         let (made, workspace) = run.locked(|ctx, perm| {
-            let mut meta = ctx.meta()?;
             but_transaction::with_transaction_with_perm(
                 ctx,
-                &mut meta,
                 perm,
                 SnapshotDetails::new(OperationKind::SquashCommit),
                 // Named so undo brings the branch back.
@@ -1924,10 +1902,9 @@ impl Intent for Uncommit {
         let Self { commits, emptied } = self;
         run.locked(|ctx, perm| {
             refuse_buried_merges(&*ctx.repo.get()?, &commits)?;
-            let mut meta = ctx.meta()?;
+
             but_transaction::with_transaction_with_perm(
                 ctx,
-                &mut meta,
                 perm,
                 SnapshotDetails::new(OperationKind::UndoCommit)
                     .with_count(commits.len())
@@ -2068,7 +2045,7 @@ impl Intent for UncommitFiles {
 /// newest down, what each changes of the file moves into the one before it, which left the
 /// file as that change found it, so it applies as it is. Files the same commits made go
 /// together, as each move rebases what's above it.
-fn gather<M: RefMetadata>(tx: &mut Transaction<'_, '_, M>, files: &[Selected]) -> Result<()> {
+fn gather(tx: &mut Transaction<'_, '_>, files: &[Selected]) -> Result<()> {
     let mut groups: Vec<(&[CommitId], Vec<DiffSpec>)> = Vec::new();
     for file in files.iter().filter(|file| file.made_by.len() > 1) {
         let spec = DiffSpec::from(&file.file.change);
@@ -2099,10 +2076,8 @@ impl Intent for MoveFiles {
         let Self { from, to, files } = self;
         let changes = taken_specs(&files)?;
         let workspace = run.locked(|ctx, perm| {
-            let mut meta = ctx.meta()?;
             but_transaction::with_transaction_with_perm(
                 ctx,
-                &mut meta,
                 perm,
                 SnapshotDetails::new(OperationKind::MoveCommitFile),
                 &[],
@@ -2131,10 +2106,8 @@ impl Intent for DiscardFromCommit {
         let Self { commit, files } = self;
         let changes = taken_specs(&files)?;
         let workspace = run.locked(|ctx, perm| {
-            let mut meta = ctx.meta()?;
             but_transaction::with_transaction_with_perm(
                 ctx,
-                &mut meta,
                 perm,
                 SnapshotDetails::new(OperationKind::DiscardChanges)
                     .with_trailers([Trailer::Sha(commit.0)]),
@@ -2165,10 +2138,8 @@ impl Intent for SplitOff {
         let Self { commit, files } = self;
         let changes = taken_specs(&files)?;
         let (new, workspace) = run.locked(|ctx, perm| {
-            let mut meta = ctx.meta()?;
             but_transaction::with_transaction_with_perm(
                 ctx,
-                &mut meta,
                 perm,
                 // There's no kind for a split; it makes a commit, rather than moving a file.
                 SnapshotDetails::new(OperationKind::CreateCommit),
@@ -2218,10 +2189,9 @@ impl Intent for MoveToNewBranch {
         run.locked(|ctx, perm| {
             let name = but_core::branch::unique_canned_refname(&*ctx.repo.get()?)?;
             let order = stack_order(ctx, before.as_ref(), None)?;
-            let mut meta = ctx.meta()?;
+
             let workspace = but_transaction::with_transaction_with_perm(
                 ctx,
-                &mut meta,
                 perm,
                 details,
                 &[name.as_ref()],
@@ -2263,10 +2233,8 @@ impl Intent for Reword {
     fn apply(self, run: &mut Run) -> Result<Rewritten> {
         let Self { commit, message } = self;
         let (made, workspace) = run.locked(|ctx, perm| {
-            let mut meta = ctx.meta()?;
             but_transaction::with_transaction_with_perm(
                 ctx,
-                &mut meta,
                 perm,
                 SnapshotDetails::new(OperationKind::UpdateCommitMessage),
                 &[],
@@ -2295,10 +2263,9 @@ impl Intent for DiscardCommits {
         let Self { commits } = self;
         run.locked(|ctx, perm| {
             refuse_buried_merges(&*ctx.repo.get()?, &commits)?;
-            let mut meta = ctx.meta()?;
+
             but_transaction::with_transaction_with_perm(
                 ctx,
-                &mut meta,
                 perm,
                 SnapshotDetails::new(OperationKind::DiscardCommit)
                     .with_count(commits.len())
