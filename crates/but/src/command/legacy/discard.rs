@@ -662,20 +662,17 @@ pub fn run(
 
         Ok(Commit(outcome))
     };
-    let (mut outcome, mut ws) = if snapshot {
-        but_transaction::with_transaction_with_perm(
-            ctx,
-            meta,
-            perm,
-            SnapshotDetails::new(oplog_operation_kind),
-            &[],
-            DryRun::No,
-            transaction,
-        )?
-    } else {
-        but_transaction::with_transaction_with_perm_only(ctx, meta, perm, DryRun::No, transaction)?
-            .1
-    };
+    let (mut outcome, mut ws) = but_transaction::with_transaction_options(
+        ctx,
+        meta,
+        perm,
+        but_transaction::TransactionOptions {
+            snapshot_details: snapshot.then(|| SnapshotDetails::new(oplog_operation_kind)),
+            dry_run: DryRun::No,
+            ..Default::default()
+        },
+        transaction,
+    )?;
 
     if let DiscardOutcome::Commits {
         replaced_commits, ..

@@ -874,11 +874,14 @@ fn dry_run(
     use but_transaction::DynamicOutcome;
     let before = but_api::legacy::workspace::head_info(ctx)?;
     let mut meta = ctx.meta()?;
-    let (_, outcome) = but_transaction::with_transaction_with_perm_only(
+    let outcome = but_transaction::with_transaction_options(
         ctx,
         &mut meta,
         perm,
-        DryRun::Yes,
+        but_transaction::TransactionOptions {
+            dry_run: DryRun::Yes,
+            ..Default::default()
+        },
         |mut tx| {
             stack_in(&mut tx, stacking)?;
             let made = match tried {
