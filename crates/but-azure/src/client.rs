@@ -12,6 +12,8 @@ const AZURE_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const PAGE_SIZE: usize = 100;
 /// Safety cap on pagination so a misbehaving server can't make us loop forever.
 const MAX_PAGES: usize = 25;
+/// The type id of Azure DevOps' "Require a merge strategy" branch policy.
+const MERGE_STRATEGY_POLICY_TYPE: &str = "fa4e907d-c16b-4a4c-9dfa-4916e5d171ab";
 /// How many settled pull requests of each kind the fate sweep looks at.
 const RECENTLY_CLOSED_PAGE_SIZE: usize = 50;
 /// Azure DevOps rejects pull request descriptions longer than this many characters.
@@ -183,6 +185,47 @@ impl AzureClient {
             .send()
             .await?;
         Ok(ensure_success(response, action).await?.json().await?)
+    }
+
+    /// The preferred strategy that every blocking "Require a merge strategy"
+    /// policy on `target_branch` permits, or a merge commit if none apply.
+    ///
+    /// Reading policies needs more than code access, so a refusal falls back
+    /// to a merge commit and lets Azure DevOps report any policy violation.
+    async fn default_merge_strategy(
+        &self,
+        repo: &AzureRepoRef,
+        target_branch: &str,
+    ) -> Result<MergeStrategy> {
+        let repository_id = self.get_repository(repo).await?.id;
+        let url = format!("{}/_apis/policy/configurations", self.project_url(repo));
+        let target_ref = branch_ref(target_branch);
+        let query = [
+            ("repositoryId", repository_id.as_str()),
+            ("refName", target_ref.as_str()),
+            ("policyType", MERGE_STRATEGY_POLICY_TYPE),
+        ];
+        let result = self
+            .get_json::<ListResponse<ApiPolicyConfiguration>>(
+                &url,
+                &query,
+                "Failed to read branch policies",
+            )
+            .await;
+        match result {
+            Ok(list) => Ok(permitted_merge_strategy(&list.value)),
+            Err(err)
+                if err.downcast_ref::<HttpStatusError>().is_some_and(|e| {
+                    matches!(
+                        e.status,
+                        reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
+                    )
+                }) =>
+            {
+                Ok(MergeStrategy::NoFastForward)
+            }
+            Err(err) => Err(err),
+        }
     }
 
     /// Identify the owner of the token within `organization`.
@@ -402,16 +445,21 @@ impl AzureClient {
     }
 
     /// Complete (merge) a pull request at its current source commit.
+    /// Without a `strategy`, use one the target branch's policies permit.
     pub async fn complete_pull_request(
         &self,
         repo: &AzureRepoRef,
         id: i64,
-        strategy: MergeStrategy,
+        strategy: Option<MergeStrategy>,
     ) -> Result<()> {
         let pr = self.get_pull_request(repo, id).await?;
         if pr.source_commit.is_empty() {
             bail!("Pull request {id} has no source commit to complete");
         }
+        let strategy = match strategy {
+            Some(strategy) => strategy,
+            None => self.default_merge_strategy(repo, &pr.target_branch).await?,
+        };
         let body = UpdatePullRequestBody {
             status: Some(PullRequestStatus::Completed.as_str()),
             last_merge_source_commit: Some(CommitIdBody {
@@ -433,17 +481,28 @@ impl AzureClient {
     }
 
     /// Turn auto-complete on (as the token's owner) or off.
+    /// Without a `strategy`, use one the target branch's policies permit.
     pub async fn set_auto_complete(
         &self,
         repo: &AzureRepoRef,
         id: i64,
         enable: bool,
-        strategy: MergeStrategy,
+        strategy: Option<MergeStrategy>,
     ) -> Result<()> {
-        let set_by = if enable {
-            self.get_authenticated(&repo.organization).await?.id
+        let (set_by, strategy) = if enable {
+            let strategy = match strategy {
+                Some(strategy) => strategy,
+                None => {
+                    let pr = self.get_pull_request(repo, id).await?;
+                    self.default_merge_strategy(repo, &pr.target_branch).await?
+                }
+            };
+            (
+                self.get_authenticated(&repo.organization).await?.id,
+                strategy,
+            )
         } else {
-            EMPTY_IDENTITY.to_owned()
+            (EMPTY_IDENTITY.to_owned(), MergeStrategy::NoFastForward)
         };
         let body = UpdatePullRequestBody {
             auto_complete_set_by: Some(IdentityIdBody { id: &set_by }),
@@ -988,6 +1047,79 @@ struct PropertyValue {
 struct ApiErrorBody {
     #[serde(default)]
     message: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiPolicyConfiguration {
+    #[serde(default)]
+    is_enabled: bool,
+    #[serde(default)]
+    is_blocking: bool,
+    #[serde(default)]
+    is_deleted: bool,
+    #[serde(default)]
+    settings: ApiMergeStrategySettings,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiMergeStrategySettings {
+    allow_no_fast_forward: Option<bool>,
+    allow_squash: Option<bool>,
+    allow_rebase: Option<bool>,
+    allow_rebase_merge: Option<bool>,
+    /// The policy's older form, which chose between squash and a merge commit.
+    use_squash_merge: Option<bool>,
+}
+
+impl ApiMergeStrategySettings {
+    fn permits(&self, strategy: MergeStrategy) -> bool {
+        let explicit = [
+            self.allow_no_fast_forward,
+            self.allow_squash,
+            self.allow_rebase,
+            self.allow_rebase_merge,
+        ];
+        if explicit.iter().all(Option::is_none) {
+            let squash_only = self.use_squash_merge.unwrap_or(false);
+            return match strategy {
+                MergeStrategy::Squash => squash_only,
+                MergeStrategy::NoFastForward => !squash_only,
+                MergeStrategy::Rebase | MergeStrategy::RebaseMerge => false,
+            };
+        }
+        let allowed = match strategy {
+            MergeStrategy::NoFastForward => self.allow_no_fast_forward,
+            MergeStrategy::Squash => self.allow_squash,
+            MergeStrategy::Rebase => self.allow_rebase,
+            MergeStrategy::RebaseMerge => self.allow_rebase_merge,
+        };
+        allowed.unwrap_or(false)
+    }
+}
+
+/// The first of merge commit, squash, rebase and semi-linear merge that every
+/// enforced policy permits. With no enforced policy, or policies that permit
+/// nothing in common, use a merge commit and leave rejection to Azure DevOps.
+fn permitted_merge_strategy(policies: &[ApiPolicyConfiguration]) -> MergeStrategy {
+    let enforced: Vec<_> = policies
+        .iter()
+        .filter(|policy| policy.is_enabled && policy.is_blocking && !policy.is_deleted)
+        .collect();
+    [
+        MergeStrategy::NoFastForward,
+        MergeStrategy::Squash,
+        MergeStrategy::Rebase,
+        MergeStrategy::RebaseMerge,
+    ]
+    .into_iter()
+    .find(|&strategy| {
+        enforced
+            .iter()
+            .all(|policy| policy.settings.permits(strategy))
+    })
+    .unwrap_or(MergeStrategy::NoFastForward)
 }
 
 #[derive(Debug, Deserialize)]

@@ -118,7 +118,7 @@ pub async fn complete(
     preferred_account: Option<&AzureAccountIdentifier>,
     repo: &AzureRepoRef,
     id: usize,
-    strategy: MergeStrategy,
+    strategy: Option<MergeStrategy>,
     storage: &but_forge_storage::Controller,
 ) -> Result<()> {
     client(preferred_account, storage)?
@@ -132,7 +132,7 @@ pub async fn set_auto_complete(
     repo: &AzureRepoRef,
     id: usize,
     enable: bool,
-    strategy: MergeStrategy,
+    strategy: Option<MergeStrategy>,
     storage: &but_forge_storage::Controller,
 ) -> Result<()> {
     client(preferred_account, storage)?

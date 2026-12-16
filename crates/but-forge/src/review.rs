@@ -1721,13 +1721,14 @@ impl From<&ReviewMergeMethod> for but_github::MergeMethod {
     }
 }
 
-/// Azure DevOps needs an explicit strategy; without a choice, use a merge commit like its UI.
-fn azure_merge_strategy(method: Option<&ReviewMergeMethod>) -> but_azure::MergeStrategy {
-    match method {
-        Some(ReviewMergeMethod::Squash) => but_azure::MergeStrategy::Squash,
-        Some(ReviewMergeMethod::Rebase) => but_azure::MergeStrategy::Rebase,
-        Some(ReviewMergeMethod::Merge) | None => but_azure::MergeStrategy::NoFastForward,
-    }
+/// Azure DevOps needs an explicit strategy; without a choice, the client picks
+/// one the target branch's policies permit.
+fn azure_merge_strategy(method: Option<&ReviewMergeMethod>) -> Option<but_azure::MergeStrategy> {
+    method.map(|method| match method {
+        ReviewMergeMethod::Merge => but_azure::MergeStrategy::NoFastForward,
+        ReviewMergeMethod::Squash => but_azure::MergeStrategy::Squash,
+        ReviewMergeMethod::Rebase => but_azure::MergeStrategy::Rebase,
+    })
 }
 
 /// The values to update for an existing review.  Each `Some` is applied;
