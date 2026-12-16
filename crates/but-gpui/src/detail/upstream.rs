@@ -219,8 +219,9 @@ enum Row {
     Heading(String, bool),
     /// Over the commits not in the workspace yet, with Update.
     Incoming,
-    /// Under those, the button that brings them in, with how many.
-    Update(usize),
+    /// Under those, the button that brings them in. It says no count: a filter or a page
+    /// lists only some of them, and Update brings in all.
+    Update,
     Commit(usize),
     /// A merge's commit, by the merge's index and its own among those it merged.
     Merged(usize, usize),
@@ -1029,14 +1030,11 @@ impl Detail {
         // The commits not in the workspace yet under a group of their own, newest first, then
         // each day's under a heading of its own: Today, Yesterday, then its date.
         let mut group: Option<Option<i64>> = None;
-        let incoming = (upstream.commits.iter())
-            .filter(|c| c.incoming && shown(c))
-            .count();
         for (ix, commit) in (upstream.commits.iter().enumerate()).filter(|(_, c)| shown(c)) {
             let its_group = (!commit.incoming).then(|| upstream::day_of(commit.time));
             if group != Some(its_group) {
                 if group == Some(None) {
-                    rows.push(Row::Update(incoming));
+                    rows.push(Row::Update);
                 }
                 let after = group.is_some();
                 group = Some(its_group);
@@ -1067,7 +1065,7 @@ impl Detail {
         }
         // With only commits not in the workspace yet listed, Update under them all the same.
         if group == Some(None) {
-            rows.push(Row::Update(incoming));
+            rows.push(Row::Update);
         }
         // Read further back only while the picked days may have more, or the activity's
         // days, which all of a person's are on; a filter by words reads that far on its own,
@@ -2449,23 +2447,20 @@ impl Detail {
                                     heading_label(row, ("target-heading", ix), theme)?.build(theme),
                                 )
                                 .into_any_element(),
-                            Row::Update(n) => div()
+                            Row::Update => div()
                                 .px(dp(8. + 6.))
                                 .pt(dp(10.))
                                 .pb(dp(6.))
                                 .child(
-                                    button(
-                                        "target-update",
-                                        format!("Update with {}", plural(*n, "commit")),
-                                    )
-                                    .icon(Icon::ArrowDown)
-                                    .style(ButtonStyle::Warning)
-                                    .fill()
-                                    .busy(
-                                        (this.store.read(cx).updating(&shown))
-                                            .then_some("Updating"),
-                                    )
-                                    .dispatch(&crate::app::UpdateFromTarget),
+                                    button("target-update", "Update")
+                                        .icon(Icon::ArrowDown)
+                                        .style(ButtonStyle::Warning)
+                                        .fill()
+                                        .busy(
+                                            (this.store.read(cx).updating(&shown))
+                                                .then_some("Updating"),
+                                        )
+                                        .dispatch(&crate::app::UpdateFromTarget),
                                 )
                                 .into_any_element(),
                             // Under a merge's commits, the last thing under it.
@@ -2605,7 +2600,7 @@ fn heading_label(row: &Row, id: impl Into<gpui::ElementId>, theme: &Theme) -> Op
 /// the first, under its gap.
 fn row_height(row: &Row, theme: &Theme) -> f32 {
     match row {
-        Row::Update(_) => theme.sizes.control + 16.,
+        Row::Update => theme.sizes.control + 16.,
         Row::Heading(_, true) => theme.sizes.control + GROUP_GAP,
         _ => theme.sizes.control,
     }
