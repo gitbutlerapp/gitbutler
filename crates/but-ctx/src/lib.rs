@@ -747,7 +747,7 @@ impl Context {
     //            based implementation as long as the instances starts a transaction to isolate
     //            reads. For a correct implementation, this would also have to hold on to
     //            `_read_only`.
-    pub fn meta(&self) -> anyhow::Result<impl but_core::RefMetadata + 'static> {
+    pub fn meta(&self) -> anyhow::Result<but_meta::BranchOrderMetadata> {
         but_meta::BranchOrderMetadata::from_path(self.project_data_dir())
     }
 
