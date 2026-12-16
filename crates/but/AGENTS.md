@@ -28,6 +28,12 @@ Use the panic backtrace to find the nested guard acquisition, then thread the
 existing permission to that call site or switch it to an existing
 permission-taking helper.
 
+Every `but` the tests in `crates/but/tests` start gets `BUT_WS_LOCK_DEBUG=1`
+from the sandbox helpers, so a nested lock fails a test instead of hanging.
+Don't set it for `cargo run` or CI as a whole: the check can't tell a nested
+lock from another thread waiting its turn, so multi-threaded programs such as
+the TUI and the GPUI client could panic when nothing is wrong.
+
 ## CLI Tests
 
 - In `crates/but/tests/`, prefer `env.but(...).assert().success()/failure()`

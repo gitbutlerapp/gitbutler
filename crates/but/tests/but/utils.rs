@@ -131,6 +131,10 @@ impl Sandbox {
     }
 }
 
+/// Makes a command that takes the worktree lock while it already holds it panic instead of
+/// hanging. It can't tell that from another thread waiting its turn, so it's for tests only.
+pub const LOCK_DEBUG: (&str, &str) = ("BUT_WS_LOCK_DEBUG", "1");
+
 /// Invocations
 impl Sandbox {
     /// Create a command suitable for testing the output of the invocation with `args`. If `args` is empty,
@@ -152,6 +156,7 @@ impl Sandbox {
     pub fn with_updated_env(&self, cmd: snapbox::cmd::Command) -> snapbox::cmd::Command {
         isolate_snapbox_cmd_with_additional_removals(cmd, but::AGENT_ENVIRONMENT_VARIABLES)
             .env("E2E_TEST_APP_DATA_DIR", self.app_data_dir())
+            .env(LOCK_DEBUG.0, LOCK_DEBUG.1)
             .current_dir(self.projects_root())
     }
 
