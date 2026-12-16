@@ -165,6 +165,7 @@ mod util {
         cmd.env("E2E_TEST_APP_DATA_DIR", env.app_data_dir());
         cmd.env("GITBUTLER_CHANGE_ID", "42");
         cmd.env("NOPAGER", "1");
+        cmd.env(crate::utils::LOCK_DEBUG.0, crate::utils::LOCK_DEBUG.1);
         cmd.stdin(std::process::Stdio::null());
         cmd.stdout(std::process::Stdio::piped());
         cmd.stderr(std::process::Stdio::piped());
