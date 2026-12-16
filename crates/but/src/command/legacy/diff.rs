@@ -36,7 +36,8 @@ pub enum DiffOutcome<'a> {
     Human {
         ctx: &'a mut Context,
         targets: Vec<DiffOperation>,
-        stat: bool,
+        /// The files of `--stat`, which replace the diff.
+        stat: Option<Vec<FileStat>>,
     },
     Json(DiffJson),
 }
@@ -53,8 +54,8 @@ impl CliOutputHuman for DiffOutcome<'_> {
             DiffOutcome::Json(_) => unreachable!("JSON diff is only built for JSON output"),
         };
 
-        if stat {
-            return write_stat(ctx, &targets, theme, &mut DiffWriter { out, theme });
+        if let Some(files) = stat {
+            return write_stat(&files, &targets, theme, &mut DiffWriter { out, theme });
         }
 
         let syntax_set = load_syntax_set();
@@ -345,27 +346,32 @@ fn commit_changes(
         .collect())
 }
 
-fn build_output(ctx: &Context, targets: &[DiffOperation]) -> anyhow::Result<DiffChangesJson> {
+fn build_output(
+    ctx: &Context,
+    id_map: &IdMap,
+    targets: &[DiffOperation],
+) -> anyhow::Result<DiffChangesJson> {
     let mut changes = Vec::new();
     for target in targets {
-        changes.extend(target_changes(ctx, target)?);
+        changes.extend(target_changes(ctx, id_map, target)?);
     }
     Ok(DiffChangesJson { changes })
 }
 
-fn target_changes(ctx: &Context, target: &DiffOperation) -> anyhow::Result<Vec<Change>> {
+fn target_changes(
+    ctx: &Context,
+    id_map: &IdMap,
+    target: &DiffOperation,
+) -> anyhow::Result<Vec<Change>> {
     Ok(match target {
-        DiffOperation::Uncommitted(source) => {
-            let id_map = IdMap::legacy_new_from_context(ctx)?;
-            hunk_changes(
-                id_map
-                    .uncommitted_hunks
-                    .iter()
-                    .filter(|(_, hunk)| hunk.source == *source)
-                    .map(|(id, hunk)| (id.as_str(), &hunk.hunk, hunk.tree_status))
-                    .collect(),
-            )
-        }
+        DiffOperation::Uncommitted(source) => hunk_changes(
+            id_map
+                .uncommitted_hunks
+                .iter()
+                .filter(|(_, hunk)| hunk.source == *source)
+                .map(|(id, hunk)| (id.as_str(), &hunk.hunk, hunk.tree_status))
+                .collect(),
+        ),
         DiffOperation::Commit { commit } => commit_changes(ctx, commit.commit_id, None)?,
         DiffOperation::Branch { branch } => {
             let branch = branch.shorten().to_string();
@@ -401,7 +407,7 @@ fn target_changes(ctx: &Context, target: &DiffOperation) -> anyhow::Result<Vec<C
 /// A file and its line counts. Binary and too large files have no lines to count.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct FileStat {
+pub(crate) struct FileStat {
     path: String,
     /// One of `added`, `deleted`, `modified` or `renamed`.
     status: String,
@@ -445,22 +451,25 @@ impl FileStat {
 
 /// Group by target, as one path in two targets can be different files: all changes of a target are
 /// from one checkout or commit.
-fn file_stats(ctx: &Context, targets: &[DiffOperation]) -> anyhow::Result<Vec<FileStat>> {
+fn file_stats(
+    ctx: &Context,
+    id_map: &IdMap,
+    targets: &[DiffOperation],
+) -> anyhow::Result<Vec<FileStat>> {
     let mut files = Vec::new();
     for target in targets {
-        let changes = target_changes(ctx, target)?;
+        let changes = target_changes(ctx, id_map, target)?;
         files.extend(changes.chunk_by(|a, b| a.path == b.path).map(FileStat::new));
     }
     Ok(files)
 }
 
 fn write_stat(
-    ctx: &Context,
+    files: &[FileStat],
     targets: &[DiffOperation],
     theme: &'static Theme,
     writer: &mut dyn DiffLineWriter,
 ) -> anyhow::Result<()> {
-    let files = file_stats(ctx, targets)?;
     let names = files
         .iter()
         .map(|file| match &file.old_path {
@@ -582,7 +591,9 @@ pub fn diff<'a>(
         json: _,
     } = args;
     let targets = resolve(ctx, &id_map, targets, invoked_from)?;
-    Ok(run(ctx, targets, stat, out.format().is_json())?)
+    // A branch diff takes the lock itself.
+    drop(guard);
+    Ok(run(ctx, &id_map, targets, stat, out.format().is_json())?)
 }
 
 fn resolve(
@@ -729,21 +740,23 @@ fn is_clean_path(
         .any(|file| Path::new(file).starts_with(&path)))
 }
 
-fn run(
-    ctx: &mut Context,
+fn run<'a>(
+    ctx: &'a mut Context,
+    id_map: &IdMap,
     targets: Vec<DiffOperation>,
     stat: bool,
     json: bool,
-) -> anyhow::Result<DiffOutcome<'_>> {
+) -> anyhow::Result<DiffOutcome<'a>> {
+    let stat = stat
+        .then(|| file_stats(ctx, id_map, &targets))
+        .transpose()?;
     if !json {
         return Ok(DiffOutcome::Human { ctx, targets, stat });
     }
-    let json = if stat {
-        DiffJson::Stat(DiffStatJson {
-            files: file_stats(ctx, &targets)?,
-        })
+    let json = if let Some(files) = stat {
+        DiffJson::Stat(DiffStatJson { files })
     } else {
-        DiffJson::Changes(build_output(ctx, &targets)?)
+        DiffJson::Changes(build_output(ctx, id_map, &targets)?)
     };
     Ok(DiffOutcome::Json(json))
 }
