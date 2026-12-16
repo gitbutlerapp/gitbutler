@@ -192,7 +192,7 @@ pub(super) mod function {
             );
         };
         let anchor = Anchor::resolve(&workspace, &relative_to)?;
-        if anchor.segment.id == source.1.id {
+        if anchor.segment.ref_name() == Some(subject_branch_name) {
             bail!("Cannot move branch {subject_branch_name} onto itself");
         }
 
@@ -232,21 +232,12 @@ pub(super) mod function {
         relative_to: RelativeTo,
         side: InsertSide,
     ) -> anyhow::Result<SuccessfulRebase<'ws, 'meta, M>> {
-        let ((Lane::Stack(source_stack), subject_segment), Lane::Stack(destination_stack)) =
-            (source, anchor.lane)
+        let ((Lane::Stack(source_stack), subject_segment), Lane::Stack(_)) = (source, anchor.lane)
         else {
             but_error::bail_precondition!(
                 "Moving a branch between a worktree and the workspace in single-branch mode is not yet supported"
             );
         };
-        // A branch that owns commits can only be reordered within its current stack in
-        // single-branch mode. Moving it across stacks would change commit ownership and needs a
-        // real rebase.
-        if !subject_segment.commits.is_empty() && !same_stack(source_stack, destination_stack) {
-            but_error::bail_precondition!(
-                "Moving a non-empty branch in single-branch mode is not yet supported"
-            );
-        }
         let (_repo, meta) = successful_rebase.repo_and_meta_mut();
         if !meta.can_persist_branch_stack_order() {
             bail!(
@@ -271,7 +262,7 @@ pub(super) mod function {
             parents_to_disconnect,
             false,
         )?;
-        if is_tip_of(Lane::Stack(source_stack), subject_segment)
+        if is_tip_of(Lane::Stack(source_stack), subject_branch_name)
             && let Some(branch_below) = source_stack
                 .segments
                 .get(1)
@@ -327,7 +318,7 @@ pub(super) mod function {
             skip_reconnect_step,
         )?;
         if let Lane::Worktree(worktree) = source_lane
-            && is_tip_of(source_lane, subject_segment)
+            && is_tip_of(source_lane, subject_branch_name)
         {
             let based_on = match worktree.segments.get(1).and_then(|below| below.ref_name()) {
                 Some(branch_below) => editor.select_reference(branch_below)?,
@@ -356,10 +347,8 @@ pub(super) mod function {
     /// A segment and the lane holding it.
     type SegmentInLane<'a> = (Lane<'a>, &'a StackSegment);
 
-    fn is_tip_of(lane: Lane<'_>, segment: &StackSegment) -> bool {
-        lane.segments()
-            .first()
-            .is_some_and(|tip| tip.id == segment.id)
+    fn is_tip_of(lane: Lane<'_>, branch_name: &FullNameRef) -> bool {
+        lane.segments().first().and_then(|tip| tip.ref_name()) == Some(branch_name)
     }
 
     /// The segment a moved branch is placed next to, and the lane holding it.
@@ -403,14 +392,5 @@ pub(super) mod function {
                 RelativeTo::Commit(id) => write!(f, "{side} commit {}", id.to_hex_with_len(7)),
             }
         }
-    }
-
-    fn same_stack(left: &but_graph::workspace::Stack, right: &but_graph::workspace::Stack) -> bool {
-        left.segments.len() == right.segments.len()
-            && left
-                .segments
-                .iter()
-                .zip(&right.segments)
-                .all(|(left, right)| left.id == right.id)
     }
 }
