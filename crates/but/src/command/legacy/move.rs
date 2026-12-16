@@ -5,7 +5,7 @@ use but_api::{
     WorkspaceState,
     json::{ChangeIdString, HexHash},
 };
-use but_core::{DiffSpec, DryRun, RefMetadata, sync::RepoExclusive};
+use but_core::{DiffSpec, DryRun, sync::RepoExclusive};
 use but_ctx::Context;
 use but_rebase::graph_rebase::mutate::RelativeTo;
 use but_transaction::Transaction;
@@ -259,7 +259,6 @@ pub fn r#move(
     current_dir: &Path,
 ) -> CliResult<(MoveOutcome, WorkspaceState)> {
     let mut guard = ctx.exclusive_worktree_access();
-    let mut meta = ctx.meta()?;
     let id_map = IdMap::new_from_context(ctx, guard.read_permission(), None)?;
 
     let allow_merged = args.allow_merged;
@@ -274,13 +273,7 @@ pub fn r#move(
     )?;
     ensure_not_touching_merged_upstream(&move_op, &MergedUpstream::from_ctx(ctx, allow_merged)?)?;
 
-    Ok(run(
-        ctx,
-        &mut meta,
-        guard.write_permission(),
-        move_op,
-        switch,
-    )?)
+    Ok(run(ctx, guard.write_permission(), move_op, switch)?)
 }
 
 /// Reject moves whose committed sources or targets have already landed in the
@@ -1078,7 +1071,6 @@ fn resolve_sources(
 
 pub fn run(
     ctx: &mut Context,
-    meta: &mut impl RefMetadata,
     perm: &mut RepoExclusive,
     mut move_op: MoveOperation,
     switch: bool,

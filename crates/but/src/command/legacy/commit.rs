@@ -7,7 +7,7 @@ use but_api::{
     json::{ChangeIdString, HexHash},
 };
 use but_core::{
-    DiffSpec, DryRun, RefMetadata,
+    DiffSpec, DryRun,
     sync::{RepoExclusive, RepoExclusiveGuard},
 };
 use but_ctx::Context;
@@ -149,7 +149,6 @@ pub fn commit(
     current_dir: &Path,
 ) -> CliResult<(CommitOutcome, WorkspaceState)> {
     let guard = ctx.exclusive_worktree_access();
-    let mut meta = ctx.meta()?;
     let id_map = IdMap::new_from_context(ctx, guard.read_permission(), Some(invoked_from))?;
     let no_hooks = args.no_hooks;
 
@@ -170,7 +169,6 @@ pub fn commit(
     let run_hooks = !no_hooks && commit_selection.source() == ChangeSourceId::Head;
     let (mut outcome, ws) = run(
         ctx,
-        &mut meta,
         guard.write_permission(),
         commit_op,
         commit_selection,
@@ -419,7 +417,6 @@ fn unresolved_change_error(change: &CliIdArg, repo: &gix::Repository, id_map: &I
 /// the post-commit hook is up to the caller.
 pub fn run(
     ctx: &mut Context,
-    meta: &mut impl RefMetadata,
     perm: &mut RepoExclusive,
     mut commit_op: CommitOperation,
     commit_selection: CommitSelection,
@@ -477,7 +474,7 @@ pub fn run(
         let repo = ctx.repo.get()?;
         if repo.head()?.is_unborn() {
             drop(repo);
-            return run_in_unborn_repo(ctx, meta, perm, commit_op, changes, reword_op, run_hooks);
+            return run_in_unborn_repo(ctx, perm, commit_op, changes, reword_op, run_hooks);
         }
     }
 
@@ -1273,7 +1270,6 @@ fn validate_branch_target_in_unborn_repo(
 
 pub fn run_in_unborn_repo(
     ctx: &mut Context,
-    meta: &mut impl RefMetadata,
     perm: &mut RepoExclusive,
     commit_op: CommitOperation,
     changes: Vec<DiffSpec>,
@@ -1388,10 +1384,11 @@ pub fn run_in_unborn_repo(
     drop(repo);
     ctx.invalidate_workspace_cache()?;
 
+    let mut meta = ctx.meta()?;
     let (repo, ws, mut db) = ctx.workspace_and_db_mut_with_perm(perm.read_permission())?;
     let ws = WorkspaceState::from_workspace_with_db(
         &ws,
-        meta,
+        &mut meta,
         &repo,
         Default::default(),
         Vec::new(),

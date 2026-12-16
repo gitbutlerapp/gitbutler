@@ -1697,11 +1697,9 @@ impl App {
                 };
 
                 let mut guard = ctx.exclusive_worktree_access();
-                let mut meta = ctx.meta()?;
 
                 let (outcome, _ws) = commit::run(
                     ctx,
-                    &mut meta,
                     guard.write_permission(),
                     CommitOperation::CommitAt(CommitAtOperation {
                         target: CommitRelativeToTarget::BranchTip {
@@ -1725,11 +1723,9 @@ impl App {
                 };
 
                 let mut guard = ctx.exclusive_worktree_access();
-                let mut meta = ctx.meta()?;
 
                 let (outcome, _ws) = commit::run(
                     ctx,
-                    &mut meta,
                     guard.write_permission(),
                     CommitOperation::CommitAt(CommitAtOperation {
                         target: CommitRelativeToTarget::Commit {
