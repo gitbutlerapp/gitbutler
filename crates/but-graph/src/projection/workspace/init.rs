@@ -528,16 +528,8 @@ impl Graph {
         frame: &Frame<'_>,
         remotes: &RemoteReach,
     ) -> Option<Stack> {
-        let checked_out_segment = &self[frame.ws];
-
-        let target_segment = frame.local_target.map(|sidx| &self[sidx]);
-
         let checked_out_branch_is_the_local_integration_branch =
-            target_segment.is_some_and(|target| {
-                checked_out_segment.id == target.id
-                    || target.sibling_segment_id == Some(checked_out_segment.id)
-            });
-
+            frame.local_target == Some(frame.ws);
         let keep_first = frame.metadata.is_none()
             && !(lane.base.is_some() && checked_out_branch_is_the_local_integration_branch);
 
