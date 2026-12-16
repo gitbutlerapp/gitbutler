@@ -291,7 +291,6 @@ pub fn run(
         SnapshotDetails::new(OperationKind::CherryPick).with_count(sources.len());
     let ((new_commits, branch_name_target), ws) = but_transaction::with_transaction_with_perm(
         ctx,
-        meta,
         perm,
         snapshot_details,
         &snapshot_refs,
@@ -312,7 +311,7 @@ pub fn run(
 }
 
 fn pick_with_transaction(
-    mut tx: Transaction<'_, '_, impl RefMetadata>,
+    mut tx: Transaction<'_, '_>,
     commit_op: CommitOperation,
     sources: &[ObjectId],
     order_commits_by_parentage: bool,

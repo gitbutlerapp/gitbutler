@@ -613,7 +613,7 @@ pub fn run(
 
     // The oplog can't restore a linked worktree, so discarding there isn't snapshotted.
     let snapshot = source.worktree_name().is_none();
-    let transaction = |mut tx: but_transaction::Transaction<'_, '_, _>| {
+    let transaction = |mut tx: but_transaction::Transaction<'_, '_>| {
         let outcome = match executable {
             ExecutableDiscardOperation::Branches { branches, commits } => {
                 if !commits.is_empty() {
@@ -664,7 +664,6 @@ pub fn run(
     };
     let (mut outcome, mut ws) = but_transaction::with_transaction_options(
         ctx,
-        meta,
         perm,
         but_transaction::TransactionOptions {
             snapshot_details: snapshot.then(|| SnapshotDetails::new(oplog_operation_kind)),

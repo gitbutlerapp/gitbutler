@@ -512,7 +512,6 @@ pub fn run(
 
     let ((new_commit, branch_name), ws) = but_transaction::with_transaction_with_perm(
         ctx,
-        meta,
         perm,
         snapshot_details,
         &snapshot_refs,
@@ -541,7 +540,7 @@ pub fn run(
 }
 
 fn commit_with_transaction(
-    mut tx: Transaction<'_, '_, impl RefMetadata>,
+    mut tx: Transaction<'_, '_>,
     commit_op: CommitOperation,
     changes: Vec<DiffSpec>,
     source: ChangeSource<'_>,
@@ -1034,7 +1033,7 @@ impl CommitOperation {
 
     fn execute(
         self,
-        tx: &mut Transaction<'_, '_, impl RefMetadata>,
+        tx: &mut Transaction<'_, '_>,
         changes: Vec<DiffSpec>,
         source: ChangeSource<'_>,
     ) -> anyhow::Result<(IntermediateCommitCreateResult, Option<BranchNameTarget>)> {
@@ -1065,7 +1064,7 @@ pub struct CommitToNewBranchOperation {
 impl CommitToNewBranchOperation {
     fn execute(
         self,
-        tx: &mut Transaction<'_, '_, impl RefMetadata>,
+        tx: &mut Transaction<'_, '_>,
         changes: Vec<DiffSpec>,
         source: ChangeSource<'_>,
     ) -> anyhow::Result<(IntermediateCommitCreateResult, Option<BranchNameTarget>)> {
@@ -1101,7 +1100,7 @@ pub struct CommitAtOperation {
 impl CommitAtOperation {
     fn execute(
         self,
-        tx: &mut Transaction<'_, '_, impl RefMetadata>,
+        tx: &mut Transaction<'_, '_>,
         changes: Vec<DiffSpec>,
         source: ChangeSource<'_>,
     ) -> anyhow::Result<(IntermediateCommitCreateResult, Option<BranchNameTarget>)> {
@@ -1130,7 +1129,7 @@ impl CommitAtOperation {
 
     pub fn create_target(
         &self,
-        tx: &mut Transaction<'_, '_, impl RefMetadata>,
+        tx: &mut Transaction<'_, '_>,
     ) -> anyhow::Result<(RelativeTo, InsertSide, Option<BranchNameTarget>)> {
         Ok(match &self.target {
             CommitRelativeToTarget::Commit { commit, side } => {

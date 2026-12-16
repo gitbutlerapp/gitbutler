@@ -819,7 +819,6 @@ fn squash_works(
 ) -> anyhow::Result<bool> {
     let outcome = but_transaction::with_transaction_options(
         ctx,
-        meta,
         perm,
         but_transaction::TransactionOptions {
             dry_run: DryRun::Yes,
@@ -872,7 +871,6 @@ fn dry_run_uncommit(
 ) -> anyhow::Result<WorkspaceState> {
     let workspace = but_transaction::with_transaction_options(
         ctx,
-        meta,
         perm,
         but_transaction::TransactionOptions {
             dry_run: DryRun::Yes,
@@ -1323,11 +1321,7 @@ impl HowToRewordTarget {
         }
     }
 
-    fn execute(
-        self,
-        commit: CommitId,
-        tx: &mut Transaction<'_, '_, impl RefMetadata>,
-    ) -> anyhow::Result<CommitId> {
+    fn execute(self, commit: CommitId, tx: &mut Transaction<'_, '_>) -> anyhow::Result<CommitId> {
         match self {
             Self::UseTargetMessage | Self::UseSourceMessage => Ok(commit),
             Self::Reword(message) => message.execute(commit, tx),
@@ -1374,11 +1368,7 @@ impl HowToRewordTargetNoSource {
         }
     }
 
-    fn execute(
-        self,
-        commit: CommitId,
-        tx: &mut Transaction<'_, '_, impl RefMetadata>,
-    ) -> anyhow::Result<CommitId> {
+    fn execute(self, commit: CommitId, tx: &mut Transaction<'_, '_>) -> anyhow::Result<CommitId> {
         match self {
             Self::UseTargetMessage => Ok(commit),
             Self::Reword(message) => message.execute(commit, tx),
@@ -1683,7 +1673,6 @@ pub fn run(
             let snapshot_details = SnapshotDetails::new(OperationKind::SquashCommit);
             let (new_commit, ws) = but_transaction::with_transaction_with_perm(
                 ctx,
-                meta,
                 perm,
                 snapshot_details,
                 &[],
@@ -1753,7 +1742,6 @@ pub fn run(
             let snapshot_details = SnapshotDetails::new(OperationKind::UndoCommit);
             let ws = but_transaction::with_transaction_with_perm(
                 ctx,
-                meta,
                 perm,
                 snapshot_details,
                 &[],
@@ -1800,7 +1788,6 @@ pub fn run(
         ExecutableSquashOperation::UncommitHunks { source, changes } => {
             let workspace = but_transaction::with_transaction_options(
                 ctx,
-                meta,
                 perm,
                 but_transaction::TransactionOptions {
                     dry_run: DryRun::Yes,
@@ -1932,7 +1919,7 @@ pub struct SquashCommitsOperation {
 }
 
 impl SquashCommitsOperation {
-    fn execute(self, tx: &mut Transaction<'_, '_, impl RefMetadata>) -> anyhow::Result<CommitId> {
+    fn execute(self, tx: &mut Transaction<'_, '_>) -> anyhow::Result<CommitId> {
         let Self {
             sources,
             target,
@@ -1957,7 +1944,7 @@ pub struct SquashBranchOperation {
 }
 
 impl SquashBranchOperation {
-    fn execute(self, tx: &mut Transaction<'_, '_, impl RefMetadata>) -> anyhow::Result<CommitId> {
+    fn execute(self, tx: &mut Transaction<'_, '_>) -> anyhow::Result<CommitId> {
         let Self {
             sources,
             target,
@@ -1989,7 +1976,7 @@ struct AmendUncommittedDiffSpecsOperation {
 impl AmendUncommittedDiffSpecsOperation {
     fn execute(
         self,
-        tx: &mut Transaction<'_, '_, impl RefMetadata>,
+        tx: &mut Transaction<'_, '_>,
         source: ChangeSource<'_>,
     ) -> anyhow::Result<CommitId> {
         let Self {
@@ -2028,7 +2015,7 @@ struct MoveCommittedFilesOperation {
 }
 
 impl MoveCommittedFilesOperation {
-    fn execute(self, tx: &mut Transaction<'_, '_, impl RefMetadata>) -> anyhow::Result<CommitId> {
+    fn execute(self, tx: &mut Transaction<'_, '_>) -> anyhow::Result<CommitId> {
         let Self {
             target,
             source,

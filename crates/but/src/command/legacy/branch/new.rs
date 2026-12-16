@@ -199,7 +199,6 @@ impl NewUnstackedBranchOperation {
         // Named so undo deletes it again.
         but_transaction::with_transaction_with_perm(
             ctx,
-            meta,
             perm,
             snapshot_details,
             &[new_ref.as_ref()],
@@ -240,7 +239,6 @@ impl NewStackedBranchOperation {
         // Named so undo deletes it again.
         but_transaction::with_transaction_with_perm(
             ctx,
-            meta,
             perm,
             snapshot_details,
             &[new_ref.as_ref()],

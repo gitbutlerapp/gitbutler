@@ -436,7 +436,7 @@ impl CommitMessageSource {
     pub fn execute(
         self,
         new_commit: CommitId,
-        tx: &mut Transaction<'_, '_, impl RefMetadata>,
+        tx: &mut Transaction<'_, '_>,
     ) -> anyhow::Result<CommitId> {
         let message = match self {
             CommitMessageSource::Empty => Some(String::new()),
@@ -489,7 +489,6 @@ fn reword_commit(
     let snapshot_details = SnapshotDetails::new(OperationKind::UpdateCommitMessage);
     let (new_commit, ws) = but_transaction::with_transaction_with_perm(
         ctx,
-        meta,
         perm,
         snapshot_details,
         &[],

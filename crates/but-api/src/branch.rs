@@ -991,10 +991,8 @@ pub fn branch_create_with_perm(
 
     // The snapshot lists `new_ref` so that undo deletes it again: left behind, it would join
     // a stack on the next change.
-    let mut meta = ctx.meta()?;
     let workspace = but_transaction::with_transaction_with_perm(
         ctx,
-        &mut meta,
         perm,
         SnapshotDetails::new(OperationKind::CreateBranch)
             .with_trailers([Trailer::Name(new_ref.to_string())]),
@@ -1045,10 +1043,8 @@ pub fn branch_name_segment_with_perm(
     // The snapshot lists `new_ref` so that undo deletes it again. Not when a linked worktree
     // gets it checked out: undo can't restore that worktree, and won't delete a ref it has.
     let undone_ref = matches!(checkout, but_graph::WorktreeKind::Main).then_some(new_ref.as_ref());
-    let mut meta = ctx.meta()?;
     let workspace = but_transaction::with_transaction_with_perm(
         ctx,
-        &mut meta,
         perm,
         SnapshotDetails::new(OperationKind::CreateBranch)
             .with_trailers([Trailer::Name(new_ref.to_string())]),
@@ -1090,10 +1086,8 @@ pub fn branch_remove_with_perm(
 ) -> anyhow::Result<BranchRemoveResult> {
     but_workspace::worktrees::prune_gone(&*ctx.repo.get()?, ref_name.as_ref())?;
     let recreated_on_undo = [ref_name.as_ref()];
-    let mut meta = ctx.meta()?;
     let workspace = but_transaction::with_transaction_options(
         ctx,
-        &mut meta,
         perm,
         but_transaction::TransactionOptions {
             snapshot_details: Some(
@@ -1201,15 +1195,17 @@ pub fn branch_rename_with_perm(
         .get()?
         .find_reference(ref_name.as_ref())
         .with_context(|| format!("Branch '{}' does not exist", ref_name.shorten()))?;
-    let mut meta = ctx.meta()?;
-    if meta.branch_opt(new_ref.as_ref())?.is_some()
-        || meta.branch_stack_order(new_ref.as_ref())?.is_some()
+    // Closed before the transaction opens its own, so it can't write back what it read over that.
     {
-        bail_precondition!("A branch named '{}' already exists", new_ref.shorten());
+        let meta = ctx.meta()?;
+        if meta.branch_opt(new_ref.as_ref())?.is_some()
+            || meta.branch_stack_order(new_ref.as_ref())?.is_some()
+        {
+            bail_precondition!("A branch named '{}' already exists", new_ref.shorten());
+        }
     }
     let workspace = but_transaction::with_transaction_options(
         ctx,
-        &mut meta,
         perm,
         but_transaction::TransactionOptions {
             snapshot_details: Some(
@@ -1569,10 +1565,8 @@ pub fn move_branch_with_perm(
     dry_run: DryRun,
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<MoveBranchResult> {
-    let mut meta = ctx.meta()?;
     let workspace = but_transaction::with_transaction_with_perm(
         ctx,
-        &mut meta,
         perm,
         SnapshotDetails::new(OperationKind::MoveBranch),
         &[],
@@ -1615,11 +1609,9 @@ pub fn tear_off_branch_with_perm(
     dry_run: DryRun,
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<MoveBranchResult> {
-    let mut meta = ctx.meta()?;
     let snapshot_details = SnapshotDetails::new(OperationKind::TearOffBranch);
     let workspace = but_transaction::with_transaction_with_perm(
         ctx,
-        &mut meta,
         perm,
         snapshot_details,
         &[],

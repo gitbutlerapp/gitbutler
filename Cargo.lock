@@ -2165,6 +2165,7 @@ dependencies = [
  "but-db",
  "but-forge",
  "but-graph",
+ "but-meta",
  "but-oplog",
  "but-rebase",
  "but-testsupport",

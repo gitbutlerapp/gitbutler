@@ -392,10 +392,8 @@ fn insert_blank_commit_below(
     reference: gix::refs::FullName,
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<()> {
-    let mut meta = ctx.meta()?;
     but_transaction::with_transaction_options(
         ctx,
-        &mut meta,
         perm,
         but_transaction::TransactionOptions {
             dry_run: DryRun::No,
