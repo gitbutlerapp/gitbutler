@@ -1,6 +1,5 @@
 use but_core::{RepositoryExt, sync::RepoExclusive};
 use but_settings::AppSettings;
-use tracing::instrument;
 
 use crate::{
     CacheMode, Context, LegacyProjectId, ProjectHandleOrLegacyProjectId, RepoOpenMode,
@@ -99,23 +98,6 @@ impl TryFrom<LegacyProjectId> for ThreadSafeContext {
 }
 
 impl Context {
-    /// The write-permission is required to obtain an exclusive metadata instance, which is needed
-    /// to lock the workspace and its metadata for modification.
-    #[deprecated = "Prefer Context::workspace_from_head_for_editing()"]
-    #[instrument(
-        name = "DEPRECATED: Context::workspace_and_meta_from_head",
-        level = "debug",
-        skip_all,
-        err(Debug)
-    )]
-    pub fn workspace_and_meta_from_head(
-        &self,
-        _exclusive_access: &RepoExclusive,
-    ) -> anyhow::Result<(impl but_core::RefMetadata + 'static, but_graph::Workspace)> {
-        let ws = self.workspace_from_head()?;
-        Ok((self.meta()?, ws))
-    }
-
     pub fn legacy_meta(&self) -> anyhow::Result<but_meta::VirtualBranchesMetadata> {
         but_meta::VirtualBranchesMetadata::from_path(self.project_data_dir())
     }
