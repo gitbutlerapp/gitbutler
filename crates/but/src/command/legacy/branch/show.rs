@@ -194,9 +194,6 @@ struct ConflictingFile {
 #[derive(Debug, serde::Serialize, schemars::JsonSchema)]
 struct CommitRef {
     #[serde(skip)]
-    #[allow(dead_code)]
-    object_id: gix::ObjectId,
-    #[serde(skip)]
     change_id: but_core::ChangeId,
     /// The full commit hash.
     sha: String,
@@ -333,7 +330,6 @@ fn find_commits_modifying_file(
         if modified_file {
             let author = commit.author()?;
             commits.push(CommitRef {
-                object_id: info.id,
                 change_id: match id_map.change_id_ref(info.id).map(|c| c.change_id.clone()) {
                     Some(id) => id,
                     None => get_change_id_for_commit(repo, info.id)?,
@@ -410,7 +406,6 @@ fn get_commits_ahead(
         };
 
         commits.push(CommitInfo {
-            object_id: info.id,
             change_id: match id_map.change_id_ref(info.id).map(|c| c.change_id.clone()) {
                 Some(id) => id,
                 None => get_change_id_for_commit(&repo, info.id)?,
@@ -479,9 +474,6 @@ fn get_uncommitted_files(ctx: &mut Context, branch_arg: &BranchArg) -> anyhow::R
 /// A commit on the branch.
 #[derive(Debug, serde::Serialize, schemars::JsonSchema)]
 struct CommitInfo {
-    #[serde(skip)]
-    #[allow(dead_code)]
-    object_id: gix::ObjectId,
     #[serde(skip)]
     change_id: but_core::ChangeId,
     /// The full commit hash.
