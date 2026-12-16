@@ -393,11 +393,14 @@ fn insert_blank_commit_below(
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<()> {
     let mut meta = ctx.meta()?;
-    but_transaction::with_transaction_with_perm_only(
+    but_transaction::with_transaction_options(
         ctx,
         &mut meta,
         perm,
-        DryRun::No,
+        but_transaction::TransactionOptions {
+            dry_run: DryRun::No,
+            ..Default::default()
+        },
         |mut tx| {
             tx.insert_blank_commit(RelativeTo::Reference(reference), InsertSide::Below)?;
             Ok(())

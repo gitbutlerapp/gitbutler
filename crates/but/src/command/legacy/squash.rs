@@ -817,15 +817,23 @@ fn squash_works(
     along: &[ObjectId],
     target: ObjectId,
 ) -> anyhow::Result<bool> {
-    let outcome =
-        but_transaction::with_transaction_with_perm_only(ctx, meta, perm, DryRun::Yes, |mut tx| {
+    let outcome = but_transaction::with_transaction_options(
+        ctx,
+        meta,
+        perm,
+        but_transaction::TransactionOptions {
+            dry_run: DryRun::Yes,
+            ..Default::default()
+        },
+        |mut tx| {
             tx.squash_commits(
                 sources.iter().chain(along).copied(),
                 target,
                 MessageCombinationStrategy::KeepTarget,
             )?;
             Ok(tx.rollback(()))
-        });
+        },
+    );
     match outcome {
         Ok(_) => Ok(true),
         Err(err) if err.is::<SquashConflicts>() => Ok(false),
@@ -862,11 +870,14 @@ fn dry_run_uncommit(
     perm: &mut RepoExclusive,
     commits: Vec<ObjectId>,
 ) -> anyhow::Result<WorkspaceState> {
-    let (_, workspace) = but_transaction::with_transaction_with_perm_only(
+    let workspace = but_transaction::with_transaction_options(
         ctx,
         meta,
         perm,
-        DryRun::Yes,
+        but_transaction::TransactionOptions {
+            dry_run: DryRun::Yes,
+            ..Default::default()
+        },
         |mut tx| tx.uncommit_commits(commits),
     )?;
     Ok(workspace)
@@ -1787,11 +1798,14 @@ pub fn run(
             Ok((outcome, Some(ws)))
         }
         ExecutableSquashOperation::UncommitHunks { source, changes } => {
-            let (_, workspace) = but_transaction::with_transaction_with_perm_only(
+            let workspace = but_transaction::with_transaction_options(
                 ctx,
                 meta,
                 perm,
-                DryRun::Yes,
+                but_transaction::TransactionOptions {
+                    dry_run: DryRun::Yes,
+                    ..Default::default()
+                },
                 |mut tx| {
                     tx.uncommit_changes_from_commit(source.commit_id, changes.clone())?;
                     Ok(())

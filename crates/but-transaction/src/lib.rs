@@ -221,21 +221,6 @@ where
     Ok(outcome)
 }
 
-pub fn with_transaction_with_perm_only<M, F, T>(
-    ctx: &mut Context,
-    meta: &mut M,
-    perm: &mut RepoExclusive,
-    dry_run: DryRun,
-    f: F,
-) -> anyhow::Result<(bool, T::Outcome)>
-where
-    F: FnOnce(Transaction<'_, '_, M>) -> anyhow::Result<T>,
-    M: RefMetadata,
-    T: TransactionOutcome,
-{
-    run_transaction(ctx, meta, perm, dry_run, Vec::new(), Vec::new(), f)
-}
-
 fn run_transaction<M, F, T>(
     ctx: &mut Context,
     meta: &mut M,

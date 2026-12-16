@@ -8,7 +8,7 @@ use but_core::{
 };
 use but_hunk_assignment::{HunkAssignmentRequest, HunkAssignmentTarget};
 use but_oplog::legacy::{OperationKind, SnapshotDetails, Trailer};
-use but_transaction::{Commit, with_transaction_with_perm_only};
+use but_transaction::{Commit, TransactionOptions, with_transaction_options};
 use tracing::instrument;
 
 use super::types::{
@@ -149,8 +149,15 @@ pub fn commit_uncommit_with_perm(
     let surfaced = SurfacedHunks::record_before(ctx, assign_to, dry_run, perm.read_permission())?;
 
     let mut meta = ctx.meta()?;
-    let (_, workspace) =
-        with_transaction_with_perm_only(ctx, &mut meta, perm, dry_run, |mut tx| {
+    let workspace = with_transaction_options(
+        ctx,
+        &mut meta,
+        perm,
+        TransactionOptions {
+            dry_run,
+            ..Default::default()
+        },
+        |mut tx| {
             tx.uncommit_commits(subject_commit_ids.iter().copied())
                 .with_context(|| {
                     format!(
@@ -162,7 +169,8 @@ pub fn commit_uncommit_with_perm(
                             .join(", ")
                     )
                 })
-        })?;
+        },
+    )?;
 
     if let Some(surfaced) = surfaced {
         surfaced.assign_after(ctx, perm.read_permission())?;
@@ -229,11 +237,19 @@ pub fn commit_uncommit_changes_with_perm(
     let surfaced = SurfacedHunks::record_before(ctx, assign_to, dry_run, perm.read_permission())?;
 
     let mut meta = ctx.meta()?;
-    let (_, workspace) =
-        with_transaction_with_perm_only(ctx, &mut meta, perm, dry_run, |mut tx| {
+    let workspace = with_transaction_options(
+        ctx,
+        &mut meta,
+        perm,
+        TransactionOptions {
+            dry_run,
+            ..Default::default()
+        },
+        |mut tx| {
             tx.uncommit_changes_from_commit(commit_id, changes)?;
             Ok(())
-        })?;
+        },
+    )?;
 
     if let Some(surfaced) = surfaced {
         surfaced.assign_after(ctx, perm.read_permission())?;
@@ -290,8 +306,15 @@ pub fn commit_uncommit_changes_from_commits_with_perm(
     let surfaced = SurfacedHunks::record_before(ctx, assign_to, dry_run, perm.read_permission())?;
 
     let mut meta = ctx.meta()?;
-    let (_, (failures, workspace)) =
-        with_transaction_with_perm_only(ctx, &mut meta, perm, dry_run, |mut tx| {
+    let (failures, workspace) = with_transaction_options(
+        ctx,
+        &mut meta,
+        perm,
+        TransactionOptions {
+            dry_run,
+            ..Default::default()
+        },
+        |mut tx| {
             let sources =
                 sources
                     .into_iter()
@@ -300,7 +323,8 @@ pub fn commit_uncommit_changes_from_commits_with_perm(
                         changes: source.changes,
                     });
             Ok(Commit(tx.uncommit_changes_from_commits(sources)?))
-        })?;
+        },
+    )?;
 
     if let Some(surfaced) = surfaced {
         surfaced.assign_after(ctx, perm.read_permission())?;
