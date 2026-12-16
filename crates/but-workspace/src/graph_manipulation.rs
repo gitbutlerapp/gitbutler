@@ -25,14 +25,13 @@ pub fn get_disconnect_parameters<'ws, 'meta, M: RefMetadata>(
     subject_segment: &StackSegment,
     workspace_head: Option<gix::ObjectId>,
 ) -> anyhow::Result<DisconnectParameters> {
-    let index_of_segment = lane_segments
-        .iter()
-        .position(|segment| segment.id == subject_segment.id)
-        .context("BUG: Unable to find subject segment in its lane.")?;
-
     let subject_segment_ref_name = subject_segment
         .ref_name()
         .context("Subject segment doesn't have a ref name.")?;
+    let index_of_segment = lane_segments
+        .iter()
+        .position(|segment| segment.ref_name() == Some(subject_segment_ref_name))
+        .context("BUG: Unable to find subject segment in its lane.")?;
     let delimiter_child = editor
         .select_reference(subject_segment_ref_name)
         .context("Failed to find subject reference in graph.")?;
