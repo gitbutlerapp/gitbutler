@@ -2508,6 +2508,29 @@ fn repo_with_populated_submodule(
     Ok((repo, tmp, new_commit))
 }
 
+#[cfg(unix)]
+#[test]
+fn checkout_locks_the_target_of_a_symlinked_index() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("worktree-deletion-the-target-also-makes");
+    commit_in_worktree(&repo, &[("a", "one\n")])?;
+    let new_commit = commit_files(&repo, "change a", &[("a", Some("two\n"))])?;
+    let index = repo.index_path();
+    let target = index.with_file_name("linked-index");
+    std::fs::rename(&index, &target)?;
+    std::os::unix::fs::symlink("linked-index", &index)?;
+    let lock = target.with_extension("lock");
+    std::fs::write(&lock, "")?;
+    let before = repo_state(&repo)?;
+
+    safe_checkout_from_head(new_commit, &repo, Default::default()).unwrap_err();
+    assert_eq!(repo_state(&repo)?, before);
+    std::fs::remove_file(lock)?;
+    safe_checkout_from_head(new_commit, &repo, Default::default())?;
+    assert!(index.is_symlink());
+    assert_eq!(std::fs::read(repo.workdir().unwrap().join("a"))?, b"two\n");
+    Ok(())
+}
+
 #[test]
 fn checkout_changes_nothing_while_another_process_holds_the_index_lock() -> anyhow::Result<()> {
     let (repo, _tmp) = writable_scenario("worktree-deletion-the-target-also-makes");
