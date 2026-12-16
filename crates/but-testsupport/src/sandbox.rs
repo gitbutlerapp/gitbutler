@@ -161,29 +161,6 @@ impl Sandbox {
 
 impl Sandbox {
     /// Create an assert with custom redactions. Adapt as needed.
-    pub fn assert_with_oplog_redactions(&self) -> Assert {
-        let mut redactions = Redactions::new();
-        redactions
-            .insert("[HASH]", regex::Regex::new(r#"\b[a-f0-9]{12}\b"#).unwrap())
-            .unwrap();
-        redactions
-            .insert(
-                "[SHORTHASH]",
-                regex::Regex::new(r#"[a-f0-9]{7}\b"#).unwrap(),
-            )
-            .unwrap();
-        redactions
-            .insert(
-                "[MICROHASH]",
-                regex::Regex::new(r#"\b[a-f0-9]{5}\b"#).unwrap(),
-            )
-            .unwrap();
-        Assert::new()
-            .action_env("SNAPSHOTS")
-            .redact_with(redactions)
-    }
-
-    /// Create an assert with custom redactions. Adapt as needed.
     pub fn assert_with_uuid_and_timestamp_redactions(&self) -> Assert {
         let mut redactions = Redactions::new();
         redactions
@@ -304,11 +281,6 @@ impl Sandbox {
     pub fn git_status(&self) -> String {
         let repo = self.open_repo();
         git_status(&repo).unwrap()
-    }
-
-    #[cfg(feature = "sandbox-but-api")]
-    pub fn try_app_settings(&self) -> Option<&AppSettings> {
-        self.app_settings.as_ref()
     }
 
     /// Mutable access to the app settings every [`Self::context()`] is built from, for tests

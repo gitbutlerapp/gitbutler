@@ -271,28 +271,6 @@ pub fn visualize_index(index: &gix::index::State) -> String {
     buf
 }
 
-/// Show one index entry per line, *with* content.
-pub fn visualize_index_with_content(repo: &gix::Repository, index: &gix::index::State) -> String {
-    use std::fmt::Write;
-    let mut buf = String::new();
-    for entry in index.entries() {
-        let path = entry.path(index);
-        writeln!(
-            &mut buf,
-            "{mode:o}:{id} {path} {content:?}",
-            id = entry.id.to_hex_with_len(7),
-            mode = entry.mode.bits(),
-            content = repo
-                .find_blob(entry.id)
-                .expect("index only has blobs")
-                .data
-                .as_bstr()
-        )
-        .expect("enough memory")
-    }
-    buf
-}
-
 /// Display a Git tree in the style of the `tree` CLI program, but include blob contents and usful Git metadata.
 pub fn visualize_tree(tree_id: gix::Id<'_>) -> termtree::Tree<String> {
     fn visualize_tree(
@@ -425,60 +403,11 @@ fn visualize_disk_tree_skip_dot_git_with_optional_hashes(
     tree(root, false, show_hashes)
 }
 
-/// Write a `sequence` of numbers into `repo`.workdir / `filename`, where `sequences` can be `Some((1, 5))`,
-/// or `Some((None, 5))`.
-pub fn write_sequence(
-    repo: &gix::Repository,
-    filename: &str,
-    sequences: impl IntoIterator<Item = (impl Into<Option<usize>>, impl Into<Option<usize>>)>,
-) -> anyhow::Result<()> {
-    use std::fmt::Write;
-    let mut out = String::new();
-    for (start, end) in sequences {
-        let (start, end) = match (start.into(), end.into()) {
-            (Some(start), Some(end)) => (start, end),
-            (Some(start), None) => (1, start),
-            invalid => panic!("invalid sequence: {invalid:?}"),
-        };
-        for num in start..=end {
-            writeln!(&mut out, "{num}")?;
-        }
-    }
-    std::fs::write(
-        repo.workdir().expect("non-bare").join(filename),
-        out.as_bytes(),
-    )?;
-    Ok(())
-}
-
 /// Obtain a `(repo, tmp)` where `tmp` is a copy of the `tests/fixtures/scenario/$name.sh` script.
 pub fn writable_scenario(name: &str) -> (gix::Repository, tempfile::TempDir) {
-    let (a, b, _) = writable_scenario_inner(
-        name,
-        Creation::CopyFromReadOnly,
-        None::<String>,
-        None::<(_, fn(FixtureState<'_>) -> PostResult<()>)>,
-    )
-    .expect("fixtures will yield valid repositories");
+    let (a, b) = writable_scenario_inner(name, Creation::CopyFromReadOnly, None::<String>)
+        .expect("fixtures will yield valid repositories");
     (a, b)
-}
-
-/// Obtain a `(repo, tmp, post)` where `tmp` is a copy of the `tests/fixtures/scenario/$name.sh` script.
-/// Use `post_fn` to modify the fixture and produce a value of type `T`, which is also returned.
-/// Increment `version` each time `post_fn` is modified.
-pub fn writable_scenario_with_post<T>(
-    name: &str,
-    version: u32,
-    post_fn: impl FnMut(FixtureState<'_>) -> PostResult<T>,
-) -> (gix::Repository, tempfile::TempDir, T) {
-    let (repo, tmp, post) = writable_scenario_inner(
-        name,
-        Creation::CopyFromReadOnly,
-        None::<String>,
-        Some((version, post_fn)),
-    )
-    .expect("fixtures will yield valid repositories");
-    (repo, tmp, post.unwrap())
 }
 
 /// Obtain a `(repo, tmp)` where `tmp` is a copy of the `tests/fixtures/scenario/$name.sh` script,
@@ -487,13 +416,8 @@ pub fn writable_scenario_with_args(
     name: &str,
     args: impl IntoIterator<Item = impl Into<String>>,
 ) -> (gix::Repository, tempfile::TempDir) {
-    let (a, b, _) = writable_scenario_inner(
-        name,
-        Creation::CopyFromReadOnly,
-        args,
-        None::<(_, fn(FixtureState<'_>) -> PostResult<()>)>,
-    )
-    .expect("fixtures will yield valid repositories");
+    let (a, b) = writable_scenario_inner(name, Creation::CopyFromReadOnly, args)
+        .expect("fixtures will yield valid repositories");
     (a, b)
 }
 
@@ -501,13 +425,8 @@ pub fn writable_scenario_with_args(
 ///
 /// It's slow because it has to re-execute the script, in case the script creates files with absolute paths in them.
 pub fn writable_scenario_slow(name: &str) -> (gix::Repository, tempfile::TempDir) {
-    let (a, b, _) = writable_scenario_inner(
-        name,
-        Creation::Execute,
-        None::<String>,
-        None::<(_, fn(FixtureState<'_>) -> PostResult<()>)>,
-    )
-    .expect("fixtures will yield valid repositories");
+    let (a, b) = writable_scenario_inner(name, Creation::Execute, None::<String>)
+        .expect("fixtures will yield valid repositories");
     (a, b)
 }
 
@@ -520,13 +439,8 @@ pub fn writable_scenario_slow(name: &str) -> (gix::Repository, tempfile::TempDir
 ///
 /// Git will also be configured to use the key for signing in the returned `repo`.
 pub fn writable_scenario_with_ssh_key(name: &str) -> (gix::Repository, tempfile::TempDir) {
-    let (mut repo, tmp, _) = writable_scenario_inner(
-        name,
-        Creation::CopyFromReadOnly,
-        None::<String>,
-        None::<(_, fn(FixtureState<'_>) -> PostResult<()>)>,
-    )
-    .expect("fixtures will yield valid repositories");
+    let (mut repo, tmp) = writable_scenario_inner(name, Creation::CopyFromReadOnly, None::<String>)
+        .expect("fixtures will yield valid repositories");
     let signing_key_path = repo.workdir().expect("non-bare").join("signature.key");
     assert!(
         signing_key_path.is_file(),
@@ -604,28 +518,16 @@ fn read_only_in_memory_scenario_named_with_post_inner<T>(
     Ok((repo, value))
 }
 
-fn writable_scenario_inner<T>(
+fn writable_scenario_inner(
     name: &str,
     creation: Creation,
     args: impl IntoIterator<Item = impl Into<String>>,
-    post_fn: Option<(u32, impl FnMut(FixtureState<'_>) -> PostResult<T>)>,
-) -> anyhow::Result<(gix::Repository, tempfile::TempDir, Option<T>)> {
+) -> anyhow::Result<(gix::Repository, tempfile::TempDir)> {
     let script_name = format!("scenario/{name}.sh");
-    let (tmp, post) = match post_fn {
-        Some((v, f)) => gix_testtools::scripted_fixture_writable_with_args_with_post(
-            script_name,
-            args,
-            creation,
-            v,
-            f,
-        )
-        .map(|(tmp, post)| (tmp, Some(post))),
-        None => gix_testtools::scripted_fixture_writable_with_args(script_name, args, creation)
-            .map(|tmp| (tmp, None)),
-    }
-    .map_err(anyhow::Error::from_boxed)?;
+    let tmp = gix_testtools::scripted_fixture_writable_with_args(script_name, args, creation)
+        .map_err(anyhow::Error::from_boxed)?;
     let repo = open_repo(tmp.path())?;
-    Ok((repo, tmp, post))
+    Ok((repo, tmp))
 }
 
 /// Windows dummy
