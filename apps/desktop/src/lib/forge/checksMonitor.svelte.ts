@@ -42,7 +42,9 @@ export class ChecksMonitor {
 	}
 }
 
-// `cancelled` runs are dropped upstream in the Rust client.
+// GitHub drops `cancelled` runs upstream in the Rust client; forges that keep
+// them (Azure DevOps reports a cancelled pipeline as its latest run) must not
+// read as passed.
 function parseChecks(checks: CiCheck[]): ChecksStatus | null {
 	if (checks.length === 0) return null;
 
@@ -62,7 +64,7 @@ function parseChecks(checks: CiCheck[]): ChecksStatus | null {
 			allCompleted = false;
 		} else {
 			const conclusion = check.status.complete.conclusion;
-			if (conclusion === "failure") {
+			if (conclusion === "failure" || conclusion === "cancelled") {
 				failedCount++;
 				failedNames.push(check.name);
 			} else if (conclusion === "actionRequired") {

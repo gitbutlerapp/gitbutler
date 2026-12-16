@@ -304,3 +304,44 @@ fn paginated_builds(pages: usize, more: bool) -> Result<Vec<AzureCheck>> {
     server.join().unwrap()?;
     Ok(checks)
 }
+
+fn merge_policy(settings: serde_json::Value) -> ApiPolicyConfiguration {
+    serde_json::from_value(serde_json::json!({
+        "isEnabled": true, "isBlocking": true, "settings": settings
+    }))
+    .unwrap()
+}
+
+#[test]
+fn default_merge_strategy_is_a_merge_commit_without_enforced_policy() {
+    assert_eq!(permitted_merge_strategy(&[]), MergeStrategy::NoFastForward);
+    let mut optional = merge_policy(serde_json::json!({"allowSquash": true}));
+    optional.is_blocking = false;
+    assert_eq!(
+        permitted_merge_strategy(&[optional]),
+        MergeStrategy::NoFastForward
+    );
+}
+
+#[test]
+fn default_merge_strategy_follows_the_policy() {
+    let squash_or_rebase = merge_policy(serde_json::json!({
+        "allowNoFastForward": false, "allowSquash": true, "allowRebase": true
+    }));
+    assert_eq!(
+        permitted_merge_strategy(&[squash_or_rebase]),
+        MergeStrategy::Squash
+    );
+    let rebase_only = merge_policy(serde_json::json!({"allowRebase": true}));
+    let squash_or_rebase =
+        merge_policy(serde_json::json!({"allowSquash": true, "allowRebase": true}));
+    assert_eq!(
+        permitted_merge_strategy(&[squash_or_rebase, rebase_only]),
+        MergeStrategy::Rebase
+    );
+    let legacy_squash = merge_policy(serde_json::json!({"useSquashMerge": true}));
+    assert_eq!(
+        permitted_merge_strategy(&[legacy_squash]),
+        MergeStrategy::Squash
+    );
+}
