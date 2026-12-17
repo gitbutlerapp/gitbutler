@@ -43,43 +43,6 @@ impl Graph {
         self.inner[index].id = index;
         index
     }
-
-    /// Put `dst` on top of `src`, connecting it from the `src_commit` specifically,
-    /// an index valid for [`Segment::commits`] in `src` to the commit at `dst_commit` in `dst`.
-    ///
-    /// If `src_commit` is `None`, there must be no commit in `base` and it's connected directly,
-    /// something that can happen for the root base of the graph which is usually empty.
-    /// This is as if a tree would be growing upwards, but it's a matter of perspective really, there
-    /// is no up and down.
-    ///
-    /// `dst_commit_id` can be provided if the connection is to a future commit that isn't yet available
-    /// in the `segment`. If `None`, it will be looked up in the `segment` itself.
-    ///
-    /// `parent_order` is the 0-based position of `dst_commit_id` among the source commit's
-    /// parents. For a merge commit with parents `[A, B]`, the edge to `A` must use `0`,
-    /// and the edge to `B` must use `1`, even if traversal discovers `B` before `A`.
-    pub fn connect_new_segment(
-        &mut self,
-        src: SegmentIndex,
-        src_commit: impl Into<Option<CommitIndex>>,
-        dst: Segment,
-        dst_commit: impl Into<Option<CommitIndex>>,
-        dst_commit_id: impl Into<Option<gix::ObjectId>>,
-        parent_order: u32,
-    ) -> SegmentIndex {
-        let dst = self.inner.add_node(dst);
-        self.inner[dst].id = dst;
-        self.connect_segments_with_ids(
-            src,
-            src_commit,
-            None,
-            dst,
-            dst_commit,
-            dst_commit_id.into(),
-            parent_order,
-        );
-        dst
-    }
 }
 
 impl Graph {
