@@ -153,7 +153,8 @@ unseen is what a laptop's battery pays for.
   an agent's edit slides them.
 - An operation is an `Intent` in `src/backend`: the ids the user acted on, applied by
   `Store::apply`. One that writes the workspace does so in one `Run::locked` call, one
-  transaction or `_with_perm` call, so it is one oplog entry and one ⌘Z step. `Run::watched` is
+  transaction or `_with_perm` call, so it is one oplog entry and one ⌘Z step. One that is only a
+  transaction, even one that reads in it first, opens it with `Run::transaction`. `Run::watched` is
   only for work that takes GitButler's lock itself. Fetches, pushes and the forge's merges call
   neither, and record no undo step.
 - A project runs one operation at a time, until the reload after it lands, and `Store::apply`
