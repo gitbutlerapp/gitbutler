@@ -1,10 +1,10 @@
 use but_api_macros::but_api;
-use but_core::{DiffSpec, DryRun, sync::RepoExclusive};
+use but_core::{DryRun, sync::RepoExclusive};
 use but_oplog::legacy::{OperationKind, SnapshotDetails, Trailer};
 use but_transaction::with_transaction_with_perm;
 use tracing::instrument;
 
-use crate::commit::types::{CommitDiscardResult, MoveChangesResult};
+use crate::commit::types::CommitDiscardResult;
 
 fn unique_subject_commit_ids(
     subject_commit_ids: Vec<gix::ObjectId>,
@@ -63,48 +63,4 @@ pub fn commit_discard_with_perm(
         discarded_commits: subject_commit_ids,
         workspace,
     })
-}
-
-/// Discard specific changes from `commit_id`, removing them from the commit
-/// and the workspace.
-///
-/// Unlike [`super::uncommit::commit_uncommit_changes()`], the selected changes
-/// are not surfaced as uncommitted workspace modifications. When `dry_run` is
-/// enabled, the returned workspace previews the discard and no oplog entry is
-/// persisted. See [`commit_discard_changes_with_perm()`] for details.
-#[but_api(try_from = crate::commit::json::MoveChangesResult)]
-#[instrument(err(Debug))]
-pub fn commit_discard_changes(
-    ctx: &mut but_ctx::Context,
-    commit_id: gix::ObjectId,
-    changes: Vec<DiffSpec>,
-    dry_run: DryRun,
-) -> anyhow::Result<MoveChangesResult> {
-    let mut guard = ctx.exclusive_worktree_access();
-    commit_discard_changes_with_perm(ctx, commit_id, changes, dry_run, guard.write_permission())
-}
-
-/// Discard specific changes from `commit_id` under caller-held exclusive
-/// repository access and record an oplog snapshot on success.
-///
-/// The selected changes are removed from the commit tree and, when
-/// materialized, from the worktree. This prepares a best-effort
-/// `DiscardChanges` oplog snapshot and commits it only if the operation
-/// succeeds. When `dry_run` is enabled, it returns a preview of the resulting
-/// workspace state and skips oplog persistence.
-pub fn commit_discard_changes_with_perm(
-    ctx: &mut but_ctx::Context,
-    commit_id: gix::ObjectId,
-    changes: Vec<DiffSpec>,
-    dry_run: DryRun,
-    perm: &mut RepoExclusive,
-) -> anyhow::Result<MoveChangesResult> {
-    let details = SnapshotDetails::new(OperationKind::DiscardChanges)
-        .with_trailers([Trailer::Sha(commit_id)]);
-    let workspace = with_transaction_with_perm(ctx, perm, details, &[], dry_run, |mut tx| {
-        tx.discard_changes_from_commit(commit_id, changes)?;
-        Ok(())
-    })?;
-
-    Ok(MoveChangesResult { workspace })
 }
