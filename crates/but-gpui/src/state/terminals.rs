@@ -440,6 +440,7 @@ impl Store {
             TerminalEvent::Exited => store.close_terminal(id, cx),
         });
         let (title, status) = (terminal.read(cx).title(), terminal.read(cx).status());
+        let title = self.tidy_terminal_title(&project, &checkout, title);
         self.terminals.open.push(Open {
             id,
             project,
@@ -529,6 +530,13 @@ impl Store {
     }
 
     fn retitle_terminal(&mut self, id: TerminalId, title: SharedString, cx: &mut Context<Self>) {
+        let Some((project, checkout)) = (self.terminals.open.iter())
+            .find(|open| open.id == id)
+            .map(|open| (open.project.clone(), open.checkout.clone()))
+        else {
+            return;
+        };
+        let title = self.tidy_terminal_title(&project, &checkout, title);
         if let Some(open) = self.terminals.open.iter_mut().find(|open| open.id == id)
             && open.title != title
         {
@@ -538,6 +546,17 @@ impl Store {
                 cx.notify();
             }
         }
+    }
+
+    /// `title` as the rows show a terminal on `project`'s `checkout`.
+    fn tidy_terminal_title(
+        &self,
+        project: &ProjectId,
+        checkout: &Checkout,
+        title: SharedString,
+    ) -> SharedString {
+        let path = self.checkout_path(project, checkout);
+        crate::terminal::tidy_title(title, path.as_deref())
     }
 
     fn restatus_terminal(&mut self, id: TerminalId, status: Status, cx: &mut Context<Self>) {
