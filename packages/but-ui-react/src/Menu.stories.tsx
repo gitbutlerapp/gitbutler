@@ -122,11 +122,11 @@ export const ViewOptions = meta.story({
 
 type Layout = "both" | "sidebar" | "preview" | "top";
 
-/** The control's glyph: the layout the window is in. */
+/** The layout's glyph, on the control while the window is in it and on its row of the menu. */
 const layoutGlyph: Record<Layout, IconName> = {
-	both: "sidebar",
-	sidebar: "sidebar-only",
-	preview: "sidebar-narrow",
+	both: "sidebar-preview-pane",
+	sidebar: "sidebar",
+	preview: "preview-pane",
 	top: "sidebar-top",
 };
 
@@ -155,18 +155,18 @@ const PanelLayoutMenu: FC<MenuProps> = (props) => {
 			</Tooltip>
 			<Menu {...props} aria-label="Layout" trigger={<CrumbMenuButton aria-label="Layout" />}>
 				<MenuRadioGroup label="Layout" value={layout} onValueChange={pick}>
-					<MenuRadioItem value="both" icon="sidebar-preview-pane">
+					<MenuRadioItem value="both" icon={layoutGlyph.both}>
 						Show both
 					</MenuRadioItem>
-					<MenuRadioItem value="sidebar" icon="sidebar" kbd="Mod+Alt+B">
+					<MenuRadioItem value="sidebar" icon={layoutGlyph.sidebar} kbd="Mod+Alt+B">
 						Sidebar
 					</MenuRadioItem>
-					<MenuRadioItem value="preview" icon="preview-pane" kbd="Mod+B">
+					<MenuRadioItem value="preview" icon={layoutGlyph.preview} kbd="Mod+B">
 						Preview
 					</MenuRadioItem>
 				</MenuRadioGroup>
 				<MenuRadioGroup value={layout} onValueChange={pick}>
-					<MenuRadioItem value="top" icon="sidebar-top">
+					<MenuRadioItem value="top" icon={layoutGlyph.top}>
 						Sidebar on top
 					</MenuRadioItem>
 				</MenuRadioGroup>

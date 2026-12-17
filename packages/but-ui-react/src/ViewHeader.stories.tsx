@@ -177,7 +177,7 @@ export const BranchFullWindow = meta.story({
 			<div style={{ display: "flex", columnGap: 12, alignItems: "center" }}>
 				<div style={{ width: 64 }} />
 				<Button iconOnly variant="ghost" aria-label="Show the sidebar">
-					<Icon name="sidebar-narrow" />
+					<Icon name="preview-pane" />
 				</Button>
 				<ViewHeaderDivider />
 			</div>

@@ -240,7 +240,7 @@ export const OpenOnHover = meta.story({
 			style={{ width: 280 }}
 			trigger={
 				<Button variant="ghost" aria-label="Files, 3 files, +12, -3">
-					<Icon name="sidebar-narrow" />
+					<Icon name="sidebar-files" />
 					<Badge variant="lightGray">3</Badge>
 				</Button>
 			}
