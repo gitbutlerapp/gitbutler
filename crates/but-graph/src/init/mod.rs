@@ -1,13 +1,11 @@
 use bstr::BString;
 use but_core::ref_metadata;
-use petgraph::Direction;
 
-use crate::{CommitIndex, Edge, Graph, Segment, SegmentIndex};
+use crate::{Edge, Segment};
 
 pub(crate) mod walk;
 
 pub(crate) mod types;
-use types::EdgeOwned;
 
 pub(crate) use crate::init::overlay::{OverlayMetadata, OverlayRepo};
 
@@ -59,7 +57,7 @@ pub struct Options {
     /// of the limit.
     pub commits_limit_hint: Option<usize>,
     /// Discover active linked worktrees and seed their `HEAD`s as extra
-    /// [traversal tips](Graph::worktree_tips).
+    /// [traversal tips](crate::Graph::worktree_tips).
     ///
     /// Discovery may run the one-time worktree adoption and thus write to the
     /// database.
@@ -73,7 +71,7 @@ pub struct Options {
 }
 
 /// A linked-worktree `HEAD` seeded as an extra traversal tip, see
-/// [`Graph::worktree_tips`].
+/// [`Graph::worktree_tips`](crate::Graph::worktree_tips).
 #[derive(Debug, Clone)]
 pub struct WorktreeTip {
     /// The stable worktree name, i.e. the directory name under `$GIT_COMMON_DIR/worktrees/`.
@@ -139,69 +137,4 @@ pub fn discover_worktree_tips(
         });
     }
     Ok(tips)
-}
-
-impl Graph {
-    #[expect(clippy::too_many_arguments)]
-    pub(crate) fn connect_segments_with_ids(
-        &mut self,
-        src: SegmentIndex,
-        src_commit: impl Into<Option<CommitIndex>>,
-        src_id: Option<gix::ObjectId>,
-        dst: SegmentIndex,
-        dst_commit: impl Into<Option<CommitIndex>>,
-        dst_id: Option<gix::ObjectId>,
-        parent_order: u32,
-    ) {
-        let src_commit = src_commit.into();
-        let dst_commit = dst_commit.into();
-        let new_edge_id = self.inner.add_edge(
-            src,
-            dst,
-            Edge {
-                src: src_commit,
-                src_id: src_id.or_else(|| self[src].commit_id_by_index(src_commit)),
-                dst: dst_commit,
-                dst_id: dst_id.or_else(|| self[dst].commit_id_by_index(dst_commit)),
-                parent_order,
-                workspace_parent_order: None,
-            },
-        );
-        self.rebuild_outgoing_edges_for_traversal_order(src, new_edge_id);
-    }
-
-    fn rebuild_outgoing_edges_for_traversal_order(
-        &mut self,
-        src: SegmentIndex,
-        new_edge_id: petgraph::stable_graph::EdgeIndex,
-    ) {
-        let mut new_edge = None;
-        let mut outgoing_edges = Vec::new();
-        for edge in self.inner.edges_directed(src, Direction::Outgoing) {
-            let edge = EdgeOwned::from(edge);
-            if edge.id == new_edge_id {
-                new_edge = Some(edge);
-            } else {
-                outgoing_edges.push(edge);
-            }
-        }
-
-        let Some(new_edge) = new_edge else {
-            return;
-        };
-        if outgoing_edges.is_empty() {
-            return;
-        }
-
-        let insert_at = outgoing_edges
-            .partition_point(|edge| edge.weight.parent_order <= new_edge.weight.parent_order);
-        outgoing_edges.insert(insert_at, new_edge);
-
-        for edge in &outgoing_edges {
-            self.inner.remove_edge(edge.id);
-        }
-        for edge in outgoing_edges.into_iter().rev() {
-            self.inner.add_edge(edge.source, edge.target, edge.weight);
-        }
-    }
 }
