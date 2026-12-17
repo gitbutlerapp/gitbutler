@@ -3,7 +3,7 @@ description: Prepare Node.js Environment
 runs:
   using: "composite"
   steps:
-    - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879 # v1
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
       name: Install pnpm
       with:
         cache: true

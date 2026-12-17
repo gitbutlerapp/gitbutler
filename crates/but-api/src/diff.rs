@@ -245,29 +245,12 @@ pub fn changes_in_worktree_with_perm(
     })
 }
 
-/// Persists `assignments` for the current workspace without creating an oplog
-/// entry.
-///
-/// This acquires shared worktree access from `ctx` before writing
-/// assignments.
-///
-/// See [`assign_hunk_only_with_perm()`] for details.
-#[but_api]
-#[instrument(skip_all, err(Debug))]
-pub fn assign_hunk_only(
-    ctx: &Context,
-    assignments: Vec<HunkAssignmentRequest>,
-) -> anyhow::Result<()> {
-    let guard = ctx.shared_worktree_access();
-    assign_hunk_only_with_perm(ctx, assignments, guard.read_permission())
-}
-
 /// Persists `assignments` under caller-held shared repository access without
 /// creating an oplog entry.
 ///
 /// For lower-level implementation details, see
 /// [`but_hunk_assignment::assign()`].
-pub fn assign_hunk_only_with_perm(
+fn assign_hunk_only_with_perm(
     ctx: &Context,
     assignments: Vec<HunkAssignmentRequest>,
     perm: &RepoShared,
@@ -304,9 +287,9 @@ pub fn assign_hunk(
 /// Persists `assignments` under caller-held exclusive repository access and
 /// records an oplog snapshot on success.
 ///
-/// It behaves like [`assign_hunk_only_with_perm()`], but first prepares a
-/// best-effort `MoveHunk` oplog snapshot and commits the snapshot only if the
-/// assignment succeeds.
+/// This prepares a best-effort `MoveHunk` oplog snapshot and commits it only if
+/// the assignment succeeds. For lower-level implementation details, see
+/// [`but_hunk_assignment::assign()`].
 pub fn assign_hunk_with_perm(
     ctx: &Context,
     assignments: Vec<HunkAssignmentRequest>,
