@@ -3,10 +3,11 @@ use std::collections::BTreeMap;
 use anyhow::Context as _;
 use bstr::BStr;
 use but_core::{
-    ChangeId, DiffSpec, DryRun, RefMetadata, commit::CommitIdentifiers, sync::RepoExclusive,
+    ChangeId, DiffSpec, DryRun, commit::CommitIdentifiers, sync::RepoExclusive,
     tree::create_tree::RejectionReason,
 };
 use but_ctx::Context;
+use but_meta::BranchOrderMetadata;
 use but_oplog::legacy::SnapshotDetails;
 use but_rebase::graph_rebase::{
     CommitMappings, Editor, GraphEditorOptions, Step, SuccessfulRebase,
@@ -91,23 +92,20 @@ pub struct WorkspaceState {
 /// continue using the source commits.
 ///
 /// Commits can still manually be mapped using [`Transaction::get_mapped_commit`] if necessary.
-pub fn with_transaction<M, F, T>(
+pub fn with_transaction<F, T>(
     ctx: &mut Context,
-    meta: &mut M,
     snapshot_details: SnapshotDetails,
     dry_run: DryRun,
     f: F,
 ) -> anyhow::Result<T::Outcome>
 where
-    F: FnOnce(Transaction<'_, '_, M>) -> anyhow::Result<T>,
-    M: RefMetadata,
+    F: FnOnce(Transaction<'_, '_>) -> anyhow::Result<T>,
     T: TransactionOutcome,
 {
     let mut guard = ctx.exclusive_worktree_access();
     let perm = guard.write_permission();
     with_transaction_options(
         ctx,
-        meta,
         perm,
         TransactionOptions {
             snapshot_details: Some(snapshot_details),
@@ -120,9 +118,8 @@ where
 
 /// Like [`with_transaction`] but allows the caller to provide the lock, and records
 /// `snapshot_refs` as [`TransactionOptions::snapshot_refs`] does.
-pub fn with_transaction_with_perm<M, F, T>(
+pub fn with_transaction_with_perm<F, T>(
     ctx: &mut Context,
-    meta: &mut M,
     perm: &mut RepoExclusive,
     snapshot_details: SnapshotDetails,
     snapshot_refs: &[&FullNameRef],
@@ -130,13 +127,11 @@ pub fn with_transaction_with_perm<M, F, T>(
     f: F,
 ) -> anyhow::Result<T::Outcome>
 where
-    F: FnOnce(Transaction<'_, '_, M>) -> anyhow::Result<T>,
-    M: RefMetadata,
+    F: FnOnce(Transaction<'_, '_>) -> anyhow::Result<T>,
     T: TransactionOutcome,
 {
     with_transaction_options(
         ctx,
-        meta,
         perm,
         TransactionOptions {
             snapshot_details: Some(snapshot_details),
@@ -172,16 +167,17 @@ pub struct TransactionOptions<'a> {
 ///
 /// Operations only see the workspace and what `options` add to it. See
 /// [`but_graph::init::Options::extra_refs`] for how those references join it.
-pub fn with_transaction_options<M, F, T>(
+///
+/// It opens [`Context::meta()`] itself. A caller must not hold its own open across it: that
+/// writes back what it read when dropped, over what the transaction saved.
+pub fn with_transaction_options<F, T>(
     ctx: &mut Context,
-    meta: &mut M,
     perm: &mut RepoExclusive,
     options: TransactionOptions<'_>,
     f: F,
 ) -> anyhow::Result<T::Outcome>
 where
-    F: FnOnce(Transaction<'_, '_, M>) -> anyhow::Result<T>,
-    M: RefMetadata,
+    F: FnOnce(Transaction<'_, '_>) -> anyhow::Result<T>,
     T: TransactionOutcome,
 {
     let TransactionOptions {
@@ -191,6 +187,9 @@ where
         extra_mutable_refs,
         extra_immutable_refs,
     } = options;
+    // Opening reads the metadata, so it must happen before the snapshot is prepared, and
+    // dropping writes it back, so it must happen after the snapshot is committed.
+    let mut meta = ctx.meta()?;
     let maybe_oplog_entry = snapshot_details.and_then(|snapshot_details| {
         but_oplog::UnmaterializedOplogSnapshot::from_details_with_refs_and_perm(
             ctx,
@@ -203,7 +202,7 @@ where
 
     let (should_rollback, outcome) = run_transaction(
         ctx,
-        meta,
+        &mut meta,
         perm,
         dry_run,
         extra_mutable_refs,
@@ -217,13 +216,14 @@ where
     {
         tracing::warn!(?err, "couldn't record the transaction in the oplog");
     }
+    drop(meta);
 
     Ok(outcome)
 }
 
-fn run_transaction<M, F, T>(
+fn run_transaction<F, T>(
     ctx: &mut Context,
-    meta: &mut M,
+    meta: &mut BranchOrderMetadata,
     perm: &mut RepoExclusive,
     dry_run: DryRun,
     extra_mutable_refs: Vec<FullName>,
@@ -231,8 +231,7 @@ fn run_transaction<M, F, T>(
     f: F,
 ) -> anyhow::Result<(bool, T::Outcome)>
 where
-    F: FnOnce(Transaction<'_, '_, M>) -> anyhow::Result<T>,
-    M: RefMetadata,
+    F: FnOnce(Transaction<'_, '_>) -> anyhow::Result<T>,
     T: TransactionOutcome,
 {
     let (should_rollback, outcome) = {
@@ -289,23 +288,17 @@ where
 /// fail together.
 ///
 /// See [`with_transaction`] for more details.
-pub struct Transaction<'inner, 'rebase, M>
-where
-    M: RefMetadata,
-{
+pub struct Transaction<'inner, 'rebase> {
     // Store a mutable reference so the callback for `with_transaction` can get an owned
     // `Transaction`. It needs to be owned to verify statically that `Transaction::rollback` is
     // only called once.
-    inner: &'inner mut Inner<'rebase, M>,
+    inner: &'inner mut Inner<'rebase>,
 }
 
-struct Inner<'rebase, M>
-where
-    M: RefMetadata,
-{
+struct Inner<'rebase> {
     // an Option so we can "take" the rebase, convert it into an editor, perform another rebase,
     // and put the result back.
-    rebase: Option<SuccessfulRebase<'rebase, 'rebase, M>>,
+    rebase: Option<SuccessfulRebase<'rebase, 'rebase, BranchOrderMetadata>>,
     // Commits given to `squash_commits`, `reword_commit`, etc are allowed to be the original
     // commits from live repo. This is used to map those to the rebased in-memory commits.
     //
@@ -315,10 +308,7 @@ where
     context_lines: u32,
 }
 
-impl<'rebase, M> Transaction<'_, 'rebase, M>
-where
-    M: RefMetadata,
-{
+impl<'rebase> Transaction<'_, 'rebase> {
     /// Rollback the transaction, without returning an error.
     ///
     /// If the transaction needs to be rolled back conditionally use [`DynamicOutcome::Rollback`].
@@ -906,9 +896,10 @@ where
     fn rebase<F, T>(&mut self, f: F) -> anyhow::Result<T>
     where
         F: FnOnce(
-            Editor<'rebase, 'rebase, M>,
+            Editor<'rebase, 'rebase, BranchOrderMetadata>,
             &CommitMappings,
-        ) -> anyhow::Result<(T, SuccessfulRebase<'rebase, 'rebase, M>)>,
+        )
+            -> anyhow::Result<(T, SuccessfulRebase<'rebase, 'rebase, BranchOrderMetadata>)>,
     {
         let editor = self
             .inner

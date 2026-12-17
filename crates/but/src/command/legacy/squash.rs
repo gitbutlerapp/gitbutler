@@ -6,7 +6,7 @@ use but_api::{
     WorkspaceState,
     json::{ChangeIdString, HexHash},
 };
-use but_core::{DiffSpec, DryRun, RefMetadata, sync::RepoExclusive};
+use but_core::{DiffSpec, DryRun, sync::RepoExclusive};
 use but_ctx::Context;
 use but_graph::Workspace;
 use but_transaction::{IntermediateCommitCreateResult, Transaction};
@@ -175,7 +175,6 @@ pub fn squash(
     current_dir: &Path,
 ) -> CliResult<(SquashOutcome, Option<WorkspaceState>)> {
     let mut guard = ctx.exclusive_worktree_access();
-    let mut meta = ctx.meta()?;
     let id_map = IdMap::new_from_context(ctx, guard.read_permission(), Some(invoked_from))?;
     let head_info = but_api::legacy::workspace::head_info(ctx)?;
     let merged = MergedUpstream::new(
@@ -202,7 +201,7 @@ pub fn squash(
     drop(repo);
     drop(ws);
 
-    run(ctx, &mut meta, guard.write_permission(), squash_op)
+    run(ctx, guard.write_permission(), squash_op)
 }
 
 fn resolve_args(
@@ -698,7 +697,6 @@ fn cannot_uncommit_uncommitted_changes_error() -> CliError {
 /// which means that the hinted command passes this check.
 fn ensure_uncommit_causes_no_conflicts(
     ctx: &mut Context,
-    meta: &mut impl RefMetadata,
     perm: &mut RepoExclusive,
     what: &str,
     dry_run: &WorkspaceState,
@@ -708,7 +706,7 @@ fn ensure_uncommit_causes_no_conflicts(
         return Ok(());
     }
     loop {
-        let dry_run = dry_run_uncommit(ctx, meta, perm, dependents.clone())?;
+        let dry_run = dry_run_uncommit(ctx, perm, dependents.clone())?;
         let further = newly_conflicted_commits(ctx, &dry_run)?;
         if further.is_empty() {
             break;
@@ -746,12 +744,11 @@ fn short_commit_ids(
 /// Refuse a squash that would conflict, and name the earlier commits to squash along.
 fn squash_conflicts_error(
     ctx: &mut Context,
-    meta: &mut impl RefMetadata,
     perm: &mut RepoExclusive,
     op: &SquashCommitsOperation,
 ) -> CliError {
     let err = bad_input("Cannot squash commits that would result in merge conflicts");
-    match squash_along_hint(ctx, meta, perm, op) {
+    match squash_along_hint(ctx, perm, op) {
         Ok(Some(hint)) => err.hint(hint),
         Ok(None) => err,
         Err(hint_err) => {
@@ -771,7 +768,6 @@ fn squash_conflicts_error(
 /// and leave out each one that the squash works without.
 fn squash_along_hint(
     ctx: &mut Context,
-    meta: &mut impl RefMetadata,
     perm: &mut RepoExclusive,
     op: &SquashCommitsOperation,
 ) -> anyhow::Result<Option<String>> {
@@ -790,12 +786,12 @@ fn squash_along_hint(
             along.push(id);
         }
     }
-    if !squash_works(ctx, meta, perm, &sources, &along, target)? {
+    if !squash_works(ctx, perm, &sources, &along, target)? {
         return Ok(None);
     }
     for id in along.clone() {
         let without: Vec<_> = along.iter().copied().filter(|other| *other != id).collect();
-        if squash_works(ctx, meta, perm, &sources, &without, target)? {
+        if squash_works(ctx, perm, &sources, &without, target)? {
             along = without;
         }
     }
@@ -811,7 +807,6 @@ fn squash_along_hint(
 /// Whether squashing `sources` and `along` into `target` works, tried in a dry run.
 fn squash_works(
     ctx: &mut Context,
-    meta: &mut impl RefMetadata,
     perm: &mut RepoExclusive,
     sources: &[ObjectId],
     along: &[ObjectId],
@@ -819,7 +814,6 @@ fn squash_works(
 ) -> anyhow::Result<bool> {
     let outcome = but_transaction::with_transaction_options(
         ctx,
-        meta,
         perm,
         but_transaction::TransactionOptions {
             dry_run: DryRun::Yes,
@@ -866,13 +860,11 @@ fn newly_conflicted_commits(
 
 fn dry_run_uncommit(
     ctx: &mut Context,
-    meta: &mut impl RefMetadata,
     perm: &mut RepoExclusive,
     commits: Vec<ObjectId>,
 ) -> anyhow::Result<WorkspaceState> {
     let workspace = but_transaction::with_transaction_options(
         ctx,
-        meta,
         perm,
         but_transaction::TransactionOptions {
             dry_run: DryRun::Yes,
@@ -1323,11 +1315,7 @@ impl HowToRewordTarget {
         }
     }
 
-    fn execute(
-        self,
-        commit: CommitId,
-        tx: &mut Transaction<'_, '_, impl RefMetadata>,
-    ) -> anyhow::Result<CommitId> {
+    fn execute(self, commit: CommitId, tx: &mut Transaction<'_, '_>) -> anyhow::Result<CommitId> {
         match self {
             Self::UseTargetMessage | Self::UseSourceMessage => Ok(commit),
             Self::Reword(message) => message.execute(commit, tx),
@@ -1374,11 +1362,7 @@ impl HowToRewordTargetNoSource {
         }
     }
 
-    fn execute(
-        self,
-        commit: CommitId,
-        tx: &mut Transaction<'_, '_, impl RefMetadata>,
-    ) -> anyhow::Result<CommitId> {
+    fn execute(self, commit: CommitId, tx: &mut Transaction<'_, '_>) -> anyhow::Result<CommitId> {
         match self {
             Self::UseTargetMessage => Ok(commit),
             Self::Reword(message) => message.execute(commit, tx),
@@ -1498,7 +1482,6 @@ impl<'a> ClassifiedSquashables<'a> {
 
 pub fn run(
     ctx: &mut Context,
-    meta: &mut impl RefMetadata,
     perm: &mut RepoExclusive,
     squash_op: SquashOperation,
 ) -> CliResult<(SquashOutcome, Option<WorkspaceState>)> {
@@ -1683,7 +1666,6 @@ pub fn run(
             let snapshot_details = SnapshotDetails::new(OperationKind::SquashCommit);
             let (new_commit, ws) = but_transaction::with_transaction_with_perm(
                 ctx,
-                meta,
                 perm,
                 snapshot_details,
                 &[],
@@ -1712,7 +1694,7 @@ pub fn run(
                         rejection::explain_after_rollback(ctx, perm, "amend", target, err).into()
                     }
                     TransactionCompatibleOperation::Commits(op) if err.is::<SquashConflicts>() => {
-                        squash_conflicts_error(ctx, meta, perm, op)
+                        squash_conflicts_error(ctx, perm, op)
                     }
                     _ => err.into(),
                 }
@@ -1746,14 +1728,13 @@ pub fn run(
         }
         ExecutableSquashOperation::Uncommit(op) => {
             if op.has_commit_sources() {
-                let workspace = dry_run_uncommit(ctx, meta, perm, op.commit_sources().collect())?;
-                ensure_uncommit_causes_no_conflicts(ctx, meta, perm, "commits", &workspace)?;
+                let workspace = dry_run_uncommit(ctx, perm, op.commit_sources().collect())?;
+                ensure_uncommit_causes_no_conflicts(ctx, perm, "commits", &workspace)?;
             }
 
             let snapshot_details = SnapshotDetails::new(OperationKind::UndoCommit);
             let ws = but_transaction::with_transaction_with_perm(
                 ctx,
-                meta,
                 perm,
                 snapshot_details,
                 &[],
@@ -1800,7 +1781,6 @@ pub fn run(
         ExecutableSquashOperation::UncommitHunks { source, changes } => {
             let workspace = but_transaction::with_transaction_options(
                 ctx,
-                meta,
                 perm,
                 but_transaction::TransactionOptions {
                     dry_run: DryRun::Yes,
@@ -1811,7 +1791,7 @@ pub fn run(
                     Ok(())
                 },
             )?;
-            ensure_uncommit_causes_no_conflicts(ctx, meta, perm, "hunks", &workspace)?;
+            ensure_uncommit_causes_no_conflicts(ctx, perm, "hunks", &workspace)?;
 
             let but_api::commit::types::MoveChangesResult { workspace: _ } =
                 but_api::commit::uncommit::commit_uncommit_changes_with_perm(
@@ -1932,7 +1912,7 @@ pub struct SquashCommitsOperation {
 }
 
 impl SquashCommitsOperation {
-    fn execute(self, tx: &mut Transaction<'_, '_, impl RefMetadata>) -> anyhow::Result<CommitId> {
+    fn execute(self, tx: &mut Transaction<'_, '_>) -> anyhow::Result<CommitId> {
         let Self {
             sources,
             target,
@@ -1957,7 +1937,7 @@ pub struct SquashBranchOperation {
 }
 
 impl SquashBranchOperation {
-    fn execute(self, tx: &mut Transaction<'_, '_, impl RefMetadata>) -> anyhow::Result<CommitId> {
+    fn execute(self, tx: &mut Transaction<'_, '_>) -> anyhow::Result<CommitId> {
         let Self {
             sources,
             target,
@@ -1989,7 +1969,7 @@ struct AmendUncommittedDiffSpecsOperation {
 impl AmendUncommittedDiffSpecsOperation {
     fn execute(
         self,
-        tx: &mut Transaction<'_, '_, impl RefMetadata>,
+        tx: &mut Transaction<'_, '_>,
         source: ChangeSource<'_>,
     ) -> anyhow::Result<CommitId> {
         let Self {
@@ -2028,7 +2008,7 @@ struct MoveCommittedFilesOperation {
 }
 
 impl MoveCommittedFilesOperation {
-    fn execute(self, tx: &mut Transaction<'_, '_, impl RefMetadata>) -> anyhow::Result<CommitId> {
+    fn execute(self, tx: &mut Transaction<'_, '_>) -> anyhow::Result<CommitId> {
         let Self {
             target,
             source,

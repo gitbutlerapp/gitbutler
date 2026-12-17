@@ -148,10 +148,8 @@ pub fn commit_uncommit_with_perm(
     );
     let surfaced = SurfacedHunks::record_before(ctx, assign_to, dry_run, perm.read_permission())?;
 
-    let mut meta = ctx.meta()?;
     let workspace = with_transaction_options(
         ctx,
-        &mut meta,
         perm,
         TransactionOptions {
             dry_run,
@@ -236,10 +234,8 @@ pub fn commit_uncommit_changes_with_perm(
     );
     let surfaced = SurfacedHunks::record_before(ctx, assign_to, dry_run, perm.read_permission())?;
 
-    let mut meta = ctx.meta()?;
     let workspace = with_transaction_options(
         ctx,
-        &mut meta,
         perm,
         TransactionOptions {
             dry_run,
@@ -305,10 +301,8 @@ pub fn commit_uncommit_changes_from_commits_with_perm(
     );
     let surfaced = SurfacedHunks::record_before(ctx, assign_to, dry_run, perm.read_permission())?;
 
-    let mut meta = ctx.meta()?;
     let (failures, workspace) = with_transaction_options(
         ctx,
-        &mut meta,
         perm,
         TransactionOptions {
             dry_run,
