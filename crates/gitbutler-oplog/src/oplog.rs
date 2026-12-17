@@ -1077,47 +1077,17 @@ fn prepare_snapshot_with_target_and_refs(
     };
 
     for (index, ref_name) in additional_refs.iter().enumerate() {
-        let mut reference_tree = snapshot_tree.cursor_at(format!("additional-refs/{index}"))?;
-        reference_tree.upsert(
-            "name",
-            EntryKind::Blob,
-            repo.write_blob(ref_name.as_bstr())?,
+        // Only the caller knows that its operation leaves the other worktree's files
+        // alone, so refs picked up from the graph aren't marked.
+        upsert_additional_ref(
+            &mut snapshot_tree,
+            index,
+            ref_name.as_ref(),
+            movable_elsewhere.contains(&ref_name.as_ref()),
+            default_target_commit_id,
+            &mut graph,
+            &repo,
         )?;
-        if let Some(reference) = repo.try_find_reference(ref_name.as_ref())? {
-            let target = reference.id().detach();
-            reference_tree.upsert(
-                "target",
-                EntryKind::Blob,
-                repo.write_blob(target.to_string().as_bytes())?,
-            )?;
-            // `target` is only an id, and the ref may be gone by the time it is restored.
-            upsert_commits(
-                &mut reference_tree,
-                &repo,
-                commit_ids_excluding_reachable_from_with_graph(
-                    &repo,
-                    target,
-                    default_target_commit_id,
-                    &mut graph,
-                )?,
-            )?;
-            // Only the caller knows that its operation leaves the other worktree's files
-            // alone, so refs picked up from the graph aren't marked.
-            if movable_elsewhere.contains(&ref_name.as_ref())
-                && !other_worktree_dirs(
-                    &but_core::branch::SafeDelete::new(&repo)?,
-                    &reference,
-                    &repo,
-                )
-                .is_empty()
-            {
-                reference_tree.upsert(
-                    "checked-out-elsewhere",
-                    EntryKind::Blob,
-                    repo.write_blob(b"")?,
-                )?;
-            }
-        }
     }
 
     let vb_blob_id = repo.write_blob(vb_content.as_bytes())?;
@@ -1155,6 +1125,93 @@ fn prepare_snapshot_with_target_and_refs(
         tree_id: snapshot_tree.write()?.detach(),
         target_base_oid: default_target_commit_id,
     })
+}
+
+/// Add `ref_names` to the snapshot `snapshot_tree_id`, prepared but not committed yet, as if it
+/// had been prepared with them, and return the tree it then has. `repo` must still have them
+/// where they were when it was prepared. Names it lists already stay as they are.
+pub fn add_snapshot_refs(
+    repo: &gix::Repository,
+    snapshot_tree_id: gix::ObjectId,
+    ref_names: &[gix::refs::FullName],
+) -> Result<gix::ObjectId> {
+    let snapshot_tree = repo.find_tree(snapshot_tree_id)?;
+    let listed: Vec<_> = snapshot_references(&snapshot_tree, repo)?
+        .into_iter()
+        .map(|reference| reference.ref_name)
+        .collect();
+    let added: BTreeSet<_> = ref_names
+        .iter()
+        .filter(|name| !listed.contains(name))
+        .collect();
+    if added.is_empty() {
+        return Ok(snapshot_tree_id);
+    }
+    let (_, _, _, target) = snapshot_metadata(&snapshot_tree, repo)?;
+    let mut graph = repo.revision_graph()?;
+    let mut editor = snapshot_tree.edit()?;
+    for (index, ref_name) in (listed.len()..).zip(added) {
+        upsert_additional_ref(
+            &mut editor,
+            index,
+            ref_name.as_ref(),
+            false,
+            target,
+            &mut graph,
+            repo,
+        )?;
+    }
+    Ok(editor.write()?.detach())
+}
+
+/// Write `ref_name` to `additional-refs/{index}` of `snapshot_tree`, with where `repo` has it now,
+/// if anywhere, and the commits there that `target` lacks. With `movable_elsewhere`, it's marked
+/// if another worktree has it checked out, so restoring may move it there.
+fn upsert_additional_ref(
+    snapshot_tree: &mut gix::object::tree::Editor<'_>,
+    index: usize,
+    ref_name: &gix::refs::FullNameRef,
+    movable_elsewhere: bool,
+    target: gix::ObjectId,
+    graph: &mut gix::revwalk::Graph<
+        '_,
+        '_,
+        gix::revision::plumbing::graph::Commit<gix::revision::plumbing::merge_base::Flags>,
+    >,
+    repo: &gix::Repository,
+) -> Result<()> {
+    let mut reference_tree = snapshot_tree.cursor_at(format!("additional-refs/{index}"))?;
+    reference_tree.upsert(
+        "name",
+        EntryKind::Blob,
+        repo.write_blob(ref_name.as_bstr())?,
+    )?;
+    let Some(reference) = repo.try_find_reference(ref_name)? else {
+        return Ok(());
+    };
+    let ref_target = reference.id().detach();
+    reference_tree.upsert(
+        "target",
+        EntryKind::Blob,
+        repo.write_blob(ref_target.to_string().as_bytes())?,
+    )?;
+    // `ref_target` is only an id, and the ref may be gone by the time it is restored.
+    upsert_commits(
+        &mut reference_tree,
+        repo,
+        commit_ids_excluding_reachable_from_with_graph(repo, ref_target, target, graph)?,
+    )?;
+    if movable_elsewhere
+        && !other_worktree_dirs(&but_core::branch::SafeDelete::new(repo)?, &reference, repo)
+            .is_empty()
+    {
+        reference_tree.upsert(
+            "checked-out-elsewhere",
+            EntryKind::Blob,
+            repo.write_blob(b"")?,
+        )?;
+    }
+    Ok(())
 }
 
 /// Keep `commit_ids` in the snapshot as `commits/{id}/commit` and `commits/{id}/tree`, so

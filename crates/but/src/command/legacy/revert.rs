@@ -11,7 +11,7 @@ use but_hunk_dependency::rejection::{branch_of_commit, branches_touching_paths};
 use but_oplog::legacy::{OperationKind, SnapshotDetails};
 use but_rebase::merge::ConflictErrorContext;
 use but_workspace::{RefInfo, commit::revert_commits::NotInHistory};
-use gix::{ObjectId, refs::FullNameRef};
+use gix::ObjectId;
 use itertools::Itertools as _;
 use serde::Serialize;
 
@@ -368,9 +368,6 @@ pub fn run(
             *source,
         )?);
     }
-    let new_branch = commit_op.name_new_branch(&*ctx.repo.get()?)?;
-    // Named so undo deletes the new branch again.
-    let snapshot_refs: Vec<&FullNameRef> = new_branch.iter().map(AsRef::as_ref).collect();
     if commit_op.switch() {
         refuse_switch_with_detached_head(&*ctx.repo.get()?)?;
     }
@@ -380,7 +377,7 @@ pub fn run(
         ctx,
         perm,
         snapshot_details,
-        &snapshot_refs,
+        &[],
         DryRun::No,
         |mut tx| {
             let (relative_to, side, branch_name) = commit_op.create_target(&mut tx)?;

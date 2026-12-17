@@ -11,7 +11,7 @@ use but_ctx::Context;
 use but_transaction::Transaction;
 use but_workspace::RefInfo;
 use gitbutler_oplog::entry::{OperationKind, SnapshotDetails};
-use gix::{ObjectId, refs::FullNameRef};
+use gix::ObjectId;
 use itertools::Itertools as _;
 use serde::Serialize;
 
@@ -281,13 +281,10 @@ pub fn run(
 ) -> anyhow::Result<(PickOutcome, WorkspaceState)> {
     let PickOperation {
         sources,
-        mut commit_op,
+        commit_op,
         order_commits_by_parentage,
     } = pick_op;
 
-    let new_branch = commit_op.name_new_branch(&*ctx.repo.get()?)?;
-    // Named so undo deletes the new branch again.
-    let snapshot_refs: Vec<&FullNameRef> = new_branch.iter().map(AsRef::as_ref).collect();
     if commit_op.switch() {
         refuse_switch_with_detached_head(&*ctx.repo.get()?)?;
     }
@@ -297,7 +294,7 @@ pub fn run(
         ctx,
         perm,
         snapshot_details,
-        &snapshot_refs,
+        &[],
         DryRun::No,
         |tx| pick_with_transaction(tx, commit_op, &sources, order_commits_by_parentage),
     )?;

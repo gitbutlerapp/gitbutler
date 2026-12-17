@@ -72,7 +72,9 @@ pub struct WorkspaceState {
 /// Use [`Transaction::rollback`] to rollback unconditionally without returning an error.
 ///
 /// When the transaction is committed a single oplog entry with `snapshot_details` will be created.
-/// This enables a single `but undo` to undo the whole transaction.
+/// This enables a single `but undo` to undo the whole transaction. Its snapshot lists the branches
+/// the transaction creates or deletes, as [`SuccessfulRebase::branches_to_restore()`] says, so
+/// undo deletes or brings back each.
 ///
 /// # Commit mapping
 ///
@@ -151,12 +153,15 @@ pub struct TransactionOptions<'a> {
     /// Recording it is best-effort: a transaction that landed succeeds even when its oplog entry
     /// can't be written, so it can't be undone.
     pub snapshot_details: Option<SnapshotDetails>,
-    /// References the snapshot also preserves, so undo restores each or, if it did not exist
-    /// yet, deletes it. See [`but_oplog::UnmaterializedOplogSnapshot::from_details_with_refs_and_perm`].
+    /// Branches that the transaction moves and that undo may move back, which the snapshot also
+    /// preserves. See [`but_oplog::UnmaterializedOplogSnapshot::from_details_with_refs_and_perm`].
+    ///
+    /// It is only for moved branches: the snapshot lists those that the transaction creates or
+    /// deletes by itself, as [`SuccessfulRebase::branches_to_restore()`] says.
     pub snapshot_refs: &'a [&'a FullNameRef],
     pub dry_run: DryRun,
     /// References outside the workspace that the transaction may rewrite, along with what they
-    /// reach, as it may what `HEAD` reaches. Undo restores them only if they are among
+    /// reach, as it may what `HEAD` reaches. Undo moves one back only if it is among
     /// [`Self::snapshot_refs`] too.
     pub extra_mutable_refs: Vec<FullName>,
     /// References outside the workspace that the transaction sees but leaves as they are.
@@ -200,18 +205,18 @@ where
         )
     });
 
-    let (should_rollback, outcome) = run_transaction(
+    let (maybe_oplog_entry, outcome) = run_transaction(
         ctx,
         &mut meta,
         perm,
         dry_run,
         extra_mutable_refs,
         extra_immutable_refs,
+        maybe_oplog_entry,
         f,
     )?;
 
-    if !should_rollback
-        && let Some(snapshot) = maybe_oplog_entry
+    if let Some(snapshot) = maybe_oplog_entry
         && let Err(err) = snapshot.commit(ctx, perm)
     {
         tracing::warn!(?err, "couldn't record the transaction in the oplog");
@@ -221,6 +226,9 @@ where
     Ok(outcome)
 }
 
+/// Run `f` as one transaction, and return `maybe_oplog_entry` if it is to be recorded, with the
+/// branches that undo must restore added.
+#[expect(clippy::too_many_arguments)]
 fn run_transaction<F, T>(
     ctx: &mut Context,
     meta: &mut BranchOrderMetadata,
@@ -228,13 +236,14 @@ fn run_transaction<F, T>(
     dry_run: DryRun,
     extra_mutable_refs: Vec<FullName>,
     extra_immutable_refs: Vec<FullName>,
+    mut maybe_oplog_entry: Option<but_oplog::UnmaterializedOplogSnapshot>,
     f: F,
-) -> anyhow::Result<(bool, T::Outcome)>
+) -> anyhow::Result<(Option<but_oplog::UnmaterializedOplogSnapshot>, T::Outcome)>
 where
     F: FnOnce(Transaction<'_, '_>) -> anyhow::Result<T>,
     T: TransactionOutcome,
 {
-    let (should_rollback, outcome) = {
+    let outcome = {
         let context_lines = ctx.settings.context_lines;
         let (repo, mut ws, mut db) = ctx.workspace_mut_and_db_mut_with_perm(perm)?;
 
@@ -267,21 +276,27 @@ where
         let callback_outcome = f(Transaction { inner: &mut inner })?;
         let rebase = inner.rebase.take().expect("rebase is always Some(_)");
 
-        let should_rollback = callback_outcome.should_rollback();
         // A rolled-back transaction never materializes, so it has no workspace to report.
-        let workspace = if should_rollback {
+        let workspace = if callback_outcome.should_rollback() {
+            maybe_oplog_entry = None;
             None
         } else {
+            if let Some(snapshot) = &mut maybe_oplog_entry
+                && let Err(err) = rebase
+                    .branches_to_restore()
+                    .and_then(|branches| snapshot.add_refs(&repo, &branches))
+            {
+                tracing::warn!(?err, "couldn't list the branches undo must restore");
+                maybe_oplog_entry = None;
+            }
             Some(WorkspaceState::from_successful_rebase(
                 rebase, &repo, dry_run,
             )?)
         };
-        let outcome = callback_outcome.into_outcome(workspace);
-
-        (should_rollback, outcome)
+        callback_outcome.into_outcome(workspace)
     };
 
-    Ok((should_rollback, outcome))
+    Ok((maybe_oplog_entry, outcome))
 }
 
 /// A workspace transaction that allows changing multiple operations and having them all succeed or

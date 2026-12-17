@@ -157,9 +157,12 @@ unseen is what a laptop's battery pays for.
   turns down another asked for meanwhile; nothing queues. Fetches, pushes and deleting a linked
   worktree (`OpKind::beside`) run beside it. Tell operations apart by `Intent::kind`, never by
   their label.
-- An operation that makes or deletes a branch names it in its snapshot (the transaction's
-  snapshot refs, else `from_details_with_refs_and_perm`), or undo leaves the branch behind or
-  doesn't bring it back. One the oplog can't undo calls `keep_last_snapshot`.
+- A transaction's snapshot names the branches it makes or deletes by itself, so undo deletes or
+  brings back each. An operation outside a transaction names them with
+  `from_details_with_refs_and_perm`, or undo leaves the branch behind or doesn't bring it back.
+  A transaction's snapshot refs are only for branches it moves, as the branch of the linked
+  worktree a commit or amend comes from. An operation the oplog can't undo calls
+  `keep_last_snapshot`.
 - ⌘Z undoes only the app's own operations, and only while one is still its project's undo
   target, so it never takes back an agent's or the CLI's work. The oplog records the workspace
   and the main checkout only, so undo refuses anything that touched a linked worktree.

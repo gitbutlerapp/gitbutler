@@ -10,7 +10,7 @@ use but_ctx::Context;
 use but_rebase::graph_rebase::mutate::RelativeTo;
 use but_transaction::Transaction;
 use gitbutler_oplog::entry::{OperationKind, SnapshotDetails};
-use gix::refs::{FullName, FullNameRef};
+use gix::refs::FullName;
 use itertools::Itertools;
 use nonempty::NonEmpty;
 use serde::Serialize;
@@ -35,7 +35,6 @@ use crate::{
         CliOutput, CliOutputHuman, IntermediateChannel, WriteWithUtils,
         diff_specs::DiffSpecBuilder,
         merged_upstream::MergedUpstream,
-        name_new_branch,
         targeting::Side,
         worktrees::{worktree_branch, worktree_tip_target},
     },
@@ -328,49 +327,6 @@ pub enum MoveOperation {
     ChangesToNewBranch(MoveChangesToNewBranchOperation),
     StackBranch(StackBranchOnOperation),
     UnstackBranch(UnstackBranchOperation),
-}
-
-impl MoveOperation {
-    /// Name the branch it makes, if it makes one, as [`name_new_branch`] does in `repo`.
-    fn name_new_branch(&mut self, repo: &gix::Repository) -> anyhow::Result<Option<FullName>> {
-        let name = match self {
-            MoveOperation::CommitsToNewBranch(MoveCommitsToNewBranchOperation {
-                branch_name,
-                ..
-            })
-            | MoveOperation::ChangesToNewBranch(MoveChangesToNewBranchOperation {
-                branch_name,
-                ..
-            })
-            | MoveOperation::CommitsRelativeTo(MoveCommitsRelativeToOperation {
-                target:
-                    MoveTarget::BranchBucket {
-                        new_branch_name: branch_name,
-                        ..
-                    },
-                ..
-            })
-            | MoveOperation::ChangesRelativeTo(MoveChangesRelativeToOperation {
-                target:
-                    MoveTarget::BranchBucket {
-                        new_branch_name: branch_name,
-                        ..
-                    },
-                ..
-            }) => branch_name,
-            MoveOperation::CommitsRelativeTo(MoveCommitsRelativeToOperation {
-                target: MoveTarget::Commit { .. } | MoveTarget::BranchTip { .. },
-                ..
-            })
-            | MoveOperation::ChangesRelativeTo(MoveChangesRelativeToOperation {
-                target: MoveTarget::Commit { .. } | MoveTarget::BranchTip { .. },
-                ..
-            })
-            | MoveOperation::StackBranch(_)
-            | MoveOperation::UnstackBranch(_) => return Ok(None),
-        };
-        name_new_branch(name, repo).map(Some)
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -1072,12 +1028,9 @@ fn resolve_sources(
 pub fn run(
     ctx: &mut Context,
     perm: &mut RepoExclusive,
-    mut move_op: MoveOperation,
+    move_op: MoveOperation,
     switch: bool,
 ) -> CliResult<(MoveOutcome, WorkspaceState)> {
-    let new_branch = move_op.name_new_branch(&*ctx.repo.get()?)?;
-    // Named so undo deletes the new branch again.
-    let snapshot_refs: Vec<&FullNameRef> = new_branch.iter().map(AsRef::as_ref).collect();
     if switch {
         refuse_switch_with_detached_head(&*ctx.repo.get()?)?;
     }
@@ -1095,7 +1048,7 @@ pub fn run(
         ctx,
         perm,
         snapshot_details,
-        &snapshot_refs,
+        &[],
         DryRun::No,
         |tx| move_with_transaction(tx, move_op, switch).map_err(CliError::carry),
     )?;
