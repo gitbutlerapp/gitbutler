@@ -22,6 +22,65 @@ fn non_files_are_ignored() -> Result<()> {
 }
 
 #[test]
+#[cfg(windows)]
+fn untracked_windows_device_name_does_not_hide_other_changes() -> Result<()> {
+    struct RemoveOnDrop(std::path::PathBuf);
+    impl Drop for RemoveOnDrop {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    let (repo, tmp) = but_testsupport::writable_scenario("unborn-empty");
+    let work_dir = repo.workdir().expect("non-bare");
+    std::fs::write(work_dir.join("ordinary"), "content")?;
+    // Windows normalises `nul` to the NUL device, so only a verbatim path can create a file
+    // with that name (matching a stray `nul` file left behind on Windows, e.g. by a test
+    // script's output redirect to `/dev/null`).
+    let nul_path = work_dir.join("nul");
+    let display = nul_path.display().to_string();
+    let verbatim = if display.starts_with(r"\\?\") {
+        nul_path
+    } else {
+        std::path::PathBuf::from(format!(r"\\?\{}", display.replace('/', r"\")))
+    };
+    std::fs::write(&verbatim, "content")?;
+    let remove_nul = RemoveOnDrop(verbatim);
+
+    let actual = diff::worktree_changes(&repo)?;
+    let paths: Vec<_> = actual.changes.iter().map(|c| c.path.to_string()).collect();
+    assert_eq!(
+        paths,
+        ["ordinary"],
+        "a file named like a Windows device whose metadata can't be read must not hide other changes"
+    );
+    assert!(
+        actual.ignored_changes.is_empty(),
+        "unreadable files are skipped rather than reported as ignored changes"
+    );
+
+    let no_renames = diff::worktree_changes_no_renames(&repo)?;
+    let no_rename_paths: Vec<_> = no_renames
+        .changes
+        .iter()
+        .map(|c| c.path.to_string())
+        .collect();
+    assert_eq!(
+        no_rename_paths,
+        ["ordinary"],
+        "worktree_changes_no_renames must also skip the unreadable device-named file"
+    );
+    assert!(
+        no_renames.ignored_changes.is_empty(),
+        "unreadable files are skipped without rename tracking too"
+    );
+
+    drop(remove_nul);
+    tmp.close()?;
+    Ok(())
+}
+
+#[test]
 #[cfg(unix)]
 fn executable_bit_added_in_worktree() -> Result<()> {
     let repo = repo_unix("add-executable-bit-in-worktree")?;
