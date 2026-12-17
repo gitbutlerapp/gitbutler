@@ -2475,9 +2475,6 @@ impl Navigator {
             .map(|(tile, _)| {
                 let shows = tile.shows(&owner);
                 let (icon, name) = crate::app::tile_label(store, shows);
-                let terminal = matches!(store.selection_of(shows), Some(Selection::Terminal(..)));
-                // As the sidebar's terminal row wears it.
-                let icon = if terminal { Icon::Terminal } else { icon };
                 let status = (store.selection_of(shows))
                     .filter(|shown| matches!(shown, Selection::Terminal(..)))
                     .and_then(|shown| store.row_status(&shown))

@@ -5088,7 +5088,7 @@ pub(crate) fn tile_label(store: &Store, row: &RowKey) -> (Icon, SharedString) {
     match &selection {
         Selection::Terminal(_, id) => {
             let title = store.terminals.title(*id).cloned();
-            (Icon::TextCode, title.unwrap_or("Terminal".into()))
+            (Icon::Terminal, title.unwrap_or("Terminal".into()))
         }
         Selection::Commit(project, id) | Selection::Upstream(project, _, id) => {
             let title = store
