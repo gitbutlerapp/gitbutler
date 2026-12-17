@@ -860,7 +860,9 @@ export const GroupLabel: FC<
 
 /**
  * A terminal open on a worktree, by its `name`: the one the user gave it, else what its program
- * titled it, else the program it was started to run. Where it is open follows the name, quieter
+ * titled it, else the program it was started to run. A shell's own title, `user@host:path`, says
+ * only where it is: the folder from the worktree (`src/components`), "Terminal" at its root, and
+ * the machine first when the shell is on another. Where it is open follows the name, quieter
  * and giving way first (`place`: the worktree, or the repository and the worktree), unless the
  * rows around it already say.
  *
