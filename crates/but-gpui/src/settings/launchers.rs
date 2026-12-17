@@ -60,7 +60,7 @@ struct LauncherPreview {
 impl Render for LauncherPreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(cx);
-        let mark = small_icon(Icon::TextCode).text_color(theme.primary_text);
+        let mark = small_icon(Icon::Terminal).text_color(theme.primary_text);
         let command = pill_label(self.command.clone()).font_family(theme.mono_font.clone());
         drag_pill(self.offset, mark, command, Some("Move".into()), 1, theme)
     }

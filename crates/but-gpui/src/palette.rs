@@ -1099,7 +1099,7 @@ fn terminal_choice(
     });
     let details = std::iter::once(worktree.as_str()).chain(project);
     choice
-        .icon(Icon::TextCode)
+        .icon(Icon::Terminal)
         .details(details)
         .status_of(goes_to.clone())
         .goes_to(goes_to)
@@ -1175,7 +1175,7 @@ fn tiled_terminal_choices(store: &Store, entry: &ProjectEntry, several: bool) ->
             });
             let details = std::iter::once(worktree.as_str()).chain(project);
             let choice = choice
-                .icon(Icon::TextCode)
+                .icon(Icon::Terminal)
                 .details(details)
                 .status_of(Selection::Terminal(entry.id.clone(), id))
                 .goes_to(row);
@@ -1423,7 +1423,7 @@ impl AppView {
         let new_terminal = Choice::new("New terminal", move |this, _, cx| {
             (this.store).update(cx, |store, cx| store.pin_terminal(beside, axis, cx))
         })
-        .icon(Icon::TextCode)
+        .icon(Icon::Terminal)
         .in_selected_project();
         let rest = go_to_choices(store).into_iter().filter_map(|choice| {
             let pinned =
@@ -1535,7 +1535,7 @@ impl AppView {
                     None => store.open_terminal_running(project, checkout, command, cx),
                 })
             })
-            .icon(Icon::TextCode)
+            .icon(Icon::Terminal)
         });
         let edit = Choice::new("Edit commands…", |this, window, cx| {
             let general = crate::settings::Page::App(crate::settings::AppPage::General);

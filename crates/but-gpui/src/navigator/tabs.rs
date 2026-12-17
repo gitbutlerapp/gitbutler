@@ -1800,7 +1800,7 @@ impl NavigatorTabs {
             TabKey::More => icon_at(Icon::Kebab, TAB_ICON)
                 .text_color(glyph_color)
                 .into_any_element(),
-            TabKey::Terminals => icon_at(Icon::TextCode, TAB_ICON)
+            TabKey::Terminals => icon_at(Icon::TerminalCopy, TAB_ICON)
                 .text_color(glyph_color)
                 .into_any_element(),
             TabKey::Checkout(_, checkout) => {

@@ -1871,7 +1871,7 @@ impl Render for TerminalPreview {
             return div();
         }
         let lands = moving.is_some_and(|moving| moving.lands(store));
-        let mark = small_icon(Icon::TextCode).text_color(theme.primary_text);
+        let mark = small_icon(Icon::Terminal).text_color(theme.primary_text);
         let label = pill_label(SharedString::from(terminal_title(store, self.id)));
         let hint = tile_hint(store).or(lands.then_some("Move"));
         drag_pill(
