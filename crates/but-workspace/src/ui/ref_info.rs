@@ -326,7 +326,6 @@ impl inner::RefInfo {
             can_fast_forward_local_target,
             has_lanes_behind_target,
             lower_bound: _,
-            ancestor_workspace_commit: _,
             worktrees,
         }: crate::RefInfo,
     ) -> anyhow::Result<Self> {

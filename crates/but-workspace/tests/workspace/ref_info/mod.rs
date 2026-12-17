@@ -141,7 +141,6 @@ RefInfo {
     target_upstream: None,
     can_fast_forward_local_target: false,
     lower_bound: None,
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -187,7 +186,6 @@ RefInfo {
     target_upstream: None,
     can_fast_forward_local_target: false,
     lower_bound: None,
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -234,7 +232,6 @@ RefInfo {
     target_upstream: None,
     can_fast_forward_local_target: false,
     lower_bound: None,
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -294,7 +291,6 @@ RefInfo {
     target_upstream: None,
     can_fast_forward_local_target: false,
     lower_bound: None,
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -363,7 +359,6 @@ RefInfo {
     target_upstream: None,
     can_fast_forward_local_target: false,
     lower_bound: None,
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -459,7 +454,6 @@ RefInfo {
     target_upstream: None,
     can_fast_forward_local_target: false,
     lower_bound: None,
-    ancestor_workspace_commit: None,
 }
 
 "#]]

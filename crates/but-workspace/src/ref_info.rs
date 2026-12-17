@@ -1,4 +1,3 @@
-#![expect(clippy::indexing_slicing)]
 // TODO: rename this module to `workspace`, make it private, and pub-use all content in the top-level, as we now literally
 //       get the workspace, while possibly processing it for use in the UI.
 
@@ -97,18 +96,6 @@ impl Commit {
             || Cow::Owned(but_core::commit::Headers::synthetic_change_id_from_commit_id(self.id)),
             Cow::Borrowed,
         )
-    }
-
-    pub(crate) fn from_commit_ahead_of_workspace_commit(
-        commit: but_core::Commit<'_>,
-        graph_commit: &but_graph::Commit,
-    ) -> Self {
-        Commit {
-            id: graph_commit.id,
-            refs: graph_commit.refs.clone(),
-            flags: graph_commit.flags.into(),
-            ..commit.into()
-        }
     }
 }
 
@@ -216,7 +203,7 @@ impl WorkspaceExt for but_graph::Workspace {
         if self.kind.has_managed_commit() {
             return false;
         }
-        find_ancestor_workspace_commit(&self.graph, repo, self.id, self.lower_bound_segment_id)
+        find_commits_above_workspace_commit(&self.graph, repo, self.id, self.lower_bound_segment_id)
             .is_some()
     }
 }
@@ -468,7 +455,7 @@ use but_graph::{
 use gix::prelude::ObjectIdExt;
 use tracing::instrument;
 
-use crate::{AncestorWorkspaceCommit, RefInfo, WorkspaceCommit, branch, ui::PushStatus};
+use crate::{RefInfo, WorkspaceCommit, branch, ui::PushStatus};
 
 /// Gather information about the current `HEAD` and the workspace that might be associated with it,
 /// based on data in `repo` and `meta`. Use `options` to further configure the call.
@@ -577,57 +564,42 @@ pub fn workspace(
     )
 }
 
-pub(crate) fn find_ancestor_workspace_commit(
+/// Count the commits on top of the first workspace commit below `workspace_id`, or return `None` if there is
+/// no workspace commit above the lower bound or nothing but padding commits are on top of it.
+pub(crate) fn find_commits_above_workspace_commit(
     graph: &Graph,
     repo: &gix::Repository,
     workspace_id: SegmentIndex,
     lower_bound_segment_id: Option<SegmentIndex>,
-) -> Option<AncestorWorkspaceCommit> {
+) -> Option<CommitsAboveWorkspaceCommit> {
     let lower_bound_generation = lower_bound_segment_id.map(|sidx| graph[sidx].generation);
 
-    let mut commits_outside = Vec::new();
-    let mut sidx_and_cidx = None;
+    let mut count = 0;
+    let mut workspace_commit_id = None;
     graph.visit_all_segments_excluding_start_until(workspace_id, Direction::Outgoing, |s| {
-        if sidx_and_cidx.is_some()
+        if workspace_commit_id.is_some()
             || lower_bound_generation.is_some_and(|max_gen| s.generation > max_gen)
         {
             return true;
         }
-        for (cidx, graph_commit) in s.commits.iter().enumerate() {
+        for graph_commit in &s.commits {
             let Ok(commit) = WorkspaceCommit::from_id(graph_commit.id.attach(repo)) else {
                 continue;
             };
             if commit.is_managed() {
-                sidx_and_cidx = Some((s.id, cidx));
+                workspace_commit_id = Some(graph_commit.id);
                 return true;
             }
-            if padding::is_padding_by_message(commit.message.as_ref()) {
-                continue;
+            if !padding::is_padding_by_message(commit.message.as_ref()) {
+                count += 1;
             }
-            commits_outside.push(
-                crate::ref_info::Commit::from_commit_ahead_of_workspace_commit(
-                    but_core::Commit {
-                        id: commit.id,
-                        inner: commit.inner,
-                    },
-                    graph_commit,
-                ),
-            );
         }
         false
     });
-    ancestor_workspace_commit_if_outside(commits_outside, sidx_and_cidx)
-}
-
-fn ancestor_workspace_commit_if_outside(
-    commits_outside: Vec<crate::ref_info::Commit>,
-    sidx_and_cidx: Option<(SegmentIndex, usize)>,
-) -> Option<AncestorWorkspaceCommit> {
-    let (sidx, cidx) = sidx_and_cidx?;
-    (!commits_outside.is_empty()).then_some(AncestorWorkspaceCommit {
-        commits_outside,
-        segment_with_managed_commit: sidx,
-        commit_index_of_managed_commit: cidx,
+    let workspace_commit_id = workspace_commit_id?;
+    (count > 0).then_some(CommitsAboveWorkspaceCommit {
+        count,
+        workspace_commit_id,
     })
 }
 
@@ -653,12 +625,13 @@ pub fn graph_to_ref_info(
         worktrees,
     } = workspace;
 
-    let ancestor_workspace_commit = match kind {
-        WorkspaceKind::ManagedMissingWorkspaceCommit { .. } => {
-            find_ancestor_workspace_commit(graph, repo, *id, *lower_bound_segment_id)
-        }
-        WorkspaceKind::Managed { .. } | WorkspaceKind::AdHoc => None,
-    };
+    if let WorkspaceKind::ManagedMissingWorkspaceCommit { .. } = kind
+        && let Some(above) =
+            find_commits_above_workspace_commit(graph, repo, *id, *lower_bound_segment_id)
+    {
+        // Fail with a typed error, so callers can offer the reset it describes.
+        return Err(above.into());
+    }
     // Ask the repo where the ref points and compare the stored id itself: the graph
     // may drop `target_commit` and may leave the ref's own segment without commits.
     let target_upstream = graph
@@ -701,7 +674,6 @@ pub fn graph_to_ref_info(
         target_upstream,
         can_fast_forward_local_target,
         has_lanes_behind_target: false,
-        ancestor_workspace_commit,
         worktrees: worktrees
             .iter()
             .map(|worktree| crate::worktrees::WorktreeInfo::try_from_graph_worktree(worktree, repo))
@@ -712,16 +684,6 @@ pub fn graph_to_ref_info(
         .as_ref()
         .is_some_and(|target| info.has_lanes_behind(graph, target));
 
-    if let Some(info) = &info.ancestor_workspace_commit {
-        // Fail with a typed error, so callers can offer the reset it describes.
-        return Err(CommitsAboveWorkspaceCommit {
-            count: info.commits_outside.len(),
-            workspace_commit_id: graph[info.segment_with_managed_commit].commits
-                [info.commit_index_of_managed_commit]
-                .id,
-        }
-        .into());
-    }
     info.compute_similarity(
         graph,
         repo,
