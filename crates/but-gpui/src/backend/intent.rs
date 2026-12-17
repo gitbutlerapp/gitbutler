@@ -2,7 +2,11 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
+use but_core::DryRun;
 use but_core::sync::RepoExclusive;
+use but_oplog::legacy::SnapshotDetails;
+use but_transaction::{Transaction, TransactionOutcome};
+use gix::refs::FullNameRef;
 
 use super::{FullName, SnapshotId, history, open, worktrees};
 
@@ -130,6 +134,26 @@ impl Run {
     ) -> Result<R> {
         let mut guard = self.ctx.exclusive_worktree_access();
         self.watched(|ctx| work(ctx, guard.write_permission()))
+    }
+
+    /// Run `work` as one transaction under [`Self::locked`], recorded for undo with `details`
+    /// and `snapshot_refs`.
+    pub(super) fn transaction<T: TransactionOutcome>(
+        &mut self,
+        details: SnapshotDetails,
+        snapshot_refs: &[&FullNameRef],
+        work: impl FnOnce(Transaction<'_, '_>) -> Result<T>,
+    ) -> Result<T::Outcome> {
+        self.locked(|ctx, perm| {
+            but_transaction::with_transaction_with_perm(
+                ctx,
+                perm,
+                details,
+                snapshot_refs,
+                DryRun::No,
+                work,
+            )
+        })
     }
 
     /// Run `work`, noting what it recorded and moved. Called directly only for work that takes

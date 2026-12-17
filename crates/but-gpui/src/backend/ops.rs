@@ -1479,19 +1479,14 @@ impl Intent for InsertEmptyCommit {
 
     fn apply(self, run: &mut Run) -> Result<CommitId> {
         let (relative_to, side) = self.at.relative_to();
-        let (made, _workspace) = run.locked(|ctx, perm| {
-            but_transaction::with_transaction_with_perm(
-                ctx,
-                perm,
-                SnapshotDetails::new(OperationKind::InsertBlankCommit),
-                &[],
-                DryRun::No,
-                |mut tx| {
-                    let made = tx.insert_blank_commit(relative_to, side)?;
-                    Ok(but_transaction::Commit(CommitId(made.id)))
-                },
-            )
-        })?;
+        let (made, _workspace) = run.transaction(
+            SnapshotDetails::new(OperationKind::InsertBlankCommit),
+            &[],
+            |mut tx| {
+                let made = tx.insert_blank_commit(relative_to, side)?;
+                Ok(but_transaction::Commit(CommitId(made.id)))
+            },
+        )?;
         Ok(made)
     }
 }
@@ -1510,21 +1505,16 @@ impl Intent for CherryPick {
     fn apply(self, run: &mut Run) -> Result<(Rewritten, Option<CommitId>)> {
         let Self { commits, to } = self;
         let (relative_to, side) = to.relative_to();
-        let (newest, workspace) = run.locked(|ctx, perm| {
-            but_transaction::with_transaction_with_perm(
-                ctx,
-                perm,
-                SnapshotDetails::new(OperationKind::CherryPick).with_count(commits.len()),
-                &[],
-                DryRun::No,
-                |mut tx| {
-                    let oldest_first = commits.iter().rev().map(|id| id.0);
-                    let copies = tx.cherry_pick_commits(oldest_first, relative_to, side, false)?;
-                    let newest = copies.last().map(|copy| CommitId(copy.id));
-                    Ok(but_transaction::Commit(newest))
-                },
-            )
-        })?;
+        let (newest, workspace) = run.transaction(
+            SnapshotDetails::new(OperationKind::CherryPick).with_count(commits.len()),
+            &[],
+            |mut tx| {
+                let oldest_first = commits.iter().rev().map(|id| id.0);
+                let copies = tx.cherry_pick_commits(oldest_first, relative_to, side, false)?;
+                let newest = copies.last().map(|copy| CommitId(copy.id));
+                Ok(but_transaction::Commit(newest))
+            },
+        )?;
         Ok((rewritten(&workspace), newest))
     }
 }
@@ -1809,16 +1799,11 @@ impl Intent for MoveCommits {
     fn apply(self, run: &mut Run) -> Result<Rewritten> {
         let Self { commits, to } = self;
         let (relative_to, side) = to.relative_to();
-        let workspace = run.locked(|ctx, perm| {
-            but_transaction::with_transaction_with_perm(
-                ctx,
-                perm,
-                SnapshotDetails::new(OperationKind::MoveCommit).with_count(commits.len()),
-                &[],
-                DryRun::No,
-                |mut tx| tx.move_commits(commits.iter().map(|id| id.0), relative_to, side),
-            )
-        })?;
+        let workspace = run.transaction(
+            SnapshotDetails::new(OperationKind::MoveCommit).with_count(commits.len()),
+            &[],
+            |mut tx| tx.move_commits(commits.iter().map(|id| id.0), relative_to, side),
+        )?;
         Ok(rewritten(&workspace))
     }
 }
@@ -1858,24 +1843,19 @@ impl Intent for Squash {
             Messages::Both => MessageCombinationStrategy::KeepBoth,
             Messages::Target => MessageCombinationStrategy::KeepTarget,
         };
-        let (made, workspace) = run.locked(|ctx, perm| {
-            but_transaction::with_transaction_with_perm(
-                ctx,
-                perm,
-                SnapshotDetails::new(OperationKind::SquashCommit),
-                // Named so undo brings the branch back.
-                emptied.as_ref().map(|name| name.as_ref()).as_slice(),
-                DryRun::No,
-                |mut tx| {
-                    if let Some(branch) = &emptied {
-                        tx.remove_reference(branch.as_ref())?;
-                    }
-                    let oldest_first = commits.iter().rev().map(|id| id.0);
-                    let made = tx.squash_commits(oldest_first, into.0, strategy)?;
-                    Ok(but_transaction::Commit(CommitId(made.id)))
-                },
-            )
-        })?;
+        let (made, workspace) = run.transaction(
+            SnapshotDetails::new(OperationKind::SquashCommit),
+            // Named so undo brings the branch back.
+            emptied.as_ref().map(|name| name.as_ref()).as_slice(),
+            |mut tx| {
+                if let Some(branch) = &emptied {
+                    tx.remove_reference(branch.as_ref())?;
+                }
+                let oldest_first = commits.iter().rev().map(|id| id.0);
+                let made = tx.squash_commits(oldest_first, into.0, strategy)?;
+                Ok(but_transaction::Commit(CommitId(made.id)))
+            },
+        )?;
         let mut rewritten = rewritten(&workspace);
         // The squashed commits live on in the result.
         rewritten.extend(commits.iter().chain([&into]).map(|id| (*id, made)));
@@ -1895,27 +1875,22 @@ impl Intent for Uncommit {
 
     fn apply(self, run: &mut Run) -> Result<()> {
         let Self { commits, emptied } = self;
-        run.locked(|ctx, perm| {
-            refuse_buried_merges(&*ctx.repo.get()?, &commits)?;
-            but_transaction::with_transaction_with_perm(
-                ctx,
-                perm,
-                SnapshotDetails::new(OperationKind::UndoCommit)
-                    .with_count(commits.len())
-                    .with_trailers(commits.iter().map(|id| Trailer::Sha(id.0))),
-                // Named so undo brings the branch back.
-                emptied.as_ref().map(|name| name.as_ref()).as_slice(),
-                DryRun::No,
-                |mut tx| {
-                    tx.uncommit_commits(commits.iter().map(|id| id.0))?;
-                    if let Some(branch) = &emptied {
-                        tx.remove_reference(branch.as_ref())?;
-                    }
-                    Ok(())
-                },
-            )?;
-            Ok(())
-        })
+        run.transaction(
+            SnapshotDetails::new(OperationKind::UndoCommit)
+                .with_count(commits.len())
+                .with_trailers(commits.iter().map(|id| Trailer::Sha(id.0))),
+            // Named so undo brings the branch back.
+            emptied.as_ref().map(|name| name.as_ref()).as_slice(),
+            |mut tx| {
+                refuse_buried_merges(tx.repo(), &commits)?;
+                tx.uncommit_commits(commits.iter().map(|id| id.0))?;
+                if let Some(branch) = &emptied {
+                    tx.remove_reference(branch.as_ref())?;
+                }
+                Ok(())
+            },
+        )?;
+        Ok(())
     }
 }
 
@@ -2069,20 +2044,15 @@ impl Intent for MoveFiles {
     fn apply(self, run: &mut Run) -> Result<Rewritten> {
         let Self { from, to, files } = self;
         let changes = taken_specs(&files)?;
-        let workspace = run.locked(|ctx, perm| {
-            but_transaction::with_transaction_with_perm(
-                ctx,
-                perm,
-                SnapshotDetails::new(OperationKind::MoveCommitFile),
-                &[],
-                DryRun::No,
-                |mut tx| {
-                    gather(&mut tx, &files)?;
-                    tx.move_committed_changes_between(from.0, to.0, changes)?;
-                    Ok(())
-                },
-            )
-        })?;
+        let workspace = run.transaction(
+            SnapshotDetails::new(OperationKind::MoveCommitFile),
+            &[],
+            |mut tx| {
+                gather(&mut tx, &files)?;
+                tx.move_committed_changes_between(from.0, to.0, changes)?;
+                Ok(())
+            },
+        )?;
         Ok(rewritten(&workspace))
     }
 }
@@ -2099,21 +2069,16 @@ impl Intent for DiscardFromCommit {
     fn apply(self, run: &mut Run) -> Result<Rewritten> {
         let Self { commit, files } = self;
         let changes = taken_specs(&files)?;
-        let workspace = run.locked(|ctx, perm| {
-            but_transaction::with_transaction_with_perm(
-                ctx,
-                perm,
-                SnapshotDetails::new(OperationKind::DiscardChanges)
-                    .with_trailers([Trailer::Sha(commit.0)]),
-                &[],
-                DryRun::No,
-                |mut tx| {
-                    gather(&mut tx, &files)?;
-                    tx.discard_changes_from_commit(commit.0, changes)?;
-                    Ok(())
-                },
-            )
-        })?;
+        let workspace = run.transaction(
+            SnapshotDetails::new(OperationKind::DiscardChanges)
+                .with_trailers([Trailer::Sha(commit.0)]),
+            &[],
+            |mut tx| {
+                gather(&mut tx, &files)?;
+                tx.discard_changes_from_commit(commit.0, changes)?;
+                Ok(())
+            },
+        )?;
         Ok(rewritten(&workspace))
     }
 }
@@ -2131,25 +2096,20 @@ impl Intent for SplitOff {
     fn apply(self, run: &mut Run) -> Result<(Rewritten, CommitId)> {
         let Self { commit, files } = self;
         let changes = taken_specs(&files)?;
-        let (new, workspace) = run.locked(|ctx, perm| {
-            but_transaction::with_transaction_with_perm(
-                ctx,
-                perm,
-                // There's no kind for a split; it makes a commit, rather than moving a file.
-                SnapshotDetails::new(OperationKind::CreateCommit),
-                &[],
-                DryRun::No,
-                |mut tx| {
-                    let split_off = tx.split_commit(
-                        commit.0,
-                        RelativeTo::Commit(commit.0),
-                        InsertSide::Above,
-                        changes,
-                    )?;
-                    Ok(but_transaction::Commit(CommitId(split_off.id)))
-                },
-            )
-        })?;
+        let (new, workspace) = run.transaction(
+            // There's no kind for a split; it makes a commit, rather than moving a file.
+            SnapshotDetails::new(OperationKind::CreateCommit),
+            &[],
+            |mut tx| {
+                let split_off = tx.split_commit(
+                    commit.0,
+                    RelativeTo::Commit(commit.0),
+                    InsertSide::Above,
+                    changes,
+                )?;
+                Ok(but_transaction::Commit(CommitId(split_off.id)))
+            },
+        )?;
         Ok((rewritten(&workspace), new))
     }
 }
@@ -2225,19 +2185,14 @@ impl Intent for Reword {
 
     fn apply(self, run: &mut Run) -> Result<Rewritten> {
         let Self { commit, message } = self;
-        let (made, workspace) = run.locked(|ctx, perm| {
-            but_transaction::with_transaction_with_perm(
-                ctx,
-                perm,
-                SnapshotDetails::new(OperationKind::UpdateCommitMessage),
-                &[],
-                DryRun::No,
-                |mut tx| {
-                    let made = tx.reword_commit(commit.0, message.as_str().into())?;
-                    Ok(but_transaction::Commit(CommitId(made.id)))
-                },
-            )
-        })?;
+        let (made, workspace) = run.transaction(
+            SnapshotDetails::new(OperationKind::UpdateCommitMessage),
+            &[],
+            |mut tx| {
+                let made = tx.reword_commit(commit.0, message.as_str().into())?;
+                Ok(but_transaction::Commit(CommitId(made.id)))
+            },
+        )?;
         let mut rewritten = rewritten(&workspace);
         rewritten.insert(commit, made);
         Ok(rewritten)
@@ -2254,20 +2209,17 @@ impl Intent for DiscardCommits {
 
     fn apply(self, run: &mut Run) -> Result<()> {
         let Self { commits } = self;
-        run.locked(|ctx, perm| {
-            refuse_buried_merges(&*ctx.repo.get()?, &commits)?;
-            but_transaction::with_transaction_with_perm(
-                ctx,
-                perm,
-                SnapshotDetails::new(OperationKind::DiscardCommit)
-                    .with_count(commits.len())
-                    .with_trailers(commits.iter().map(|id| Trailer::Sha(id.0))),
-                &[],
-                DryRun::No,
-                |mut tx| tx.discard_commits(commits.iter().map(|id| id.0)),
-            )?;
-            Ok(())
-        })
+        run.transaction(
+            SnapshotDetails::new(OperationKind::DiscardCommit)
+                .with_count(commits.len())
+                .with_trailers(commits.iter().map(|id| Trailer::Sha(id.0))),
+            &[],
+            |mut tx| {
+                refuse_buried_merges(tx.repo(), &commits)?;
+                tx.discard_commits(commits.iter().map(|id| id.0))
+            },
+        )?;
+        Ok(())
     }
 }
 
@@ -2869,6 +2821,50 @@ pub(super) mod tests {
                 .is_err_and(|err| err.to_string().contains("commits above it")),
             "the merge is buried in the linked checkout even though main does not reach it"
         );
+    }
+
+    #[test]
+    fn refusing_a_buried_merge_changes_and_records_nothing() {
+        but_testsupport::isolated_app_data_dir(|| {
+            let dir = repo_with("one\n");
+            let path = dir.path();
+            git(path, &["checkout", "-q", "-b", "side"]);
+            git(path, &["commit", "-q", "--allow-empty", "-m", "side"]);
+            git(path, &["checkout", "-q", "-b", "feature", "main"]);
+            git(path, &["commit", "-q", "--allow-empty", "-m", "mine"]);
+            git(path, &["merge", "-q", "--no-edit", "side"]);
+            let merge = head(path);
+            git(path, &["commit", "-q", "--allow-empty", "-m", "above"]);
+            let above = head(path);
+            crate::backend::settings::set_target(path, &full("refs/heads/main")).unwrap();
+            let oplog = || crate::backend::history::oplog_head(&open(path).unwrap());
+            let before = oplog();
+
+            let uncommit = Uncommit {
+                commits: [merge].into(),
+                emptied: None,
+            };
+            let discard = DiscardCommits {
+                commits: [merge].into(),
+            };
+            for refused in [
+                crate::backend::apply(path, uncommit).unwrap_err(),
+                crate::backend::apply(path, discard).unwrap_err(),
+            ] {
+                assert!(
+                    format!("{refused:#}").contains("commits above it"),
+                    "{refused:#}"
+                );
+            }
+            assert_eq!(head(path), above, "the commits stay as they were");
+            assert_eq!(oplog(), before, "there's nothing to undo");
+
+            let top = DiscardCommits {
+                commits: [above].into(),
+            };
+            let (_, ran) = crate::backend::apply(path, top).unwrap();
+            assert!(ran.recorded.is_some(), "one that goes ahead is recorded");
+        })
     }
 
     #[test]
