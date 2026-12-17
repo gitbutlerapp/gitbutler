@@ -58,7 +58,6 @@ Ok(
         target_upstream: None,
         can_fast_forward_local_target: false,
         lower_bound: None,
-        ancestor_workspace_commit: None,
     },
 )
 
@@ -127,7 +126,6 @@ Ok(
         lower_bound: Some(
             Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
         ),
-        ancestor_workspace_commit: None,
     },
 )
 
@@ -194,7 +192,6 @@ Ok(
         lower_bound: Some(
             Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
         ),
-        ancestor_workspace_commit: None,
     },
 )
 
@@ -240,7 +237,6 @@ Ok(
         lower_bound: Some(
             Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
         ),
-        ancestor_workspace_commit: None,
     },
 )
 
@@ -308,7 +304,6 @@ Ok(
         lower_bound: Some(
             Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
         ),
-        ancestor_workspace_commit: None,
     },
 )
 
@@ -397,7 +392,6 @@ Ok(
         lower_bound: Some(
             Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
         ),
-        ancestor_workspace_commit: None,
     },
 )
 
@@ -485,7 +479,6 @@ Ok(
         lower_bound: Some(
             Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
         ),
-        ancestor_workspace_commit: None,
     },
 )
 
@@ -554,7 +547,6 @@ Ok(
         lower_bound: Some(
             Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
         ),
-        ancestor_workspace_commit: None,
     },
 )
 
@@ -645,7 +637,6 @@ Ok(
         lower_bound: Some(
             Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
         ),
-        ancestor_workspace_commit: None,
     },
 )
 
@@ -741,7 +732,6 @@ Ok(
         lower_bound: Some(
             Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
         ),
-        ancestor_workspace_commit: None,
     },
 )
 
@@ -836,7 +826,6 @@ Ok(
         lower_bound: Some(
             Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
         ),
-        ancestor_workspace_commit: None,
     },
 )
 
@@ -968,7 +957,6 @@ Ok(
         lower_bound: Some(
             Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
         ),
-        ancestor_workspace_commit: None,
     },
 )
 
@@ -1116,7 +1104,6 @@ Ok(
         lower_bound: Some(
             Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
         ),
-        ancestor_workspace_commit: None,
         has_lanes_behind_target: true,
     },
 )
@@ -1303,7 +1290,6 @@ Ok(
         lower_bound: Some(
             Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
         ),
-        ancestor_workspace_commit: None,
         has_lanes_behind_target: true,
     },
 )

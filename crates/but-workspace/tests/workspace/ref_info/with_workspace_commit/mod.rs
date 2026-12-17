@@ -83,7 +83,7 @@ pub fn ref_info(
 }
 
 #[test]
-fn direct_workspace_ref_has_no_ancestor_workspace_commit() -> anyhow::Result<()> {
+fn direct_workspace_ref_has_no_commits_above_workspace_commit() -> anyhow::Result<()> {
     let (_tmp, repo, meta, mut db) = writable_scenario("remote-advanced-ff")?;
     let workspace_tip = repo.head_id()?;
     repo.reference(
@@ -98,17 +98,17 @@ fn direct_workspace_ref_has_no_ancestor_workspace_commit() -> anyhow::Result<()>
         &meta,
         &mut db,
         standard_options(),
-    )?;
+    );
 
     assert!(
-        info.ancestor_workspace_commit.is_none(),
-        "a ref pointing directly at the managed workspace commit has no outside commits"
+        info.is_ok(),
+        "a ref pointing directly at the managed workspace commit has no outside commits: {info:?}"
     );
     Ok(())
 }
 
 #[test]
-fn advanced_direct_workspace_ref_has_no_ancestor_workspace_commit() -> anyhow::Result<()> {
+fn advanced_direct_workspace_ref_has_no_commits_above_workspace_commit() -> anyhow::Result<()> {
     let (_tmp, repo, meta, mut db) = writable_scenario("remote-advanced-ff")?;
     let workspace_tip = repo.head_id()?;
     let advanced_tip = repo
@@ -130,11 +130,11 @@ fn advanced_direct_workspace_ref_has_no_ancestor_workspace_commit() -> anyhow::R
         &meta,
         &mut db,
         standard_options(),
-    )?;
+    );
 
     assert!(
-        info.ancestor_workspace_commit.is_none(),
-        "an ad-hoc ref does not interpret managed workspace commits in its ancestry"
+        info.is_ok(),
+        "an ad-hoc ref does not interpret managed workspace commits in its ancestry: {info:?}"
     );
     Ok(())
 }
@@ -316,7 +316,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(c166d42d4ef2e5e742d33554d03805cfb0b24d11),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -386,7 +385,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(c166d42d4ef2e5e742d33554d03805cfb0b24d11),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -460,7 +458,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(c166d42d4ef2e5e742d33554d03805cfb0b24d11),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -560,7 +557,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -744,7 +740,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -874,7 +869,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -974,7 +968,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(0ee3a9e12c17b59a8507bbfe2ae98ab362feb21a),
     ),
-    ancestor_workspace_commit: None,
     has_lanes_behind_target: true,
 }
 
@@ -1059,7 +1052,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -1183,7 +1175,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(281456a55524d78e1e0ecab946032423aec1abe8),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -1273,7 +1264,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(281456a55524d78e1e0ecab946032423aec1abe8),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -1374,7 +1364,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(c166d42d4ef2e5e742d33554d03805cfb0b24d11),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -1506,7 +1495,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -1610,7 +1598,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -1697,7 +1684,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -1804,7 +1790,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -1890,7 +1875,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -1993,7 +1977,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -2079,7 +2062,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -2188,7 +2170,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -2281,7 +2262,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -2382,7 +2362,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -2554,7 +2533,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -2658,7 +2636,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -2730,7 +2707,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -2869,7 +2845,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -2941,7 +2916,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -3010,7 +2984,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -3101,7 +3074,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(fafd9d08a839d99db60b222cd58e2e0bfaf1f7b2),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -3180,7 +3152,6 @@ RefInfo {
     ),
     can_fast_forward_local_target: false,
     lower_bound: None,
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -3317,7 +3288,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(c166d42d4ef2e5e742d33554d03805cfb0b24d11),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -3403,7 +3373,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(c166d42d4ef2e5e742d33554d03805cfb0b24d11),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -3489,7 +3458,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(c166d42d4ef2e5e742d33554d03805cfb0b24d11),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -3565,7 +3533,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(c166d42d4ef2e5e742d33554d03805cfb0b24d11),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -3647,7 +3614,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(c166d42d4ef2e5e742d33554d03805cfb0b24d11),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -3716,7 +3682,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(c166d42d4ef2e5e742d33554d03805cfb0b24d11),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -3763,7 +3728,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(c166d42d4ef2e5e742d33554d03805cfb0b24d11),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]
@@ -3833,7 +3797,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(c166d42d4ef2e5e742d33554d03805cfb0b24d11),
     ),
-    ancestor_workspace_commit: None,
 }
 
 "#]]

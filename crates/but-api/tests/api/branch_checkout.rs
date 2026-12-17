@@ -290,7 +290,6 @@ RefInfo {
     lower_bound: Some(
         Sha1(5374caf21933aee76b72bad8d6e30949c7a30e04),
     ),
-    ancestor_workspace_commit: None,
 }
 "#]]
             .raw()

@@ -57,7 +57,7 @@ pub use ref_info::{graph_to_ref_info, head_info, head_info_and_workspace, ref_in
 
 mod branch_details;
 pub use branch_details::{branch_details, local_commits_for_branch};
-use but_graph::{SegmentIndex, workspace::TargetCommit};
+use but_graph::workspace::TargetCommit;
 
 mod upstream_integration;
 pub use upstream_integration::{
@@ -125,10 +125,6 @@ pub struct RefInfo {
     ///
     /// It is `None` there is only a single stack and no target, so nothing was integrated.
     pub lower_bound: Option<gix::ObjectId>,
-    /// The workspace commit as it exists in the past of `workspace_ref_name`.
-    ///
-    /// **Warning**: If `Some()`, only fixing this issue should be allowed.
-    pub ancestor_workspace_commit: Option<AncestorWorkspaceCommit>,
     /// The active linked worktrees along with the commits they own, or empty if the traversal
     /// wasn't seeded with worktree tips.
     pub worktrees: Vec<worktrees::WorktreeInfo>,
@@ -147,7 +143,6 @@ impl std::fmt::Debug for RefInfo {
             can_fast_forward_local_target,
             has_lanes_behind_target,
             lower_bound,
-            ancestor_workspace_commit,
             worktrees,
         } = self;
         let mut s = f.debug_struct("RefInfo");
@@ -160,8 +155,7 @@ impl std::fmt::Debug for RefInfo {
                 "can_fast_forward_local_target",
                 can_fast_forward_local_target,
             )
-            .field("lower_bound", lower_bound)
-            .field("ancestor_workspace_commit", ancestor_workspace_commit);
+            .field("lower_bound", lower_bound);
         if *has_lanes_behind_target {
             s.field("has_lanes_behind_target", has_lanes_behind_target);
         }
@@ -181,18 +175,6 @@ pub struct TargetUpstream {
     pub tip: Option<gix::ObjectId>,
     /// Whether an explicitly stored cutoff equals the available upstream tip.
     pub cutoff_matches_tip: bool,
-}
-
-/// Describes a workspace commit that is in the ancestry of a managed workspace reference,
-/// probably because it was advanced by user commits.
-#[derive(Debug, Clone)]
-pub struct AncestorWorkspaceCommit {
-    /// The commits along the first parent that are between the managed workspace reference and the managed workspace commit.
-    /// The vec *should* not be empty, but it can be empty in practice for reasons yet to be discovered.
-    pub commits_outside: Vec<ref_info::Commit>,
-    pub segment_with_managed_commit: SegmentIndex,
-    /// The index of the workspace commit within the `commits` array in its parent segment.
-    pub commit_index_of_managed_commit: but_graph::CommitIndex,
 }
 
 /// A representation of the commit that is the tip of the workspace i.e., usually what `HEAD` points to,
