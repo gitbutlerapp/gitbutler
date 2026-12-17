@@ -218,7 +218,7 @@ const Frame: FC<{ crumbs: Array<Crumb>; state: ReactNode; header: ReactNode }> =
 			leading={
 				<>
 					<Button variant="ghost" iconOnly aria-label="Toggle sidebar">
-						<Icon name="sidebar" />
+						<Icon name="sidebar-preview-pane" />
 					</Button>
 					<LocationBarDivider />
 					<Button variant="ghost" iconOnly aria-label="Back">

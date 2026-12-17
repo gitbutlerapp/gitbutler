@@ -1119,8 +1119,7 @@ impl Detail {
         let files_key = shortcut(&ToggleFiles, cx);
         let glyph = match (toggles, hidden) {
             (false, _) => Icon::FileDiff,
-            (true, true) => Icon::SidebarNarrow,
-            (true, false) => Icon::SidebarFiles,
+            (true, _) => Icon::SidebarFiles,
         };
         let counts = hidden.then_some((diff.files.len(), added, removed));
         // Hidden, the list opens on hover, which says more than a tooltip would, unless it
