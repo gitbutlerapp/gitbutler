@@ -247,7 +247,12 @@ fn derive_push_status_from_graph(
     graph: &but_graph::Graph,
     segment: &crate::ref_info::Segment,
 ) -> PushStatus {
-    let Some(remote_segment_id) = segment.remote_tracking_branch_segment_id else {
+    let Some(remote_segment_id) = segment
+        .remote_tracking_ref_name
+        .as_ref()
+        .and_then(|name| graph.segment_by_ref_name(name.as_ref()))
+        .map(|remote_segment| remote_segment.id)
+    else {
         // Generally, don't do anything if no remote relationship is set up (anymore).
         // There may be better ways to deal with this.
         return PushStatus::CompletelyUnpushed;
