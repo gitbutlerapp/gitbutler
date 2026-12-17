@@ -32,13 +32,9 @@ impl Render for CrumbMenuStory {
                 "Layout control",
                 theme,
                 [
-                    variant("Both", theme, layout(Icon::Sidebar, "both")),
-                    variant("Sidebar only", theme, layout(Icon::SidebarOnly, "sidebar")),
-                    variant(
-                        "Preview only",
-                        theme,
-                        layout(Icon::SidebarNarrow, "preview"),
-                    ),
+                    variant("Both", theme, layout(Icon::SidebarPreviewPane, "both")),
+                    variant("Sidebar only", theme, layout(Icon::Sidebar, "sidebar")),
+                    variant("Preview only", theme, layout(Icon::PreviewPane, "preview")),
                     variant("Sidebar on top", theme, layout(Icon::SidebarTop, "top")),
                 ],
             ),

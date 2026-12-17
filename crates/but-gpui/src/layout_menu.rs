@@ -21,12 +21,12 @@ pub(crate) enum Layout {
 }
 
 impl Layout {
-    /// The control's glyph: the layout the window is in.
+    /// The layout's glyph, on the control while the window is in it and on its row of the menu.
     fn glyph(self) -> Icon {
         match self {
-            Layout::Both => Icon::Sidebar,
-            Layout::Navigator => Icon::SidebarOnly,
-            Layout::Detail => Icon::SidebarNarrow,
+            Layout::Both => Icon::SidebarPreviewPane,
+            Layout::Navigator => Icon::Sidebar,
+            Layout::Detail => Icon::PreviewPane,
             Layout::Top => Icon::SidebarTop,
         }
     }
@@ -43,17 +43,17 @@ pub(crate) fn layout_items(current: Layout, cx: &App) -> Vec<MenuItem> {
     };
     vec![
         MenuItem::new("Show both", pick(Layout::Both))
-            .icon(Icon::SidebarPreviewPane)
+            .icon(Layout::Both.glyph())
             .under("Layout")
             .ticked(current == Layout::Both),
         MenuItem::keyed("Sidebar", &ToggleDetail, cx, pick(Layout::Navigator))
-            .icon(Icon::Sidebar)
+            .icon(Layout::Navigator.glyph())
             .ticked(current == Layout::Navigator),
         MenuItem::keyed("Preview", &ToggleNavigator, cx, pick(Layout::Detail))
-            .icon(Icon::PreviewPane)
+            .icon(Layout::Detail.glyph())
             .ticked(current == Layout::Detail),
         MenuItem::new("Sidebar on top", pick(Layout::Top))
-            .icon(Icon::SidebarTop)
+            .icon(Layout::Top.glyph())
             .separated()
             .ticked(current == Layout::Top),
     ]
