@@ -4,6 +4,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -883,6 +884,82 @@ fn shown_title(title: &str, command: Option<&str>) -> SharedString {
     }
 }
 
+/// `title` as a row shows it, for a terminal open on `checkout`. A shell's own title,
+/// `user@host:path`, says only where it is: the folder from the checkout, "Terminal" at its
+/// root, and the host first when the shell is on another machine. A program's title shows as
+/// it set it.
+pub(crate) fn tidy_title(title: SharedString, checkout: Option<&Path>) -> SharedString {
+    let home = but_path::home_dir();
+    match where_shell_is(&title, checkout, home.as_deref(), local_host()) {
+        Some(place) => place.into(),
+        None => title,
+    }
+}
+
+/// Where a shell titled `title` by its default, `user@host:path`, is: `None` for any other
+/// title. `host` is this machine's, when known.
+fn where_shell_is(
+    title: &str,
+    checkout: Option<&Path>,
+    home: Option<&Path>,
+    host: Option<&str>,
+) -> Option<String> {
+    let (user_host, path) = title.split_once(':')?;
+    let (user, shell_host) = user_host.split_once('@')?;
+    let path = path.trim();
+    if [user, shell_host]
+        .iter()
+        .any(|part| part.is_empty() || part.contains(char::is_whitespace))
+        || path.is_empty()
+    {
+        return None;
+    }
+    if host.is_some_and(|host| !same_host(host, shell_host)) {
+        return Some(format!("{shell_host}: {path}"));
+    }
+    let full = match (path.strip_prefix('~'), home) {
+        (Some(""), Some(home)) => home.to_path_buf(),
+        (Some(rest), Some(home)) if rest.starts_with('/') => {
+            home.join(rest.trim_start_matches('/'))
+        }
+        _ => PathBuf::from(path),
+    };
+    match checkout.and_then(|checkout| full.strip_prefix(checkout).ok()) {
+        Some(inside) if inside.as_os_str().is_empty() => Some("Terminal".to_owned()),
+        Some(inside) => Some(inside.to_string_lossy().into_owned()),
+        None => Some(path.to_owned()),
+    }
+}
+
+/// Whether two names are the same machine's, as shells shorten it to before its first dot.
+fn same_host(a: &str, b: &str) -> bool {
+    let short = |name: &str| name.split('.').next().unwrap_or(name).to_lowercase();
+    short(a) == short(b)
+}
+
+/// This machine's name, as shells title it.
+fn local_host() -> Option<&'static str> {
+    static HOST: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    HOST.get_or_init(read_host).as_deref()
+}
+
+#[cfg(unix)]
+fn read_host() -> Option<String> {
+    let mut name = [0u8; 256];
+    // SAFETY: `name` is writable for its whole length, which is passed with it.
+    let read = unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len()) };
+    if read != 0 {
+        return None;
+    }
+    let name = std::ffi::CStr::from_bytes_until_nul(&name).ok()?;
+    Some(name.to_string_lossy().into_owned()).filter(|name| !name.is_empty())
+}
+
+#[cfg(not(unix))]
+fn read_host() -> Option<String> {
+    std::env::var("COMPUTERNAME").ok()
+}
+
 /// The program `run` starts, by its file's name: `codex` for `codex --full-auto`, or for
 /// `~/bin/codex`.
 pub(crate) fn command_name(run: &str) -> Option<SharedString> {
@@ -1249,6 +1326,61 @@ mod tests {
             shown_title("  ", None),
             "Terminal",
             "a shell started with no command and no title is only a terminal"
+        );
+    }
+
+    #[test]
+    fn a_shell_is_named_by_where_it_is_in_its_checkout() {
+        let checkout = Path::new("/Users/pavel/Documents/GitHub/berlin-brutalism");
+        let home = Path::new("/Users/pavel");
+        let at = |title: &str| {
+            where_shell_is(
+                title,
+                Some(checkout),
+                Some(home),
+                Some("Pavels-MacBook-Pro"),
+            )
+        };
+        assert_eq!(
+            at("pavel@Pavels-MacBook-Pro:~/Documents/GitHub/berlin-brutalism").as_deref(),
+            Some("Terminal"),
+            "at the checkout's root the row says nothing its card doesn't"
+        );
+        assert_eq!(
+            at("pavel@Pavels-MacBook-Pro:~/Documents/GitHub/berlin-brutalism/src/components")
+                .as_deref(),
+            Some("src/components"),
+            "deeper, the folder from the checkout"
+        );
+        assert_eq!(
+            at("pavel@Pavels-MacBook-Pro: /tmp").as_deref(),
+            Some("/tmp"),
+            "outside it, the path as the shell wrote it"
+        );
+        assert_eq!(
+            at("pavel@pavels-macbook-pro.local:~").as_deref(),
+            Some("~"),
+            "a host is the same machine up to its first dot, whatever its case"
+        );
+        assert_eq!(
+            at("pavel@devbox:~/sites").as_deref(),
+            Some("devbox: ~/sites"),
+            "a shell on another machine leads with that machine"
+        );
+        assert_eq!(
+            at("pnpm dev"),
+            None,
+            "a program's own title is left as it is"
+        );
+        assert_eq!(
+            at("✳ Fix: the map's tile loading"),
+            None,
+            "a colon alone doesn't make a shell's title"
+        );
+        assert_eq!(
+            at("see user@host:path"),
+            None,
+            "nor does text with a space before the host"
         );
     }
 
