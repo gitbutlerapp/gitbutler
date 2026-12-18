@@ -20,11 +20,14 @@ clap.workspace = true
 gix.workspace = true
 git-meta-lib.workspace = true
 hex.workspace = true
+regex.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 strum = { version = "0.27", features = ["derive"] }
+
+throng-engine.workspace = true
 
 [dev-dependencies]
 but-testsupport.workspace = true

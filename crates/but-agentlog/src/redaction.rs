@@ -1,3 +1,6 @@
+use std::{borrow::Cow, sync::LazyLock};
+
+use regex::Regex;
 use serde_json::Value;
 
 const REDACTION: &str = "[REDACTED:entropy]";
@@ -76,7 +79,30 @@ fn is_sensitive_key(key: &str) -> bool {
         || key.ends_with("Branch")
 }
 
+// A short credential can fall below the entropy threshold. Use the shape
+// definitions directly: an inline source-code suppression is not a log policy.
+static CREDENTIALS: LazyLock<Regex> = LazyLock::new(|| {
+    let patterns = throng_engine::secrets::SHAPES
+        .iter()
+        .map(|(kind, pattern)| match *kind {
+            "private-key" => (*pattern).to_owned(),
+            _ => format!(r"\b(?:{pattern})"),
+        })
+        .collect::<Vec<_>>();
+    Regex::new(&patterns.join("|")).expect("valid credential patterns")
+});
+
 fn redact_string(text: &str) -> Option<String> {
+    // Keep the existing masking rules first: a named value may extend
+    // beyond the recognizable part of a credential.
+    let masked = redact_by_context(text);
+    match CREDENTIALS.replace_all(masked.as_deref().unwrap_or(text), "[REDACTED:credential]") {
+        Cow::Borrowed(_) => masked,
+        Cow::Owned(filtered) => Some(filtered),
+    }
+}
+
+fn redact_by_context(text: &str) -> Option<String> {
     let redacted = redact_named_secret_values(text).unwrap_or_else(|| text.to_owned());
     let named_secret_changed = redacted != text;
     let (redacted, path_changed) = match redact_path_tokens(&redacted) {
@@ -417,6 +443,34 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn redacts_short_credentials_without_masking_similar_words() {
+        let input = "task-aaaaaaaaaaaaaaaaaaaaaaaa xoxb-1111111111 and rk_test_aaaaaaaaaa";
+        assert_eq!(
+            redact_text(input),
+            "task-aaaaaaaaaaaaaaaaaaaaaaaa [REDACTED:credential] and [REDACTED:credential]"
+        );
+        assert_eq!(
+            redact_text("token=xoxb-1111111111.extra"),
+            "token=[REDACTED:entropy]"
+        );
+    }
+
+    #[test]
+    fn redacts_private_key_blocks_in_nested_messages() {
+        let value = json!({"messages": [
+            "start\n-----BEGIN PRIVATE KEY-----\nfixture\n-----END PRIVATE KEY-----\nend",
+            "partial -----BEGIN RSA PRIVATE KEY-----\nfixture"
+        ]});
+        assert_eq!(
+            redact_value(value),
+            json!({"messages": [
+                "start\n[REDACTED:credential]\nend",
+                "partial [REDACTED:credential]"
+            ]})
+        );
+    }
 
     #[test]
     fn redacts_token_shaped_text() {
