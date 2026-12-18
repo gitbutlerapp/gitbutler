@@ -16,7 +16,7 @@ use super::{AppView, KeyPlace, tile_label};
 use crate::commands::{COMMANDS, title_of};
 use crate::control::Reply;
 use crate::detail::KeyPane;
-use crate::state::{Axis, RowKey, Selection, Store, Tile};
+use crate::state::{RowKey, Selection, Side, Store, Tile};
 use crate::terminal::{Terminal, TerminalId};
 
 /// The actions a person never runs by name, as a field's own editing keys.
@@ -264,11 +264,11 @@ fn open_beside(
             format!("There's no tile {beside}: ui.state lists the tiles"),
         ));
     };
-    let axis = match below {
-        true => Axis::Down,
-        false => Axis::Across,
+    let side = match below {
+        true => Side::Bottom,
+        false => Side::Right,
     };
-    let pin = (row.clone(), at.clone(), axis);
+    let pin = (row.clone(), at.clone(), side);
     match open {
         Open::Show(name) => {
             let project = at.shows(&row).project();

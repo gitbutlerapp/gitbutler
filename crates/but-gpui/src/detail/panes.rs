@@ -27,7 +27,7 @@ use crate::layout_menu::{
 };
 use crate::navigator::{SelectFirst, SelectLast, upstream_label};
 use crate::overlays::MenuItem;
-use crate::state::{Part, ProjectId, ProjectTab, Section, Selection, Side};
+use crate::state::{Part, ProjectId, ProjectTab, Section, Selection, Side, Tile};
 use crate::theme::{Theme, tokens};
 use crate::ui::Text;
 use crate::ui::fold::{MOVING_ROWS, Moved, clipped};
@@ -610,7 +610,7 @@ impl Detail {
         };
         let target = Selection::Commit(project.clone(), id);
         let apply = super::resolve::apply_button(self, cx.entity().downgrade());
-        self.page_header(title, meta, target, apply, None, theme)
+        self.page_header(title, meta, target, apply, None, theme, cx)
     }
 
     /// A commit's `title`, which a click starts editing. A long one wraps rather than hiding
@@ -771,7 +771,7 @@ impl Detail {
         let target = Selection::Commit(project.clone(), id);
         let menu = (h_flex().h(dp(22.)).gap(dp(8.)))
             .children(super::resolve::apply_button(self, entity))
-            .child(self.page_menu(target));
+            .child(self.page_menu(target, cx));
         let top = h_flex()
             .items_start()
             .gap(dp(16.))
@@ -813,7 +813,7 @@ impl Detail {
                     .child(title)
                     .child(self.remote_meta(id, &commit, theme)),
             )
-            .child(h_flex().h(dp(22.)).child(self.page_menu(target)));
+            .child(h_flex().h(dp(22.)).child(self.page_menu(target, cx)));
         Some((top, body))
     }
 
@@ -899,7 +899,7 @@ impl Detail {
                     .child(name)
                     .child(branch_meta(ws, branch, theme)),
             )
-            .child(h_flex().h(dp(22.)).child(self.page_menu(target)));
+            .child(h_flex().h(dp(22.)).child(self.page_menu(target, cx)));
         let commits = (branch.commits.iter().enumerate()).map(|(ix, commit)| {
             let (title, message) = store.message_of(project, commit);
             let body = backend::subject_and_body(message).1;
@@ -941,7 +941,7 @@ impl Detail {
                     .child(name)
                     .child(meta_row(theme).child(count)),
             )
-            .child(h_flex().h(dp(22.)).child(self.page_menu(target)));
+            .child(h_flex().h(dp(22.)).child(self.page_menu(target, cx)));
         let commits = ws
             .upstream(ref_name)
             .iter()
@@ -1138,7 +1138,7 @@ impl Detail {
         let title =
             page_title(Icon::Commit, theme).child(title_text(plural(picked.len(), "commit")));
         let target = Selection::Commit(project.clone(), id);
-        self.page_header(title, meta, target, None, None, theme)
+        self.page_header(title, meta, target, None, None, theme, cx)
     }
 
     /// A workspace commit's ID: its change ID, as y copies it, or its sha for one without.
@@ -1205,13 +1205,14 @@ impl Detail {
         let message = self.message(title, commit.body.to_owned(), theme, cx);
         let target = Selection::Upstream(project.clone(), ref_name.clone(), id);
         let tabs = self.page_tabs(theme, window, cx);
-        self.page_header(message, meta, target, None, tabs, theme)
+        self.page_header(message, meta, target, None, tabs, theme, cx)
     }
 
     /// The header across a page, over its files and its diff: `title` beside `extra`, if
     /// any, and a ⋯ with what right-clicking `target`'s row offers, for when the navigator is
     /// out of reach, over `body` across the page; as but.dev lays them out, so stepping between
     /// pages moves nothing below. `tabs`, if any, run along its bottom edge.
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn page_header(
         &self,
         title: impl IntoElement,
@@ -1220,8 +1221,9 @@ impl Detail {
         extra: Option<AnyElement>,
         tabs: Option<AnyElement>,
         theme: &Theme,
+        cx: &App,
     ) -> AnyElement {
-        let menu = self.page_menu(target);
+        let menu = self.page_menu(target, cx);
         self.header_frame(title, body, menu, extra, tabs, theme)
     }
 
@@ -1234,23 +1236,64 @@ impl Detail {
         project: &ProjectId,
         tabs: AnyElement,
         theme: &Theme,
+        cx: &App,
     ) -> AnyElement {
-        let menu = self.page_menu(Selection::Project(project.clone()));
+        let menu = self.page_menu(Selection::Project(project.clone()), cx);
         let cell = &self.project_header_height;
         self.header_frame_in(cell, title, body, menu, None, Some(tabs), theme)
     }
 
     /// A page's ⋯, with what right-clicking `target`'s row in the navigator offers, for when
-    /// the navigator is out of reach.
-    fn page_menu(&self, target: Selection) -> Button {
+    /// the navigator is out of reach, then, in the page's outermost header, its tile's controls
+    /// and a pinned page's ×. Under a project's header, which has them, a list's has none.
+    fn page_menu(&self, target: Selection, cx: &App) -> Div {
+        let outermost = matches!(target, Selection::Project(_))
+            || !matches!(self.selection(), Some(Selection::Project(_)));
         let app = self.app.clone();
-        icon_button("page-menu", Icon::Kebab).on_click(move |event: &ClickEvent, window, cx| {
-            let (target, at) = (target.clone(), event.position());
-            app.update_later(window, cx, move |app, _, cx| {
-                let items = app.navigator.read(cx).menu_items(&target, cx);
-                app.open_menu(at, items, cx)
-            });
-        })
+        let menu = icon_button("page-menu", Icon::Kebab).on_click(
+            move |event: &ClickEvent, window, cx| {
+                let (target, at) = (target.clone(), event.position());
+                app.update_later(window, cx, move |app, _, cx| {
+                    let items = app.navigator.read(cx).menu_items(&target, cx);
+                    app.open_menu(at, items, cx)
+                });
+            },
+        );
+        let (controls, close) = match outermost {
+            true => self.tile_controls(cx),
+            false => (Vec::new(), None),
+        };
+        h_flex()
+            .gap(dp(crate::app::TILE_CONTROLS_GAP))
+            .children(controls)
+            .child(menu)
+            .children(close)
+    }
+
+    /// The controls of the tile this page is in, and a pinned page's ×.
+    fn tile_controls(&self, cx: &App) -> (Vec<Button>, Option<Button>) {
+        let store = self.store.read(cx);
+        let tile = match &self.pinned {
+            Some((_, row)) => Tile::Pinned(row.clone()),
+            None => Tile::Home,
+        };
+        let zoomed = store.tile_zoomed() && store.lifted_tile() == Some(&tile);
+        let controls = crate::app::tile_controls(&self.app, &tile, zoomed, self.flush(cx));
+        let close = match (&self.pinned, zoomed) {
+            (Some((_, row)), false) => Some((self.app.clone(), row.clone())),
+            _ => None,
+        }
+        .map(|(app, row)| {
+            icon_button("close-page", Icon::Cross)
+                .tooltip_for("Close", &crate::app::CloseWindow)
+                .on_click(move |_, window, cx| {
+                    let row = row.clone();
+                    app.update_later(window, cx, move |app, window, cx| {
+                        app.close_pinned_tile(&row, window, cx)
+                    });
+                })
+        });
+        (controls, close)
     }
 
     /// [`Self::page_header`]'s frame, with `menu` for its ⋯: also the header beside a list,
@@ -1280,7 +1323,15 @@ impl Detail {
         tabs: Option<AnyElement>,
         theme: &Theme,
     ) -> AnyElement {
-        let menu = h_flex().h(dp(22.)).gap(dp(8.)).children(extra).child(menu);
+        // The buttons stand out of the title's line by as much above as this puts them past its
+        // side, so the corner one is as far from the top as from the side.
+        let line = 22.;
+        let menu = h_flex()
+            .h(dp(line))
+            .mr(dp((line - theme.sizes.control) / 2.))
+            .gap(dp(8.))
+            .children(extra)
+            .child(menu);
         // The diff beside the files starts below this, however tall it's drawn, and the rule
         // along its bottom, which this, inside the header, doesn't cover.
         let measure = measured(cell, &self.app, |bounds| f32::from(bounds.size.height) + 1.);
@@ -1340,7 +1391,7 @@ impl Detail {
         };
         let title = page_title(Icon::Branch, theme).child(name);
         let tabs = self.page_tabs(theme, window, cx);
-        self.page_header(title, meta, target, create, tabs, theme)
+        self.page_header(title, meta, target, create, tabs, theme, cx)
     }
 
     /// A branch's `name` in its header, which a click starts editing, unless it's an unnamed
@@ -1402,7 +1453,7 @@ impl Detail {
         let title = format!("Stack of {}", names.len());
         let title = page_title(Icon::Stack, theme).child(title_text(title));
         let target = Selection::Stack(project.clone(), bottom.cloned());
-        self.page_header(title, meta, target, None, None, theme)
+        self.page_header(title, meta, target, None, None, theme, cx)
     }
 
     pub(super) fn render_branch_side(

@@ -360,6 +360,8 @@ commands! {
     crate::app::SplitBelow => "Split below" {
         aliases: &["Split down", "Split horizontally", "Pin below"],
     },
+    crate::app::SplitLeft => "Split left" { aliases: &["Pin to the left"] },
+    crate::app::SplitAbove => "Split above" { aliases: &["Split up", "Pin above"] },
     crate::app::NewTerminalRight => "New terminal to the right" {
         aliases: &["Split terminal right", "Terminal to the right"],
     },

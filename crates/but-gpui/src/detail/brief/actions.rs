@@ -11,7 +11,7 @@ use super::{NextBrief, briefs};
 use crate::backend::briefs::{Ask, BriefPage, CommentTo};
 use crate::clipboard;
 use crate::detail::Detail;
-use crate::state::{Axis, RowKey, Selection, Tile};
+use crate::state::{RowKey, Selection, Side, Tile};
 use crate::terminal::{Terminal, TerminalId};
 use crate::theme::{Hue, Theme};
 use crate::ui::Text;
@@ -105,7 +105,7 @@ impl Detail {
                     (this.store).update(cx, |store, cx| {
                         let selection = Selection::Terminal(project, id);
                         match tiled {
-                            true => store.pin(Tile::Home, Axis::Across, RowKey::Row(selection), cx),
+                            true => store.pin(Tile::Home, Side::Right, RowKey::Row(selection), cx),
                             false => store.select(Some(selection), cx),
                         }
                     });

@@ -26,7 +26,7 @@ use gpui::{Action, App, AppContext as _, Entity, Window};
 
 use crate::app::{AppView, EqualizeTiles, SelectNext, SelectPrevious, ZoomTile, tile_label};
 use crate::navigator::{SelectFirst, SelectLast};
-use crate::state::{Axis, Selection};
+use crate::state::{Selection, Side};
 
 /// Run the layout command `line`, what follows `layout`.
 pub(super) fn run(line: &str, window: &mut Window, cx: &mut App) -> Result<()> {
@@ -82,16 +82,18 @@ pub(super) fn run(line: &str, window: &mut Window, cx: &mut App) -> Result<()> {
         "split" => {
             let (side, what) = rest
                 .split_once(' ')
-                .context("split takes right or below, then terminal or a row")?;
-            let axis = match side {
-                "right" => Axis::Across,
-                "below" => Axis::Down,
-                _ => bail!("split takes right or below"),
+                .context("split takes right, left, above or below, then terminal or a row")?;
+            let side = match side {
+                "right" => Side::Right,
+                "left" => Side::Left,
+                "above" => Side::Top,
+                "below" => Side::Bottom,
+                _ => bail!("split takes right, left, above or below"),
             };
             let at = app.read(cx).focused_tile(window, cx);
             let store = app.read(cx).store.clone();
             if what.trim() == "terminal" {
-                store.update(cx, |store, cx| store.pin_terminal(at, axis, cx));
+                store.update(cx, |store, cx| store.pin_terminal(at, side, cx));
             } else {
                 let selection = find(&app, what.trim(), cx)?;
                 let (home, pinned) = {
@@ -104,7 +106,7 @@ pub(super) fn run(line: &str, window: &mut Window, cx: &mut App) -> Result<()> {
                     home.as_ref() != Some(&pinned) && !shown,
                     "{what} shows already"
                 );
-                store.update(cx, |store, cx| store.pin(at, axis, pinned, cx));
+                store.update(cx, |store, cx| store.pin(at, side, pinned, cx));
             }
         }
         "close" => {

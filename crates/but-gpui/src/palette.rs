@@ -27,7 +27,7 @@ use crate::navigator::{
 use crate::overlays::backdrop;
 use crate::state::{
     Axis, Notice, ProjectEntry, ProjectId, ProjectTab, RowKey, Section, SectionKind, Selection,
-    SelectionKind, Store, Tile, snack,
+    SelectionKind, Side, Store, Tile, snack,
 };
 use crate::terminal::{NewTerminalWith, TerminalId};
 use crate::theme::{ColorScheme, Shade, Theme};
@@ -1402,16 +1402,16 @@ impl AppView {
 
     /// Divide the tile with the keys along `axis`, giving the new tile a new terminal or what
     /// Go to anything lists that can be pinned and the tiling doesn't show yet, picked here.
-    pub fn split(&mut self, axis: Axis, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn split(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
         let at = self.focused_tile(window, cx);
-        self.split_tile(at, axis, window, cx);
+        self.split_tile(at, side, window, cx);
     }
 
-    /// Pick what shows beside `at` of the selected row's tiling, along `axis`.
+    /// Pick what shows on `side` of `at` of the selected row's tiling.
     pub(crate) fn split_tile(
         &mut self,
         at: Tile,
-        axis: Axis,
+        side: Side,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1422,7 +1422,7 @@ impl AppView {
         let (row, shown) = (store.row_key(&selection), store.pinned());
         let beside = at.clone();
         let new_terminal = Choice::new("New terminal", move |this, _, cx| {
-            (this.store).update(cx, |store, cx| store.pin_terminal(beside, axis, cx))
+            (this.store).update(cx, |store, cx| store.pin_terminal(beside, side, cx))
         })
         .icon(Icon::Terminal)
         .in_selected_project();
@@ -1438,15 +1438,17 @@ impl AppView {
             Some(Choice {
                 goes_to: None,
                 run: Box::new(move |this, _, _, cx| {
-                    (this.store).update(cx, |store, cx| store.pin(at, axis, pinned, cx))
+                    (this.store).update(cx, |store, cx| store.pin(at, side, pinned, cx))
                 }),
                 ..choice
             })
         });
         let choices = std::iter::once(new_terminal).chain(rest).collect();
-        let placeholder = match axis {
-            Axis::Across => "Show to the right",
-            Axis::Down => "Show below",
+        let placeholder = match side {
+            Side::Right => "Show to the right",
+            Side::Left => "Show to the left",
+            Side::Top => "Show above",
+            Side::Bottom => "Show below",
         };
         self.open_picker(None, placeholder, "Show", choices, window, cx);
         if let Some(palette) = &mut self.palette {
@@ -1532,7 +1534,7 @@ impl AppView {
             let (project, checkout, beside) = (project.clone(), checkout.clone(), beside.clone());
             Choice::new(command.clone(), move |this, _, cx| {
                 (this.store).update(cx, |store, cx| match beside {
-                    Some((at, axis)) => store.pin_terminal_running(at, axis, command, cx),
+                    Some((at, axis)) => store.pin_terminal_running(at, axis.into(), command, cx),
                     None => store.open_terminal_running(project, checkout, command, cx),
                 })
             })

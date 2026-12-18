@@ -3367,7 +3367,13 @@ impl Detail {
     /// has others. A pinned page's bar is above its detail.
     pub fn bar_inset(&self, cx: &App) -> f32 {
         let tiled = self.pinned.is_none() && self.store.read(cx).drawn_home().is_some();
-        if tiled { crate::ui::TILE_BAR } else { 0. }
+        // A page's header has its tile's controls; a terminal has a bar for them.
+        let terminal = matches!(self.selection(), Some(Selection::Terminal(..)));
+        if tiled && terminal {
+            crate::ui::TILE_BAR
+        } else {
+            0.
+        }
     }
 
     /// How far the tiles' room sits in from the detail's left: as from its other edges, the
