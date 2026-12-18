@@ -286,13 +286,12 @@ impl Store {
 
         // The watched open, with a watcher; the hidden are read once, so their rows say what's
         // in them as a watched project's do.
-        for id in &open {
-            match self.project(id).map(|entry| entry.expanded) {
-                Some(true) => self.open_project(id, cx),
-                Some(false) => self.load(id, Reload::full(), cx),
-                None => {}
-            }
+        let (watched, hidden): (Vec<_>, Vec<_>) =
+            (open.into_iter()).partition(|id| self.project(id).is_some_and(|entry| entry.expanded));
+        for id in &watched {
+            self.open_project(id, cx);
         }
+        self.read_hidden(hidden, cx);
         if first_load {
             let place = saved::place_to_restore(&restored, |id| {
                 self.project(id).is_some_and(|entry| entry.expanded)
@@ -737,23 +736,53 @@ impl Store {
         .detach();
     }
 
+    /// Read the projects `ids` that nothing has read yet, a few at a time. All at once, a long
+    /// list opens more files than the 256 macOS allows an app by default. One at a time, a slow
+    /// project would hold up the rest.
+    fn read_hidden(&self, ids: Vec<ProjectId>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            futures::stream::iter(ids)
+                .for_each_concurrent(4, |id| {
+                    let read = this.update(cx, |store, cx| {
+                        let unread = (store.project(&id)).is_some_and(|entry| {
+                            entry.workspace.is_none() && entry.error.is_none()
+                        });
+                        unread.then(|| store.load_task(&id, Reload::full(), cx))
+                    });
+                    async move {
+                        if let Ok(Some(read)) = read {
+                            read.await;
+                        }
+                    }
+                })
+                .await;
+        })
+        .detach();
+    }
+
     /// Load `id` again: all of it; or its commits and branches, keeping the files shown but
     /// for those `reload` names; or just those files, on top of the commits shown.
     pub(super) fn load(&mut self, id: &ProjectId, reload: Reload, cx: &mut Context<Self>) {
+        self.load_task(id, reload, cx).detach();
+    }
+
+    /// [`Store::load`], as a task that ends once what it read has landed, or at once when that's
+    /// left to a load or an operation under way.
+    fn load_task(&mut self, id: &ProjectId, reload: Reload, cx: &mut Context<Self>) -> Task<()> {
         // While an operation changes `id`, the reload after it reads this too, and loading
         // now would only queue in front of that one.
         if let Some(running) = self.loads_wait_on(id) {
             running.deferred.merge(reload);
-            return;
+            return Task::ready(());
         }
         let Some(entry) = self.project_mut(id) else {
             self.reloads_finished(id);
             self.settled(id, cx);
-            return;
+            return Task::ready(());
         };
         if entry.loading {
             entry.queued.get_or_insert_default().merge(reload);
-            return;
+            return Task::ready(());
         }
         entry.loading = true;
         // Only a project with nothing loaded yet shows that it's loading, so other loads start
@@ -831,7 +860,6 @@ impl Store {
             })
             .ok();
         })
-        .detach();
     }
 
     /// Read what `id`'s uncommitted hunks build on as it's loaded now, once a read running
