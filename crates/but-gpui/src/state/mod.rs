@@ -651,7 +651,8 @@ pub fn snack(store: &Entity<Store>, message: impl Into<SharedString>, cx: &mut A
 
 impl Store {
     /// Projects listed and nothing loading or mutating, for the dev script's timings.
-    /// Nothing waits without something running: queued loads wait on a load in flight.
+    /// Queued loads wait on a load in flight, but hidden projects waiting to be read at launch
+    /// don't count.
     #[cfg(feature = "dev-script")]
     pub fn is_settled(&self) -> bool {
         self.projects_loaded && self.running.is_empty() && self.projects.iter().all(|p| !p.loading)
