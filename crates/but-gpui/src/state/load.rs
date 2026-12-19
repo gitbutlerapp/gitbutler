@@ -37,6 +37,11 @@ pub(super) struct Reload {
     main: bool,
     /// These linked worktrees' files.
     linked: HashSet<bstr::BString>,
+    /// Linked status reads left over from the previous pass. These can wait for an
+    /// operation's own reload to land without holding its optimistic changes open.
+    background: HashSet<bstr::BString>,
+    /// An earlier pass gave way to a visible edit. Let one pending checkout through.
+    make_progress: bool,
 }
 
 /// What asked for a project by its folder.
@@ -84,6 +89,24 @@ impl Reload {
         }
     }
 
+    /// Reconsider pending names against the next listing. A full read replaces the list,
+    /// and a mutation only waits for the checkouts it actually touched.
+    fn schedule_background(&mut self, settling: bool) -> Option<Reload> {
+        let mut background = std::mem::take(&mut self.background);
+        if self.full {
+            return None;
+        }
+        if !settling {
+            self.linked.extend(background);
+            return None;
+        }
+        background.retain(|name| !self.linked.contains(name));
+        (!background.is_empty()).then(|| Reload {
+            background,
+            ..Reload::default()
+        })
+    }
+
     pub(super) fn merge(&mut self, other: Reload) {
         self.full |= other.full;
         self.refresh_status |= other.refresh_status;
@@ -91,6 +114,8 @@ impl Reload {
         self.commits |= other.commits;
         self.main |= other.main;
         self.linked.extend(other.linked);
+        self.background.extend(other.background);
+        self.make_progress |= other.make_progress;
     }
 }
 
@@ -779,28 +804,43 @@ impl Store {
 
     /// [`Store::load`], as a task that ends once what it read has landed, or at once when that's
     /// left to a load or an operation under way.
-    fn load_task(&mut self, id: &ProjectId, reload: Reload, cx: &mut Context<Self>) -> Task<()> {
+    fn load_task(
+        &mut self,
+        id: &ProjectId,
+        mut reload: Reload,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
         // While an operation changes `id`, the reload after it reads this too, and loading
         // now would only queue in front of that one.
         if let Some(running) = self.loads_wait_on(id) {
             running.deferred.merge(reload);
             return Task::ready(());
         }
+        if let Some(entry) = self.project_mut(id)
+            && entry.loading
+        {
+            entry.queued.get_or_insert_default().merge(reload);
+            return Task::ready(());
+        }
+        let selected = self
+            .selection
+            .as_ref()
+            .filter(|s| s.project() == id)
+            .and_then(|selection| self.checkout_of(selection));
         let status_changes = if reload.refresh_status {
             None
         } else {
             self.status_changes(id)
         };
+        // Take the operations only once their status scopes have been collected.
+        let settles = self.reloads_finished(id);
         let Some(entry) = self.project_mut(id) else {
-            self.reloads_finished(id);
             self.settled(id, cx);
             return Task::ready(());
         };
-        if entry.loading {
-            entry.queued.get_or_insert_default().merge(reload);
-            return Task::ready(());
-        }
         entry.loading = true;
+        let continuing = !reload.background.is_empty();
+        entry.queued = reload.schedule_background(settles);
         // Only a project with nothing loaded yet shows that it's loading, so other loads start
         // without a redraw.
         if entry.workspace.is_none() {
@@ -808,11 +848,10 @@ impl Store {
         }
         // A failed load may already have consumed coverage for any checkout. Rebuild
         // from the current snapshots before reusing rows from the workspace again.
-        let (shown, kept) = match entry
-            .workspace
-            .as_ref()
-            .filter(|_| !reload.full && entry.error.is_none())
-        {
+        let (shown, kept) = match entry.workspace.as_ref() {
+            Some(shown) if reload.full || entry.error.is_some() => {
+                (None, backend::Kept::refresh_all(shown))
+            }
             Some(shown) if reload.commits => (
                 None,
                 backend::Kept::from(shown, reload.main, &reload.linked),
@@ -820,24 +859,35 @@ impl Store {
             shown => (shown.cloned(), backend::Kept::default()),
         };
         let path = entry.project.path.clone();
-        let status = entry
-            .watcher
-            .as_ref()
-            .map(|watcher| watcher.status_requests(status_changes, reload.rescan));
+        let mut status = entry.watcher.as_ref().map(|watcher| {
+            if !settles && (!reload.refresh_status || reload.rescan) {
+                watcher.incremental_status(selected, reload.rescan, reload.make_progress)
+            } else {
+                watcher.status_requests(status_changes, reload.rescan)
+            }
+        });
         let id = id.clone();
-        // Started after the mutation finished, so it sees what the mutation did.
-        let settles = self.reloads_finished(&id);
+        // The main checkout's hunk locks do not change as the navigator fills in.
+        let read_locks = shown.is_none() || reload.main;
         cx.spawn(async move |this, cx| {
             let folder = path.clone();
-            let result = backend::run(move || match shown {
-                Some(shown) => backend::reload_uncommitted_with_status(
-                    &path,
-                    shown,
-                    reload.main,
-                    &reload.linked,
-                    status,
-                ),
-                None => backend::load_workspace_with_status(&path, kept, status),
+            let result = backend::run(move || {
+                let workspace = match shown {
+                    Some(shown) => backend::reload_uncommitted_with_status(
+                        &path,
+                        shown,
+                        reload.main,
+                        &reload.linked,
+                        status.as_mut(),
+                    ),
+                    None => backend::load_workspace_with_status(&path, kept, status.as_mut()),
+                }?;
+                let mut next = Reload::default();
+                if let Some(status) = status {
+                    next.make_progress = continuing && status.yielded_to_foreground();
+                    next.background = status.remaining();
+                }
+                Ok((workspace, next))
             })
             .await;
             let failure = backend::load_failure(folder, result.as_ref().err()).await;
@@ -853,12 +903,22 @@ impl Store {
                     return;
                 };
                 entry.loading = false;
-                let queued = entry.queued.take();
+                let mut queued = entry.queued.take();
                 let first_read = entry.workspace.is_none();
                 match result {
-                    Ok(workspace) => {
+                    Ok((workspace, pending)) => {
+                        if entry.watcher.is_some() && !pending.background.is_empty() {
+                            let next = if store.hidden {
+                                store.unseen.entry(id.clone()).or_default()
+                            } else {
+                                queued.get_or_insert_default()
+                            };
+                            next.merge(pending);
+                        }
                         store.workspace_loaded(&id, workspace, fresh, cx);
-                        store.read_locks(&id, cx);
+                        if read_locks {
+                            store.read_locks(&id, cx);
+                        }
                     }
                     Err(err) => entry.failed(&err, failure),
                 }
@@ -1480,6 +1540,31 @@ mod tests {
                 vec![crate::backend::Checkout::Main]
             ),]),
             "an Uncommitted pane stays open in its split when the navigator switches layouts"
+        );
+    }
+
+    #[test]
+    fn a_mutation_settles_before_unrelated_background_reads() {
+        use crate::backend::Checkout;
+        let mut reload = super::Reload::files(Checkout::Linked("active".into()));
+        reload.merge(super::Reload {
+            background: ["active".into(), "later".into()].into(),
+            ..Default::default()
+        });
+        let mut next = reload.schedule_background(true).unwrap();
+        assert_eq!(
+            reload.linked,
+            ["active".into()].into(),
+            "only the edited checkout holds the overlay open"
+        );
+        assert!(
+            next.schedule_background(false).is_none(),
+            "the next pass resumes background work"
+        );
+        assert_eq!(
+            next.linked,
+            ["later".into()].into(),
+            "the operation already refreshed the active checkout"
         );
     }
 

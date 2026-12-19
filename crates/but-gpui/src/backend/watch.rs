@@ -4,6 +4,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use anyhow::Result;
@@ -36,9 +37,56 @@ pub struct StatusResponse {
 pub struct StatusRequests {
     requests: mpsc::UnboundedSender<Request>,
     changes: Option<HashMap<Checkout, Changes>>,
+    batch: Option<Batch>,
+}
+
+/// Limit time spent scanning other checkouts before the store can publish results and
+/// reconsider demand. No timer wakes the monitor or delays an individual status request.
+struct Batch {
+    foreground: HashSet<bstr::BString>,
+    started: Option<Instant>,
+    make_progress: bool,
+    remaining: HashSet<bstr::BString>,
 }
 
 impl StatusRequests {
+    pub(super) fn requested_in_foreground(&self, linked: &HashSet<bstr::BString>) -> bool {
+        self.batch
+            .as_ref()
+            .is_some_and(|batch| !batch.foreground.is_disjoint(linked))
+    }
+
+    /// Publish the graph and visible edits first. Under continuous foreground activity,
+    /// allow one background read on the next pass so the navigator still catches up.
+    pub(super) fn defer(&mut self, name: &bstr::BStr, foreground_only: bool) -> bool {
+        let Some(batch) = &mut self.batch else {
+            return false;
+        };
+        if batch.foreground.contains(name) {
+            return false;
+        }
+        if (foreground_only && (!batch.make_progress || batch.started.is_some()))
+            || batch
+                .started
+                .is_some_and(|start| start.elapsed() >= Duration::from_millis(32))
+        {
+            batch.remaining.insert(name.to_owned());
+            return true;
+        }
+        batch.started.get_or_insert_with(Instant::now);
+        false
+    }
+
+    pub fn yielded_to_foreground(&self) -> bool {
+        self.batch
+            .as_ref()
+            .is_some_and(|batch| batch.started.is_none() && !batch.remaining.is_empty())
+    }
+
+    pub fn remaining(self) -> HashSet<bstr::BString> {
+        self.batch.map(|batch| batch.remaining).unwrap_or_default()
+    }
+
     pub(super) fn snapshot(&self, checkout: &Checkout) -> Option<StatusResponse> {
         let refresh = match &self.changes {
             Some(changes) => changes
@@ -102,6 +150,30 @@ impl Watcher {
         true
     }
 
+    /// The navigator can fill in after the selected checkout and open Uncommitted panes.
+    /// Only use this for reads driven by Gix. An operation's explicit writes belong in
+    /// the load that settles it, even if its checkout isn't visible.
+    pub fn incremental_status(
+        &self,
+        selected: Option<Checkout>,
+        rescan: bool,
+        make_progress: bool,
+    ) -> StatusRequests {
+        let mut status = self.status_requests(Some(HashMap::new()), rescan);
+        status.batch = Some(Batch {
+            foreground: self
+                .checkouts
+                .iter()
+                .chain(selected.iter())
+                .filter_map(|checkout| checkout.linked().map(ToOwned::to_owned))
+                .collect(),
+            started: None,
+            make_progress,
+            remaining: HashSet::new(),
+        });
+        status
+    }
+
     /// Prepare the monitor once for this load. `None` requests full snapshots.
     pub fn status_requests(
         &self,
@@ -121,6 +193,7 @@ impl Watcher {
         StatusRequests {
             requests: self.requests.clone(),
             changes,
+            batch: None,
         }
     }
 }
@@ -252,6 +325,117 @@ mod tests {
     use super::*;
 
     #[test]
+    fn visible_edits_land_before_the_rest_of_a_linked_worktree_load() {
+        use super::super::{
+            Kept, lane_tests::linked_workspace, load_workspace_with_status,
+            reload_uncommitted_with_status,
+        };
+
+        linked_workspace(|path| {
+            let repo = gix::open(path).unwrap();
+            for proxy in repo.worktrees().unwrap() {
+                std::fs::write(proxy.base().unwrap().join("dirty"), "linked").unwrap();
+            }
+            // A closed channel falls back to direct reads, keeping the scheduling test
+            // independent of the native event stream and the speed of the filesystem.
+            let (requests, _) = mpsc::unbounded_channel();
+            let selected = Checkout::Linked("wt-top".into());
+            let pinned = Checkout::Linked("wt-stacked".into());
+            let watcher = Watcher {
+                requests,
+                checkouts: HashSet::from([pinned.clone()]),
+            };
+            let mut first = watcher.incremental_status(Some(selected.clone()), false, false);
+            let shown =
+                load_workspace_with_status(path, Kept::default(), Some(&mut first)).unwrap();
+            for checkout in [&selected, &pinned] {
+                assert!(
+                    shown
+                        .uncommitted_in(checkout)
+                        .unwrap()
+                        .iter()
+                        .any(|file| file.path == "dirty"),
+                    "the selection and its split have status when the graph lands"
+                );
+            }
+            let pending = first.remaining();
+            assert_eq!(
+                pending,
+                HashSet::from(["wt".into()]),
+                "only the unshown checkout waits"
+            );
+            std::fs::write(path.join("visible"), "edited").unwrap();
+            let mut edit = watcher.incremental_status(Some(Checkout::Main), false, false);
+            let shown =
+                reload_uncommitted_with_status(path, shown, true, &pending, Some(&mut edit))
+                    .unwrap();
+            assert!(
+                shown.uncommitted.iter().any(|file| file.path == "visible"),
+                "the main edit is visible before the backlog drains"
+            );
+            assert_eq!(
+                edit.remaining(),
+                pending,
+                "the main edit doesn't wait for another checkout"
+            );
+
+            let mut rest = watcher.incremental_status(None, false, false);
+            let shown =
+                reload_uncommitted_with_status(path, shown, false, &pending, Some(&mut rest))
+                    .unwrap();
+            assert!(
+                rest.remaining().is_empty(),
+                "a background pass always makes progress"
+            );
+            assert!(
+                shown
+                    .worktrees
+                    .iter()
+                    .all(|w| w.uncommitted.iter().any(|file| file.path == "dirty")),
+                "finishing the navigator preserves the visible results"
+            );
+        });
+    }
+
+    #[test]
+    fn a_slow_checkout_yields_to_new_demand_without_sleeping() {
+        let (requests, _) = mpsc::unbounded_channel();
+        let watcher = Watcher {
+            requests,
+            checkouts: HashSet::new(),
+        };
+        let mut batch = watcher.incremental_status(None, false, false);
+        assert!(
+            !batch.defer("first".into(), false),
+            "even a slow batch starts one read"
+        );
+        batch.batch.as_mut().unwrap().started = Some(Instant::now() - Duration::from_secs(1));
+        assert!(
+            batch.defer("second".into(), false),
+            "the elapsed budget ends the batch"
+        );
+        let mut next =
+            watcher.incremental_status(Some(Checkout::Linked("second".into())), false, false);
+        assert!(
+            !next.defer("second".into(), true),
+            "a newly selected checkout now has priority"
+        );
+        assert!(
+            next.defer("third".into(), true),
+            "other work waits for the visible edit"
+        );
+        let mut busy = watcher.incremental_status(None, false, next.yielded_to_foreground());
+        assert!(
+            !busy.defer("third".into(), true),
+            "another edit can't starve the waiting checkout"
+        );
+        assert!(
+            busy.defer("fourth".into(), true),
+            "only one background read gets through during a burst"
+        );
+    }
+
+    #[test]
     fn a_full_workspace_load_prepares_subscriptions_once() {
         for rescan in [false, true] {
             let (requests, mut received) = mpsc::unbounded_channel();
@@ -291,6 +475,7 @@ mod tests {
         let (requests, mut received) = mpsc::unbounded_channel();
         let status = StatusRequests {
             requests,
+            batch: None,
             changes: Some(HashMap::from([(
                 linked.clone(),
                 Changes {
@@ -342,7 +527,7 @@ mod tests {
             path: &Path,
             shown: Workspace,
             checkout: &Checkout,
-            status: StatusRequests,
+            mut status: StatusRequests,
         ) -> Workspace {
             tokio::time::timeout(Duration::from_secs(10), async {
                 while let Some((change, changed, _)) = received.recv().await {
@@ -361,7 +546,7 @@ mod tests {
                 Checkout::Linked(name) => HashSet::from([name.clone()]),
             };
             super::super::run(move || {
-                reload_uncommitted_with_status(&path, shown, main, &linked, Some(status))
+                reload_uncommitted_with_status(&path, shown, main, &linked, Some(&mut status))
             })
             .await
             .expect("file invalidations reload the navigator's uncommitted rows")
@@ -409,10 +594,10 @@ mod tests {
                 while let Ok(Some(_)) =
                     tokio::time::timeout(Duration::from_millis(300), received.recv()).await
                 {}
-                let initial = watcher.status_requests(Some(HashMap::new()), false);
+                let mut initial = watcher.status_requests(Some(HashMap::new()), false);
                 let folder = path.to_owned();
                 let mut shown = super::super::run(move || {
-                    load_workspace_with_status(&folder, Kept::default(), Some(initial))
+                    load_workspace_with_status(&folder, Kept::default(), Some(&mut initial))
                 })
                 .await
                 .expect("the first workspace load can request status for both checkouts");

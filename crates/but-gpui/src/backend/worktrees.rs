@@ -23,12 +23,13 @@ type Listing = (Vec<Worktree>, Vec<(BString, Option<super::FullName>)>);
 pub(super) fn linked(
     ctx: &Context,
     kept: &mut HashMap<BString, KeptWorktree>,
-    status: Option<&super::watch::StatusRequests>,
+    mut status: Option<&mut super::watch::StatusRequests>,
 ) -> Result<Listing> {
     let listing = {
         let guard = ctx.shared_worktree_access();
         but_api::worktrees::worktrees_list_with_perm(ctx, guard.read_permission())?
     };
+    let bulk = listing.active.len() > 1;
     let active = (listing.active.into_iter())
         .filter_map(|listed| {
             let name = listed.name;
@@ -37,12 +38,21 @@ pub(super) fn linked(
             // What Git is partway through is cheap to read, and changes without the files.
             let files = match kept.remove(&name) {
                 Some(previous) if !previous.refresh && previous.tree == tree => previous,
+                previous
+                    if status
+                        .as_deref_mut()
+                        .is_some_and(|requests| requests.defer(name.as_ref(), bulk)) =>
+                {
+                    previous.unwrap_or_default()
+                }
                 previous => read(
                     &checkout,
                     name.as_ref(),
                     tree,
                     previous.unwrap_or_default(),
-                    status.and_then(|requests| requests.snapshot(&Checkout::Linked(name.clone()))),
+                    status
+                        .as_deref()
+                        .and_then(|requests| requests.snapshot(&Checkout::Linked(name.clone()))),
                 ),
             };
             Some(Worktree {
@@ -84,26 +94,31 @@ pub fn reload_uncommitted_with_status(
     mut shown: Workspace,
     main: bool,
     linked: &HashSet<BString>,
-    status: Option<super::watch::StatusRequests>,
+    mut status: Option<&mut super::watch::StatusRequests>,
 ) -> Result<Workspace> {
     let started = std::time::Instant::now();
     let ctx = open(path)?;
     let repo = ctx.repo.get()?;
-    let request = |checkout: &Checkout| {
-        status
-            .as_ref()
-            .and_then(|requests| requests.snapshot(checkout))
-    };
     if main {
         (shown.uncommitted, shown.from_snapshot) = super::worktree_files_requested(
             &repo,
             shown.from_snapshot.then_some(&shown.uncommitted),
-            request(&Checkout::Main),
+            status
+                .as_deref()
+                .and_then(|requests| requests.snapshot(&Checkout::Main)),
         )?;
         shown.tree = head_tree(&repo);
     }
+    let foreground_only = main
+        || status
+            .as_deref()
+            .is_some_and(|requests| requests.requested_in_foreground(linked));
     shown.worktrees.retain_mut(|worktree| {
-        if !linked.contains(&worktree.name) {
+        if !linked.contains(&worktree.name)
+            || status
+                .as_deref_mut()
+                .is_some_and(|requests| requests.defer(worktree.name.as_ref(), foreground_only))
+        {
             return true;
         }
         let Some(checkout) = opened(&ctx, worktree.name.as_ref()) else {
@@ -120,7 +135,9 @@ pub fn reload_uncommitted_with_status(
             worktree.name.as_ref(),
             head_tree(&checkout),
             previous,
-            request(&Checkout::Linked(worktree.name.clone())),
+            status
+                .as_deref()
+                .and_then(|requests| requests.snapshot(&Checkout::Linked(worktree.name.clone()))),
         );
         worktree.uncommitted = files.files;
         worktree.from_snapshot = files.from_snapshot;

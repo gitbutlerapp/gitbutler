@@ -319,6 +319,15 @@ struct KeptWorktree {
 }
 
 impl Kept {
+    /// Keep the last linked rows visible until their turn in a full reload. A previous
+    /// read may have consumed coverage even when it failed, so rebuild from each snapshot.
+    pub fn refresh_all(shown: &Workspace) -> Self {
+        Self {
+            main: None,
+            linked: Self::linked(shown, None),
+        }
+    }
+
     /// Request status for the named checkouts and any whose HEAD tree moved.
     pub fn from(shown: &Workspace, main: bool, linked: &HashSet<bstr::BString>) -> Self {
         Self {
@@ -328,20 +337,27 @@ impl Kept {
                 from_snapshot: shown.from_snapshot,
                 refresh: main,
             }),
-            linked: (shown.worktrees.iter())
-                .map(|w| {
-                    (
-                        w.name.clone(),
-                        KeptWorktree {
-                            files: w.uncommitted.clone(),
-                            tree: w.tree,
-                            from_snapshot: w.from_snapshot,
-                            refresh: linked.contains(&w.name),
-                        },
-                    )
-                })
-                .collect(),
+            linked: Self::linked(shown, Some(linked)),
         }
+    }
+
+    fn linked(
+        shown: &Workspace,
+        refresh: Option<&HashSet<bstr::BString>>,
+    ) -> HashMap<bstr::BString, KeptWorktree> {
+        shown
+            .worktrees
+            .iter()
+            .map(|w| {
+                let kept = KeptWorktree {
+                    files: w.uncommitted.clone(),
+                    tree: w.tree,
+                    from_snapshot: refresh.is_some() && w.from_snapshot,
+                    refresh: refresh.is_none_or(|names| names.contains(&w.name)),
+                };
+                (w.name.clone(), kept)
+            })
+            .collect()
     }
 }
 
@@ -360,7 +376,7 @@ pub fn load_workspace(path: &Path, kept: Kept) -> Result<Workspace> {
 pub fn load_workspace_with_status(
     path: &Path,
     kept: Kept,
-    status: Option<watch::StatusRequests>,
+    status: Option<&mut watch::StatusRequests>,
 ) -> Result<Workspace> {
     let started = std::time::Instant::now();
     let ctx = open(path)?;
@@ -376,8 +392,8 @@ pub fn load_workspace_with_status(
     // The uncommitted files and the refs are read beside the workspace's graph, which takes
     // longest, rather than before it: on a large repository, cold from disk, they take
     // hundreds of milliseconds.
-    let status = status.as_ref();
     let (side, view) = std::thread::scope(|scope| -> Result<_> {
+        let status = status.as_deref();
         let side = std::thread::Builder::new()
             .stack_size(16 << 20)
             .spawn_scoped(scope, move || -> Result<_> {
