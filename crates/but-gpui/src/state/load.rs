@@ -3,7 +3,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{Context, SharedString, Task, WindowId};
@@ -109,25 +108,13 @@ impl Store {
         }
     }
 
-    /// Load the projects whose watchers saw changes, a burst at a time.
+    /// Coalesce available watcher events and reload affected projects.
     pub(super) fn reload_on_change(
         mut changed: mpsc::UnboundedReceiver<Change>,
         cx: &mut Context<Self>,
     ) -> Task<()> {
         cx.spawn(async move |this, cx| {
-            // Keep bursts bounded; rename detection can still require a full worktree scan.
-            // A change after a quiet spell shows at once.
-            const MIN_INTERVAL: Duration = Duration::from_millis(1000);
-            let mut last: Option<Instant> = None;
             while let Some(first) = changed.next().await {
-                // Watchers fire in bursts; let a burst settle before reloading.
-                let throttle = last.map_or(Duration::ZERO, |at| {
-                    MIN_INTERVAL.saturating_sub(at.elapsed())
-                });
-                cx.background_executor()
-                    .timer(throttle.max(Duration::from_millis(60)))
-                    .await;
-                last = Some(Instant::now());
                 let mut events = vec![first];
                 while let Ok(event) = changed.try_recv() {
                     events.push(event);
@@ -819,8 +806,13 @@ impl Store {
         if entry.workspace.is_none() {
             cx.notify();
         }
-        // Loads of one project don't overlap, so what's shown is still current.
-        let (shown, kept) = match entry.workspace.as_ref().filter(|_| !reload.full) {
+        // A failed load may already have consumed coverage for any checkout. Rebuild
+        // from the current snapshots before reusing rows from the workspace again.
+        let (shown, kept) = match entry
+            .workspace
+            .as_ref()
+            .filter(|_| !reload.full && entry.error.is_none())
+        {
             Some(shown) if reload.commits => (
                 None,
                 backend::Kept::from(shown, reload.main, &reload.linked),

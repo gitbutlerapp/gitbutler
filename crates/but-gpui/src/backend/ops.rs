@@ -3879,7 +3879,7 @@ feature: CreateCommit on gitbutler/workspace; undid Created commit: on feature, 
         let file = dir.path().join("file");
         std::fs::write(&file, "one\ntwo\n").unwrap();
         let repo = gix::open(dir.path()).unwrap();
-        let first = crate::backend::worktree_files(&repo, &[]).unwrap();
+        let first = crate::backend::worktree_files(&repo).unwrap();
         assert_eq!(first[0].lines, Some((1, 0)), "one line added");
 
         // Its time set back after the write, as `cp -p` or a coarse timestamp leaves it.
@@ -3888,11 +3888,12 @@ feature: CreateCommit on gitbutler/workspace; undid Created commit: on feature, 
         (std::fs::File::options().write(true).open(&file).unwrap())
             .set_modified(at)
             .unwrap();
-        let second = crate::backend::worktree_files(&repo, &first).unwrap();
+        let (second, _) =
+            crate::backend::worktree_files_requested(&repo, Some(&first), None).unwrap();
         assert_eq!(
             second[0].lines,
             Some((2, 0)),
-            "its size moved, so the lines are counted again rather than kept"
+            "a direct status read counts the lines again"
         );
         let err = super::refuse_changed(&repo, &[Selected::whole(&first[0])], true).unwrap_err();
         assert!(

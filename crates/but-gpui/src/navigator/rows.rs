@@ -1588,6 +1588,7 @@ mod active_first_tests {
             path: name.into(),
             branch: None,
             uncommitted: Vec::new(),
+            from_snapshot: false,
             git_operation: None,
             tree: None,
             updated_at,

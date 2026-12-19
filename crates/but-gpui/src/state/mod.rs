@@ -1790,6 +1790,7 @@ mod tests {
                 path: "/work/agent".into(),
                 branch: None,
                 uncommitted: Vec::new(),
+                from_snapshot: false,
                 git_operation: None,
                 tree: None,
                 updated_at: None,

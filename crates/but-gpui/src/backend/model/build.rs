@@ -48,6 +48,7 @@ pub(crate) fn workspace(stacks: Vec<Vec<Branch>>, linked: Vec<Lane>) -> Workspac
             path: format!("/{name}").into(),
             branch: None,
             uncommitted: Vec::new(),
+            from_snapshot: false,
             git_operation: None,
             tree: None,
             updated_at: None,
