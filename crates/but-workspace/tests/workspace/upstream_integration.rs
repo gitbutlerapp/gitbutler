@@ -1919,6 +1919,160 @@ fn worktree_is_rebased_when_the_checked_out_local_target_is_already_up_to_date()
     Ok(())
 }
 
+fn commit_file(repo: &gix::Repository, name: &str) {
+    let file = repo.workdir().expect("non-bare").join(name);
+    std::fs::write(file, name).expect("can write");
+    git(repo).args(["add", name]).run();
+    git(repo).args(["commit", "-m", name]).run();
+}
+
+/// Rebase everything on top of `bottoms`, in the checkout and in linked worktrees, onto the target.
+fn rebase_with_worktrees(
+    repo: &gix::Repository,
+    meta: &mut but_meta::VirtualBranchesMetadata,
+    db: &mut but_db::DbHandle,
+    old_target: gix::ObjectId,
+    bottoms: [&str; 2],
+) -> Result<String> {
+    db.worktree_meta_mut().mark_adopted()?;
+    let project_meta = target_project_meta("refs/heads/main", old_target)?;
+    let mut workspace = but_testsupport::graph_from_head(
+        repo,
+        meta,
+        project_meta.clone(),
+        db,
+        Options {
+            worktrees: true,
+            ..Options::limited()
+        },
+    )?
+    .into_workspace()?;
+    let updates = bottoms
+        .into_iter()
+        .map(|bottom| {
+            Ok(BottomUpdate {
+                kind: BottomUpdateKind::Rebase,
+                selector: RelativeTo::Commit(repo.rev_parse_single(bottom)?.detach()),
+            })
+        })
+        .collect::<Result<_>>()?;
+    let but_workspace::IntegrateUpstreamOutcome { rebase, .. } =
+        integrate_upstream(&mut workspace, meta, project_meta, repo, db, updates)?;
+    rebase.materialize(Default::default())?;
+    Ok(visualize_commit_graph_all(repo)?)
+}
+
+#[test]
+fn branch_that_merged_the_local_target_is_rebased_while_a_worktree_builds_on_it() -> Result<()> {
+    let (tmp, repo, mut meta, mut db, _) = checked_out_local_target_workspace()?;
+    let old_target = repo.rev_parse_single("main")?.detach();
+    git(&repo).args(["checkout", "-b", "topic"]).run();
+    commit_file(&repo, "topic");
+
+    // `main` follows the target for a while, and gets merged.
+    git(&repo).args(["checkout", "main"]).run();
+    git(&repo).args(["merge", "--ff-only", "origin/main"]).run();
+    commit_file(&repo, "three");
+    let worktree = tmp.path().join("wt");
+    git(&repo)
+        .args(["worktree", "add", "-b", "feature"])
+        .arg(&worktree)
+        .run();
+    let worktree = open_repo(&worktree)?;
+    commit_file(&worktree, "feature");
+    git(&repo).args(["checkout", "--detach"]).run();
+    commit_file(&repo, "four");
+    git(&repo)
+        .args(["update-ref", "refs/remotes/origin/main", "HEAD"])
+        .run();
+    git(&repo).args(["checkout", "topic"]).run();
+    git(&repo).args(["merge", "-m", "merge main", "main"]).run();
+
+    // The lowest commits above the old target, the second one through `feature` and `main`.
+    let graph = rebase_with_worktrees(
+        &repo,
+        &mut meta,
+        &mut db,
+        old_target,
+        ["topic^", "feature~2"],
+    )?;
+    snapbox::assert_data_eq!(
+        graph,
+        snapbox::str![[r#"
+* 0d925af (feature) feature
+| *   cb2ac1b (HEAD -> topic) merge main
+| |\  
+| |/  
+|/|   
+| * cd54d8b topic
+|/  
+* 690e074 (origin/main) four
+* 0b7a327 (main) three
+* 7f27508 add two
+* b0898fa add one
+
+"#]]
+        .raw()
+    );
+    Ok(())
+}
+
+#[test]
+fn worktree_that_merged_a_landed_branch_is_rebased_while_another_builds_on_that_branch()
+-> Result<()> {
+    let (tmp, repo, mut meta, mut db, _) = checked_out_local_target_workspace()?;
+    let old_target = repo.rev_parse_single("main")?.detach();
+    git(&repo).args(["checkout", "-b", "side"]).run();
+    commit_file(&repo, "side");
+    git(&repo)
+        .args(["checkout", "--detach", "origin/main"])
+        .run();
+    git(&repo).args(["merge", "-m", "merge side", "side"]).run();
+    git(&repo)
+        .args(["update-ref", "refs/remotes/origin/main", "HEAD"])
+        .run();
+    git(&repo).args(["checkout", "main"]).run();
+
+    // The worktrees are in name order, so `side` is in the lane of `a`, and `b` forks off below it.
+    let add_worktree = |name: &str, start: &str| -> Result<gix::Repository> {
+        let dir = tmp.path().join(name);
+        git(&repo)
+            .args(["worktree", "add", "-b", name])
+            .arg(&dir)
+            .arg(start)
+            .run();
+        open_repo(&dir)
+    };
+    // The merge has a change of its own, or it would be dropped along with `side`.
+    let a = add_worktree("a", "main")?;
+    git(&a)
+        .args(["merge", "--no-ff", "--no-commit", "side"])
+        .run();
+    commit_file(&a, "merge side into a");
+    let b = add_worktree("b", "side")?;
+    commit_file(&b, "one-b");
+
+    let graph = rebase_with_worktrees(&repo, &mut meta, &mut db, old_target, ["a", "side"])?;
+    snapbox::assert_data_eq!(
+        graph,
+        snapbox::str![[r#"
+* 3707a28 (a) merge side into a
+|\
+| * 5dd0e8b (b) one-b
+|/  
+*   81f44d5 (HEAD -> main, origin/main) merge side
+|\  
+| * 04218d0 side
+* | 7f27508 add two
+|/  
+* b0898fa add one
+
+"#]]
+        .raw()
+    );
+    Ok(())
+}
+
 /// Check out a new branch `topic`, let `make_commits` commit files there by name, put the commits
 /// in `upstream` on the target as a single commit each, and rebase `topic` onto that target.
 fn graph_of_partially_integrated_topic(

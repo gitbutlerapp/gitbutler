@@ -675,6 +675,45 @@ fn includes_extra_refs_in_editor_creation() -> Result<()> {
     Ok(())
 }
 
+/// The second parent of a merge is its second parent even if it leads to a branch whose commit is
+/// in another segment, as happens once a worktree has commits on top of that branch.
+#[test]
+fn merged_branch_that_a_worktree_builds_on_stays_the_second_parent() -> Result<()> {
+    let (repo, tmpdir, mut meta, mut db) = fixture_writable("merge-in-the-middle")?;
+    let worktree = tmpdir.path().join("wt");
+    git(&repo)
+        .args(["worktree", "add", "-b", "on-top-of-B"])
+        .arg(&worktree)
+        .arg("B")
+        .run();
+    git(&gix::open(&worktree)?)
+        .args(["commit", "--allow-empty", "-m", "worktree commit"])
+        .run();
+    db.worktree_meta_mut().mark_adopted()?;
+
+    let graph = but_testsupport::graph_from_head(
+        &repo,
+        &*meta,
+        Default::default(),
+        &mut db,
+        but_graph::init::Options {
+            worktrees: true,
+            ..standard_options()
+        },
+    )?
+    .validated()?;
+    let mut ws = graph.into_workspace()?;
+    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+
+    let merge = editor.select_commit(repo.rev_parse_single("with-inner-merge~1")?.detach())?;
+    let first = editor.select_reference("refs/heads/A".try_into()?)?;
+    let second = editor.select_reference("refs/heads/B".try_into()?)?;
+    assert_eq!(editor.remove_edges(merge, first)?, [0]);
+    assert_eq!(editor.remove_edges(merge, second)?, [1]);
+
+    Ok(())
+}
+
 /// When the first parent of a merge has an earlier committer timestamp
 /// than the second parent, the but-graph traversal queue sort processes
 /// the second parent first. This causes edges to be created in an order
