@@ -1860,6 +1860,275 @@ fn checked_out_local_target_follows_the_target() -> Result<()> {
 }
 
 #[test]
+fn worktree_is_rebased_when_the_checked_out_local_target_is_already_up_to_date() -> Result<()> {
+    let (tmp, repo, mut meta, mut db, _) = checked_out_local_target_workspace()?;
+    let old_target = repo.rev_parse_single("main")?.detach();
+    let target_tip = repo.rev_parse_single("origin/main")?.detach();
+    let worktree = tmp.path().join("wt");
+    git(&repo)
+        .args(["worktree", "add", "-b", "feature"])
+        .arg(&worktree)
+        .run();
+    let worktree = open_repo(&worktree)?;
+    git(&worktree)
+        .args(["commit", "--allow-empty", "-m", "feature work"])
+        .run();
+    // As with a plain `git pull`, which leaves the stored target commit behind.
+    git(&repo).args(["merge", "--ff-only", "origin/main"]).run();
+    db.worktree_meta_mut().mark_adopted()?;
+
+    let project_meta = target_project_meta("refs/heads/main", old_target)?;
+    let mut workspace = but_testsupport::graph_from_head(
+        &repo,
+        &meta,
+        project_meta.clone(),
+        &mut db,
+        Options {
+            worktrees: true,
+            ..Options::limited()
+        },
+    )?
+    .into_workspace()?;
+    let but_workspace::IntegrateUpstreamOutcome { rebase, .. } = integrate_upstream(
+        &mut workspace,
+        &mut meta,
+        project_meta,
+        &repo,
+        &mut db,
+        // `main`'s new commit is above the old target, so callers pass an update for it too.
+        // Without that one `main` isn't moved, and the worktree keeps its history anyway.
+        [target_tip, worktree.head_id()?.detach()]
+            .map(|bottom| BottomUpdate {
+                kind: BottomUpdateKind::Rebase,
+                selector: RelativeTo::Commit(bottom),
+            })
+            .into(),
+    )?;
+    rebase.materialize(Default::default())?;
+
+    assert_eq!(
+        repo.find_reference("main")?.id(),
+        target_tip,
+        "the checked-out target branch is already where it belongs"
+    );
+    assert_eq!(
+        repo.rev_parse_single("feature~1")?,
+        target_tip,
+        "the worktree's commit sits on the target, rather than on nothing"
+    );
+    Ok(())
+}
+
+/// Check out a new branch `topic`, let `make_commits` commit files there by name, put the commits
+/// in `upstream` on the target as a single commit each, and rebase `topic` onto that target.
+fn graph_of_partially_integrated_topic(
+    make_commits: impl FnOnce(&gix::Repository, &dyn Fn(&str)),
+    upstream: &[&str],
+    bottom: &str,
+) -> Result<String> {
+    let (tmp, repo, mut meta, mut db, _) = checked_out_local_target_workspace()?;
+    let old_target = repo.rev_parse_single("main")?.detach();
+    git(&repo).args(["checkout", "-b", "topic"]).run();
+    make_commits(&repo, &|name| {
+        std::fs::write(tmp.path().join(name), name).expect("can write");
+        git(&repo).args(["add", name]).run();
+        git(&repo).args(["commit", "-m", name]).run();
+    });
+    git(&repo)
+        .args(["checkout", "--detach", "origin/main"])
+        .run();
+    for commits in upstream {
+        git(&repo).args(["cherry-pick", "-n", commits]).run();
+        git(&repo).args(["commit", "-m", "upstream"]).run();
+    }
+    git(&repo)
+        .args(["update-ref", "refs/remotes/origin/main", "HEAD"])
+        .run();
+    git(&repo).args(["checkout", "topic"]).run();
+
+    let project_meta = target_project_meta("refs/heads/main", old_target)?;
+    let mut workspace = but_testsupport::graph_from_head(
+        &repo,
+        &meta,
+        project_meta.clone(),
+        &mut db,
+        Options::limited(),
+    )?
+    .into_workspace()?;
+    let bottom = repo.rev_parse_single(bottom)?.detach();
+    let but_workspace::IntegrateUpstreamOutcome { rebase, .. } = integrate_upstream(
+        &mut workspace,
+        &mut meta,
+        project_meta,
+        &repo,
+        &mut db,
+        vec![BottomUpdate {
+            kind: BottomUpdateKind::Rebase,
+            selector: RelativeTo::Commit(bottom),
+        }],
+    )?;
+    rebase.materialize(Default::default())?;
+    Ok(visualize_commit_graph_all(&repo)?)
+}
+
+/// Merge a side branch with `commits` that starts at `start` into `topic`.
+fn merge_side(repo: &gix::Repository, commit: &dyn Fn(&str), start: &str, commits: &[&str]) {
+    git(repo).args(["checkout", "-b", "side", start]).run();
+    for name in commits {
+        commit(name);
+    }
+    git(repo).args(["checkout", "topic"]).run();
+    git(repo)
+        .args(["merge", "--no-ff", "-m", "merge side", "side"])
+        .run();
+    git(repo).args(["branch", "-D", "side"]).run();
+}
+
+#[test]
+fn commits_below_integrated_ones_are_kept() -> Result<()> {
+    let graph = graph_of_partially_integrated_topic(
+        |repo, commit| {
+            commit("first");
+            // This brings in a single commit, so the merge has the same changes as that one.
+            git(repo)
+                .args(["merge", "--no-ff", "-m", "merge the target", "origin/main"])
+                .run();
+            commit("second");
+        },
+        &["topic"],
+        ":/first",
+    )?;
+    snapbox::assert_data_eq!(
+        graph,
+        snapbox::str![[r#"
+* 5f04225 (HEAD -> topic) first
+* afc81ea (origin/main) upstream
+* 7f27508 add two
+* b0898fa (main) add one
+
+"#]]
+        .raw()
+    );
+    Ok(())
+}
+
+#[test]
+fn integrated_merge_is_dropped_with_the_side_it_merged() -> Result<()> {
+    let graph = graph_of_partially_integrated_topic(
+        |repo, commit| {
+            commit("first");
+            merge_side(repo, commit, "main", &["side 1", "side 2"]);
+            commit("last");
+        },
+        // Squashed, so it matches the merge rather than the commits on the side.
+        &["main..topic^^2"],
+        ":/first",
+    )?;
+    snapbox::assert_data_eq!(
+        graph,
+        snapbox::str![[r#"
+* e295cde (HEAD -> topic) last
+* dbc0d75 first
+* cfbfd8f (origin/main) upstream
+* 7f27508 add two
+* b0898fa (main) add one
+
+"#]]
+        .raw()
+    );
+    Ok(())
+}
+
+#[test]
+fn integrated_merge_brings_in_the_target_if_its_first_parent_is_not_rebased() -> Result<()> {
+    let graph = graph_of_partially_integrated_topic(
+        |repo, commit| {
+            commit("first");
+            merge_side(repo, commit, "main", &["side 1", "side 2"]);
+            commit("last");
+        },
+        &["main..topic^^2"],
+        ":/side 1",
+    )?;
+    snapbox::assert_data_eq!(
+        graph,
+        snapbox::str![[r#"
+* 7fa6979 (HEAD -> topic) last
+*   49d1311 merge side
+|\  
+| * cfbfd8f (origin/main) upstream
+| * 7f27508 add two
+* | 40a2fac first
+|/  
+* b0898fa (main) add one
+
+"#]]
+        .raw()
+    );
+    Ok(())
+}
+
+#[test]
+fn merge_with_integrated_side_keeps_distinct_parents() -> Result<()> {
+    let graph = graph_of_partially_integrated_topic(
+        |repo, commit| {
+            commit("first");
+            merge_side(repo, commit, "topic", &["side 1", "side 2"]);
+            commit("last");
+        },
+        &["topic^^2^", "topic^^2"],
+        ":/first",
+    )?;
+    snapbox::assert_data_eq!(
+        graph,
+        snapbox::str![[r#"
+* fa24130 (HEAD -> topic) last
+*   592209b merge side
+|\  
+* | 3cd8c32 first
+|/  
+* d265d11 (origin/main) upstream
+* 92abcbd upstream
+* 7f27508 add two
+* b0898fa (main) add one
+
+"#]]
+        .raw()
+    );
+    Ok(())
+}
+
+#[test]
+fn merge_is_dropped_once_all_commits_are_integrated() -> Result<()> {
+    let graph = graph_of_partially_integrated_topic(
+        |repo, commit| {
+            commit("first");
+            merge_side(repo, commit, "topic", &["side 1", "side 2"]);
+            commit("last");
+            // With another branch on the same commit, `topic` is rebased by name, as the branches
+            // of worktrees always are.
+            git(repo).args(["branch", "other"]).run();
+        },
+        &["topic~2", "topic^^2^", "topic^^2", "topic"],
+        ":/first",
+    )?;
+    snapbox::assert_data_eq!(
+        graph,
+        snapbox::str![[r#"
+* 7987e4c (HEAD -> topic, origin/main, other) upstream
+* 0f48076 upstream
+* aa2c1ce upstream
+* ebdfe44 upstream
+* 7f27508 add two
+* b0898fa (main) add one
+
+"#]]
+        .raw()
+    );
+    Ok(())
+}
+
+#[test]
 fn checked_out_local_target_reports_dirty_worktree_conflicts() -> Result<()> {
     let (tmp, repo, mut meta, mut db, mut workspace) = checked_out_local_target_workspace()?;
     let main = repo.find_reference("main")?.id().detach();

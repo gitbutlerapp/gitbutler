@@ -150,6 +150,8 @@ struct Stack {
 ///   and those that are. These edges get replaced with edges to `target.ref`
 /// - We replace all steps marked as `content_integrated` that are not
 ///   `historically_integrated` with `None` steps.
+/// - Commits that aren't integrated stay, also when an integrated one is on top of them. Only an
+///   integrated merge takes the side it merged with it, as those changes are upstream.
 ///
 /// This variant uses no review hints; see [`integrate_upstream_with_hints()`] for those.
 pub fn integrate_upstream<'ws, 'meta, M: RefMetadata>(
@@ -561,6 +563,49 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
         } else {
             let mut edges_to_replace = HashSet::new();
 
+            // What an integrated merge adds to its first parent is upstream, so drop the others.
+            // If the first parent isn't rebased, the merge stays to bring in the target instead.
+            let mut merges_to_keep = HashSet::new();
+            for (node, attrs) in &stack.nodes {
+                if !attrs.to_rebase || !attrs.is_integrated() || attrs.historically_integrated {
+                    continue;
+                }
+                let parents = parents_in_order(&editor, *node)?;
+                let Some((first, others)) = parents.split_first() else {
+                    continue;
+                };
+                let is_first_rebased = (stack.nodes.get(first))
+                    .is_none_or(|attrs| attrs.to_rebase || attrs.historically_integrated);
+                for parent in others {
+                    if is_first_rebased {
+                        editor.remove_edges(*node, *parent)?;
+                    } else {
+                        edges_to_replace.insert((*node, *parent));
+                        merges_to_keep.insert(*node);
+                    }
+                }
+            }
+
+            // Everything on top of a commit that isn't integrated, which includes integrated ones.
+            // Merges don't count, as they only combine other commits.
+            let mut above_unintegrated = HashSet::new();
+            let mut tips = Vec::new();
+            for (node, attrs) in &stack.nodes {
+                if !attrs.is_integrated()
+                    && matches!(editor.lookup_step(*node)?, Step::Pick(_))
+                    && editor.direct_parents(*node)?.len() < 2
+                {
+                    tips.push(*node);
+                }
+            }
+            while let Some(tip) = tips.pop() {
+                for (child, _) in editor.direct_children(tip)? {
+                    if stack.nodes.contains_key(&child) && above_unintegrated.insert(child) {
+                        tips.push(child);
+                    }
+                }
+            }
+
             // Currently, if I have a diamond (A<-B, A<-C, B<-D, C<-D), and `C`
             // was historically integrated, we end up with both `B` and `D` with
             // a graph (target<-B, target<-D, B<-D).
@@ -579,7 +624,7 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
                 if attrs.historically_integrated {
                     continue;
                 };
-                if attrs.content_integrated || attrs.review_integrated {
+                if attrs.is_integrated() && !merges_to_keep.contains(node) {
                     editor.replace_with_none(*node)?;
                 }
 
@@ -589,46 +634,68 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
                         continue;
                     };
 
-                    if p_attrs.historically_integrated
-                        || p_attrs.content_integrated
-                        || p_attrs.review_integrated
-                    {
+                    if p_attrs.is_integrated() && !above_unintegrated.contains(&parent) {
                         edges_to_replace.insert((*node, parent));
                     }
                 }
             }
 
             for (child, parent) in edges_to_replace {
+                let is_checked_out_ref = !head_is_workspace_commit
+                    && matches!(
+                        editor.lookup_step(child)?,
+                        Step::Reference { refname, .. }
+                            if direct_checkout_head_ref_name.as_ref() == Some(&refname)
+                    );
+                if is_checked_out_ref {
+                    // The target reference can sit on top of the checked-out branch, so using it as
+                    // the parent could make a cycle. Use the target's tip commit instead.
+                    // Disconnect the branch while it still has its parent, because that's where its
+                    // children, such as the target reference, move to.
+                    editor.disconnect_segment_from(
+                        SegmentDelimiter {
+                            child,
+                            parent: child,
+                        },
+                        SelectorSet::All,
+                        SelectorSet::All,
+                        false,
+                    )?;
+                    preserve_pick_parents(&mut editor, target_ref_commit_selector)?;
+                    editor.add_edge(child, target_ref_commit_selector, 0)?;
+                    continue;
+                }
+
                 let removed = editor.remove_edges(child, parent)?;
                 // Add back the lowest ordered parent that was removed.
                 // We could add back multiple, but it's likely unintentional
                 // that there were two parents in the first place.
                 if let Some(removed) = removed.iter().min() {
-                    let target_selector = match editor.lookup_step(child)? {
-                        Step::Reference { refname, .. }
-                            if !head_is_workspace_commit
-                                && direct_checkout_head_ref_name
-                                    .as_ref()
-                                    .is_some_and(|head_ref| *head_ref == refname) =>
-                        {
-                            // A direct local ref cannot be parented through the target reference
-                            // node when both refs already participate in the same reachable graph.
-                            // Anchor it at the immutable target-tip pick instead.
-                            editor.disconnect_segment_from(
-                                SegmentDelimiter {
-                                    child,
-                                    parent: child,
-                                },
-                                SelectorSet::All,
-                                SelectorSet::All,
-                                false,
-                            )?;
-                            preserve_pick_parents(&mut editor, target_ref_commit_selector)?;
-                            target_ref_commit_selector
-                        }
-                        _ => target_ref_selector,
+                    editor.add_edge(child, target_ref_selector, *removed)?;
+                }
+            }
+
+            // Without the integrated commits in between, two parents of a merge can end up being
+            // the same commit. Make the second one the target instead.
+            for (node, attrs) in &stack.nodes {
+                if !attrs.to_rebase || attrs.is_integrated() {
+                    continue;
+                }
+                let parents = parents_in_order(&editor, *node)?;
+                if parents.len() < 2 {
+                    continue;
+                }
+                let mut commits = HashSet::new();
+                for parent in parents {
+                    let commit = match editor.lookup_step(parent)? {
+                        Step::Pick(_) => Some(parent),
+                        _ => editor.commit_parents(parent)?.first().copied(),
                     };
-                    editor.add_edge(child, target_selector, *removed)?;
+                    if !commits.insert(commit)
+                        && let Some(order) = editor.remove_edges(*node, parent)?.first()
+                    {
+                        editor.add_edge(*node, target_ref_selector, *order)?;
+                    }
                 }
             }
         }
@@ -1201,6 +1268,20 @@ fn commit_ids<'ws, 'meta, M: RefMetadata>(
                 .transpose()
         })
         .collect()
+}
+
+/// The distinct parents of `node`, with the first parent first.
+fn parents_in_order<M: RefMetadata>(
+    editor: &Editor<'_, '_, M>,
+    node: Selector,
+) -> Result<Vec<Selector>> {
+    let mut parents = editor.direct_parents(node)?;
+    parents.sort_by_key(|(_, order)| *order);
+    let mut seen = HashSet::new();
+    Ok(parents
+        .into_iter()
+        .filter_map(|(parent, _)| seen.insert(parent).then_some(parent))
+        .collect())
 }
 
 fn selector_commit_id<M: RefMetadata>(
