@@ -167,6 +167,17 @@ where
                 "Run `but switch --workspace` and start conflict resolution with `but resolve`",
             ));
         }
+        if error.downcast_ref::<but_error::Code>() == Some(&but_error::Code::AuthorMissing) {
+            return CliError::BadInput(
+                bad_input("Git doesn't know who the author is.")
+                    .code("AuthorMissing")
+                    .hint(
+                        "Set your name and email with `git config --global user.name \"<name>\"` \
+                        and `git config --global user.email \"<email>\"`, then retry (an agent has \
+                        to ask the user for them)",
+                    ),
+            );
+        }
         if error.is::<but_core::worktree::checkout::UncommittedChangesInTheWay>()
             && let Some(refusal) = error.downcast_ref::<but_error::Context>()
         {

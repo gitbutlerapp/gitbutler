@@ -8,6 +8,26 @@ mod hooks;
 mod unborn;
 
 #[test]
+fn without_an_author_says_how_to_set_one() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+    env.file("new.txt", "content\n");
+
+    env.but("commit -b A -m test")
+        .env_remove("GIT_AUTHOR_NAME")
+        .env_remove("GIT_AUTHOR_EMAIL")
+        .assert()
+        .failure()
+        .stdout_eq(snapbox::str![])
+        .stderr_eq(snapbox::str![[r#"
+Error: Git doesn't know who the author is.
+
+Hint: Set your name and email with `git config --global user.name "<name>"` and `git config --global user.email "<email>"`, then retry (an agent has to ask the user for them)
+
+"#]]);
+}
+
+#[test]
 fn rejects_unnamed_segment_as_target() {
     let env =
         Sandbox::init_scenario_with_target_and_default_settings("one-stack-anonymous-segment");
