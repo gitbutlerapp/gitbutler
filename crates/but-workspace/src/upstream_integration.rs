@@ -599,36 +599,37 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
             }
 
             for (child, parent) in edges_to_replace {
+                let is_checked_out_ref = !head_is_workspace_commit
+                    && matches!(
+                        editor.lookup_step(child)?,
+                        Step::Reference { refname, .. }
+                            if direct_checkout_head_ref_name.as_ref() == Some(&refname)
+                    );
+                if is_checked_out_ref {
+                    // The target reference can sit on top of the checked-out branch, so using it as
+                    // the parent could make a cycle. Use the target's tip commit instead.
+                    // Disconnect the branch while it still has its parent, because that's where its
+                    // children, such as the target reference, move to.
+                    editor.disconnect_segment_from(
+                        SegmentDelimiter {
+                            child,
+                            parent: child,
+                        },
+                        SelectorSet::All,
+                        SelectorSet::All,
+                        false,
+                    )?;
+                    preserve_pick_parents(&mut editor, target_ref_commit_selector)?;
+                    editor.add_edge(child, target_ref_commit_selector, 0)?;
+                    continue;
+                }
+
                 let removed = editor.remove_edges(child, parent)?;
                 // Add back the lowest ordered parent that was removed.
                 // We could add back multiple, but it's likely unintentional
                 // that there were two parents in the first place.
                 if let Some(removed) = removed.iter().min() {
-                    let target_selector = match editor.lookup_step(child)? {
-                        Step::Reference { refname, .. }
-                            if !head_is_workspace_commit
-                                && direct_checkout_head_ref_name
-                                    .as_ref()
-                                    .is_some_and(|head_ref| *head_ref == refname) =>
-                        {
-                            // A direct local ref cannot be parented through the target reference
-                            // node when both refs already participate in the same reachable graph.
-                            // Anchor it at the immutable target-tip pick instead.
-                            editor.disconnect_segment_from(
-                                SegmentDelimiter {
-                                    child,
-                                    parent: child,
-                                },
-                                SelectorSet::All,
-                                SelectorSet::All,
-                                false,
-                            )?;
-                            preserve_pick_parents(&mut editor, target_ref_commit_selector)?;
-                            target_ref_commit_selector
-                        }
-                        _ => target_ref_selector,
-                    };
-                    editor.add_edge(child, target_selector, *removed)?;
+                    editor.add_edge(child, target_ref_selector, *removed)?;
                 }
             }
         }

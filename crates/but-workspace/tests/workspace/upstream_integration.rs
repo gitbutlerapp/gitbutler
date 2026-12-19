@@ -1860,6 +1860,66 @@ fn checked_out_local_target_follows_the_target() -> Result<()> {
 }
 
 #[test]
+fn worktree_is_rebased_when_the_checked_out_local_target_is_already_up_to_date() -> Result<()> {
+    let (tmp, repo, mut meta, mut db, _) = checked_out_local_target_workspace()?;
+    let old_target = repo.rev_parse_single("main")?.detach();
+    let target_tip = repo.rev_parse_single("origin/main")?.detach();
+    let worktree = tmp.path().join("wt");
+    git(&repo)
+        .args(["worktree", "add", "-b", "feature"])
+        .arg(&worktree)
+        .run();
+    let worktree = open_repo(&worktree)?;
+    git(&worktree)
+        .args(["commit", "--allow-empty", "-m", "feature work"])
+        .run();
+    // As with a plain `git pull`, which leaves the stored target commit behind.
+    git(&repo).args(["merge", "--ff-only", "origin/main"]).run();
+    db.worktree_meta_mut().mark_adopted()?;
+
+    let project_meta = target_project_meta("refs/heads/main", old_target)?;
+    let mut workspace = but_testsupport::graph_from_head(
+        &repo,
+        &meta,
+        project_meta.clone(),
+        &mut db,
+        Options {
+            worktrees: true,
+            ..Options::limited()
+        },
+    )?
+    .into_workspace()?;
+    let but_workspace::IntegrateUpstreamOutcome { rebase, .. } = integrate_upstream(
+        &mut workspace,
+        &mut meta,
+        project_meta,
+        &repo,
+        &mut db,
+        // `main`'s new commit is above the old target, so callers pass an update for it too.
+        // Without that one `main` isn't moved, and the worktree keeps its history anyway.
+        [target_tip, worktree.head_id()?.detach()]
+            .map(|bottom| BottomUpdate {
+                kind: BottomUpdateKind::Rebase,
+                selector: RelativeTo::Commit(bottom),
+            })
+            .into(),
+    )?;
+    rebase.materialize(Default::default())?;
+
+    assert_eq!(
+        repo.find_reference("main")?.id(),
+        target_tip,
+        "the checked-out target branch is already where it belongs"
+    );
+    assert_eq!(
+        repo.rev_parse_single("feature~1")?,
+        target_tip,
+        "the worktree's commit sits on the target, rather than on nothing"
+    );
+    Ok(())
+}
+
+#[test]
 fn checked_out_local_target_reports_dirty_worktree_conflicts() -> Result<()> {
     let (tmp, repo, mut meta, mut db, mut workspace) = checked_out_local_target_workspace()?;
     let main = repo.find_reference("main")?.id().detach();
