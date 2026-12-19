@@ -240,6 +240,22 @@ Updated commit message for [..]
 }
 
 #[test]
+fn reword_joins_several_messages_as_paragraphs() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+
+    env.but("reword tpm -m 'New title' -m 'First paragraph' -m 'Second paragraph'")
+        .assert()
+        .success();
+
+    assert_eq!(
+        env.invoke_git("log -1 --format=%B refs/heads/A"),
+        "New title\n\nFirst paragraph\n\nSecond paragraph",
+        "as `git commit` and `but commit` join them"
+    );
+}
+
+#[test]
 fn reword_commit_with_message_from_file() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
     env.setup_metadata(&["A"]);
