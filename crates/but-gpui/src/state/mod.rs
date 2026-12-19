@@ -1245,6 +1245,7 @@ impl Store {
             self.history.left(left);
         }
         self.selection = selection;
+        self.update_status_checkouts();
         self.number_tiles();
         self.show_terminals(cx);
         self.save_soon(cx);
