@@ -21,6 +21,7 @@ members = [
     "crates/but-feedback",       # 📄It's very small and very special, but documented and well-enough tested.
     "crates/but-askpass",        # 📄Broker prompts from Git back to the application.
     "crates/but-project-handle", # 📄Temporary home of ProjectHandle until `gitbutler-project` is gone and it can merge back into `but-ctx`.
+    "crates/but-filemonitor",    # 📄Repository invalidations powered by Gix's async monitor.
 
     ##
     ### 👷Needs work
@@ -176,6 +177,7 @@ but-secret = { path = "crates/but-secret" }
 but-feedback = { path = "crates/but-feedback" }
 but-askpass = { path = "crates/but-askpass" }
 but-project-handle = { path = "crates/but-project-handle" }
+but-filemonitor = { path = "crates/but-filemonitor" }
 but-forge-storage = { path = "crates/but-forge-storage" }
 but-settings = { path = "crates/but-settings" }
 but-oxidize = { path = "crates/but-oxidize" }
