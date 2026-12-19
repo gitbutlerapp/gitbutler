@@ -694,13 +694,6 @@ impl<M: RefMetadata> Editor<'_, '_, M> {
 
         match side {
             InsertSide::Above => {
-                // Find the child node of the highest order from the child-most node in the segment being inserted.
-                let chubbiest_grand_child = self
-                    .graph
-                    .edges_directed(child.id, Direction::Incoming)
-                    .map(|e| (e.id(), e.weight().to_owned(), e.source()))
-                    .max_by_key(|gc| gc.1.order);
-
                 if let Some(nodes_to_connect) = nodes_to_connect {
                     // If there were nodes to connect defined, create edges from them into the child node of the segment
                     // being inserted.
@@ -722,21 +715,11 @@ impl<M: RefMetadata> Editor<'_, '_, M> {
                         .map(|e| (e.id(), e.weight().to_owned(), e.source()))
                         .collect::<Vec<_>>();
 
-                    // Connect all target's children with the child-most node in the given segment.
+                    // Connect all target's children with the child-most node in the given segment,
+                    // which takes the target's place among their parents.
                     for (edge_id, edge_weight, edge_source) in edges {
                         self.graph.remove_edge(edge_id);
-                        // Avoid weight collision by adding the order value of the highest order child plus one,
-                        // accommodating for order 0.
-                        let new_weight = if let Some((_, grand_child_weight, _)) =
-                            chubbiest_grand_child.as_ref()
-                        {
-                            Edge {
-                                order: edge_weight.order + grand_child_weight.order + 1,
-                            }
-                        } else {
-                            edge_weight
-                        };
-                        self.graph.add_edge(edge_source, child.id, new_weight);
+                        self.graph.add_edge(edge_source, child.id, edge_weight);
                     }
                     self.move_checkouts(target, child)?;
                 }
