@@ -37,7 +37,7 @@ pub mod upstream;
 pub mod watch;
 pub mod worktrees;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -345,6 +345,7 @@ pub fn load_workspace(path: &Path, kept: Kept) -> Result<Workspace> {
     let tree = head_tree(&repo);
     let git_operation = git_operation(&repo);
     let oplog_at_start = history::oplog_head(&ctx);
+    let roots = &LinkedRoots::new();
     // The uncommitted files and the refs are read beside the workspace's graph, which takes
     // longest, rather than before it: on a large repository, cold from disk, they take
     // hundreds of milliseconds.
@@ -354,8 +355,8 @@ pub fn load_workspace(path: &Path, kept: Kept) -> Result<Workspace> {
             .spawn_scoped(scope, move || -> Result<_> {
                 let files = match main {
                     Some((files, read_against)) if read_against == tree => files,
-                    Some((files, _)) => worktree_files(&repo, &files)?,
-                    None => worktree_files(&repo, &[])?,
+                    Some((files, _)) => worktree_files(&repo, &files, roots)?,
+                    None => worktree_files(&repo, &[], roots)?,
                 };
                 let next_branch = but_core::branch::unique_canned_refname(&repo).ok();
                 Ok((files, refs_fingerprint(&repo)?, next_branch))
@@ -402,8 +403,8 @@ pub fn load_workspace(path: &Path, kept: Kept) -> Result<Workspace> {
     let unborn = ctx.repo.get()?.head()?.is_unborn();
     let meta = ctx.project_meta().ok();
     let (target, lost_target) = target(&ctx, meta.as_ref(), &info, &cached)?;
-    let (worktrees, archived_worktrees) =
-        worktrees::linked(&ctx, &mut linked).unwrap_or_else(|err| {
+    let (worktrees, archived_worktrees) = worktrees::linked(&ctx, &mut linked, roots)
+        .unwrap_or_else(|err| {
             tracing::warn!("couldn't list the linked worktrees: {err:#}");
             Default::default()
         });
@@ -995,24 +996,37 @@ impl FileChange {
 /// aren't counted: reading them all would hold up every reload.
 const COUNT_LINES_UP_TO: usize = 300;
 
+/// Canonical linked checkout roots shared by one load, resolved only if it reads changes.
+type LinkedRoots = OnceLock<BTreeSet<std::path::PathBuf>>;
+
 /// What status says changed in `repo`'s checkout, but for the repository's linked worktrees
 /// inside it, as agents' under `.claude/worktrees`, which look to status like repositories
 /// added: they're checkouts of their own, which committing would record and discarding would
 /// reset.
-fn own_changes(repo: &gix::Repository) -> Result<but_core::WorktreeChanges> {
+fn own_changes(repo: &gix::Repository, roots: &LinkedRoots) -> Result<but_core::WorktreeChanges> {
+    use std::ops::Bound::{Excluded, Unbounded};
+
     let mut changes = but_core::diff::worktree_changes(repo)?;
-    let workdir = repo
-        .workdir()
-        .and_then(|dir| std::fs::canonicalize(dir).ok());
-    let inside = |base: std::path::PathBuf| -> Option<bstr::BString> {
-        let base = std::fs::canonicalize(base).ok()?;
-        let path = base.strip_prefix(workdir.as_ref()?).ok()?.to_owned();
-        Some(
-            gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path).ok()?).into_owned(),
-        )
+    if changes.changes.is_empty() {
+        return Ok(changes);
+    }
+    let roots = roots.get_or_init(|| {
+        (repo.worktrees().into_iter().flatten())
+            .filter_map(|wt| wt.base().ok()?.canonicalize().ok())
+            .collect()
+    });
+    if roots.is_empty() {
+        return Ok(changes);
+    }
+    let Some(workdir) = repo.workdir().and_then(|dir| dir.canonicalize().ok()) else {
+        return Ok(changes);
     };
-    let linked: Vec<bstr::BString> = (repo.worktrees().into_iter().flatten())
-        .filter_map(|wt| inside(wt.base().ok()?))
+    // Paths sort by component, so all roots inside this checkout are adjacent.
+    let linked: HashSet<bstr::BString> = roots
+        .range::<Path, _>((Excluded(workdir.as_path()), Unbounded))
+        .map_while(|base| base.strip_prefix(&workdir).ok())
+        .filter_map(|path| gix::path::into_bstr(path).ok())
+        .map(|path| gix::path::to_unix_separators_on_windows(path).into_owned())
         .collect();
     changes
         .changes
@@ -1024,8 +1038,12 @@ fn own_changes(repo: &gix::Repository) -> Result<but_core::WorktreeChanges> {
 /// the lines it adds and removes, and the files the index has conflicted, as a merge leaves
 /// them. A file `previous` has with the same change, written at the same time, keeps the lines
 /// counted then: while an agent writes, most files stay as they were between reads.
-fn worktree_files(repo: &gix::Repository, previous: &[FileChange]) -> Result<Vec<FileChange>> {
-    let changes = own_changes(repo)?;
+fn worktree_files(
+    repo: &gix::Repository,
+    previous: &[FileChange],
+    roots: &LinkedRoots,
+) -> Result<Vec<FileChange>> {
+    let changes = own_changes(repo, roots)?;
     // Status leaves out files with unresolved index conflicts; they're changes too.
     let conflicted = conflicted_changes(repo, &changes.ignored_changes)?;
     let count = conflicted.len() + changes.changes.len() <= COUNT_LINES_UP_TO;
