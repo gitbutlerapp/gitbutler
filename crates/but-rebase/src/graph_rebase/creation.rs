@@ -302,9 +302,8 @@ impl<'ws, 'meta, M: RefMetadata> Editor<'ws, 'meta, M> {
                 let order = edge
                     .weight()
                     .workspace_parent_order()
-                    .or_else(|| edge.weight().parent_order())
-                    .map(|order| order as usize)
-                    .unwrap_or(0);
+                    .unwrap_or_else(|| edge.weight().parent_order())
+                    as usize;
                 graph.add_edge(*source, *target, Edge { order });
             }
         }

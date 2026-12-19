@@ -374,13 +374,12 @@ impl Edge {
 
     /// Return the 0-based position of this edge's destination among the source commit's parents.
     /// For instance, if the source is a merge commit and this edge represents the connection
-    /// to the second parent, the output will be `Some(1)`.
+    /// to the second parent, the output will be `1`.
     ///
-    /// This is `None` when the edge does not point at a concrete destination commit.
-    /// That happens for synthetic graph structure such as empty virtual segments,
-    /// where there is no Git commit parent for this edge to identify.
-    pub fn parent_order(&self) -> Option<u32> {
-        self.dst_id.map(|_| self.parent_order)
+    /// This also holds if the destination is an empty segment, like that of a branch resting on
+    /// the parent commit while the commit itself is in another segment.
+    pub fn parent_order(&self) -> u32 {
+        self.parent_order
     }
 }
 pub type SegmentIndex = petgraph::graph::NodeIndex;

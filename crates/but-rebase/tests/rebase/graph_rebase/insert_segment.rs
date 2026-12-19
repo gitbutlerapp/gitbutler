@@ -126,6 +126,39 @@ fn insert_single_node_segment_above() -> Result<()> {
 
     Ok(())
 }
+/// `C` is the merge's third parent as well, which has no say in where it goes as the first.
+#[test]
+fn insert_segment_above_keeps_the_place_among_parents() -> Result<()> {
+    let (repo, _tmp, mut meta, mut db) = fixture_writable("three-branches-merged")?;
+    let graph = but_testsupport::graph_from_head(
+        &repo,
+        &*meta,
+        but_core::ref_metadata::ProjectMeta::default(),
+        &mut db,
+        standard_options(),
+    )?
+    .validated()?;
+    let mut ws = graph.into_workspace()?;
+    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+
+    let a = editor.select_reference("refs/heads/A".try_into()?)?;
+    let delimiter = mutate::SegmentDelimiter {
+        child: editor.select_reference("refs/heads/C".try_into()?)?,
+        parent: editor.select_commit(repo.rev_parse_single("C~2")?.detach())?,
+    };
+    editor.insert_segment(a, delimiter, mutate::InsertSide::Above)?;
+    editor.rebase()?.materialize(Default::default())?;
+
+    assert_eq!(
+        parent_subjects(&repo, "main")?,
+        [
+            "C: add another 10 lines to new file",
+            "B: another 10 lines at the bottom",
+            "C: add another 10 lines to new file",
+        ]
+    );
+    Ok(())
+}
 #[test]
 fn insert_single_node_segment_below() -> Result<()> {
     let (repo, _tmp, mut meta, mut db) = fixture_writable("three-branches-merged")?;
