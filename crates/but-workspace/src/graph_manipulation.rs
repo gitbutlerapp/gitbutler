@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail};
 use but_core::RefMetadata;
 use but_graph::workspace::StackSegment;
 use but_rebase::graph_rebase::{
-    Editor, LookupStep, Selector, Step, ToSelector,
+    Editor, Selector, Step, ToSelector,
     mutate::{SegmentDelimiter, SelectorSet, SomeSelectors},
 };
 use std::collections::HashSet;
@@ -61,14 +61,7 @@ pub fn get_disconnect_parameters<'ws, 'meta, M: RefMetadata>(
     // target is ahead of the merge base the projection's base segment is anonymous and resolves to
     // the base commit, while the editor graph keeps the target reference node between the branch and
     // that commit, so only the editor-graph first parent matches the edge being checked.
-    let parents_to_disconnect = match editor
-        .direct_parents(delimiter.parent)?
-        .into_iter()
-        .min_by_key(|(_, order)| *order)
-    {
-        Some((base, _)) => SelectorSet::Some(SomeSelectors::new(vec![base])?),
-        None => SelectorSet::All,
-    };
+    let parents_to_disconnect = determine_parent_selector(editor, delimiter.parent)?;
 
     if index_of_segment == 0 {
         // Managed workspaces have a workspace commit above the top-most segment. Ad-hoc
@@ -124,35 +117,21 @@ pub fn get_disconnect_parameters<'ws, 'meta, M: RefMetadata>(
     })
 }
 
-/// Determine which parent to disconnect from the subject commit.
+/// Determine which parent to disconnect from the subject commit: its first one, be it a commit
+/// or a reference resting on one.
 ///
-/// Preference rules:
-/// - Prefer a `Pick` parent first, which aligns with linear first-parent ancestry.
-/// - If no commit parent edge is found, fall back to a `Reference` parent.
-///
-/// If no explicit parent candidate exists, return `SelectorSet::All` as a safe fallback.
+/// If there are no parents, return `SelectorSet::All` as a safe fallback.
 pub fn determine_parent_selector<'ws, 'meta, M: RefMetadata>(
     editor: &Editor<'ws, 'meta, M>,
     subject_commit_selector: Selector,
 ) -> anyhow::Result<SelectorSet> {
-    let mut parents = editor.direct_parents(subject_commit_selector)?;
-    parents.sort_by_key(|(_, order)| *order);
+    let first_parent = editor
+        .direct_parents(subject_commit_selector)?
+        .into_iter()
+        .min_by_key(|(_, order)| *order);
 
-    let preferred = parents
-        .iter()
-        .find(|(selector, _)| matches!(editor.lookup_step(*selector), Ok(Step::Pick(_))))
-        .or_else(|| {
-            parents.iter().find(|(selector, _)| {
-                matches!(editor.lookup_step(*selector), Ok(Step::Reference { .. }))
-            })
-        })
-        .map(|(selector, _)| *selector);
-
-    match preferred {
-        Some(selector) => {
-            let selectors = SomeSelectors::new(vec![selector])?;
-            Ok(SelectorSet::Some(selectors))
-        }
+    match first_parent {
+        Some((selector, _)) => Ok(SelectorSet::Some(SomeSelectors::new(vec![selector])?)),
         None => Ok(SelectorSet::All),
     }
 }

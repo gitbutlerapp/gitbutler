@@ -2428,6 +2428,64 @@ d43de54
     Ok(())
 }
 
+/// `A` is stacked on `low`, so its merge reaches its first parent through a branch, and only its
+/// second one directly.
+#[test]
+fn integrate_upstream_commit_below_local_merge_stacked_on_a_branch() -> Result<()> {
+    let (_tmp, _graph, mut repo, mut meta, _description, mut db) =
+        named_writable_scenario_with_description_and_graph(
+            "local-merge-with-remote-advanced-with-workspace",
+            |meta| {
+                add_stack_with_segments(meta, 1, "A", StackState::InWorkspace, &["low"]);
+            },
+        )?;
+    add_local_ref_at_ref(&repo, "low", "A~1")?;
+    configure_tracking_for_branch_a(&mut repo)?;
+    let mut ws = but_testsupport::graph_from_head(
+        &repo,
+        &meta,
+        Default::default(),
+        &mut db,
+        Options::limited(),
+    )?
+    .into_workspace()?;
+
+    let initial = get_initial_integration_steps_for_branch(
+        r("refs/heads/A"),
+        BranchIntegrationStrategy::PullRebase,
+        &mut ws,
+        &mut meta,
+        &repo,
+        &mut db,
+    )?;
+    integrate_branch_with_steps(
+        r("refs/heads/A"),
+        initial.integration,
+        &mut ws,
+        &mut meta,
+        &repo,
+        &mut db,
+    )?
+    .materialize(Default::default())?;
+
+    // The remote commit goes between `low` and the merge, which keeps its side branch.
+    snapbox::assert_data_eq!(
+        normalized_graph_snapshot(&repo)?,
+        snapbox::str![[r#"
+* 3fb4466 (HEAD -> gitbutler/workspace) GitButler Workspace Commit
+*   42e5f52 (A) Merge side into A
+|\
+| * 723dd13 add side-file
+* | 0b9028f (origin/A) add remote-file
+|/
+* f01c4f5 (low) local change in A 1
+* cfbcc20 (origin/main, main) init-integration
+"#]]
+        .raw()
+    );
+    Ok(())
+}
+
 #[test]
 fn integrate_upstream_merge_of_target_when_remote_is_ahead_of_local() -> Result<()> {
     let mut out = pull_rebase_branch_a(
