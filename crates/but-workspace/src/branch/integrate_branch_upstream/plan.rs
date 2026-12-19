@@ -280,9 +280,19 @@ fn prepare_squash_step_for_editor<M: RefMetadata>(
         merge_subject_ids,
         editor.repo().merge_options_force_ours()?,
     )?;
+    // Base the squash on what its commits were made on, not on their own merge-base. That can be one
+    // of them, or a commit one of them merged, and replaying the squash would then drop its changes.
+    let first_parents = ordered_commit_ids
+        .iter()
+        .map(|commit_id| {
+            let commit = editor.find_commit(*commit_id)?;
+            let first_parent = commit.parents.first().copied();
+            first_parent.context("Cannot squash a commit without parents")
+        })
+        .collect::<Result<Vec<_>>>()?;
     let squashed_parent = editor
         .repo()
-        .merge_base_octopus(ordered_commit_ids.iter().copied())
+        .merge_base_octopus(first_parents)
         .context("failed to compute squash merge-base")?
         .context("Could not find a merge-base for the commits to squash")?
         .detach();
