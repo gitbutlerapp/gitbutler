@@ -129,7 +129,7 @@ export const FilesInLinkedWorktree = meta.story({
 
 const row = { display: "flex", alignItems: "center", gap: 12 } as const;
 
-/** A note at rest is quiet text/2; `warning` is for conflicts, what an action would leave conflicted and the conflicts' counts, and `danger` for something broken. With no label it's the glyph alone, named by its `aria-label`. */
+/** A note at rest is quiet text/3, text/2 under the pointer; `warning` is for conflicts, what an action would leave conflicted and the conflicts' counts, and `danger` for something broken. With no label it's the glyph alone, named by its `aria-label`. */
 export const Notes = meta.story({
 	parameters: { ...core("4852-2344"), layout: undefined },
 	decorators: [pane],

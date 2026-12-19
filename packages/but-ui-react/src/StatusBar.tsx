@@ -51,7 +51,8 @@ type StatusNoteProps = {
 } & ComponentProps<"button">;
 
 /**
- * A footer button: quiet text/2 at rest, so the bar stays calm until something needs attention.
+ * A footer button: quiet text/3 at rest, text/2 under the pointer, so the bar stays calm until
+ * something needs attention.
  * The default tone is for status and the ways in (Fetched 2m ago, 1 unread, ⌘K Commands);
  * `warning` takes the warning colour's soft fill, as a badge does, for what an action would leave
  * conflicted, never danger; `danger` takes danger's. Its label states a count and what it is, never a verb.
@@ -131,7 +132,7 @@ export const StatusLocation: FC<StatusLocationProps> = ({
 );
 
 /**
- * Plain words in the start of a {@link StatusBar}, quiet text/2 that isn't a way in: where you are
+ * Plain words in the start of a {@link StatusBar}, quiet text/3 that isn't a way in: where you are
  * as you step through something, as "File 12 of 36" while going through a diff's files.
  *
  * @import import { StatusText } from "@gitbutler/but-ui-react/StatusBar.tsx";
