@@ -58,7 +58,7 @@ impl LockedIndex {
             repo.index_path(),
             gix::lock::acquire::Fail::Immediately,
             None,
-            gix::fs::SharedPermissions::Umask,
+            repo.refs.shared_repository_permissions,
             Some(&gix::lock::acquire::resolve_symlink),
         )
         .context("Repository index is locked by another process")?;

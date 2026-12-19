@@ -167,7 +167,7 @@ pub fn discard_workspace_changes(
     }
 
     if edit.finish() {
-        index.write(Default::default(), gix::fs::SharedPermissions::Umask)?;
+        index.write(Default::default(), repo.refs.shared_repository_permissions)?;
     }
     Ok(dropped)
 }
