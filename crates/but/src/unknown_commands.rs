@@ -45,6 +45,10 @@ const NOTES: &[(&str, &str)] = &[
     ("branch switch", SWITCH),
     ("checkout", SWITCH),
     (
+        "clone",
+        "Clone with `git clone <url>`, then use `but` in the new folder.",
+    ),
+    (
         "log",
         "`but status` lists the commits on applied branches, `but branch show <branch>` the \
          commits of one branch, and `but show <commit>` a single commit. For older history, use \
@@ -55,6 +59,10 @@ const NOTES: &[(&str, &str)] = &[
         "`but pull` rebases applied branches onto the latest target. To edit history by hand, use \
          `but move <commit> --below <commit>`, `but squash <commit> -t <commit>` or \
          `but reword <commit> -m \"message\"`.",
+    ),
+    (
+        "remote",
+        "`but` uses the remotes of Git. List and change them with `git remote`.",
     ),
     ("stage", STAGE),
     (
