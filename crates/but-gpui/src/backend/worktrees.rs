@@ -10,8 +10,8 @@ use but_ctx::Context;
 
 use super::intent::Run;
 use super::{
-    FileChange, Intent, KeptWorktree, OpKind, Workspace, Worktree, checkout, git_operation,
-    head_tree, open, worktree_files,
+    FileChange, Intent, KeptWorktree, LinkedRoots, OpKind, Workspace, Worktree, checkout,
+    git_operation, head_tree, open, worktree_files,
 };
 
 /// The active linked worktrees with their uncommitted changes, and the names of the
@@ -20,7 +20,11 @@ type Listing = (Vec<Worktree>, Vec<(BString, Option<super::FullName>)>);
 
 /// The project's [`Listing`]. A worktree's files in `kept` are shown again rather than read,
 /// while its `HEAD` has the tree they were read against.
-pub(super) fn linked(ctx: &Context, kept: &mut HashMap<BString, KeptWorktree>) -> Result<Listing> {
+pub(super) fn linked(
+    ctx: &Context,
+    kept: &mut HashMap<BString, KeptWorktree>,
+    roots: &LinkedRoots,
+) -> Result<Listing> {
     let listing = {
         let guard = ctx.shared_worktree_access();
         but_api::worktrees::worktrees_list_with_perm(ctx, guard.read_permission())?
@@ -35,7 +39,12 @@ pub(super) fn linked(ctx: &Context, kept: &mut HashMap<BString, KeptWorktree>) -
                 Some((files, read_against)) if read_against == tree => {
                     ((files, tree), git_operation(&checkout))
                 }
-                previous => read(&checkout, name.as_ref(), previous.unwrap_or_default()),
+                previous => read(
+                    &checkout,
+                    name.as_ref(),
+                    previous.unwrap_or_default(),
+                    roots,
+                ),
             };
             Some(Worktree {
                 name,
@@ -68,8 +77,9 @@ pub fn reload_uncommitted(
     let started = std::time::Instant::now();
     let ctx = open(path)?;
     let repo = ctx.repo.get()?;
+    let roots = LinkedRoots::new();
     if main {
-        shown.uncommitted = worktree_files(&repo, &shown.uncommitted)?;
+        shown.uncommitted = worktree_files(&repo, &shown.uncommitted, &roots)?;
         shown.tree = head_tree(&repo);
     }
     shown.worktrees.retain_mut(|worktree| {
@@ -80,7 +90,7 @@ pub fn reload_uncommitted(
             return false;
         };
         let previous = (std::mem::take(&mut worktree.uncommitted), worktree.tree);
-        let ((files, tree), operation) = read(&checkout, worktree.name.as_ref(), previous);
+        let ((files, tree), operation) = read(&checkout, worktree.name.as_ref(), previous, &roots);
         worktree.uncommitted = files;
         worktree.tree = tree;
         worktree.git_operation = operation;
@@ -97,9 +107,10 @@ fn read(
     checkout: &gix::Repository,
     name: &BStr,
     previous: KeptWorktree,
+    roots: &LinkedRoots,
 ) -> (KeptWorktree, Option<&'static str>) {
     let tree = head_tree(checkout);
-    let kept = match worktree_files(checkout, &previous.0) {
+    let kept = match worktree_files(checkout, &previous.0, roots) {
         Ok(files) => (files, tree),
         Err(err) => {
             tracing::warn!("couldn't read worktree {name}: {err:#}");
@@ -203,9 +214,10 @@ impl Heads {
             })
         };
         // The update gives conflict markers as uncommitted changes, so those stay too.
+        let roots = LinkedRoots::new();
         let clean = |name: &BString| {
             (checkout(ctx, Some(name.as_ref())).ok())
-                .and_then(|repo| worktree_files(&repo, &[]).ok())
+                .and_then(|repo| worktree_files(&repo, &[], &roots).ok())
                 .is_some_and(|files| files.is_empty())
         };
         (self.0.iter())
@@ -329,7 +341,7 @@ impl Intent for DeleteWorktree {
             // With nothing to lose, nothing is forced, and Git refuses a worktree with changes,
             // so one that can't be opened, as when its folder is gone, can still be removed.
             let files = match checkout(ctx, Some(name.as_ref())) {
-                Ok(worktree) => worktree_files(&worktree, &[])?,
+                Ok(worktree) => worktree_files(&worktree, &[], &LinkedRoots::new())?,
                 Err(_) if lost.is_empty() => Vec::new(),
                 Err(err) => return Err(err.context(format!("Couldn't check {name}'s files"))),
             };
@@ -634,6 +646,47 @@ mod tests {
                 "its commit is on the target's own line now, which a worktree only caught up \
                  has too, so it's kept rather than risk one that's being worked in"
             );
+        });
+    }
+
+    #[test]
+    fn nested_worktrees_are_filtered_relative_to_each_checkout_on_every_load() {
+        but_testsupport::isolated_app_data_dir(|| {
+            let dir = adopted_repo();
+            let path = dir.path();
+            git(path, &["worktree", "add", "-q", "-b", "agent", "agent"]);
+            git(
+                path,
+                &["worktree", "add", "-q", "-b", "child", "agent/child"],
+            );
+            std::fs::write(path.join("child"), "main only").unwrap();
+            std::fs::write(path.join("agent/file"), "agent only").unwrap();
+
+            let check = |shown: &crate::backend::Workspace| {
+                fn paths(files: &[super::FileChange]) -> Vec<&str> {
+                    files.iter().map(|file| file.path.as_str()).collect()
+                }
+                assert_eq!(
+                    paths(&shown.uncommitted),
+                    ["child"],
+                    "main owns its file named child"
+                );
+                let agent = shown.find_worktree("agent".into()).unwrap();
+                assert_eq!(
+                    paths(&agent.uncommitted),
+                    ["file"],
+                    "the agent lists only its own edits"
+                );
+            };
+            let shown = crate::backend::load_workspace(path, Default::default()).unwrap();
+            check(&shown);
+
+            git(
+                path,
+                &["worktree", "add", "-q", "-b", "another", "agent/another"],
+            );
+            let linked = std::collections::HashSet::from(["agent".into()]);
+            check(&super::reload_uncommitted(path, shown, true, &linked).unwrap());
         });
     }
 
