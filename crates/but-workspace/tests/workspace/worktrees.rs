@@ -471,6 +471,20 @@ fn day(day: i64) -> i64 {
 }
 
 #[test]
+fn opening_a_worktree_requires_its_name() -> Result<()> {
+    let repo = crate::utils::read_only_in_memory_scenario("worktree-listing")?;
+    for name in ["missing", "./wt-a", "wt-a/"] {
+        let err = but_workspace::worktrees::open_worktree_repo(&repo, BStr::new(name)).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("Worktree {name} does not exist"),
+            "only the registered name identifies a worktree"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn updated_at_is_the_newest_entry_of_the_head_and_branch_reflogs() -> Result<()> {
     let (repo, _tmp) = writable_scenario_slow("worktree-listing");
     let at = |name: &str| {
