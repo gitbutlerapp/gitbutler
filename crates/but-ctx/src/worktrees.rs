@@ -1,9 +1,18 @@
+use std::path::PathBuf;
+
 use anyhow::Result;
 use gix::bstr::BStr;
 
 pub use but_db::worktrees::{WorktreeEntry, WorktreeHead};
 
 use crate::Context;
+
+/// Select worktree registrations for monitoring using the reopened repository's storage path.
+pub fn active_worktree_git_dirs(repo: &gix::Repository) -> Result<Vec<PathBuf>> {
+    let storage = but_project_handle::gitbutler_storage_path(repo)?;
+    let mut db = but_db::DbHandle::new_in_directory(storage)?;
+    but_db::worktrees::active_worktree_git_dirs(repo, &mut db)
+}
 
 impl Context {
     pub fn worktree_head(&self, name: &BStr) -> Result<Option<WorktreeHead>> {

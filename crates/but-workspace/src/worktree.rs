@@ -125,6 +125,7 @@ pub fn resolve_worktree_conflicts(
     let (mut pipeline, index_for_filter) = repo.filter_pipeline(None)?;
     let mut path_check = gix::status::plumbing::SymlinkCheck::new(
         repo.workdir().context("non-bare repository")?.into(),
+        gix::fs::symlink::Junctions::Reject,
     );
     let mut edit = Edit::new(&mut index);
 
@@ -163,6 +164,6 @@ pub fn resolve_worktree_conflicts(
     }
 
     edit.finish();
-    index.write(Default::default(), gix::fs::SharedPermissions::Umask)?;
+    index.write(Default::default(), repo.refs.shared_repository_permissions)?;
     Ok(())
 }

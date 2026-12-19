@@ -89,7 +89,7 @@ impl<'repo> Rebase<'repo> {
     ) -> Result<Self> {
         let base = base.into();
         if let Some(base) = base
-            && !repo.has_object(base)
+            && !repo.has_object(base)?
         {
             bail!("Base commit must exist if provided: {base}");
         }
@@ -223,8 +223,7 @@ fn rebase(
         Vec::<(Option<gix::ObjectId>, gix::ObjectId, gix::ObjectId)>::new(),
     );
     let (mut cursor, mut last_seen_commit) = (base, base);
-    let cache = repo.commit_graph_if_enabled()?;
-    let mut graph = repo.revision_graph(cache.as_ref());
+    let mut graph = repo.revision_graph()?;
     for step in steps {
         match step {
             RebaseStep::Pick {

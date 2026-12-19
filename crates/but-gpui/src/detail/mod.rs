@@ -1782,7 +1782,7 @@ impl Detail {
         // A single step loads at once. Selections arriving faster than this, from a held
         // arrow key, wait it out: each replaces the task before its blocking load, which
         // nothing can stop once it starts, so only the commit landed on is loaded. Worktree
-        // reloads follow the file watcher, which already batches bursts of writes.
+        // reloads read the latest status as soon as the current load allows.
         const SETTLE: Duration = Duration::from_millis(40);
         let delay = if selection_changed
             && self
@@ -4865,11 +4865,9 @@ fn same_files<'a>(
     }
     let shown: HashMap<&str, &FileChange> = shown.map(|file| (file.path.as_str(), file)).collect();
     files.iter().all(|now| {
-        shown.get(now.path.as_str()).is_some_and(|shown| {
-            (shown.modified, shown.size) == (now.modified, now.size)
-                && shown.base() == now.base()
-                && shown.conflicted == now.conflicted
-        })
+        shown
+            .get(now.path.as_str())
+            .is_some_and(|shown| shown.worktree_version == now.worktree_version)
     })
 }
 
@@ -5000,13 +4998,13 @@ mod tests {
             same_files(tree.iter(), &files),
             "a tree draws the folder before the file beside it, which sorts first by path"
         );
-        let written = FileChange {
-            modified: Some(1),
-            ..FileChange::bare("src/a.rs")
+        let rechecked = FileChange {
+            worktree_version: 1,
+            ..files[0].clone()
         };
         assert!(
-            !same_files(tree.iter(), &[written, FileChange::bare("src/b/x.rs")]),
-            "a file written since the diff was read isn't shown as it is"
+            !same_files(tree.iter(), &[rechecked, files[1].clone()]),
+            "a rechecked file can have a stale diff even with unchanged file stamps"
         );
         assert!(
             !same_files(tree.iter().take(1), &files),

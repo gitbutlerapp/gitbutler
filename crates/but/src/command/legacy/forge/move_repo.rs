@@ -90,7 +90,7 @@ fn resolve(ctx: &Context, you: String, destination: Option<String>) -> CliResult
     };
     let target_remote = repo
         .branch_remote_name(target_ref.shorten(), gix::remote::Direction::Fetch)
-        .map(|name| name.as_bstr().to_string())
+        .map(|name| name.to_string())
         .with_context(|| {
             format!(
                 "The target branch {} tracks no remote",

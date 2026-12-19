@@ -80,7 +80,7 @@ pub(super) fn stage(
             repo.objects.clone().into_arc()?,
             &gix::progress::Discard,
             &gix::progress::Discard,
-            &gix::interrupt::IS_INTERRUPTED,
+            &gix::interrupt::is_triggered,
             repo.checkout_options(ATTRIBUTES)?,
         )?;
     }
@@ -396,7 +396,7 @@ impl Journal {
             repo.objects.clone().into_arc()?,
             &gix::progress::Discard,
             &gix::progress::Discard,
-            &gix::interrupt::IS_INTERRUPTED,
+            &gix::interrupt::is_triggered,
             opts,
         )?;
         let collided: BTreeSet<&BStr> = outcome

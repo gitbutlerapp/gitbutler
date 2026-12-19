@@ -1,7 +1,6 @@
-//! This is the single home of linked-worktree state: every reader - listings, and
-//! graph building when it seeds extra traversal heads - must go through
-//! [`worktrees_with_state()`] so archived worktrees are excluded consistently, and
-//! through [`worktree_head()`] for anything `HEAD`-derived.
+//! Listings and graph traversal use [`worktrees_with_state()`] for linked-worktree state.
+//! Monitoring uses [`active_worktree_git_dirs()`] to include unavailable registrations.
+//! Use [`worktree_head()`] for anything `HEAD`-derived.
 
 use std::{collections::BTreeSet, path::PathBuf};
 
@@ -109,6 +108,34 @@ pub fn worktrees_with_state(
     repo: &gix::Repository,
     db: &mut DbHandle,
 ) -> Result<Vec<WorktreeEntry>> {
+    let (all_names, mut worktrees) = enumerate_worktrees(repo)?;
+
+    let archived = reconcile_archived(db, &all_names)?;
+
+    for wt in &mut worktrees {
+        wt.archived = archived.contains(&wt.name);
+    }
+    Ok(worktrees)
+}
+
+/// The Git directories of unarchived linked worktrees, including temporarily unavailable ones.
+/// Reconcile archive state using all Git registrations before selecting which to monitor.
+pub fn active_worktree_git_dirs(repo: &gix::Repository, db: &mut DbHandle) -> Result<Vec<PathBuf>> {
+    let registrations = registered_worktrees(repo)?;
+    let names = registrations
+        .iter()
+        .map(|proxy| proxy.id().map(ToOwned::to_owned))
+        .collect::<gix::Result<Vec<_>>>()?;
+    let archived = reconcile_archived(db, &names)?;
+    Ok(registrations
+        .into_iter()
+        .zip(names)
+        .filter(|(_, name)| !archived.contains(name))
+        .map(|(proxy, _)| proxy.git_dir().to_owned())
+        .collect())
+}
+
+fn registered_worktrees(repo: &gix::Repository) -> Result<Vec<gix::worktree::Proxy<'_>>> {
     // Not `repo.kind()`: it classifies by path, and so mistakes a submodule initialized in a
     // linked worktree (`.git/worktrees/<name>/modules/<submodule>`) for a linked worktree.
     if repo.git_dir() != repo.common_dir() {
@@ -118,14 +145,7 @@ pub fn worktrees_with_state(
              and archived state diverge"
         );
     }
-    let (all_names, mut worktrees) = enumerate_worktrees(repo)?;
-
-    let archived = reconcile_archived(db, &all_names)?;
-
-    for wt in &mut worktrees {
-        wt.archived = archived.contains(&wt.name);
-    }
-    Ok(worktrees)
+    Ok(repo.worktrees()?)
 }
 
 /// Enumerate the linked worktrees of `repo`, returning the names of ALL of them
@@ -141,7 +161,7 @@ pub fn worktrees_with_state(
 fn enumerate_worktrees(repo: &gix::Repository) -> Result<(Vec<BString>, Vec<WorktreeEntry>)> {
     let mut all_names = Vec::new();
     let mut out = Vec::new();
-    for proxy in repo.worktrees()? {
+    for proxy in registered_worktrees(repo)? {
         let name: BString = proxy.id()?.to_owned();
         all_names.push(name.clone());
         if proxy.is_prunable() {

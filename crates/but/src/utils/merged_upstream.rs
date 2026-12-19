@@ -124,7 +124,6 @@ impl MergedUpstream {
             .target_commit
             .as_ref()
             .map(|target| target.commit_id);
-        let cache = std::cell::OnceCell::new();
         let mut graph = None;
 
         for stack in &head_info.stacks {
@@ -151,10 +150,9 @@ impl MergedUpstream {
             if stored_target_base == Some(remote_tip) && remote_tip != target_tip {
                 continue;
             }
-            let Ok(cache) = cache.get_or_init(|| repo.commit_graph_if_enabled()) else {
+            let Ok(graph) = graph.get_or_insert_with(|| repo.revision_graph()) else {
                 return;
             };
-            let graph = graph.get_or_insert_with(|| repo.revision_graph(cache.as_ref()));
             if repo
                 .is_ancestor_with_graph(remote_tip, target_tip, graph)
                 .unwrap_or(false)

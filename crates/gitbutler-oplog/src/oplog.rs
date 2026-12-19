@@ -533,7 +533,7 @@ fn reset_index_to_tree(
     if let Some(conflicts_tree_id) = conflicts_tree_id {
         restore_index_conflicts(&mut index, repo.find_tree(conflicts_tree_id)?.id())?;
     }
-    index.write(Default::default(), gix::fs::SharedPermissions::Umask)?;
+    index.write(Default::default(), repo.refs.shared_repository_permissions)?;
     // Keep the legacy libgit2 handle in sync with the index written through gix.
     #[expect(deprecated, reason = "index cache compatibility boundary")]
     ctx.git2_repo.get()?.index()?.read(true)?;
@@ -934,8 +934,7 @@ fn prepare_snapshot_with_target_and_refs(
 
     let conflicts_tree_id = write_conflicts_tree(&repo)?;
 
-    let commit_graph_cache = repo.commit_graph_if_enabled()?;
-    let mut graph = repo.revision_graph(commit_graph_cache.as_ref());
+    let mut graph = repo.revision_graph()?;
 
     let index_trees = write_index_trees(ctx)?;
 
@@ -1456,7 +1455,7 @@ fn restore_snapshot_tree(
             let commit_entry = commit_entry?;
             let commit_id = commit_entry.filename();
             let commit_oid = gix::ObjectId::from_hex(commit_id)?;
-            if !repo.has_object(commit_oid) {
+            if !repo.has_object(commit_oid)? {
                 let new_commit_oid = deserialize_commit(commit_entry.id())?;
                 if new_commit_oid != commit_oid {
                     bail!("commit id mismatch: failed to recreate a commit from its parts");
@@ -1481,7 +1480,7 @@ fn restore_snapshot_tree(
         }
     }
     if let Some(checkout) = restored_checkout.as_ref() {
-        if !repo.has_object(checkout.commit_id) {
+        if !repo.has_object(checkout.commit_id)? {
             bail!(
                 "snapshot checkout commit {} is unavailable",
                 checkout.commit_id

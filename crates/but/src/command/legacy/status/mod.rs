@@ -850,8 +850,7 @@ fn worktrees_behind_target(
     if outside_worktrees.peek().is_none() {
         return Ok(HashMap::new());
     }
-    let cache = repo.commit_graph_if_enabled()?;
-    let mut graph = repo.revision_graph(cache.as_ref());
+    let mut graph = repo.revision_graph()?;
     outside_worktrees
         .map(|(worktree, base)| {
             let counts = repo.ahead_behind_counts_with_graph(base, target_tip, &mut graph)?;

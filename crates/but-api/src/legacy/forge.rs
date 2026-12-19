@@ -1,5 +1,3 @@
-use std::cell::OnceCell;
-
 use anyhow::{Context as _, Result};
 use bstr::ByteSlice;
 use but_api_macros::but_api;
@@ -2036,8 +2034,7 @@ fn review_updates_after_push(
     }
 
     let repo = ctx.repo.get()?;
-    let cache = OnceCell::new();
-    let mut remote_contains = remote_contains_query(&repo, &cache);
+    let mut remote_contains = remote_contains_query(&repo);
     let mut affected_lanes = chain.iter().map(|(lane, _)| *lane).collect::<Vec<_>>();
     for lane in info.lanes() {
         if affected_lanes.contains(&lane) {
@@ -2213,8 +2210,7 @@ pub fn review_creation_target(ctx: &Context, branch: &gix::refs::FullNameRef) ->
         .skip(1)
         .map(|(head, _)| head.remote_tip)
         .chain(std::iter::once(selected.remote_tip));
-    let cache = OnceCell::new();
-    let mut remote_contains = remote_contains_query(&repo, &cache);
+    let mut remote_contains = remote_contains_query(&repo);
     for ((lower, rested_on), upper_tip) in reviewed_ancestors.iter().zip(upper_tips) {
         let stacked = match rested_on {
             None => remote_contains(lower.remote_tip, upper_tip)?,
@@ -2366,10 +2362,9 @@ fn remote_head(
 }
 
 /// Share a revision graph across a batch, opening its backing cache only when traversal is needed.
-fn remote_contains_query<'a>(
-    repo: &'a gix::Repository,
-    cache: &'a OnceCell<Option<gix::commitgraph::Graph>>,
-) -> impl FnMut(gix::ObjectId, gix::ObjectId) -> Result<bool> + 'a {
+fn remote_contains_query(
+    repo: &gix::Repository,
+) -> impl FnMut(gix::ObjectId, gix::ObjectId) -> Result<bool> + '_ {
     let mut graph = None;
     move |ancestor, descendant| {
         if ancestor == descendant {
@@ -2377,11 +2372,7 @@ fn remote_contains_query<'a>(
         }
         let graph = match graph {
             Some(ref mut graph) => graph,
-            None => {
-                let loaded = repo.commit_graph_if_enabled()?;
-                let cache = cache.get_or_init(|| loaded);
-                graph.insert(repo.revision_graph(cache.as_ref()))
-            }
+            None => graph.insert(repo.revision_graph()?),
         };
         Ok(repo.is_ancestor_with_graph(ancestor, descendant, graph)?)
     }
