@@ -1,7 +1,7 @@
 use but_error::{AnyhowContextExt as _, Code::ForgeNotAuthenticated};
 use but_forge_storage::{
     Controller,
-    settings::{BitbucketAccount, GitHubAccount, GitLabAccount},
+    settings::{AzureAccount, BitbucketAccount, GitHubAccount, GitLabAccount},
 };
 
 use but_forge::{ForgeName, ForgeRepoInfo, ForgeUser};
@@ -17,6 +17,11 @@ pub(crate) fn accounts() -> (tempfile::TempDir, Controller, Vec<ForgeUser>) {
         username: "alice".into(),
         access_token_key: "unused".into(),
     };
+    let azure = AzureAccount::Pat {
+        organization: "owner".into(),
+        username: "alice@example.com".into(),
+        access_token_key: "unused".into(),
+    };
     let bitbucket = BitbucketAccount::ApiToken {
         email: "alice@example.com".into(),
         access_token_key: "unused".into(),
@@ -24,10 +29,12 @@ pub(crate) fn accounts() -> (tempfile::TempDir, Controller, Vec<ForgeUser>) {
     storage.add_github_account(&github).unwrap();
     storage.add_gitlab_account(&gitlab).unwrap();
     storage.add_bitbucket_account(&bitbucket).unwrap();
+    storage.add_azure_account(&azure).unwrap();
     let users = vec![
         ForgeUser::GitHub((&github).into()),
         ForgeUser::GitLab((&gitlab).into()),
         ForgeUser::Bitbucket((&bitbucket).into()),
+        ForgeUser::Azure((&azure).into()),
     ];
     (tmp, storage, users)
 }
