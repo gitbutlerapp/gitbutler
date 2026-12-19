@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, io::ErrorKind, path::PathBuf};
 
 use anyhow::{Context as _, bail};
 use bstr::{BStr, BString, ByteSlice, ByteVec};
@@ -47,28 +47,13 @@ enum RenameTracking {
     Disabled,
 }
 
-fn worktree_changes_inner(
+fn collect_status_items(
     repo: &gix::Repository,
-    renames: RenameTracking,
-) -> anyhow::Result<WorktreeChanges> {
-    let (tree_index_rewrites, worktree_rewrites) = match renames {
-        RenameTracking::Always => {
-            let rewrites = gix::diff::Rewrites::default(); /* standard Git rewrite handling for everything */
-            debug_assert!(
-                rewrites.copies.is_none(),
-                "TODO: copy tracking needs specific support wherever 'previous_path()' is called."
-            );
-            (TrackRenames::Given(rewrites), Some(rewrites))
-        }
-        RenameTracking::Disabled => (TrackRenames::Disabled, None),
-    };
-    let has_submodule_ignore_configuration = repo.modules()?.is_some_and(|modules| {
-        modules
-            .names()
-            .any(|name| modules.ignore(name).ok().flatten().is_some())
-    });
-    let status_changes = repo
-        .status(gix::progress::Discard)?
+    has_submodule_ignore_configuration: bool,
+    tree_index_rewrites: TrackRenames,
+    worktree_rewrites: Option<gix::diff::Rewrites>,
+) -> gix::Result<Vec<status::Item>> {
+    repo.status(gix::progress::Discard)?
         .tree_index_track_renames(tree_index_rewrites)
         .index_worktree_rewrites(worktree_rewrites)
         // Learn about submodule changes, but only do the cheap checks, showing only what we could commit.
@@ -92,7 +77,66 @@ fn worktree_changes_inner(
                     .set_emit_collapsed(None);
             }
         })
-        .into_iter(None)?;
+        .into_iter(None)?
+        .collect()
+}
+
+fn worktree_changes_inner(
+    repo: &gix::Repository,
+    renames: RenameTracking,
+) -> anyhow::Result<WorktreeChanges> {
+    let (tree_index_rewrites, worktree_rewrites) = match renames {
+        RenameTracking::Always => {
+            let rewrites = gix::diff::Rewrites::default(); /* standard Git rewrite handling for everything */
+            debug_assert!(
+                rewrites.copies.is_none(),
+                "TODO: copy tracking needs specific support wherever 'previous_path()' is called."
+            );
+            (TrackRenames::Given(rewrites), Some(rewrites))
+        }
+        RenameTracking::Disabled => (TrackRenames::Disabled, None),
+    };
+    let has_submodule_ignore_configuration = repo.modules()?.is_some_and(|modules| {
+        modules
+            .names()
+            .any(|name| modules.ignore(name).ok().flatten().is_some())
+    });
+    let status_changes = match collect_status_items(
+        repo,
+        has_submodule_ignore_configuration,
+        tree_index_rewrites,
+        worktree_rewrites,
+    ) {
+        Err(err)
+            if worktree_rewrites.is_some()
+                && err.downcast_any_ref::<std::io::Error>().is_some() =>
+        {
+            // To find rename candidates, `gix` hashes untracked files and fails the whole status if
+            // reading a file's metadata fails. On Windows, a device-named file such as `nul` (for
+            // example left behind when a test script's output redirect to `/dev/null` creates a
+            // `nul` file on Windows) is listed by the directory walk and opens as the NUL device,
+            // but reading its metadata fails (`os error 1`). Falling back to status without
+            // worktree rename tracking avoids hiding all other changes.
+            tracing::warn!(
+                ?err,
+                "Retrying the worktree status without rename tracking in the worktree"
+            );
+            collect_status_items(
+                repo,
+                has_submodule_ignore_configuration,
+                tree_index_rewrites,
+                None,
+            )
+            .map_err(|retry_err| {
+                tracing::debug!(
+                    ?retry_err,
+                    "Worktree status retry without rename tracking in the worktree also failed"
+                );
+                err
+            })?
+        }
+        res => res?,
+    };
 
     let work_dir = repo.workdir().context("need non-bare repository")?;
     let mut tree_index_changes = Vec::new();
@@ -101,7 +145,6 @@ fn worktree_changes_inner(
     let mut index_conflicts = Vec::new();
     let mut index_changes = Vec::new();
     for change in status_changes {
-        let change = change?;
         let change = match change {
             status::Item::TreeIndex(gix::diff::index::Change::Deletion {
                 location,
@@ -987,6 +1030,17 @@ fn disk_kind_to_entry_kind(
             // either, as it lists untracked files from the walk alone.
             entry::Kind::File => match path.symlink_metadata() {
                 Ok(md) if gix::fs::is_executable(&md) => EntryKind::BlobExecutable,
+                Err(err) if !matches!(err.kind(), ErrorKind::NotFound | ErrorKind::Interrupted) => {
+                    // On Windows, a device-named file such as `nul` is listed by the directory walk,
+                    // but its metadata can't be read. Skip untracked files whose metadata can't be
+                    // inspected, as they can't be committed either.
+                    tracing::debug!(
+                        ?path,
+                        ?err,
+                        "skipping untracked file that can't be inspected"
+                    );
+                    return Ok(None);
+                }
                 _ => EntryKind::Blob,
             },
             entry::Kind::Symlink => EntryKind::Link,
