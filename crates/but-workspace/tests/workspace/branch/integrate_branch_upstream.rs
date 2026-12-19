@@ -2428,6 +2428,206 @@ d43de54
     Ok(())
 }
 
+/// `A` is stacked on `low`, so its merge reaches its first parent through a branch, and only its
+/// second one directly.
+#[test]
+fn integrate_upstream_commit_below_local_merge_stacked_on_a_branch() -> Result<()> {
+    let (_tmp, _graph, mut repo, mut meta, _description, mut db) =
+        named_writable_scenario_with_description_and_graph(
+            "local-merge-with-remote-advanced-with-workspace",
+            |meta| {
+                add_stack_with_segments(meta, 1, "A", StackState::InWorkspace, &["low"]);
+            },
+        )?;
+    add_local_ref_at_ref(&repo, "low", "A~1")?;
+    configure_tracking_for_branch_a(&mut repo)?;
+    let mut ws = but_testsupport::graph_from_head(
+        &repo,
+        &meta,
+        Default::default(),
+        &mut db,
+        Options::limited(),
+    )?
+    .into_workspace()?;
+
+    let initial = get_initial_integration_steps_for_branch(
+        r("refs/heads/A"),
+        BranchIntegrationStrategy::PullRebase,
+        &mut ws,
+        &mut meta,
+        &repo,
+        &mut db,
+    )?;
+    integrate_branch_with_steps(
+        r("refs/heads/A"),
+        initial.integration,
+        &mut ws,
+        &mut meta,
+        &repo,
+        &mut db,
+    )?
+    .materialize(Default::default())?;
+
+    // The remote commit goes between `low` and the merge, which keeps its side branch.
+    snapbox::assert_data_eq!(
+        normalized_graph_snapshot(&repo)?,
+        snapbox::str![[r#"
+* 3fb4466 (HEAD -> gitbutler/workspace) GitButler Workspace Commit
+*   42e5f52 (A) Merge side into A
+|\
+| * 723dd13 add side-file
+* | 0b9028f (origin/A) add remote-file
+|/
+* f01c4f5 (low) local change in A 1
+* cfbcc20 (origin/main, main) init-integration
+"#]]
+        .raw()
+    );
+    Ok(())
+}
+
+/// Apply the steps `plan` returns to `A`, which is a single merge stacked on `low`, and return the
+/// resulting graph and the tree of `commit`. `plan` can move `origin/A` first.
+fn integrate_into_merge_stacked_on_a_branch(
+    commit: &str,
+    plan: impl FnOnce(&gix::Repository) -> Result<Vec<InteractiveIntegrationStep>>,
+) -> Result<(String, String)> {
+    let (_tmp, _graph, mut repo, mut meta, _description, mut db) =
+        named_writable_scenario_with_description_and_graph(
+            "local-merge-with-remote-advanced-with-workspace",
+            |meta| {
+                add_stack_with_segments(meta, 1, "A", StackState::InWorkspace, &["low"]);
+            },
+        )?;
+    add_local_ref_at_ref(&repo, "low", "A~1")?;
+    configure_tracking_for_branch_a(&mut repo)?;
+    let integration = InteractiveIntegration {
+        merge_base: repo.rev_parse_single("A~1")?.detach(),
+        first_local_not_integrated: Some(repo.rev_parse_single("A")?.detach()),
+        steps: plan(&repo)?,
+    };
+    let mut ws = but_testsupport::graph_from_head(
+        &repo,
+        &meta,
+        Default::default(),
+        &mut db,
+        Options::limited(),
+    )?
+    .into_workspace()?;
+    integrate_branch_with_steps(
+        r("refs/heads/A"),
+        integration,
+        &mut ws,
+        &mut meta,
+        &repo,
+        &mut db,
+    )?
+    .materialize(Default::default())?;
+    let tree = repo
+        .find_commit(repo.rev_parse_single(commit)?)?
+        .tree_id()?;
+    let tree = normalized_tree_snapshot(tree.detach(), &repo)?;
+    Ok((normalized_graph_snapshot(&repo)?, tree))
+}
+
+#[test]
+fn squashing_neighbouring_upstream_commits_keeps_the_changes_of_both() -> Result<()> {
+    let (graph, tree) = integrate_into_merge_stacked_on_a_branch("A~1", |repo| {
+        let first = repo.rev_parse_single("origin/A")?.detach();
+        let mut tree = repo.edit_tree(repo.find_commit(first)?.tree_id()?.detach())?;
+        let blob = repo.write_blob("second-file\n")?;
+        tree.upsert("second-file", gix::objs::tree::EntryKind::Blob, blob)?;
+        let second = repo.commit(
+            "refs/remotes/origin/A",
+            "add second-file",
+            tree.write()?,
+            [first],
+        )?;
+        Ok(vec![
+            InteractiveIntegrationStep::Squash {
+                commits: vec![first, second.detach()],
+                message: Some("add both files".into()),
+            },
+            InteractiveIntegrationStep::Pick {
+                commit_id: repo.rev_parse_single("A")?.detach(),
+            },
+        ])
+    })?;
+    snapbox::assert_data_eq!(
+        graph,
+        snapbox::str![[r#"
+* 66df3fc (HEAD -> gitbutler/workspace) GitButler Workspace Commit
+*   52b6ff9 (A) Merge side into A
+|\
+| * 723dd13 add side-file
+* | 0f28988 add both files
+|/
+| * 212dc11 (origin/A) add second-file
+| * 0b9028f add remote-file
+|/
+* f01c4f5 (low) local change in A 1
+* cfbcc20 (origin/main, main) init-integration
+"#]]
+        .raw()
+    );
+    // The squash has the file of each commit.
+    snapbox::assert_data_eq!(
+        tree,
+        snapbox::str![[r#"
+2ad42de
+├── remote-file:100644:29cb857 "remote-file\n"
+└── second-file:100644:ef00667 "second-file\n"
+"#]]
+        .raw()
+    );
+    Ok(())
+}
+
+#[test]
+fn squashing_a_merge_with_its_upstream_version_keeps_the_merged_changes() -> Result<()> {
+    let (graph, tree) = integrate_into_merge_stacked_on_a_branch("A", |repo| {
+        let local = repo.rev_parse_single("A")?.detach();
+        let mut commit = repo.find_commit(local)?.decode()?.to_owned()?;
+        commit.message = "Reworded upstream".into();
+        let upstream = repo.write_object(commit)?.detach();
+        repo.reference(
+            "refs/remotes/origin/A",
+            upstream,
+            gix::refs::transaction::PreviousValue::Any,
+            "reword",
+        )?;
+        Ok(vec![InteractiveIntegrationStep::Squash {
+            commits: vec![local, upstream],
+            message: None,
+        }])
+    })?;
+    snapbox::assert_data_eq!(
+        graph,
+        snapbox::str![[r#"
+* b8a0c78 (HEAD -> gitbutler/workspace) GitButler Workspace Commit
+* 868b9bc (A) Reworded upstream
+| * cc3c11e (origin/A) Reworded upstream
+|/|
+| * 723dd13 add side-file
+|/
+* f01c4f5 (low) local change in A 1
+* cfbcc20 (origin/main, main) init-integration
+"#]]
+        .raw()
+    );
+    // Both files are from the side branch, which both versions merged.
+    snapbox::assert_data_eq!(
+        tree,
+        snapbox::str![[r#"
+d43de54
+├── remote-file:100644:29cb857 "remote-file\n"
+└── side-file:100644:c08fdf2 "side-file\n"
+"#]]
+        .raw()
+    );
+    Ok(())
+}
+
 #[test]
 fn integrate_upstream_merge_of_target_when_remote_is_ahead_of_local() -> Result<()> {
     let mut out = pull_rebase_branch_a(
