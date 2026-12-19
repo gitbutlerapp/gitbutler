@@ -2,16 +2,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::ForgeName;
 
-/// The CI checks of `reference`, cached under that name. When set, `head_commit`
-/// is what GitHub is asked about instead, as for a review from a fork, whose
-/// branch the base repository doesn't have. The other forges look checks up by
-/// branch, so they are always asked about `reference`.
+/// Cache under the local branch. GitHub uses the fork head SHA and Azure
+/// uses the linked PR number to fetch validation from the target repository.
 pub fn ci_checks_for_ref_with_cache(
     preferred_forge_user: Option<crate::ForgeUser>,
     forge_repo_info: &crate::forge::ForgeRepoInfo,
     storage: &but_forge_storage::Controller,
     reference: &str,
-    head_commit: Option<&str>,
+    linked_review: Option<&crate::ForgeReview>,
     db: &mut but_db::DbHandle,
     cache_config: Option<crate::CacheConfig>,
 ) -> anyhow::Result<Vec<CiCheck>> {
@@ -31,7 +29,7 @@ pub fn ci_checks_for_ref_with_cache(
                 forge_repo_info,
                 storage,
                 reference,
-                head_commit,
+                linked_review,
                 db,
             )?
         }
@@ -40,7 +38,7 @@ pub fn ci_checks_for_ref_with_cache(
             forge_repo_info,
             storage,
             reference,
-            head_commit,
+            linked_review,
             db,
         )?,
     };
@@ -60,16 +58,26 @@ fn fetch_and_refresh_cache(
     forge_repo_info: &crate::forge::ForgeRepoInfo,
     storage: &but_forge_storage::Controller,
     reference: &str,
-    head_commit: Option<&str>,
+    linked_review: Option<&crate::ForgeReview>,
     db: &mut but_db::DbHandle,
 ) -> anyhow::Result<Vec<CiCheck>> {
     let asked = match forge_repo_info.forge {
-        ForgeName::GitHub => head_commit.unwrap_or(reference),
+        ForgeName::GitHub => linked_review
+            .filter(|r| r.head_repo_is_fork)
+            .map(|r| r.sha.as_str())
+            .filter(|sha| !sha.is_empty())
+            .unwrap_or(reference),
         ForgeName::GitLab | ForgeName::Bitbucket | ForgeName::Azure | ForgeName::GitButler => {
             reference
         }
     };
-    let fetched = ci_checks_for_ref(preferred_forge_user, forge_repo_info, storage, asked)?;
+    let fetched = ci_checks_for_ref(
+        preferred_forge_user,
+        forge_repo_info,
+        storage,
+        asked,
+        linked_review.map(|r| r.number),
+    )?;
     Ok(refresh_cache_with_fetched(db, reference, fetched))
 }
 
@@ -108,6 +116,7 @@ fn ci_checks_for_ref(
     forge_repo_info: &crate::forge::ForgeRepoInfo,
     storage: &but_forge_storage::Controller,
     reference: &str,
+    review_number: Option<i64>,
 ) -> anyhow::Result<Option<Vec<CiCheck>>> {
     let crate::forge::ForgeRepoInfo {
         forge, owner, repo, ..
@@ -220,7 +229,38 @@ fn ci_checks_for_ref(
                     .collect()
             }))
         }
-        ForgeName::Azure | ForgeName::GitButler => Err(anyhow::anyhow!(
+        ForgeName::Azure => {
+            let preferred_account = preferred_forge_user
+                .as_ref()
+                .and_then(|user| user.azure().cloned());
+
+            let azure_repo = but_azure::AzureRepoRef::from_owner_and_repo(owner, repo)?;
+            let storage = storage.clone();
+            let reference = reference.to_string();
+            let reference_for_checks = reference.clone();
+
+            let checks = std::thread::spawn(move || -> anyhow::Result<_> {
+                let runtime = tokio::runtime::Runtime::new()
+                    .map_err(|err| anyhow::anyhow!("Failed to create tokio runtime: {err}"))?;
+                runtime.block_on(but_azure::pr::list_checks_for_ref(
+                    preferred_account.as_ref(),
+                    &azure_repo,
+                    &reference,
+                    review_number,
+                    &storage,
+                ))
+            })
+            .join()
+            .map_err(|e| anyhow::anyhow!("Failed to join thread: {e:?}"))??;
+
+            Ok(checks.map(|checks| {
+                checks
+                    .into_iter()
+                    .map(|check| CiCheck::from_azure(check, reference_for_checks.clone()))
+                    .collect()
+            }))
+        }
+        ForgeName::GitButler => Err(anyhow::anyhow!(
             "Listing ci checks for forge {forge:?} is not implemented yet."
         )),
     }
@@ -506,6 +546,57 @@ impl From<but_bitbucket::BitbucketBuildStatus> for CiCheck {
     }
 }
 
+impl CiCheck {
+    /// The cache keys checks by `id` across all references, while Azure statuses
+    /// belong to a commit that several branches can share, so the reference is part of the id.
+    fn from_azure(check: but_azure::AzureCheck, reference: String) -> Self {
+        use but_azure::AzureCheckState as State;
+
+        let parse = |s: Option<&str>| {
+            s.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.with_timezone(&chrono::Utc))
+        };
+        let started_at = parse(check.started_at.as_deref());
+        let completed_at = parse(check.completed_at.as_deref());
+        let complete = |conclusion| CiStatus::Complete {
+            conclusion,
+            completed_at,
+        };
+        let status = match check.state {
+            State::Queued => CiStatus::Queued,
+            State::InProgress => CiStatus::InProgress,
+            State::Succeeded => complete(CiConclusion::Success),
+            State::PartiallySucceeded => complete(CiConclusion::Neutral),
+            State::Failed => complete(CiConclusion::Failure),
+            State::Cancelled => complete(CiConclusion::Cancelled),
+            State::NotApplicable => complete(CiConclusion::Skipped),
+            State::Unknown => CiStatus::Unknown,
+        };
+
+        let url = check.url.unwrap_or_default();
+        CiCheck {
+            id: but_azure::stable_id_hash(&format!(
+                "{reference}\u{1f}{}\u{1f}{}",
+                check.commit_hash, check.key
+            )),
+            name: check.name,
+            output: CiOutput {
+                summary: check.description.unwrap_or_default(),
+                ..Default::default()
+            },
+            started_at,
+            status,
+            head_sha: check.commit_hash,
+            url: url.clone(),
+            html_url: url.clone(),
+            details_url: url,
+            pull_requests: Vec::new(),
+            reference,
+            last_sync_at: chrono::Local::now().naive_local(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -553,7 +644,8 @@ mod tests {
             let repo = repo(account.forge_name(), "forge.example.com");
             for preferred in std::iter::once(None).chain(accounts.iter().cloned().map(Some)) {
                 assert_auth_error(
-                    ci_checks_for_ref(preferred.clone(), &repo, &storage, REFERENCE).unwrap_err(),
+                    ci_checks_for_ref(preferred.clone(), &repo, &storage, REFERENCE, None)
+                        .unwrap_err(),
                 );
                 for config in [
                     CacheConfig::CacheOnly,
@@ -579,12 +671,13 @@ mod tests {
                 }
             }
         }
-        let azure = repo(ForgeName::Azure, "dev.azure.com");
-        let error = ci_checks_for_ref(None, &azure, &cache_storage, REFERENCE).unwrap_err();
+        let gitbutler = repo(ForgeName::GitButler, "code.gitbutler.com");
+        let error =
+            ci_checks_for_ref(None, &gitbutler, &cache_storage, REFERENCE, None).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "Listing ci checks for forge Azure is not implemented yet.",
-            "unsupported Azure must not touch account storage"
+            "Listing ci checks for forge GitButler is not implemented yet.",
+            "unsupported forges must not touch account storage"
         );
     }
 
@@ -660,6 +753,31 @@ mod tests {
             cached_ids(&db),
             vec![1],
             "a fork review's checks, fetched by its head commit, must be found by its branch"
+        );
+    }
+
+    #[test]
+    fn azure_check_ids_differ_between_branches_sharing_a_commit() {
+        let check = || but_azure::AzureCheck {
+            key: "status/ci\u{1f}build".into(),
+            name: "build".into(),
+            description: None,
+            state: but_azure::AzureCheckState::Succeeded,
+            url: None,
+            commit_hash: "deadbeef".into(),
+            started_at: None,
+            completed_at: None,
+        };
+        let first = CiCheck::from_azure(check(), "refs/heads/a".into());
+        let second = CiCheck::from_azure(check(), "refs/heads/b".into());
+
+        assert_ne!(
+            first.id, second.id,
+            "the cache's ids are unique across references, so a shared status needs one per branch"
+        );
+        assert_eq!(
+            first.id,
+            CiCheck::from_azure(check(), "refs/heads/a".into()).id
         );
     }
 }

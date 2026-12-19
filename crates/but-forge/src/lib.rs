@@ -211,6 +211,17 @@ fn account_matches_repository(account: &ForgeUser, repo: &ForgeRepoInfo) -> bool
     if account.forge_name() != repo.forge {
         return false;
     }
+    // Azure DevOps identities and tokens are scoped to one organization, which
+    // is the first segment of the repository owner (`{organization}/{project}`).
+    if let ForgeUser::Azure(account) = account
+        && !repo
+            .owner
+            .split('/')
+            .next()
+            .is_some_and(|org| org.eq_ignore_ascii_case(account.organization()))
+    {
+        return false;
+    }
     let Some(endpoint) = account.custom_host() else {
         return repo.is_public_host() && repo.identity_port().is_none_or(|port| port == 443);
     };
@@ -258,7 +269,10 @@ pub(crate) fn find_forge_account(
             .into_iter()
             .map(ForgeUser::GitButler)
             .collect(),
-        ForgeName::Azure => return Ok(None),
+        ForgeName::Azure => but_azure::list_known_azure_accounts(storage)?
+            .into_iter()
+            .map(ForgeUser::Azure)
+            .collect(),
     };
     Ok(accounts.into_iter().find(|account| {
         preferred.as_ref().is_none_or(|user| user == account)
@@ -309,7 +323,7 @@ pub(crate) mod test_support {
     use but_error::{AnyhowContextExt as _, Code::ForgeNotAuthenticated};
     use but_forge_storage::{
         Controller,
-        settings::{BitbucketAccount, GitHubAccount, GitLabAccount},
+        settings::{AzureAccount, BitbucketAccount, GitHubAccount, GitLabAccount},
     };
 
     use super::{ForgeName, ForgeRepoInfo, ForgeUser};
@@ -325,6 +339,11 @@ pub(crate) mod test_support {
             username: "alice".into(),
             access_token_key: "unused".into(),
         };
+        let azure = AzureAccount::Pat {
+            organization: "owner".into(),
+            username: "alice@example.com".into(),
+            access_token_key: "unused".into(),
+        };
         let bitbucket = BitbucketAccount::ApiToken {
             email: "alice@example.com".into(),
             access_token_key: "unused".into(),
@@ -332,10 +351,12 @@ pub(crate) mod test_support {
         storage.add_github_account(&github).unwrap();
         storage.add_gitlab_account(&gitlab).unwrap();
         storage.add_bitbucket_account(&bitbucket).unwrap();
+        storage.add_azure_account(&azure).unwrap();
         let users = vec![
             ForgeUser::GitHub((&github).into()),
             ForgeUser::GitLab((&gitlab).into()),
             ForgeUser::Bitbucket((&bitbucket).into()),
+            ForgeUser::Azure((&azure).into()),
         ];
         (tmp, storage, users)
     }
@@ -432,12 +453,44 @@ mod tests {
         let file = tempfile::NamedTempFile::new().unwrap();
         let storage = but_forge_storage::Controller::from_path(file.path());
         let preferred = Some(GitHub((&public).into()));
-        let repo = repo(ForgeName::Azure, "dev.azure.com");
+        let repo = repo(ForgeName::GitButler, "code.gitbutler.com");
         assert_eq!(
             resolve_account(&preferred, &repo, &storage).unwrap(),
             None,
-            "Azure unsupported dispatch bypasses unusable storage"
+            "forges without an API bypass unusable storage"
         );
+    }
+
+    #[test]
+    fn azure_accounts_only_match_their_own_organization() {
+        let (_tmp, storage, _) = accounts();
+        for organization in ["contoso", "fabrikam"] {
+            storage
+                .add_azure_account(&but_forge_storage::settings::AzureAccount::Pat {
+                    organization: organization.into(),
+                    username: "alice@example.com".into(),
+                    access_token_key: "unused".into(),
+                })
+                .unwrap();
+        }
+        let azure = |org: &str| {
+            ForgeUser::Azure(but_azure::AzureAccountIdentifier::pat(
+                org,
+                "alice@example.com",
+            ))
+        };
+        let mut repository =
+            derive_forge_repo_info("git@ssh.dev.azure.com:v3/Fabrikam/project/repo", None).unwrap();
+        assert_eq!(
+            resolve_account(&None, &repository, &storage).unwrap(),
+            Some(azure("fabrikam")),
+            "the organization is matched case-insensitively, skipping other organizations"
+        );
+        assert_auth_error(
+            resolve_account(&Some(azure("contoso")), &repository, &storage).unwrap_err(),
+        );
+        repository.owner = "northwind/project".into();
+        assert_auth_error(resolve_account(&None, &repository, &storage).unwrap_err());
     }
 
     #[test]

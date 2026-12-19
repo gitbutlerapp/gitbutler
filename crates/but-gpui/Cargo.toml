@@ -94,6 +94,7 @@ but-branches.workspace = true
 but-http.workspace = true
 but-askpass.workspace = true
 but-bitbucket.workspace = true
+but-azure.workspace = true
 but-briefs.workspace = true
 but-core.workspace = true
 but-error.workspace = true

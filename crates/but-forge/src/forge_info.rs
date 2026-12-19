@@ -226,11 +226,20 @@ fn url_paths(forge: &ForgeName) -> (&'static str, &'static str) {
 
 fn label_for(forge: &ForgeName) -> (ForgeUnitInfo, &'static str) {
     match forge {
-        ForgeName::GitHub | ForgeName::Bitbucket | ForgeName::Azure | ForgeName::GitButler => (
+        ForgeName::GitHub | ForgeName::Bitbucket | ForgeName::GitButler => (
             ForgeUnitInfo {
                 name: "Pull request".into(),
                 abbr: "PR".into(),
                 symbol: "#".into(),
+            },
+            "PR",
+        ),
+        ForgeName::Azure => (
+            ForgeUnitInfo {
+                name: "Pull request".into(),
+                abbr: "PR".into(),
+                // Azure DevOps links `!123` to pull requests; `#123` is a work item.
+                symbol: "!".into(),
             },
             "PR",
         ),
@@ -263,7 +272,7 @@ fn capabilities_for(forge: &ForgeName) -> ForgeCapabilities {
             review_comments: false,
             review_management: false,
         },
-        ForgeName::Bitbucket => ForgeCapabilities {
+        ForgeName::Bitbucket | ForgeName::Azure => ForgeCapabilities {
             checks: true,
             repo_info: true,
             pr_service: true,
@@ -271,7 +280,7 @@ fn capabilities_for(forge: &ForgeName) -> ForgeCapabilities {
             review_comments: false,
             review_management: false,
         },
-        ForgeName::Azure | ForgeName::GitButler => ForgeCapabilities {
+        ForgeName::GitButler => ForgeCapabilities {
             checks: false,
             repo_info: false,
             pr_service: false,

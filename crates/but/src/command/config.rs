@@ -900,11 +900,13 @@ async fn forge_show_overview(out: &mut OutputChannel) -> CliResult<()> {
     let known_gh_accounts = but_api::github::list_known_github_accounts()?;
     let known_gl_accounts = but_api::gitlab::list_known_gitlab_accounts()?;
     let known_bb_accounts = but_api::bitbucket::list_known_bitbucket_accounts()?;
+    let known_az_accounts = but_api::azure::list_known_azure_accounts()?;
     let known_code_accounts = but_api::gitbutler_code::list_known_accounts()?;
 
     let no_accounts = known_gh_accounts.is_empty()
         && known_gl_accounts.is_empty()
         && known_bb_accounts.is_empty()
+        && known_az_accounts.is_empty()
         && known_code_accounts.is_empty();
 
     // Checking credentials talks to each forge, and only the human output shows the result,
@@ -922,6 +924,10 @@ async fn forge_show_overview(out: &mut OutputChannel) -> CliResult<()> {
             let section = check_bitbucket_accounts(&known_bb_accounts).await;
             some_accounts_invalid |= write_forge_accounts_section(writer, t, &section)?;
         }
+        if !known_az_accounts.is_empty() {
+            let section = check_azure_accounts(&known_az_accounts).await;
+            some_accounts_invalid |= write_forge_accounts_section(writer, t, &section)?;
+        }
         if !known_code_accounts.is_empty() {
             let section = check_gitbutler_code_accounts(&known_code_accounts).await;
             some_accounts_invalid |= write_forge_accounts_section(writer, t, &section)?;
@@ -934,6 +940,7 @@ async fn forge_show_overview(out: &mut OutputChannel) -> CliResult<()> {
             known_gh_accounts,
             known_gl_accounts,
             known_bb_accounts,
+            known_az_accounts,
             known_code_accounts,
         ),
         some_accounts_invalid,
@@ -1002,7 +1009,7 @@ impl CliOutputHuman for ForgeAccountsOutcome {
             writeln!(out)?;
             writeln!(
                 out,
-                "Run {} to authenticate with GitHub, GitLab or Bitbucket.",
+                "Run {} to authenticate with GitHub, GitLab, Bitbucket or Azure DevOps.",
                 t.command_suggestion.paint("but config forge auth")
             )?;
             return Ok(());
@@ -1061,17 +1068,19 @@ impl CliOutput for ForgeAccountsOutcome {
 struct ForgeAccount {
     /// The forge, as `GitHub` or `GitLab`.
     provider: String,
-    /// The account's username, with `@host` for a self-hosted forge, or the email for Bitbucket.
+    /// The account's username, with `@host` for a self-hosted forge, the email for Bitbucket,
+    /// or `username (organization)` for Azure DevOps.
     username: String,
     /// How the account authenticates, as `OAuth` or `Personal Access Token`.
     account_type: String,
 }
 
-/// Extract account details for JSON output, combining GitHub, GitLab and Bitbucket accounts into a unified format
+/// Extract account details for JSON output, combining GitHub, GitLab, Bitbucket and Azure DevOps accounts into a unified format
 fn extract_account_details(
     known_gh_accounts: Vec<but_github::GithubAccountIdentifier>,
     known_gl_accounts: Vec<but_gitlab::GitlabAccountIdentifier>,
     known_bb_accounts: Vec<but_bitbucket::BitbucketAccountIdentifier>,
+    known_az_accounts: Vec<but_azure::AzureAccountIdentifier>,
     known_code_accounts: Vec<but_gitbutler_code::GitbutlerCodeAccountIdentifier>,
 ) -> Vec<ForgeAccount> {
     known_gh_accounts
@@ -1079,6 +1088,7 @@ fn extract_account_details(
         .map(ForgeAccount::github)
         .chain(known_gl_accounts.iter().map(ForgeAccount::gitlab))
         .chain(known_bb_accounts.iter().map(ForgeAccount::bitbucket))
+        .chain(known_az_accounts.iter().map(ForgeAccount::azure))
         .chain(known_code_accounts.iter().map(ForgeAccount::gitbutler_code))
         .collect()
 }
@@ -1132,6 +1142,21 @@ impl ForgeAccount {
         }
     }
 
+    fn azure(account: &but_azure::AzureAccountIdentifier) -> Self {
+        let account_type = match account {
+            but_azure::AzureAccountIdentifier::Pat { .. } => "Personal Access Token",
+            but_azure::AzureAccountIdentifier::GitCredentialManager { .. } => {
+                "Git Credential Manager"
+            }
+            but_azure::AzureAccountIdentifier::AzureCli { .. } => "Azure CLI",
+        };
+        ForgeAccount {
+            provider: "Azure DevOps".to_string(),
+            username: format!("{} ({})", account.username(), account.organization()),
+            account_type: account_type.to_string(),
+        }
+    }
+
     fn gitbutler_code(account: &but_gitbutler_code::GitbutlerCodeAccountIdentifier) -> Self {
         ForgeAccount {
             provider: "GitButler Code".to_string(),
@@ -1147,6 +1172,7 @@ impl From<&AccountToForget> for ForgeAccount {
             AccountToForget::GitHub(account) => ForgeAccount::github(account),
             AccountToForget::GitLab(account) => ForgeAccount::gitlab(account),
             AccountToForget::Bitbucket(account) => ForgeAccount::bitbucket(account),
+            AccountToForget::Azure(account) => ForgeAccount::azure(account),
             AccountToForget::GitbutlerCode(account) => ForgeAccount::gitbutler_code(account),
         }
     }
@@ -1158,6 +1184,7 @@ async fn forge_auth(out: &mut OutputChannel) -> CliResult<()> {
         GitHub,
         GitLab,
         Bitbucket,
+        Azure,
         #[cfg(feature = "nightly")]
         GitbutlerCode,
     }
@@ -1168,6 +1195,7 @@ async fn forge_auth(out: &mut OutputChannel) -> CliResult<()> {
                 ForgeProvider::GitHub => "GitHub".to_string(),
                 ForgeProvider::GitLab => "GitLab".to_string(),
                 ForgeProvider::Bitbucket => "Bitbucket".to_string(),
+                ForgeProvider::Azure => "Azure DevOps".to_string(),
                 #[cfg(feature = "nightly")]
                 ForgeProvider::GitbutlerCode => "GitButler Code".to_string(),
             }
@@ -1181,7 +1209,8 @@ async fn forge_auth(out: &mut OutputChannel) -> CliResult<()> {
     let mut auth_options = nonempty::nonempty![
         ("GitHub", ForgeProvider::GitHub),
         ("GitLab", ForgeProvider::GitLab),
-        ("Bitbucket", ForgeProvider::Bitbucket)
+        ("Bitbucket", ForgeProvider::Bitbucket),
+        ("Azure DevOps", ForgeProvider::Azure)
     ];
     #[cfg(feature = "nightly")]
     auth_options.push(("GitButler Code", ForgeProvider::GitbutlerCode));
@@ -1206,6 +1235,7 @@ async fn forge_auth(out: &mut OutputChannel) -> CliResult<()> {
         ForgeProvider::GitHub => github_auth(out).await?,
         ForgeProvider::GitLab => gitlab_auth(out).await?,
         ForgeProvider::Bitbucket => bitbucket_auth(out).await?,
+        ForgeProvider::Azure => azure_auth(out).await?,
         #[cfg(feature = "nightly")]
         ForgeProvider::GitbutlerCode => {
             let mut inout = out
@@ -1300,6 +1330,107 @@ async fn bitbucket_auth(out: &mut OutputChannel) -> Result<()> {
     Ok(())
 }
 
+/// Authenticate with Azure DevOps Services through Git Credential Manager, the Azure CLI,
+/// or a personal access token.
+async fn azure_auth(out: &mut OutputChannel) -> Result<()> {
+    #[derive(Debug, Clone)]
+    enum AuthMethod {
+        GitCredentialManager,
+        AzureCli,
+        Pat,
+    }
+
+    impl From<AuthMethod> for String {
+        fn from(method: AuthMethod) -> String {
+            match method {
+                AuthMethod::GitCredentialManager => "Git Credential Manager".to_string(),
+                AuthMethod::AzureCli => "Azure CLI".to_string(),
+                AuthMethod::Pat => "Personal Access Token (PAT)".to_string(),
+            }
+        }
+    }
+
+    let available = but_api::azure::azure_auth_methods()?;
+    let mut inout = out
+        .prepare_for_terminal_input()
+        .context("Human input required - run this in a terminal")?;
+
+    let mut auth_methods = Vec::new();
+    if available.git_credential_manager {
+        auth_methods.push((
+            "Git Credential Manager (recommended)",
+            AuthMethod::GitCredentialManager,
+        ));
+    }
+    if available.azure_cli {
+        auth_methods.push(("Azure CLI (reuse `az login`)", AuthMethod::AzureCli));
+    }
+    auth_methods.push(("Personal Access Token (PAT)", AuthMethod::Pat));
+    let auth_methods =
+        nonempty::NonEmpty::from_vec(auth_methods).expect("the PAT option is always there");
+    let method = if auth_methods.len() == 1 {
+        AuthMethod::Pat
+    } else {
+        inout
+            .prompt_select("Select an authentication method", &auth_methods)?
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("Could not determine authentication method"))?
+    };
+
+    if matches!(method, AuthMethod::Pat) {
+        let t = theme::get();
+        writeln!(
+            inout,
+            "Create a personal access token at {} (User settings → Personal access tokens), granting:",
+            t.command_suggestion
+                .paint("https://dev.azure.com/<organization>/_usersSettings/tokens")
+        )?;
+        writeln!(
+            inout,
+            "  • Code (Read & write)   repositories and pull requests"
+        )?;
+        writeln!(inout, "  • Build (Read)          pipeline checks")?;
+        writeln!(inout)?;
+    }
+
+    let organization = inout
+        .prompt("Please enter your Azure DevOps organization (name or URL) and hit enter:")?
+        .context("No organization provided. Aborting authentication.")?;
+
+    let response = match method {
+        AuthMethod::GitCredentialManager => {
+            writeln!(
+                inout,
+                "Asking Git Credential Manager to sign in. It may open a sign-in window…"
+            )?;
+            but_api::azure::sign_in_azure_with_git_credential_manager(organization).await
+        }
+        AuthMethod::AzureCli => but_api::azure::sign_in_azure_with_cli(organization).await,
+        AuthMethod::Pat => {
+            let token = inout
+                .prompt_secret("Now, please enter your personal access token and hit enter:")?
+                .context("No personal access token provided. Aborting authentication.")?;
+            but_api::azure::store_azure_pat(organization, token)
+                .await
+                .map_err(|err| {
+                    err.context(
+                        "Authentication failed. Check that the token belongs to this organization and has not expired.",
+                    )
+                })
+        }
+    };
+    let but_azure::AuthStatusResponse {
+        username,
+        organization,
+        ..
+    } = response?;
+
+    writeln!(
+        inout,
+        "Authentication successful! Welcome, {username} ({organization})."
+    )?;
+    Ok(())
+}
 async fn gitlab_auth(out: &mut OutputChannel) -> Result<()> {
     #[derive(Debug, Clone)]
     enum AuthMethod {
@@ -1530,6 +1661,25 @@ async fn check_bitbucket_accounts(
     }
 }
 
+async fn check_azure_accounts(
+    known_az_accounts: &[but_azure::AzureAccountIdentifier],
+) -> ForgeAccountsSection {
+    let mut accounts = Vec::new();
+    for account in known_az_accounts {
+        let status = match but_api::azure::check_azure_credentials(account.clone()).await {
+            Ok(but_azure::CredentialCheckResult::Valid) => CredentialStatus::Valid,
+            Ok(but_azure::CredentialCheckResult::Invalid) => CredentialStatus::Invalid,
+            Ok(but_azure::CredentialCheckResult::NoCredentials) => CredentialStatus::NoCredentials,
+            Err(err) => CredentialStatus::Unknown(format!("{err:#}")),
+        };
+        accounts.push((account.to_string(), status));
+    }
+    ForgeAccountsSection {
+        forge: "Azure DevOps",
+        accounts,
+    }
+}
+
 async fn check_gitbutler_code_accounts(
     known_accounts: &[but_gitbutler_code::GitbutlerCodeAccountIdentifier],
 ) -> ForgeAccountsSection {
@@ -1556,6 +1706,7 @@ pub(crate) enum AccountToForget {
     GitHub(but_github::GithubAccountIdentifier),
     GitLab(but_gitlab::GitlabAccountIdentifier),
     Bitbucket(but_bitbucket::BitbucketAccountIdentifier),
+    Azure(but_azure::AzureAccountIdentifier),
     GitbutlerCode(but_gitbutler_code::GitbutlerCodeAccountIdentifier),
 }
 
@@ -1565,6 +1716,7 @@ impl Display for AccountToForget {
             AccountToForget::GitHub(account) => write!(f, "GitHub account '{account}'"),
             AccountToForget::GitLab(account) => write!(f, "GitLab account '{account}'"),
             AccountToForget::Bitbucket(account) => write!(f, "Bitbucket account '{account}'"),
+            AccountToForget::Azure(account) => write!(f, "Azure DevOps account '{account}'"),
             AccountToForget::GitbutlerCode(account) => {
                 write!(f, "GitButler Code account '{account}'")
             }
@@ -1582,6 +1734,9 @@ fn forget_account(account: &AccountToForget) -> Result<()> {
         }
         AccountToForget::Bitbucket(bb_account) => {
             but_api::bitbucket::forget_bitbucket_account(bb_account.clone())
+        }
+        AccountToForget::Azure(az_account) => {
+            but_api::azure::forget_azure_account(az_account.clone())
         }
         AccountToForget::GitbutlerCode(account) => {
             but_api::gitbutler_code::forget_account(account.clone())
@@ -1612,6 +1767,12 @@ async fn forge_forget(username: Option<String>, out: &mut OutputChannel) -> CliR
     for account in known_bb_accounts {
         if username.as_ref().is_none_or(|u| account.email() == u) {
             accounts_to_delete.push(AccountToForget::Bitbucket(account.clone()));
+        }
+    }
+
+    for account in but_api::azure::list_known_azure_accounts()? {
+        if username.as_ref().is_none_or(|u| account.username() == u) {
+            accounts_to_delete.push(AccountToForget::Azure(account));
         }
     }
 

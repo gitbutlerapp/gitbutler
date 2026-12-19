@@ -799,11 +799,11 @@ pub fn merge_method(store: &Store, project: &ProjectId) -> Option<MergeMethod> {
     })
 }
 
-/// Whether pull requests in `project` can turn into drafts and back: Azure's can't here.
+/// Whether pull requests in `project` can turn into drafts and back.
 pub fn has_drafts(store: &Store, project: &ProjectId) -> bool {
     match store.workspace(project).and_then(|ws| ws.forge) {
-        Some(Forge::GitHub | Forge::GitLab | Forge::Bitbucket) => true,
-        Some(Forge::Azure | Forge::GitButler) | None => false,
+        Some(Forge::GitHub | Forge::GitLab | Forge::Bitbucket | Forge::Azure) => true,
+        Some(Forge::GitButler) | None => false,
     }
 }
 

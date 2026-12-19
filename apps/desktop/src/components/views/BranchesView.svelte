@@ -19,6 +19,7 @@
 	import { BASE_BRANCH_SERVICE } from "$lib/baseBranch/baseBranchService.svelte";
 	import { BRANCH_SERVICE } from "$lib/branches/branchService.svelte";
 	import { isNormalizedError } from "$lib/error/normalizedError";
+	import { useAzureForgeUser } from "$lib/forge/azure/hooks.svelte";
 	import { useBitbucketForgeUser } from "$lib/forge/bitbucket/hooks.svelte";
 	import { FORGE_INFO_SERVICE } from "$lib/forge/forgeInfo.svelte";
 	import { useGitHubForgeUser } from "$lib/forge/github/hooks.svelte";
@@ -64,6 +65,7 @@
 	const githubUser = useGitHubForgeUser(projectIdRef);
 	const gitlabUser = useGitLabForgeUser(projectIdRef);
 	const bitbucketUser = useBitbucketForgeUser(projectIdRef);
+	const azureUser = useAzureForgeUser(projectIdRef);
 	const forgeUser = $derived.by(() => {
 		switch (forgeInfo?.name) {
 			case "github":
@@ -72,6 +74,8 @@
 				return gitlabUser.user.current;
 			case "bitbucket":
 				return bitbucketUser.user.current;
+			case "azure":
+				return azureUser.user.current;
 			default:
 				return undefined;
 		}
