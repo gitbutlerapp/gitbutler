@@ -180,12 +180,18 @@ trap 'rm -rf "$TMP_DIR"' exit
 
 CONFIG_PATH=$(readlink -f "$PWD/../crates/gitbutler-tauri/tauri.conf.$CHANNEL.json")
 
+RESOURCES="null"
 if [ "$OS" = "windows" ]; then
 	# WARNING: `builtin-but` doesn't work on Windows, see https://github.com/gitbutlerapp/gitbutler/issues/11461.
 	#          Should it be re-added, please ensure that `but` is built
 	#          as part of the 'beforeBuildCommand' in tauri.conf AND it must be injected
 	#          via 'inject-git-binaries.sh'.
-	EXTERNAL_BIN='["gitbutler-git-askpass", "but"]'
+	#
+	#          `but.exe` is bundled as a resource instead of an external binary, so that it lands in
+	#          a `bin` subdirectory of the install directory, which can go on `PATH` without also
+	#          exposing the GUI. `inject-git-binaries.sh` stages it in `crates/gitbutler-tauri/bin`.
+	EXTERNAL_BIN='["gitbutler-git-askpass"]'
+	RESOURCES='{"bin/but.exe": "bin/but.exe"}'
 	FEATURES="windows"
 elif [ "$OS" = "linux" ]; then
 	EXTERNAL_BIN='["gitbutler-git-askpass"]'
@@ -209,7 +215,8 @@ fi
 # update the version in the tauri release config
 jq  --arg version "$VERSION"\
     --argjson externalBin "$EXTERNAL_BIN"\
-  '.version = $version | .bundle.externalBin = $externalBin' "$CONFIG_PATH" >"$TMP_DIR/tauri.conf.json"
+    --argjson resources "$RESOURCES"\
+  '.version = $version | .bundle.externalBin = $externalBin | if $resources then .bundle.resources = $resources else . end' "$CONFIG_PATH" >"$TMP_DIR/tauri.conf.json"
 
 # Useful for understanding exactly what goes into the tauri build/bundle.
 cat "$TMP_DIR/tauri.conf.json"
