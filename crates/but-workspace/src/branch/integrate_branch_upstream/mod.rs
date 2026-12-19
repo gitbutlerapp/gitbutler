@@ -144,10 +144,10 @@ pub fn integrate_branch_with_steps<'ws, 'meta, M: RefMetadata>(
         parent: delimiter_parent,
     };
 
-    // Step 2: We determine which children and parents to disconnect from the segment above.
-    // We keep track of them so that we can reconnect them after we've done the chain-rebuild.
+    // Step 2: We determine which children to disconnect from the segment above, and its parent.
+    // We keep track of them so that we can connect them after we've done the chain-rebuild.
     let children_to_disconnect = SelectorSet::All;
-    let parents_to_disconnect = determine_parent_selector(&editor, delimiter_parent)?;
+    let parents_to_connect = determine_parent_selector(&editor, delimiter_parent)?;
 
     let children_to_reconnect = selected_edges_from_set(
         &editor,
@@ -180,7 +180,7 @@ pub fn integrate_branch_with_steps<'ws, 'meta, M: RefMetadata>(
     let parents_to_reconnect = selected_edges_from_set(
         &editor,
         segment_delimiter.parent,
-        &parents_to_disconnect,
+        &parents_to_connect,
         EdgeSelection::Parents,
     )?
     .into_iter()
@@ -195,11 +195,13 @@ pub fn integrate_branch_with_steps<'ws, 'meta, M: RefMetadata>(
     })
     .collect::<Result<Vec<_>>>()?;
 
-    // Step 3: Disconnect the segment, isolating it so that we can freely manipulate it.
+    // Step 3: Disconnect the segment from its children, so that we can freely manipulate it.
+    // Its commits keep their parents, as other branches can still build on the ones that the steps
+    // leave out. The ones that the steps pick get new parents in step 4.
     editor.disconnect_segment_from(
         segment_delimiter,
         children_to_disconnect,
-        parents_to_disconnect,
+        SelectorSet::None,
         true,
     )?;
 
@@ -219,6 +221,9 @@ pub fn integrate_branch_with_steps<'ws, 'meta, M: RefMetadata>(
         }
     }
 
+    // The steps can leave out commits that nothing uses anymore. Rewriting one of them could fail
+    // the whole update, for example a merge that can't be redone.
+    editor.freeze_unused_picks()?;
     editor.rebase()
 }
 
