@@ -4,7 +4,9 @@ use anyhow::Result;
 use but_core::RefMetadata;
 use petgraph::{Direction, visit::EdgeRef as _};
 
-use crate::graph_rebase::{Editor, Selector, Step, StepGraph, StepGraphIndex, ToSelector};
+use crate::graph_rebase::{
+    Checkout, Editor, Selector, Step, StepGraph, StepGraphIndex, ToSelector,
+};
 
 /// How far `a` is ahead of and behind `b`, counted in commits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +98,38 @@ pub(crate) fn all_until_optional_limit(
 }
 
 impl<M: RefMetadata> Editor<'_, '_, M> {
+    /// Keep the rebase from rewriting the picks that no mutable reference and no checkout
+    /// reaches anymore.
+    ///
+    /// Call it last, when the edits leave out commits on purpose: rewriting one of them can fail.
+    pub fn freeze_unused_picks(&mut self) -> Result<()> {
+        let mut tips = self
+            .graph
+            .node_indices()
+            .filter(|ix| matches!(self.graph[*ix], Step::Reference { mutable: true, .. }))
+            .collect::<Vec<_>>();
+        for checkout in &self.checkouts {
+            let (Checkout::Head { selector, .. } | Checkout::Worktree { selector, .. }) = checkout;
+            tips.push(self.history.normalize_selector(*selector)?.id);
+        }
+        let used = Traversal {
+            graph: &self.graph,
+            excluded: HashSet::new(),
+            seen: HashSet::new(),
+            tips,
+        }
+        .collect::<HashSet<_>>();
+
+        for ix in self.graph.node_indices().collect::<Vec<_>>() {
+            if let Step::Pick(pick) = &mut self.graph[ix]
+                && !used.contains(&ix)
+            {
+                pick.mutable = false;
+            }
+        }
+        Ok(())
+    }
+
     /// Every selector reachable from `start` following parent edges.
     pub fn reachable_from(
         &self,

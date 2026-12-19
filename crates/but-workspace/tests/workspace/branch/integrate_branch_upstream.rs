@@ -7,7 +7,9 @@ use but_core::{ChangeId, Commit, commit::Headers};
 use but_error::{AnyhowContextExt, Code};
 use but_graph::init::Options;
 use but_testsupport::gix_testtools::tempfile::TempDir;
-use but_testsupport::{InMemoryRefMetadata, visualize_commit_graph_all, visualize_tree};
+use but_testsupport::{
+    CommandExt, InMemoryRefMetadata, git, visualize_commit_graph_all, visualize_tree,
+};
 use but_workspace::branch::integrate_branch_upstream::{
     BranchIntegrationStrategy, InitialBranchIntegration, IntegrationDivergenceCommit,
     IntegrationDivergenceTargetRelation, InteractiveIntegration, InteractiveIntegrationStep,
@@ -2624,6 +2626,197 @@ d43de54
 └── side-file:100644:c08fdf2 "side-file\n"
 "#]]
         .raw()
+    );
+    Ok(())
+}
+
+/// Apply the steps `plan` returns to `A`, which has diverged from `origin/A` and whose lower local
+/// commit is `low`, and return the resulting graph. Linked worktrees that `plan` adds take part.
+fn integrate_into_diverged_branch_stacked_on_low(
+    plan: impl FnOnce(&gix::Repository) -> Result<Vec<InteractiveIntegrationStep>>,
+) -> Result<String> {
+    let (_tmp, _graph, mut repo, mut meta, _description, mut db) =
+        named_writable_scenario_with_description_and_graph(
+            "remote-diverged-with-workspace",
+            |meta| {
+                add_stack_with_segments(meta, 1, "A", StackState::InWorkspace, &["low"]);
+            },
+        )?;
+    add_local_ref_at_ref(&repo, "low", "A~1")?;
+    configure_tracking_for_branch_a(&mut repo)?;
+    let integration = InteractiveIntegration {
+        merge_base: repo.rev_parse_single("A~2")?.detach(),
+        first_local_not_integrated: Some(repo.rev_parse_single("low")?.detach()),
+        steps: plan(&repo)?,
+    };
+    db.worktree_meta_mut().mark_adopted()?;
+    let mut ws = but_testsupport::graph_from_head(
+        &repo,
+        &meta,
+        Default::default(),
+        &mut db,
+        Options {
+            worktrees: true,
+            ..Options::limited()
+        },
+    )?
+    .into_workspace()?;
+    integrate_branch_with_steps(
+        r("refs/heads/A"),
+        integration,
+        &mut ws,
+        &mut meta,
+        &repo,
+        &mut db,
+    )?
+    .materialize(Default::default())?;
+    normalized_graph_snapshot(&repo)
+}
+
+#[test]
+fn replacing_a_branch_with_its_upstream_keeps_the_history_of_the_branch_below() -> Result<()> {
+    let graph = integrate_into_diverged_branch_stacked_on_low(|repo| {
+        ["origin/A~1", "origin/A"]
+            .into_iter()
+            .map(|spec| {
+                let commit_id = repo.rev_parse_single(spec)?.detach();
+                Ok(InteractiveIntegrationStep::Pick { commit_id })
+            })
+            .collect()
+    })?;
+    // `low` isn't part of the new version of `A`, and still builds on the shared commit.
+    snapbox::assert_data_eq!(
+        graph,
+        snapbox::str![[r#"
+* b3d4566 (HEAD -> gitbutler/workspace) GitButler Workspace Commit
+* 6a17628 (origin/A, A) remote change in A 2
+* 715d7b0 remote change in A 1
+| * 86838ae (low) local change in A 1
+|/
+* 621b98a shared local/remote
+* cfbcc20 (origin/main, main) init-integration
+"#]]
+        .raw()
+    );
+    Ok(())
+}
+
+#[test]
+fn squashing_upstream_commits_into_a_branch_keeps_the_history_of_the_branch_below() -> Result<()> {
+    let graph = integrate_into_diverged_branch_stacked_on_low(|repo| {
+        let id = |spec| anyhow::Ok(repo.rev_parse_single(spec)?.detach());
+        Ok(vec![
+            InteractiveIntegrationStep::Pick {
+                commit_id: id("origin/A~1")?,
+            },
+            InteractiveIntegrationStep::Squash {
+                commits: vec![id("low")?, id("origin/A")?],
+                message: Some("squash".into()),
+            },
+            InteractiveIntegrationStep::Pick {
+                commit_id: id("A")?,
+            },
+        ])
+    })?;
+    // `low` keeps the commit that went into the squash, which still builds on the shared commit.
+    snapbox::assert_data_eq!(
+        graph,
+        snapbox::str![[r#"
+* 8f7c4f4 (HEAD -> gitbutler/workspace) GitButler Workspace Commit
+* 6210912 (A) local change in A 2
+* a2354f6 squash
+| * 86838ae (low) local change in A 1
+| | * 6a17628 (origin/A) remote change in A 2
+| |/
+|/|
+* | 715d7b0 remote change in A 1
+|/
+* 621b98a shared local/remote
+* cfbcc20 (origin/main, main) init-integration
+"#]]
+        .raw()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_detached_worktree_on_a_left_out_commit_follows_the_commit_below_it() -> Result<()> {
+    let graph = integrate_into_diverged_branch_stacked_on_low(|repo| {
+        git(repo)
+            .args(["worktree", "add", "--detach", "wt", "A"])
+            .run();
+        ["origin/A~1", "origin/A", "low"]
+            .into_iter()
+            .map(|spec| {
+                let commit_id = repo.rev_parse_single(spec)?.detach();
+                Ok(InteractiveIntegrationStep::Pick { commit_id })
+            })
+            .collect()
+    })?;
+    // `A` ends at `low` now, and the worktree's commit is still on top of it.
+    snapbox::assert_data_eq!(
+        graph,
+        snapbox::str![[r#"
+* 2e22b69 (HEAD -> gitbutler/workspace) GitButler Workspace Commit
+| * 298d472 local change in A 2
+|/
+* 422a07d (low, A) local change in A 1
+* 6a17628 (origin/A) remote change in A 2
+* 715d7b0 remote change in A 1
+* 621b98a shared local/remote
+* cfbcc20 (origin/main, main) init-integration
+"#]]
+        .raw()
+    );
+    Ok(())
+}
+
+#[test]
+fn leaving_out_a_merge_of_commits_that_conflict_with_upstream_succeeds() -> Result<()> {
+    let (tmp, mut repo) = build_smart_squash_example_repo()?;
+    let repo_dir = tmp.path();
+    run_git(repo_dir, &["checkout", "-b", "side", "A~1"])?;
+    append_and_commit(repo_dir, "side.txt", "side\n", "side")?;
+    run_git(repo_dir, &["checkout", "-B", "A", "A~1"])?;
+    append_and_commit(repo_dir, "local.txt", "local\n", "local")?;
+    run_git(repo_dir, &["merge", "--no-ff", "-m", "merge side", "side"])?;
+    run_git(repo_dir, &["branch", "-D", "side"])?;
+    configure_tracking_for_branch_a(&mut repo)?;
+
+    let id = |spec| anyhow::Ok(repo.rev_parse_single(spec)?.detach());
+    let integration = InteractiveIntegration {
+        merge_base: id("main")?,
+        first_local_not_integrated: Some(id("A~2")?),
+        steps: vec![
+            InteractiveIntegrationStep::Pick {
+                commit_id: id("origin/A~1")?,
+            },
+            InteractiveIntegrationStep::Pick {
+                commit_id: id("A~1")?,
+            },
+        ],
+    };
+    let (mut workspace, mut meta) = integration_workspace_for_branch(
+        r("refs/heads/A"),
+        &repo,
+        Some(r("refs/remotes/origin/main")),
+    )?;
+    let mut db = but_testsupport::in_memory_db();
+    integrate_branch_with_steps(
+        r("refs/heads/A"),
+        integration,
+        &mut workspace,
+        &mut meta,
+        &repo,
+        &mut db,
+    )?
+    .materialize(Default::default())?;
+
+    let message = |spec| anyhow::Ok(repo.find_commit(id(spec)?)?.message_raw()?.to_owned());
+    assert_eq!(
+        (message("A")?, message("A~1")?, id("A~2")?),
+        ("local\n".into(), "remote parent\n".into(), id("main")?),
+        "the merge can't be redone on top of the upstream commit, but nothing needs it anymore",
     );
     Ok(())
 }

@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use but_core::Commit;
-use but_rebase::graph_rebase::{Editor, Step, testing::Testing as _};
+use but_rebase::graph_rebase::{Editor, LookupStep as _, Step, testing::Testing as _};
 use gix::prelude::ObjectIdExt;
 
 use crate::utils::{fixture, fixture_writable, standard_options};
@@ -264,6 +264,50 @@ fn inserting_a_parent_shifts_the_later_parents() -> Result<()> {
 ├─╯
 ●  8f0d338 base
 "#]]
+    );
+
+    Ok(())
+}
+
+#[test]
+fn frozen_unused_picks_are_not_rewritten() -> Result<()> {
+    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("four-commits")?;
+
+    let graph = but_testsupport::graph_from_head(
+        &repo,
+        &*meta,
+        but_core::ref_metadata::ProjectMeta::default(),
+        &mut db,
+        standard_options(),
+    )?
+    .validated()?;
+    let mut ws = graph.into_workspace()?;
+    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+
+    let c = repo.rev_parse_single("HEAD")?.detach();
+    let b = repo.rev_parse_single("HEAD~")?.detach();
+    let a = repo.rev_parse_single("HEAD~2")?.detach();
+    let main = editor.select_reference("refs/heads/main".try_into()?)?;
+    let b_selector = editor.select_commit(b)?;
+    let c_selector = editor.select_commit(c)?;
+
+    editor.remove_edges(main, c_selector)?;
+    editor.add_edge(main, b_selector, 0)?;
+    let mut commit = Commit::from_id(a.attach(&repo))?;
+    commit.message = "a, reworded".into();
+    editor.amend_pick(a, repo.write_object(commit.inner)?.detach())?;
+
+    editor.freeze_unused_picks()?;
+    let outcome = editor.rebase()?;
+    assert_ne!(
+        outcome.lookup_pick(b_selector)?,
+        b,
+        "main is on `b`, so it follows its rewritten parent"
+    );
+    assert_eq!(
+        outcome.lookup_pick(c_selector)?,
+        c,
+        "nothing is on `c` anymore, so it stays as it was"
     );
 
     Ok(())
