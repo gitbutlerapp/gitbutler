@@ -106,7 +106,7 @@ impl std::fmt::Write for ProgressChannel {
     }
 }
 
-fn ignore_broken_pipe(err: std::io::Error) -> std::io::Result<()> {
+pub(super) fn ignore_broken_pipe(err: std::io::Error) -> std::io::Result<()> {
     if err.kind() == std::io::ErrorKind::BrokenPipe {
         Ok(())
     } else {
