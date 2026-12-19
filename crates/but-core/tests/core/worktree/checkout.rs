@@ -2897,7 +2897,20 @@ fn type_conflict_stages_follow_split_paths_and_preserve_unrelated_staging() -> a
 }
 
 #[test]
-fn allowing_content_conflicts_still_refuses_file_directory_conflicts() -> anyhow::Result<()> {
+fn checkout_refuses_to_replace_a_modified_file_with_a_directory() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("worktree-modification-the-target-deletes");
+    let target = commit_files(
+        &repo,
+        "replace the locally modified file with a directory",
+        &[("x", None), ("x/child", Some("target\n"))],
+    )?;
+    // Unlike a content conflict, this can't be left for the user to resolve in place:
+    // writing `x/child` would require removing or moving the locally modified file `x`.
+    assert_file_directory_conflict_leaves_repo_intact(&repo, target)
+}
+
+#[test]
+fn checkout_refuses_to_replace_an_untracked_directory_with_a_file() -> anyhow::Result<()> {
     let (repo, _tmp) = writable_scenario("single-unsigned");
     let workdir = repo.workdir().expect("the fixture has a worktree");
     std::fs::create_dir(workdir.join("a"))?;
@@ -2907,12 +2920,17 @@ fn allowing_content_conflicts_still_refuses_file_directory_conflicts() -> anyhow
         "replace the worktree directory",
         &[("a", Some("theirs\n"))],
     )?;
-    let head = repo.head_id()?.detach();
-    let index = std::fs::read(repo.index_path())?;
+    assert_file_directory_conflict_leaves_repo_intact(&repo, target)
+}
 
+fn assert_file_directory_conflict_leaves_repo_intact(
+    repo: &gix::Repository,
+    target: gix::ObjectId,
+) -> anyhow::Result<()> {
+    let before = repo_state(repo)?;
     let error = safe_checkout_from_head(
         target,
-        &repo,
+        repo,
         checkout::Options {
             allow_uncommitted_changes_to_conflict_with_new_head: true,
             ..Default::default()
@@ -2921,29 +2939,13 @@ fn allowing_content_conflicts_still_refuses_file_directory_conflicts() -> anyhow
     .expect_err("allowing content conflicts does not permit a file/directory conflict");
 
     assert!(
-        error
-            .to_string()
-            .contains("Cannot checkout file-directory conflict"),
+        error.to_string().contains("file-directory conflict"),
         "the structural refusal remains explicit: {error:#}"
     );
     assert_eq!(
-        repo.head_id()?.detach(),
-        head,
-        "refusal does not update HEAD"
-    );
-    assert_eq!(
-        std::fs::read(repo.index_path())?,
-        index,
-        "refusal leaves the index untouched"
-    );
-    assert_eq!(
-        std::fs::read_to_string(workdir.join("a/child"))?,
-        "worktree\n",
-        "refusal preserves the worktree directory"
-    );
-    assert!(
-        !workdir.join("a~theirs").exists(),
-        "refusal writes no relocated file"
+        repo_state(repo)?,
+        before,
+        "refusal leaves HEAD, the index and the worktree unchanged"
     );
     Ok(())
 }

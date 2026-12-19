@@ -147,12 +147,16 @@ fn write_merged_worktree(
                 if matches!(
                     conflict.resolution,
                     Err(
-                        ResolutionFailure::OursDirectoryTheirsNonDirectoryTheirsRenamed { .. }
-                            | ResolutionFailure::OursModifiedTheirsDirectoryThenOursRenamed { .. }
+                        ResolutionFailure::OursModifiedTheirsDirectoryThenOursRenamed { .. }
+                            | ResolutionFailure::OursDirectoryTheirsNonDirectoryTheirsRenamed { .. }
                     )
-                ) {
+                ) || conflict.ours.entry_mode().is_tree()
+                    || conflict.theirs.entry_mode().is_tree()
+                {
                     bail_precondition!(
-                        "Cannot checkout file-directory conflict: {}",
+                        "Cannot check out due to a file-directory conflict at '{}': \
+                         a file and a directory cannot occupy the same path, and checkout \
+                         refuses to relocate either automatically.",
                         conflict.ours.location()
                     );
                 }
