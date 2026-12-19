@@ -210,7 +210,7 @@ bstr = "1.12.1"
 zip = { version = "4", default-features = false, features = ["bzip2"] }
 # Add the `tracing` or `tracing-detail` features to see more of gitoxide in the logs. Useful to see which programs it invokes.
 # When adjusting this, update `gix-testtools` as well!
-gix = { version = "0.91.0", default-features = false, features = [
+gix = { version = "0.91.0", path = "../../GitoxideLabs/gitoxide.status-streaming/gix", default-features = false, features = [
     "sha1",
     "sha256",
     "anyhow",
@@ -218,9 +218,8 @@ gix = { version = "0.91.0", default-features = false, features = [
     "encoding-legacy",
     "encoding-asian",
     "unstable", # Enables the gix::fs re-export and more
-    "zlib-sirocco"
 ] }
-gix-testtools = { version = "0.23.0", features = ["sha1", "sha256"] }
+gix-testtools = { version = "0.23.0", path = "../../GitoxideLabs/gitoxide.status-streaming/tests/tools", features = ["sha1", "sha256"] }
 
 
 git2 = { version = "0.21.0", features = [
@@ -327,6 +326,9 @@ smallvec = "1.15.1"
 sapling-renderdag = "0.1.0"
 
 [patch.crates-io]
+# Use the local Gix worktree for workspace crates and `git-meta`.
+gix = { path = "../../GitoxideLabs/gitoxide.status-streaming/gix" }
+gix-encoding = { path = "../../GitoxideLabs/gitoxide.status-streaming/gix-encoding" }
 git2 = { git = "https://github.com/gitbutlerapp/git2-rs", rev = "a87a7bb3f6843504339fe7434ee0732a3e968f3e" }
 # GPUI's Linux event loop, as Zed patches it: each turn runs queued tasks for about 10ms, then
 # lets input and frames through, rather than run them all. Only GPUI uses it.

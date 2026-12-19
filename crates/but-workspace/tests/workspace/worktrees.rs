@@ -532,7 +532,7 @@ fn remove_overrides_a_lock_and_restores_it_when_removal_is_refused() -> Result<(
     assert_eq!(
         worktree("wt-a")?
             .expect("removal was refused")
-            .lock_reason(),
+            .lock_reason()?,
         Some("kept".into()),
         "a refused removal leaves the lock as it was"
     );
@@ -554,7 +554,7 @@ fn remove_with_force_overrides_an_unreadable_lock() -> Result<()> {
     std::fs::create_dir(worktree.git_dir().join("locked"))?;
     assert!(worktree.is_locked(), "the lock marker is present");
     assert!(
-        worktree.lock_reason().is_none(),
+        worktree.lock_reason().is_err(),
         "the lock reason is unreadable"
     );
 

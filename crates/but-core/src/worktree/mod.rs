@@ -74,7 +74,7 @@ pub(crate) fn hash_worktree_file_in_git_form(
             &mut file,
             md.len(),
             &mut gix::progress::Discard,
-            &gix::interrupt::IS_INTERRUPTED,
+            gix::interrupt::is_triggered,
         )?,
         ToGitOutcome::Process(mut stream) => {
             let mut buf = Vec::new();

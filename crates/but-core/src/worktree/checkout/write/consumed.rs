@@ -68,7 +68,10 @@ fn forget_racily_clean_stats(
         .workdir()
         .context("moving the index forward needs a worktree")?;
     let (mut pipeline, _) = repo.filter_pipeline(None)?;
-    let mut path_check = gix::status::plumbing::SymlinkCheck::new(workdir.to_owned());
+    let mut path_check = gix::status::plumbing::SymlinkCheck::new(
+        workdir.to_owned(),
+        gix::fs::symlink::Junctions::Reject,
+    );
     for idx in racy {
         let entry = &index.entries()[idx];
         let rela_path = entry.path(index).to_owned();

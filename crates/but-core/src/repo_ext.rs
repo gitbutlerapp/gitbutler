@@ -255,7 +255,7 @@ impl RepositoryExt for gix::Repository {
                         .set_emit_pruned(false)
                         .set_emit_tracked(false)
                         .set_emit_untracked(gix::dir::walk::EmissionMode::Matching)
-                        .set_emit_collapsed(None);
+                        .set_emit_collapsed(false);
                 }
             })
             .into_iter(None)?

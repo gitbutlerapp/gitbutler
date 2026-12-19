@@ -399,10 +399,10 @@ fn branch_group_to_branch(
         }
     });
 
-    let mut remotes: Vec<gix::remote::Name<'static>> = Vec::new();
+    let mut remotes: Vec<gix::remote::Name> = Vec::new();
     for branch in remote_branches.iter() {
         if let Some(remote_name) = branch.remote_name(gix::remote::Direction::Fetch) {
-            remotes.push(remote_name.to_owned());
+            remotes.push(remote_name);
         }
     }
 
@@ -655,7 +655,7 @@ pub struct BranchListing {
     /// by collecting remotes from all local branches with the same identity that have a tracking setup.
     #[serde(serialize_with = "but_serde::as_string_lossy_vec_remote_name")]
     #[cfg_attr(feature = "export-schema", schemars(with = "Vec<String>"))]
-    pub remotes: Vec<gix::remote::Name<'static>>,
+    pub remotes: Vec<gix::remote::Name>,
     /// The branch may or may not have a virtual branch associated with it.
     pub stack: Option<StackReference>,
     /// Timestamp in milliseconds since the branch was last updated.
@@ -841,8 +841,7 @@ pub fn get_branch_listing_details(
                 let repo = repo.clone().into_sync();
                 move || -> anyhow::Result<()> {
                     let repo = repo.to_thread_local().for_tree_diffing()?;
-                    let cache = repo.commit_graph_if_enabled()?;
-                    let mut graph = repo.revision_graph(cache.as_ref());
+                    let mut graph = repo.revision_graph()?;
                     let _span = tracing::debug_span!(
                         parent: &parent_span,
                         "branch merge-bases and commits",
