@@ -97,6 +97,7 @@ fn start(
     let monitor = FileMonitor::new(
         repo,
         gix::notify::Options {
+            watch_pool: Some(Default::default()),
             worktree_coverage: Some(WorktreeCoverage::ExcludeIgnoredFiles),
             ..Default::default()
         },

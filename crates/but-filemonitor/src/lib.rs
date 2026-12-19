@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use gix::{
-    notify::{Changes, InvalidationPath, Outcome, RepositoryMonitor},
+    notify::{Changes, InvalidationPath, Outcome, RepositoryMonitor, plumbing::WatchPool},
     status::{
         WorktreeStatusHandle,
         monitor::{Options, Refresh},
@@ -88,6 +88,15 @@ struct Monitors {
     status: HashMap<CheckoutId, WorktreeStatusHandle>,
 }
 
+impl Monitors {
+    fn shutdown(self) {
+        // Release checkout, metadata and submodule subscriptions in one physical update.
+        let pool = self.repository.options().watch_pool.clone();
+        let _removals = pool.as_ref().map(WatchPool::defer_removals);
+        drop(self);
+    }
+}
+
 struct SubscriptionRetry {
     at: Instant,
     block_service: bool,
@@ -97,7 +106,7 @@ impl Drop for IdleMonitor {
     fn drop(&mut self) {
         if let Some(monitors) = self.monitors.take() {
             // Cancellation must not join native watcher threads on the executor.
-            self.runtime.spawn_blocking(move || drop(monitors));
+            self.runtime.spawn_blocking(move || monitors.shutdown());
         }
     }
 }
@@ -169,6 +178,10 @@ where
                     .as_mut()
                     .expect("the worker owns the monitors");
                 let project = &mut monitors.repository;
+                // A layout or archive change can retire many checkouts in one pass.
+                // Flush the batch before collecting status or waiting for native events.
+                let pool = project.options().watch_pool.clone();
+                let removals = pool.as_ref().map(WatchPool::defer_removals);
                 if let Some(Request::SetCheckouts(selected)) = &request {
                     let next: HashSet<_> = selected.iter().cloned().collect();
                     monitors.status.retain(|checkout, _| {
@@ -245,6 +258,7 @@ where
                 }
                 refresh_options |= outcome.changes.configuration || outcome.changes.layout;
                 monitors.status.retain(|_, handle| !handle.is_closed());
+                drop(removals);
                 let response = match request {
                     Some(Request::Snapshot {
                         checkout,
@@ -385,10 +399,12 @@ where
                 }
             }
         }
-        let monitors = idle.monitors.take();
-        tokio::task::spawn_blocking(move || drop(monitors))
-            .await
-            .context("shutting down GitButler's repository monitor")
+        if let Some(monitors) = idle.monitors.take() {
+            tokio::task::spawn_blocking(move || monitors.shutdown())
+                .await
+                .context("shutting down GitButler's repository monitor")?;
+        }
+        Ok(())
     }
 }
 

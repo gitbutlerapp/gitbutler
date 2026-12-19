@@ -216,6 +216,16 @@ impl From<CheckoutId> for Checkout {
     }
 }
 
+fn notification_options() -> gix::notify::Options {
+    gix::notify::Options {
+        // Share native watches within a project. Changing the pool's coverage can
+        // invalidate every subscriber, so unrelated projects get their own pool.
+        watch_pool: Some(Default::default()),
+        worktree_coverage: Some(WorktreeCoverage::ExcludeIgnoredFiles),
+        ..Default::default()
+    }
+}
+
 /// Signal changes on a background task, identifying the checkout and individual file activity.
 /// Metadata and broad worktree invalidations reload through the app's existing change channel.
 pub fn watch(
@@ -226,10 +236,7 @@ pub fn watch(
     let repo = ctx.repo.get()?;
     let monitor = but_filemonitor::FileMonitor::new(
         &repo,
-        gix::notify::Options {
-            worktree_coverage: Some(WorktreeCoverage::ExcludeIgnoredFiles),
-            ..Default::default()
-        },
+        notification_options(),
         but_core::diff::status_monitor_options,
         worktree_filter,
     )?;
@@ -653,7 +660,26 @@ mod tests {
 
     #[test]
     fn native_coverage_excludes_archived_broken_worktrees_and_recovers_after_unarchive() {
+        use gix::notify::CoverageStatus;
+
         use crate::backend::ops::tests::{agent_worktree, repo_with, target_origin_main};
+
+        async fn next(events: &mut mpsc::UnboundedReceiver<Outcome>) -> Outcome {
+            let outcome = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the monitor responds")
+                .expect("the monitor stays connected");
+            assert!(
+                outcome.errors.is_empty(),
+                "coverage updates without errors: {:?}",
+                outcome.errors
+            );
+            assert!(
+                !matches!(outcome.coverage, CoverageStatus::Recovering { .. }),
+                "changing the selection must not start a recovery cooldown"
+            );
+            outcome
+        }
 
         but_testsupport::isolated_app_data_dir(|| {
             let dir = repo_with("one\n");
@@ -675,7 +701,7 @@ mod tests {
                 .expect("the main fixture repository can be opened");
             let monitor = but_filemonitor::FileMonitor::new(
                 &repo,
-                Default::default(),
+                notification_options(),
                 but_core::diff::status_monitor_options,
                 worktree_filter,
             )
@@ -690,16 +716,7 @@ mod tests {
                     },
                     |_| {},
                 ));
-                let initial =
-                    tokio::time::timeout(std::time::Duration::from_secs(10), received.recv())
-                        .await
-                        .expect("initial coverage is established")
-                        .expect("initial coverage emits an outcome");
-                assert!(
-                    initial.errors.is_empty(),
-                    "an archived index is never opened: {:?}",
-                    initial.errors
-                );
+                let initial = next(&mut received).await;
                 assert!(
                     initial.other_worktrees.is_empty(),
                     "archived worktrees receive no private or checkout coverage"
@@ -709,38 +726,66 @@ mod tests {
                     "the selected primary checkout remains monitored"
                 );
                 std::fs::write(&index, original_index).expect("the linked index can be restored");
-                crate::backend::apply(
-                    path,
-                    super::super::worktrees::SetArchived {
-                        name: "agent".into(),
-                        archived: false,
-                    },
-                )
-                .expect("the linked worktree can be unarchived");
+                let mut watcher = Watcher {
+                    requests,
+                    checkouts: HashSet::new(),
+                };
                 assert!(
-                    requests.send(Request::ReconcileSubscriptions).is_ok(),
-                    "the monitor still accepts subscription updates"
+                    watcher.set_checkouts(vec![Checkout::Main]),
+                    "keep the primary baseline across subscription changes"
                 );
-                tokio::time::timeout(std::time::Duration::from_secs(10), async {
-                    while let Some(outcome) = received.recv().await {
-                        assert!(
-                            outcome.errors.is_empty(),
-                            "unarchiving establishes native coverage without errors: {:?}",
-                            outcome.errors
-                        );
+                let primary = || {
+                    watcher
+                        .status_requests(Some(HashMap::new()), false)
+                        .snapshot(&Checkout::Main)
+                        .expect("the monitor accepts status requests")
+                        .reply
+                };
+                assert!(
+                    primary().await.unwrap().unwrap().snapshot().is_clean(),
+                    "the primary starts clean"
+                );
+                for archived in [false, true, false] {
+                    crate::backend::apply(
+                        path,
+                        super::super::worktrees::SetArchived {
+                            name: "agent".into(),
+                            archived,
+                        },
+                    )
+                    .expect("the linked worktree can change archive state");
+                    watcher.reconcile_subscriptions();
+                    loop {
+                        let outcome = next(&mut received).await;
                         if outcome.other_worktrees.iter().any(|worktree| {
                             worktree.worktree_id().expect("the registration is ASCII")
                                 == Some(b"agent".as_bstr())
-                                && matches!(worktree.kind, WorktreeChange::Added)
+                                && matches!(
+                                    (archived, &worktree.kind),
+                                    (false, WorktreeChange::Added)
+                                        | (true, WorktreeChange::Removed)
+                                )
                         }) {
-                            return;
+                            break;
                         }
                     }
-                    panic!("unarchived coverage must emit a fresh worktree baseline");
-                })
-                .await
-                .expect("unarchiving establishes coverage without restarting GPUI's watcher");
-                drop(requests);
+                    // As in an open pane, consume the registration invalidations now.
+                    // Coverage can stay Updating until this refresh checks submodules.
+                    assert!(
+                        primary().await.unwrap().unwrap().snapshot().is_clean(),
+                        "subscription changes leave the primary clean"
+                    );
+                }
+                std::fs::write(path.join("file"), "edited after changing subscriptions\n").unwrap();
+                loop {
+                    let outcome = next(&mut received).await;
+                    if outcome.changes.worktree.is_some()
+                        && !primary().await.unwrap().unwrap().snapshot().is_clean()
+                    {
+                        break;
+                    }
+                }
+                drop(watcher);
                 task.await
                     .expect("the monitor task finishes")
                     .expect("the monitor shuts down");
