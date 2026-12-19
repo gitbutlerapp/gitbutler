@@ -993,11 +993,11 @@ impl AppView {
         .detach();
     }
 
-    /// Reload the selected project, reopening it if it failed to open earlier.
+    /// Read the selected project's workspace again and reconcile its watcher coverage.
     fn refresh_project(&mut self, _: &RefreshProject, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(project) = self.selected_project(cx) {
             self.store
-                .update(cx, |store, cx| store.reload_or_open(&project, cx));
+                .update(cx, |store, cx| store.refresh(&project, cx));
         }
     }
 
