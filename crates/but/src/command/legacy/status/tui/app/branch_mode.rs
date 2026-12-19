@@ -12,6 +12,7 @@ use crate::{
                 NewUnstackedBranchOperation,
             },
         },
+        merge::messaging,
         status::{
             output::StatusOutputLineData,
             tui::{
@@ -20,10 +21,12 @@ use crate::{
                     App, Modal,
                     mark::{Marks, MarksRef},
                 },
+                confirm::Confirm,
                 fuzzy_picker::{Col, FuzzyPicker, FuzzyPickerItem, SearchableToken},
                 key_bind::fuzzy_picker_key_binds,
                 mode::Mode,
                 render::{ModeRender, RenderSingleLineSpans, SpanExt as _},
+                toast::ToastKind,
             },
         },
         switch::{self, SwitchBranchItem, SwitchOperation, switch_branch_items},
@@ -118,6 +121,7 @@ pub enum BranchMessage {
     New { switch: bool },
     PickAndSwitch,
     ToggleInsertSide,
+    Land,
 }
 
 impl App {
@@ -133,6 +137,7 @@ impl App {
             BranchMessage::New { switch } => self.handle_branch_new(ctx, messages, switch)?,
             BranchMessage::PickAndSwitch => self.handle_branch_pick_and_switch(ctx)?,
             BranchMessage::ToggleInsertSide => self.handle_branch_toggle_insert_side(),
+            BranchMessage::Land => self.handle_branch_land(ctx)?,
         }
 
         Ok(())
@@ -192,6 +197,110 @@ impl App {
                 ReloadCause::Mutation,
             ),
         ]);
+
+        Ok(())
+    }
+
+    /// Land the marked branches — or the branch under the cursor when none are marked — directly
+    /// onto the target with a single update, after a confirmation that discloses everything being
+    /// published. A marked branch with segments below it lands them along with it; segments above
+    /// it stay applied.
+    fn handle_branch_land(&mut self, ctx: &mut Context) -> anyhow::Result<()> {
+        let Mode::Branch(branch_mode) = &*self.mode else {
+            return Ok(());
+        };
+        let branch_names: Vec<String> = match &branch_mode.marks {
+            Marks::Branches(branches) => branches.iter().map(|b| b.name.clone()).collect(),
+            Marks::Empty => {
+                let Some(selection) = self
+                    .cursor
+                    .selected_line(&self.status_lines)
+                    .and_then(|line| line.data.cli_id())
+                else {
+                    return Ok(());
+                };
+                let CliId::Branch(branch) = &**selection else {
+                    return Ok(());
+                };
+                vec![branch.name.clone()]
+            }
+            Marks::Commits(_) | Marks::Hunks(_) | Marks::Committed(_) => return Ok(()),
+        };
+
+        {
+            let guard = ctx.exclusive_worktree_access();
+            let (_, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
+            but_api::land::ensure_landable_checkout(&ws)?;
+        }
+        let expected_target = but_api::land::landing_target(ctx)?;
+        let target_display = expected_target.display_name();
+        let selected_tips = {
+            let _guard = ctx.exclusive_worktree_access();
+            let repo = ctx.repo.get()?;
+            branch_names
+                .iter()
+                .map(|name| {
+                    let reference = repo.find_reference(&format!("refs/heads/{name}"))?;
+                    anyhow::Ok((name.clone(), reference.into_fully_peeled_id()?.detach()))
+                })
+                .collect::<anyhow::Result<std::collections::HashMap<_, _>>>()?
+        };
+        let landings = messaging::landings(ctx, &branch_names, true)?;
+        expected_target.verify_disclosure(ctx)?;
+        let warning = messaging::direct_target_update_warning(ctx, &landings, &target_display)?;
+
+        let selection = landing_roots(&landings);
+        let body = format!(
+            "{warning}\n\nLand {} onto {target_display}?",
+            branch_names.join(", ")
+        );
+
+        let confirm = Confirm::new_wrapped(body, self.theme, move |ctx, messages| {
+            let result =
+                but_api::land::land_selection(ctx, &selection, &expected_target, &selected_tips)?;
+            let text = match result.landed {
+                but_api::land::BranchLandKind::AlreadyIntegrated => {
+                    format!("Already on {target_display}: {}", branch_names.join(", "))
+                }
+                but_api::land::BranchLandKind::Updated { .. } => {
+                    let landed: Vec<&str> = branch_names
+                        .iter()
+                        .filter(|name| !result.already_integrated.contains(name))
+                        .map(String::as_str)
+                        .collect();
+                    format!("Landed {} onto {target_display}", landed.join(", "))
+                }
+            };
+            messages.push(Message::ShowToast {
+                kind: ToastKind::Info,
+                text: text.into(),
+            });
+            if !result.deleted_remote_branches.is_empty() {
+                messages.push(Message::ShowToast {
+                    kind: ToastKind::Info,
+                    text: format!(
+                        "Deleted the remote copies of {}",
+                        result.deleted_remote_branches.join(", ")
+                    )
+                    .into(),
+                });
+            }
+            if result.reconcile_skipped {
+                messages.push(Message::ShowToast {
+                    kind: ToastKind::Error,
+                    text: "The remaining branches were not updated onto the new target. Run \
+                           `but pull` to finish."
+                        .into(),
+                });
+            }
+            messages.extend([
+                Message::ClearMarks,
+                Message::EnterNormalModeAfterConfirmingOperation,
+                Message::Reload(None, ReloadCause::Mutation),
+            ]);
+            Ok(())
+        });
+        self.modal = Some(Modal::Confirm { confirm });
 
         Ok(())
     }
@@ -388,4 +497,41 @@ impl FuzzyPickerItem for SwitchBranchItem {
     fn secondary_style(&self, theme: &Theme) -> Style {
         theme.hint
     }
+}
+
+fn landing_roots(landings: &[messaging::Landing]) -> Vec<(String, but_api::land::LowerStack)> {
+    // A covering whole-stack root already includes its marked lower branches.
+    // Unmarked ancestors are disclosed, but never submitted as extra roots.
+    landings
+        .iter()
+        .filter(|candidate| {
+            !landings.iter().any(|landing| {
+                landing.lower.unnamed_commits > 0
+                    && landing.lower.segments.contains(&candidate.branch)
+            })
+        })
+        .map(|landing| (landing.branch.clone(), landing.lower.clone()))
+        .collect()
+}
+
+#[test]
+fn landing_roots_keep_whole_stack_consent_local_to_the_covering_top() {
+    let landing = |branch: &str, lower: &[&str], unnamed_commits| messaging::Landing {
+        branch: branch.into(),
+        lower: but_api::land::LowerStack {
+            segments: lower.iter().map(|name| name.to_string()).collect(),
+            unnamed_commits,
+        },
+    };
+    let roots = landing_roots(&[
+        landing("bottom", &[], 0),
+        landing("top", &["bottom"], 1),
+        landing("middle", &["base"], 0),
+    ]);
+    assert_eq!(roots.len(), 2);
+    assert_eq!(roots[0].0, "top");
+    assert_eq!(roots[0].1.unnamed_commits, 1);
+    assert_eq!(roots[1].0, "middle");
+    assert_eq!(roots[1].1.segments, ["base"]);
+    assert_eq!(roots[1].1.unnamed_commits, 0);
 }
