@@ -59,6 +59,12 @@ fn room_above(items: &[Item], ix: usize) -> f32 {
     }
 }
 
+/// How tall the group heading kept at the list's top is: ruled off from the rows under it as the
+/// groups are from one another, as far from its line.
+fn stuck_height(theme: &Theme) -> f32 {
+    1. + CARD_PADDING + theme.sizes.control + CARD_PADDING + 1.
+}
+
 /// The statuses in the order they're listed: what wants the user first, and what's under way
 /// last, as it needs nothing until it's done.
 const ORDER: [StatusGroup; 5] = [
@@ -521,7 +527,7 @@ impl TerminalOverview {
             }
             None => return,
         }
-        self.list.scroll_to_reveal_item(next);
+        crate::ui::reveal_row(&self.list, next, self.under_stuck_heading(next, cx));
     }
 
     /// Whether `item`'s row is the one selected: the heading the keys stepped onto, else the
@@ -639,7 +645,7 @@ impl TerminalOverview {
             }
         });
         if let Some(ix) = (self.items.iter()).position(|item| *item == Item::Terminal(id)) {
-            self.list.scroll_to_reveal_item(ix);
+            crate::ui::reveal_row(&self.list, ix, self.under_stuck_heading(ix, cx));
         }
         window.focus(&input.focus_handle(cx), cx);
         self.renaming = Some(Renaming {
@@ -772,6 +778,15 @@ impl TerminalOverview {
         -f32::from(self.list.scroll_px_offset_for_scrollbar().y) / Theme::get(cx).scale
     }
 
+    /// Whether row `ix` can start where a group's heading kept at the list's top covers it: as it
+    /// was last drawn, and when it hasn't been since it changed.
+    fn under_stuck_heading(&self, ix: usize, cx: &App) -> bool {
+        let theme = Theme::get(cx);
+        let pinned = self.list.viewport_bounds().top() + theme.scaled(stuck_height(theme));
+        self.scrolled_by(cx) > 0.
+            && (self.list.bounds_for_item(ix)).is_none_or(|row| row.top() < pinned)
+    }
+
     /// The heading of the group the list's top cuts, kept at the top as the navigator keeps a
     /// card's, until the next group's heading comes up to it and pushes it away, and whether
     /// anything has gone up under the bar: once the rows scroll, unless it's only the first
@@ -803,8 +818,7 @@ impl TerminalOverview {
         let Some(Item::Heading(group)) = self.items.get(at).cloned() else {
             return (None, true);
         };
-        // Ruled off from the rows under it as the groups are from one another, as far from its line.
-        let height = 1. + CARD_PADDING + theme.sizes.control + CARD_PADDING + 1.;
+        let height = stuck_height(theme);
         let next = ((at + 1)..self.items.len())
             .find(|&ix| heading(ix))
             .and_then(edge_of)

@@ -1166,7 +1166,7 @@ impl Detail {
         if let Some(cursor_dir) = (self.page.files_mut()).and_then(|f| f.cursor_dir.as_mut()) {
             cursor_dir.file = path;
         }
-        self.folder_rows.scroll_to_reveal_item(to as usize);
+        crate::ui::reveal_row(&self.folder_rows, to as usize, false);
         cx.notify();
     }
 
