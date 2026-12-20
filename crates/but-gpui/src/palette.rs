@@ -9,8 +9,9 @@ use but_tty::Status;
 use strum::IntoEnumIterator as _;
 
 use gpui::{
-    Action, AnyElement, ClickEvent, Context, Entity, FocusHandle, Focusable as _, Role,
-    ScrollHandle, SharedString, Subscription, Window, actions, div, prelude::*, relative,
+    Action, AnyElement, ClickEvent, Context, Div, Entity, FocusHandle, Focusable as _,
+    ListSizingBehavior, Role, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle,
+    Window, actions, div, prelude::*, relative, uniform_list,
 };
 
 use crate::app::AppView;
@@ -296,7 +297,7 @@ pub struct Palette {
     found: Vec<Found>,
     selected: usize,
     /// The rows' scroll, which follows the selection.
-    scroll: ScrollHandle,
+    scroll: UniformListScrollHandle,
     pub(crate) restore_focus: Option<FocusHandle>,
     /// What it opened on: see [`Store::acting_on`].
     pub acting_on: (Option<Selection>, Vec<crate::backend::CommitId>),
@@ -317,7 +318,7 @@ impl Palette {
     /// Select the row at `row`, scrolling it into view.
     fn select(&mut self, row: usize) {
         self.selected = row;
-        self.scroll.scroll_to_item(row);
+        self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
     }
 
     /// Select the first row, or while nothing's typed the one in use, else the first that doesn't
@@ -1664,7 +1665,7 @@ impl AppView {
             verb,
             found: Vec::new(),
             selected: 0,
-            scroll: ScrollHandle::new(),
+            scroll: UniformListScrollHandle::new(),
             restore_focus,
             acting_on: self.store.read(cx).acting_on(),
             holds_ids: false,
@@ -1677,14 +1678,6 @@ impl AppView {
         palette.select_first(cx);
         self.palette = Some(palette);
         self.outline_choice(window, cx);
-        // A new scroll handle drops what it's asked before its list has drawn once, so a row
-        // opened on further down is asked for again.
-        Self::once_drawn(window, cx, |this, _, cx| {
-            if let Some(palette) = this.palette.as_ref().filter(|p| p.selected > 0) {
-                palette.scroll.scroll_to_item(palette.selected);
-                cx.notify();
-            }
-        });
         cx.notify();
     }
 
@@ -1836,17 +1829,24 @@ impl AppView {
         cx.notify();
     }
 
-    /// As but-ui-react's `PickerDialog`: near the top, a search row, 28px rows, and a footer of hints.
-    pub fn render_palette(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let palette = self.palette.as_ref()?;
+    /// The palette's rows in `range`, those in view.
+    fn palette_rows(
+        &mut self,
+        range: Range<usize>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Div> {
+        let Some(palette) = self.palette.as_ref() else {
+            return Vec::new();
+        };
         let theme = Theme::get(cx).clone();
         let typed = palette.input.read(cx).text().trim().to_owned();
         let store = self.store.read(cx);
         // Every row keeps the tick's room when one is ticked, so the details line up past it.
         let ticks = palette.choices.iter().any(|choice| choice.in_use);
-        let rows: Vec<AnyElement> = (palette.found.iter())
-            .enumerate()
-            .filter_map(|(row, found)| {
+        range
+            .filter_map(|row| {
+                let found = palette.found.get(row)?;
                 let ix = found.ix;
                 let choice = palette.choices.get(ix)?;
                 let selected = row == palette.selected;
@@ -1895,10 +1895,17 @@ impl AppView {
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.run_command(ix, window, cx)
                     }));
-                Some(el.into_any_element())
+                // Straight in the list, a row would shrink to its text.
+                Some(div().w_full().child(el))
             })
-            .collect();
-        let empty = rows.is_empty();
+            .collect()
+    }
+
+    /// As but-ui-react's `PickerDialog`: near the top, a search row, 28px rows, and a footer of hints.
+    pub fn render_palette(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let palette = self.palette.as_ref()?;
+        let theme = Theme::get(cx).clone();
+        let empty = palette.found.is_empty();
         let group_tabs = palette.groups.as_ref().map(|groups| {
             let every = (None, "All", groups.total);
             let counted =
@@ -1978,27 +1985,32 @@ impl AppView {
                     .flex_1()
                     .min_h_0()
                     .child(
-                        v_flex()
-                            .id("palette-rows")
-                            .flex_1()
-                            .min_h_0()
-                            .py(dp(4.))
-                            .overflow_y_scroll()
-                            .track_scroll(&palette.scroll)
-                            .children(rows)
-                            .when(empty, |el| {
-                                el.child(
-                                    div()
-                                        .px(dp(12.))
-                                        .py(dp(6.))
-                                        .text_color(theme.muted_foreground)
-                                        .child("Nothing matches"),
-                                )
-                            }),
+                        // Only the rows in view are drawn, as Go to anything can have hundreds.
+                        uniform_list(
+                            "palette-rows",
+                            palette.found.len(),
+                            cx.processor(Self::palette_rows),
+                        )
+                        .with_sizing_behavior(ListSizingBehavior::Infer)
+                        .flex_1()
+                        .min_h_0()
+                        .py(dp(4.))
+                        .track_scroll(&palette.scroll),
                     )
+                    .when(empty, |el| {
+                        // Under the empty list, whose padding is above it.
+                        el.child(
+                            div()
+                                .px(dp(12.))
+                                .pt(dp(2.))
+                                .pb(dp(10.))
+                                .text_color(theme.muted_foreground)
+                                .child("Nothing matches"),
+                        )
+                    })
                     .children(scrollbar(
                         "palette-scrollbar",
-                        Scroll::Div(palette.scroll.clone()),
+                        Scroll::Div(palette.scroll.0.borrow().base_handle.clone()),
                         &theme,
                     )),
             )

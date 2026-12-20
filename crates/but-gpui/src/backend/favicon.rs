@@ -5,7 +5,7 @@ use std::io::{Cursor, Read as _};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
-use anyhow::{Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 use gpui::{RenderImage, SvgRenderer};
 use regex::Regex;
 
@@ -103,7 +103,9 @@ pub fn load(root: &Path, svg: &SvgRenderer) -> Result<Option<Arc<RenderImage>>> 
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"));
     Ok(Some(match is_svg {
-        true => svg_icon(&bytes, svg)?,
+        true => {
+            super::diff::drawing_svg(|| svg_icon(&bytes, svg)).context("It can't be drawn")??
+        }
         false => raster_icon(&bytes)?,
     }))
 }

@@ -1151,7 +1151,9 @@ impl Detail {
         };
         let files = self.folder_files(&dir, cx);
         let at = self.summary_place(&files) as isize;
-        let to = (at.saturating_add(delta)).clamp(0, files.len() as isize - 1);
+        // None show when a filter leaves out all the folder has.
+        let last = files.len().saturating_sub(1) as isize;
+        let to = at.saturating_add(delta).clamp(0, last);
         if to == at {
             if delta.abs() == 1 {
                 let side = if delta > 0 { Side::Bottom } else { Side::Top };

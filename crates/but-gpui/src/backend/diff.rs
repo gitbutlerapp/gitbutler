@@ -798,6 +798,17 @@ fn is_svg(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".svg")
 }
 
+/// What `draw` makes of an SVG of up to [`SVG_LIMIT`] bytes, or `None` when it panics, as resvg
+/// does on a few. It runs on a thread of its own, as running out of stack would end the app: this
+/// one has enough for any that size, short of masks or patterns that lead back to themselves.
+/// Only what it uses of that takes memory.
+pub(super) fn drawing_svg<T: Send>(draw: impl FnOnce() -> T + Send) -> Option<T> {
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new().stack_size(256 << 20);
+        thread.spawn_scoped(scope, draw).ok()?.join().ok()
+    })
+}
+
 /// Both sides of `file` drawn, when it's an SVG that draws.
 fn svg_drawing(repo: &gix::Repository, file: &FileChange) -> Option<super::Drawing> {
     if !is_svg(&file.path) {
@@ -806,7 +817,7 @@ fn svg_drawing(repo: &gix::Repository, file: &FileChange) -> Option<super::Drawi
     let (before, after) = both_sides(file, |state, path| {
         let data = read_side(repo, state, path).ok()?;
         (data.len() <= SVG_LIMIT)
-            .then(|| decoded(&data, draw_svg))
+            .then(|| decoded(&data, |bytes| drawing_svg(|| draw_svg(bytes))?))
             .flatten()
     })?;
     Some(super::Drawing { before, after })
@@ -1267,6 +1278,35 @@ mod tests {
             [0, 0],
             "lines that fit whole are shown whole, however late they differ"
         );
+    }
+
+    #[test]
+    fn an_svg_that_cant_be_drawn_leaves_the_app_running() {
+        let draw = |inner: &str| {
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9">{inner}</svg>"#
+            );
+            super::drawing_svg(|| super::draw_svg(svg.as_bytes()).is_some())
+        };
+        let panics = r##"<filter id="f" x="-5" y="-5" width="11" height="11">
+                <feTurbulence baseFrequency=".05" result="t"/>
+                <feDisplacementMap in="SourceGraphic" in2="t" scale="20"/>
+            </filter>
+            <rect width="9" height="9" filter="url(#f)"/>"##;
+        assert_eq!(draw(panics), None, "resvg panics on it");
+        let nested = format!("{}<path/>{}", "<g>".repeat(5000), "</g>".repeat(5000));
+        assert_eq!(draw(&nested), Some(false), "resvg takes no more than 1024");
+        // Each mask has the next one masking it.
+        let masks: String = (0..3000)
+            .map(|n| {
+                format!(
+                    r#"<mask id="m{n}" mask="url(#m{})"><path d="M0 0h9"/></mask>"#,
+                    n + 1
+                )
+            })
+            .collect();
+        let masked = format!(r##"{masks}<path mask="url(#m0)" d="M0 0h9v9z"/>"##);
+        assert_eq!(draw(&masked), Some(true));
     }
 
     use snapbox::IntoData as _;

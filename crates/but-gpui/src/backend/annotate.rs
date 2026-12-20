@@ -70,6 +70,9 @@ fn ranges(emphasis: &LineEmphasis, len: usize) -> Vec<Range<usize>> {
 /// a hunk's context to the scope it changes. A bigger scope, as a long function, leaves the
 /// hunk its few lines of context and its name in the hunk's header.
 pub fn label_scopes(hunks: &mut [Hunk], old: &str, new: &str, path: &str, limit: usize) {
+    if aborts_parser(path, old) || aborts_parser(path, new) {
+        return;
+    }
     let scoped = deltoids::Diff::compute(old, new, path);
     if scoped.language().is_none() {
         return;
@@ -112,6 +115,39 @@ pub fn label_scopes(hunks: &mut [Hunk], old: &str, new: &str, path: &str, limit:
         spans.push(containing.map(|containing| side(containing, true)));
     }
     widen(hunks, &spans, new, limit);
+}
+
+/// Whether parsing `text`, a file at `path`, could abort the app, which nothing can catch. The
+/// Markdown, YAML and Ruby grammars note what they're in the middle of in 1024 bytes, and can
+/// write past them. These limits are about half of what fits.
+fn aborts_parser(path: &str, text: &str) -> bool {
+    match deltoids::Language::detect_highlight_name(path, text).as_deref() {
+        // Too deep in quotes, lists and mappings, each opened by one of these or a space.
+        Some("Markdown" | "YAML") => text.split(['\n', '\r']).any(|line| {
+            let opening = (line.bytes()).take_while(|b| b" \t>-+*?:.)0123456789".contains(b));
+            opening.filter(|b| b" \t>".contains(b)).count() > 120
+        }),
+        // A heredoc named by a long word. `html <<"<p>…"` reads as one, named by its string.
+        Some("Ruby") => text.match_indices("<<").any(|(at, _)| {
+            let word = text.get(at + 2..).unwrap_or_default();
+            let word = word.trim_start_matches(['-', '~']);
+            let quote = word.chars().next().filter(|c| "\"'`".contains(*c));
+            let more = |c: &char| quote.map_or(c.is_alphanumeric() || *c == '_', |q| *c != q);
+            let word = word.chars().skip(usize::from(quote.is_some()));
+            // A quote that closes a string, as in `when '<<'`, names nothing.
+            let closes = |quote| {
+                let before = text.get(..at).unwrap_or_default();
+                let line = before.rsplit('\n').next().unwrap_or_default();
+                let open = line.chars().fold(None, |open, c| match open {
+                    None => Some(c).filter(|c| "\"'`".contains(*c)),
+                    Some(quote) => open.filter(|_| c != quote),
+                });
+                open == Some(quote)
+            };
+            word.take(121).take_while(more).count() > 120 && !quote.is_some_and(closes)
+        }),
+        _ => false,
+    }
 }
 
 /// Give each hunk the unchanged lines out to the edges of its scope's new-side lines in
@@ -247,6 +283,48 @@ mod tests {
 
     fn numbers(lines: &[DiffLine]) -> Vec<u32> {
         lines.iter().filter_map(|line| line.new).collect()
+    }
+
+    /// The grammars abort the test run when a text that's too much for them gets through. They
+    /// only parse a file that had something in it before.
+    #[test]
+    fn a_file_the_parser_would_abort_on_isnt_parsed() {
+        let long = "<p>It goes on</p>".repeat(20);
+        for (path, text) in [
+            ("log.md", ">".repeat(300)),
+            ("log.md", "- ".repeat(300)),
+            ("config.yml", "- ".repeat(300) + "a"),
+            (
+                "config.yml",
+                (0..300).map(|n| " ".repeat(n) + "a:\n").collect(),
+            ),
+            ("page.rb", format!("html <<\"{long}\"\n")),
+            ("page.rb", format!("puts \"it's\" <<'{long}'\n")),
+            ("page.rb", format!("html <<~{}\n", "A".repeat(300))),
+        ] {
+            assert!(aborts_parser(path, &text), "{path} {text:.20}");
+            label_scopes(&mut [], "a\n", &text, path, LIMIT);
+        }
+        for (path, text) in [
+            ("log.md", ">".repeat(120)),
+            ("log.md", "- ".repeat(120)),
+            ("log.md", "-".repeat(300)),
+            ("config.yml", "- ".repeat(120) + "a"),
+            (
+                "config.yml",
+                (0..120).map(|n| " ".repeat(n) + "a:\n").collect(),
+            ),
+            ("page.rb", format!("html << \"{long}\"\n")),
+            ("page.rb", format!("when '<<'\n# {long}\nwhen '>>'\n")),
+            (
+                "page.rb",
+                format!("html <<~{0}\n{long}\n{0}\n", "A".repeat(120)),
+            ),
+            ("work.rs", " ".repeat(300) + "fn work() {}"),
+        ] {
+            assert!(!aborts_parser(path, &text), "{path} {text:.20}");
+            label_scopes(&mut [], "a\n", &text, path, LIMIT);
+        }
     }
 
     #[test]
