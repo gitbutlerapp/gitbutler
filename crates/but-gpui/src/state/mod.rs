@@ -276,12 +276,6 @@ pub enum StoreEvent {
     /// A project's branch, by full ref, is gone by that name while its newest commit is on
     /// another now, as when an agent renames it.
     Renamed(ProjectId, Option<FullName>, FullName),
-    /// An update of a project landed on the workspace it had `before`, so the navigator can draw
-    /// the branches it found merged going.
-    Updated {
-        project: ProjectId,
-        before: Rc<Workspace>,
-    },
     /// What the user's other machines have of a project was read again, and changed.
     MeshRead(ProjectId),
     /// An operation on a project started or finished, which hides or shows
@@ -384,7 +378,8 @@ pub struct ProjectEntry {
     pub project: Project,
     pub id: ProjectId,
     pub expanded: bool,
-    pub workspace: Option<Workspace>,
+    /// Shared, so the navigator can still draw a row this no longer has while it closes up.
+    pub workspace: Option<Rc<Workspace>>,
     pub error: Option<SharedString>,
     /// Its folder, or the repository in it, was gone when it last failed to read, which is
     /// what `error` says then.
@@ -411,7 +406,7 @@ impl ProjectEntry {
     fn failed(&mut self, err: &anyhow::Error, failure: crate::backend::LoadFailure) {
         // Once as it stops reading, as every reload until it's fixed fails again.
         if self.error.is_none() {
-            crate::backend::metrics::load_failed(&failure, err, self.workspace.as_ref());
+            crate::backend::metrics::load_failed(&failure, err, self.workspace.as_deref());
         }
         self.gone = failure.folder_gone || failure.repo_gone;
         // What was read of it would only mislead, as files deleted on the way out, or branches
@@ -806,7 +801,7 @@ impl Store {
     }
 
     pub fn workspace(&self, id: &str) -> Option<&Workspace> {
-        self.project(id)?.workspace.as_ref()
+        self.project(id)?.workspace.as_deref()
     }
 
     pub fn find_commit(&self, project: &str, id: CommitId) -> Option<(&Branch, &Commit)> {
@@ -1567,7 +1562,7 @@ impl Store {
             err,
             self.projects
                 .iter()
-                .filter_map(|project| project.workspace.as_ref()),
+                .filter_map(|project| project.workspace.as_deref()),
         );
         self.error(title, backend::failure_detail(err), cx)
     }

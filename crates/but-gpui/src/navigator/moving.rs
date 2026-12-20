@@ -28,7 +28,7 @@ use crate::ui::Text;
 use crate::ui::fold::{self, on_top};
 use crate::ui::{
     CommitPlace, Fold as RowFold, Icon, blink_once, branch_item, commit_item, count_badge, dp,
-    fixed, guide, guide_end_in, h_flex, icon, small_icon,
+    fixed, guide, guide_end_in, h_flex, icon, small_icon, uncommitted_item,
 };
 
 /// The move of commits or a branch shown in `project`, or the squash of those or files, with
@@ -340,6 +340,8 @@ enum Gone {
     Commit(ProjectId, Box<Commit>),
     /// A branch being moved, as [`branch_copy`] draws it, dimmed where the move left it.
     Branch { id: String, name: String },
+    /// Uncommitted changes, so many files, once they're all in a commit.
+    Changes { id: String, files: usize },
     /// The new branch commits being moved would land in at that stop.
     NewBranch(Stop),
     /// The caption of the stack that new branch would make.
@@ -347,9 +349,9 @@ enum Gone {
 }
 
 /// The rows keyed `old` that a move takes away as they go to `new`, the commits where it left
-/// them, once it's `landing` them elsewhere, and the new branch they'd land in, each by its
-/// index and that of the nearest row above it that stays. As a squash `ended`, every commit
-/// that goes too, as it took them into another.
+/// them, once it's `landing` them elsewhere, the new branch they'd land in, and the uncommitted
+/// changes once all are in a commit, each by its index and that of the nearest row above it that
+/// stays. As a squash `ended`, every commit that goes too, as it took them into another.
 fn taken_away(
     old: &[Option<RowKey>],
     new: &[Option<RowKey>],
@@ -365,18 +367,23 @@ fn taken_away(
             Some(key @ RowKey::Left(own)) => {
                 !kept.contains(key) && (landing || !kept.contains(&**own))
             }
-            Some(key @ (RowKey::GhostBranch(_) | RowKey::GhostStack(_))) => !kept.contains(key),
+            Some(
+                key @ (RowKey::GhostBranch(_)
+                | RowKey::GhostStack(_)
+                | RowKey::Item(Selection::Uncommitted(..))),
+            ) => !kept.contains(key),
             Some(key @ RowKey::Commit(..)) => ended && !kept.contains(key),
             Some(
                 RowKey::Item(_)
                 | RowKey::Terminal(_)
-                | RowKey::RestsOn(_)
+                | RowKey::RestsOn(..)
                 | RowKey::Fold(..)
                 | RowKey::NewBranch(_)
                 | RowKey::NewCommit(_)
                 | RowKey::SquashTop
                 | RowKey::SquashBottom
                 | RowKey::After(_)
+                | RowKey::Gap(_)
                 | RowKey::HeaderRule(_),
             )
             | None => false,
@@ -717,6 +724,21 @@ impl Navigator {
                         Gone::Branch {
                             id: format!("stand-in-{project}-{}", branch.name),
                             name: store.name_of(project, branch).to_owned(),
+                        }
+                    }
+                    Row::Item(Selection::Uncommitted(project, checkout)) => {
+                        let workspace = store.workspace(project)?;
+                        let uncommitted = match checkout.linked() {
+                            Some(name) => &workspace.find_worktree(name)?.uncommitted,
+                            None => &workspace.uncommitted,
+                        };
+                        // Taken by an agent, there's nothing left to count.
+                        if uncommitted.is_empty() {
+                            return None;
+                        }
+                        Gone::Changes {
+                            id: format!("stand-in-{project}-changes"),
+                            files: uncommitted.len(),
                         }
                     }
                     Row::GhostBranch(_, at) => Gone::NewBranch(at.clone()),
@@ -2035,6 +2057,10 @@ pub(super) fn stand_in(
                 .into_any_element()
         }
         Gone::Branch { id, name } => branch_copy(id.clone(), name.clone(), style),
+        Gone::Changes { id, files } => {
+            let row = uncommitted_item(ElementId::Name(id.clone().into()), *files, None, theme);
+            style.draw(row, 0.).into_any_element()
+        }
         Gone::NewBranch(at) => ghost_branch_row(at, *inset, theme.primary_text, None, theme),
         Gone::NewStack => ghost_stack_row(*inset, theme.primary_text, None, theme),
     };
@@ -2470,6 +2496,26 @@ new branch below agent
             taken_away(&before, &into_one, false, false),
             [],
             "while no squash ends, commits that go are another's to show going"
+        );
+    }
+
+    #[test]
+    fn uncommitted_changes_go_under_the_row_above_them_once_a_commit_takes_them_all() {
+        let project = ProjectId::from("p");
+        let item = |item: Selection| Some(RowKey::Item(item));
+        let heading = || item(Selection::Checkout(project.clone(), Checkout::Main));
+        let changes = || item(Selection::Uncommitted(project.clone(), Checkout::Main));
+        let commit = |n: usize| Some(RowKey::Commit(project.clone(), n.to_string()));
+        let before = [heading(), changes(), commit(1)];
+        assert_eq!(
+            taken_away(&before, &[heading(), commit(2), commit(1)], false, true),
+            [(1, 0)],
+            "their row goes under the heading, as the rows close over it"
+        );
+        assert_eq!(
+            taken_away(&before, &before, false, true),
+            [],
+            "a row that stays isn't taken away"
         );
     }
 

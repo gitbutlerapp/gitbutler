@@ -21,7 +21,7 @@ use crate::state::{
 };
 use crate::terminal::TerminalId;
 use crate::transfer::{self, Dragged, Stop};
-use crate::ui::fold::{Folds, MOVING_ROWS};
+use crate::ui::fold::{Folds, MOVING_ROWS, curtain};
 use crate::ui::{EMPTY_TIDY_DETAIL_HEIGHT, ROW_DIVIDER};
 
 /// How wide each loading row's name is, as 🍑 But UI's loading card draws them: names of the
@@ -111,7 +111,7 @@ pub(super) enum Row {
     /// Under the heading of a project with nothing to list, why, in one quiet line, as 🍑 But
     /// UI's empty project cards say so.
     Empty(ProjectId, EmptyCard),
-    /// A row an update took, until it has closed up. It only shows: nothing selects or lands on it.
+    /// A row that went, until it has closed up. It only shows: nothing selects or lands on it.
     Leaving(Rc<Left>),
 }
 
@@ -142,7 +142,8 @@ pub(super) enum RowKey {
     Commit(ProjectId, String),
     /// A terminal by its id alone, which outlives moving it to another project.
     Terminal(TerminalId),
-    RestsOn(Selection),
+    /// What a worktree rests on, and that worktree, as two can rest on the same branch.
+    RestsOn(Selection, Option<Checkout>),
     /// A branch's commits folded away or unfolded, whichever it shows.
     Fold(ProjectId, Option<FullName>),
     NewBranch(ProjectId),
@@ -162,10 +163,32 @@ pub(super) enum RowKey {
     SquashBottom,
     /// A row of no other kind, by the one before it, which it moves with.
     After(Box<RowKey>),
+    /// The gap after a card, by the row before it. Not [`RowKey::After`]: as the branch after that
+    /// row goes, the line between the two would turn into the gap, and slide to its place.
+    Gap(Box<RowKey>),
     /// The line under a project's heading, by the heading's key: a key of its own, so the row
     /// that takes its place as the card folds, the gap after the card, isn't counted as it and
     /// slid from where it was.
     HeaderRule(Box<RowKey>),
+}
+
+impl RowKey {
+    /// Follow branch `from` of project `id` to its new name, so its rows are still the ones they
+    /// were.
+    pub(super) fn rename_branch(
+        &mut self,
+        id: &ProjectId,
+        from: &Option<FullName>,
+        to: &Option<FullName>,
+    ) {
+        if let RowKey::Item(Selection::Branch(project, name) | Selection::Stack(project, name))
+        | RowKey::Fold(project, name) = self
+            && project == id
+            && name == from
+        {
+            name.clone_from(to);
+        }
+    }
 }
 
 pub(super) fn row_keys(rows: &[Row], store: &Store) -> Vec<Option<RowKey>> {
@@ -179,13 +202,17 @@ pub(super) fn row_keys(rows: &[Row], store: &Store) -> Vec<Option<RowKey>> {
     // The key of the last row that isn't a copy of what's moving, which the rows of no other
     // kind after it go by, as they make room for the copies rather than show up in place.
     let mut before = None;
+    let mut worktree = None;
     for row in rows {
+        if let Row::Item(Selection::Checkout(_, checkout)) = row {
+            worktree = Some(checkout);
+        }
         let key = match row {
             Row::Item(item) if left_behind(store, item) => {
                 Some(RowKey::Left(Box::new(item_key(item))))
             }
             Row::Item(item) | Row::Ghost(item) => Some(item_key(item)),
-            Row::RestsOn(item, _) => Some(RowKey::RestsOn(item.clone())),
+            Row::RestsOn(item, _) => Some(RowKey::RestsOn(item.clone(), worktree.cloned())),
             Row::More(project, branch, _) | Row::Fewer(project, branch) => {
                 Some(RowKey::Fold(project.clone(), branch.clone()))
             }
@@ -198,6 +225,7 @@ pub(super) fn row_keys(rows: &[Row], store: &Store) -> Vec<Option<RowKey>> {
             Row::HeaderRule(_) => {
                 (before.clone()).map(|before| RowKey::HeaderRule(Box::new(before)))
             }
+            Row::Gap => (before.clone()).map(|before| RowKey::Gap(Box::new(before))),
             _ => (before.clone()).map(|before| RowKey::After(Box::new(before))),
         };
         // A row of no other kind right under a heading goes by its line, not the heading: by
@@ -241,7 +269,7 @@ pub(super) fn span_height(rows: &[Row], span: Range<usize>, row: f32) -> f32 {
 }
 
 impl Row {
-    /// What's drawn for it: for a row closing up after an update, that row.
+    /// What's drawn for it: for a row closing up, that row.
     pub(super) fn drawn(&self) -> &Row {
         match self {
             Row::Leaving(left) => &left.row,
@@ -284,15 +312,15 @@ impl Row {
 
 /// What a fold in the cards holds: the rows under an item's row, a branch's commits past the
 /// first few, the drawer's projects, or the rows of a project unfolded in the drawer. Or no row's:
-/// what an update took, which closes up, and what came in its place, which opens.
+/// those that went in one change of the rows, which close up, and those that came, which open.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum Fold {
     Under(Selection),
     More(BranchKey),
     Drawer,
     InDrawer(ProjectId),
-    Leaving,
-    Came,
+    Left(usize),
+    Came(usize),
 }
 
 /// Where a row is in the fold it moves with: how far down the fold's rows, by their heights,
@@ -305,6 +333,15 @@ pub(super) struct Moving {
     pub(super) height: f32,
     pub(super) extent: f32,
     pub(super) above: Option<usize>,
+    /// How much of the fold's rows the list has room for: see [`Navigator::fit_folds`].
+    pub(super) room: f32,
+}
+
+impl Moving {
+    /// How much of the row shows with the fold `open` that far.
+    pub(super) fn shown(&self, open: f32) -> f32 {
+        curtain(open, self.extent.min(self.room), self.top, self.height)
+    }
 }
 
 /// A line down beside rows from under the icon of the row they're under, as but.dev's sidebar
@@ -358,6 +395,8 @@ pub(super) struct Rows {
     pub(super) drawer: Drawer,
     /// How tall an item's row is, as the density has it, which a fold that moves counts by.
     pub(super) row: f32,
+    /// The workspaces they're from: see [`Built::from`](super::frame::Built::from).
+    pub(super) from: HashMap<ProjectId, Rc<Workspace>>,
 }
 
 /// The projects not watched, in the hidden projects' card after the cards: their rows while it's
@@ -479,13 +518,18 @@ impl Rows {
                 height,
                 extent,
                 above,
+                room: f32::INFINITY,
             });
             top += height;
         }
     }
 
-    /// List `left` under row `above` as it closes up. The rows after it keep what they hang from.
-    pub(super) fn insert_left(&mut self, above: usize, left: &[Rc<Left>]) {
+    /// List `left`, which close up together, under the one row they each come with. The rows after
+    /// them keep what they hang from.
+    pub(super) fn insert_left(&mut self, left: &[(usize, Rc<Left>)]) {
+        let Some((above, first)) = left.first() else {
+            return;
+        };
         let at = above + 1;
         let shift = |ix: &mut usize| {
             if *ix >= at {
@@ -496,7 +540,7 @@ impl Rows {
         (self.moving.iter_mut().flatten())
             .filter_map(|moving| moving.above.as_mut())
             .for_each(shift);
-        for (ix, left) in (at..).zip(left) {
+        for (ix, (_, left)) in (at..).zip(left) {
             let hang = |at: &f32| Guide { at: *at, from: ix };
             self.rows.insert(ix, Row::Leaving(left.clone()));
             self.insets.insert(ix, left.inset);
@@ -506,7 +550,7 @@ impl Rows {
             self.depths.insert(ix, left.guides.len());
             self.moving.insert(ix, None);
         }
-        self.move_with(&Fold::Leaving, at..at + left.len(), Some(above));
+        self.move_with(&first.fold, at..at + left.len(), Some(*above));
     }
 
     /// Set the rows pushed until [`Self::close`] under the row just pushed, a guide running
@@ -1085,7 +1129,18 @@ impl Navigator {
             _ => None,
         };
         let unfolded = self.unfolded(&key);
-        let fold_at = FOLD_AFTER.max(selected_at.map_or(0, |at| at + 1));
+        // One on its way in above the fold is counted already, so none goes once it's there.
+        let next_to = |key: &str, first: usize| {
+            (branch.commits.iter().take(first)).any(|commit| commit.key == *key)
+        };
+        let coming = store.new_commit(id, |at| match at {
+            NewAt::Top(name) => branch.ref_name.as_ref() == Some(name),
+            NewAt::Above(key) => next_to(key, FOLD_AFTER),
+            // Below the last one above the fold is past it.
+            NewAt::Below(key) => next_to(key, FOLD_AFTER - 1),
+        });
+        let fold_at =
+            (FOLD_AFTER - usize::from(coming.is_some())).max(selected_at.map_or(0, |at| at + 1));
         let shown = match unfolded {
             true => branch.commits.len(),
             false => fold_at,

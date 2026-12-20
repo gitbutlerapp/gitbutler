@@ -975,7 +975,7 @@ fn worktree_choice(entry: &ProjectEntry, worktree: &Worktree, several: bool) -> 
 fn open_workspaces(store: &Store) -> Vec<(&ProjectEntry, &Workspace)> {
     (store.projects.iter())
         .filter(|entry| entry.expanded)
-        .filter_map(|entry| Some((entry, entry.workspace.as_ref()?)))
+        .filter_map(|entry| Some((entry, entry.workspace.as_deref()?)))
         .collect()
 }
 
