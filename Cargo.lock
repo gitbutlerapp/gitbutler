@@ -1937,6 +1937,7 @@ dependencies = [
  "anyhow",
  "async-openai",
  "but-core",
+ "but-error",
  "but-http",
  "but-secret",
  "futures",
