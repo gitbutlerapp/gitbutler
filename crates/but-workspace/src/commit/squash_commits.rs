@@ -1,5 +1,4 @@
 use anyhow::{Context as _, Result};
-use bstr::ByteSlice as _;
 use but_core::RefMetadata;
 use but_error::bail_precondition;
 use but_rebase::{
@@ -18,8 +17,8 @@ pub struct SquashCommitsOutcome<'ws, 'meta, M: RefMetadata> {
     pub commit_selector: Selector,
 }
 
-/// Why [`squash_commits()`] refused: a subject conflicts once it is moved next to the target,
-/// because commits between them change the same lines.
+/// Why [`squash_commits()`] refused: one of the commits is conflicted once the subjects are moved
+/// next to the target. It already was, or commits between them change the same lines.
 ///
 /// It sits below the [`but_error::Context`] with the message, so callers can tell this refusal
 /// from other preconditions by downcasting to it.
@@ -162,8 +161,10 @@ pub fn squash_commits<'ws, 'meta, M: RefMetadata, S: ToCommitSelector, T: ToComm
     }
     let mut editor = editor.rebase()?.into_editor();
 
-    for subject in &subject_selectors {
-        let (_, commit) = editor.find_selectable_commit(*subject)?;
+    // Squashing a conflicted commit can drop its unresolved side, or what the other commits
+    // changed the next time it's rebased.
+    for selector in &lineage {
+        let (_, commit) = editor.find_selectable_commit(*selector)?;
         if commit.attach(editor.repo()).is_conflicted() {
             return Err(
                 anyhow::anyhow!(SquashConflicts).context(but_error::Context::new_static(
@@ -176,14 +177,7 @@ pub fn squash_commits<'ws, 'meta, M: RefMetadata, S: ToCommitSelector, T: ToComm
     let child_most = *lineage
         .last()
         .context("BUG: the lineage holds the target")?;
-    let (_, child_most_commit) = editor.find_selectable_commit(child_most)?;
-    let squashed_tree = child_most_commit.tree;
-    // The target can conflict on the subjects moved below it. Its tree is then a conflicted
-    // tree, which only reads as one while the message says so.
-    if child_most_commit.attach(editor.repo()).is_conflicted() {
-        combined_message =
-            but_core::commit::add_conflict_markers(combined_message.as_bstr()).into();
-    }
+    let squashed_tree = editor.find_selectable_commit(child_most)?.1.tree;
 
     editor.fold(subject_selectors, target_commit_selector)?;
 

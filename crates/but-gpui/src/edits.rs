@@ -1296,7 +1296,7 @@ impl AppView {
         if rest.is_empty() {
             return;
         }
-        // A conflicted one's change would be dropped, or the engine refuses.
+        // The engine refuses these too, without saying what to do about it.
         if (workspace.commits()).any(|c| c.conflicted && store.picked.contains(&c.id)) {
             return snack(
                 &self.store,
