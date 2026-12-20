@@ -40,7 +40,7 @@ use crate::theme::Theme;
 use crate::ui::person::byline_avatar;
 use crate::ui::{
     ButtonStyle, Icon, Tooltip, ago, button, checkbox, commit_title, dp, empty_state, fixed,
-    h_flex, icon_button, popover, small_icon, v_flex,
+    h_flex, icon_button, loading_state, popover, small_icon, v_flex,
 };
 
 use crate::ui::Text;
@@ -3065,14 +3065,15 @@ impl Render for GraphView {
         let theme = Theme::get(cx).clone();
         self.scale = theme.scale;
         let Some(scene) = self.scene.clone() else {
-            let (title, detail) = match &self.failed {
-                Some(err) => ("Couldn't read the graph", err.clone()),
-                None => ("Reading the graph", "Its commits are on their way".into()),
+            let state = match &self.failed {
+                Some(err) => empty_state(None, "Couldn't read the graph", err.clone(), &theme, cx)
+                    .into_any_element(),
+                None => loading_state("Reading the graph…", &theme, cx),
             };
             return div()
                 .size_full()
                 .bg(theme.canvas)
-                .child(empty_state(None, title, detail, &theme, cx))
+                .child(state)
                 .into_any_element();
         };
         if scene.nodes.is_empty() {
