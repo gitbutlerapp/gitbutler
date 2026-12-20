@@ -595,7 +595,6 @@ impl GraphView {
             | StoreEvent::MoveToward(_)
             | StoreEvent::CommitBlocked
             | StoreEvent::UpdateConflicts { .. }
-            | StoreEvent::Updated { .. }
             | StoreEvent::Retitled
             | StoreEvent::RowDragEnded => {}
         })]);

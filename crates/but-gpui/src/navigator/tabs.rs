@@ -2616,7 +2616,7 @@ impl Navigator {
             moving,
             drawer,
             ..
-        } = self.rows_now(cx);
+        } = self.rows_now(None, cx);
         // The rows of the tab the selection's in are the navigator's own, keys and all.
         let own = self.top_scope(cx).as_ref() == Some(scope);
         let row_keys = match own {
@@ -2637,6 +2637,7 @@ impl Navigator {
             focused_card: RefCell::new(None),
             focused_drawer_card: RefCell::new(None),
             held_worktree: None,
+            from: HashMap::new(),
         };
         let list = std::mem::replace(&mut self.built, card);
         let done = act(self, cx);

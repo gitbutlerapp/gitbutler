@@ -4,13 +4,15 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::{App, ListOffset, ListState, Pixels, Window};
 
 use super::cursor::OffRow;
+use super::leaving::Build;
 use super::rows::{Drawer, Fold, Guide, Moving, Row, RowKey, Rows, Tip, row_keys, span_height};
 use super::{ABOVE_LAST_LISTED, LIST_TOP, Navigator, holder, moving, shows_where_it_lands};
-use crate::backend::Checkout;
+use crate::backend::{Checkout, Workspace};
 use crate::clock;
 use crate::state::{ProjectId, Selection};
 use crate::terminal::TerminalId;
@@ -46,6 +48,20 @@ pub(super) struct Built {
     /// The rows of the linked worktree being moved, dragged by its heading or with the keys, as
     /// last drawn, which go over the rows they pass.
     pub(super) held_worktree: Option<Range<usize>>,
+    /// The workspaces the rows are from, by project, which draw those that went since: see
+    /// [`Navigator::follow_rows`]. Empty where none close up or open.
+    pub(super) from: HashMap<ProjectId, Rc<Workspace>>,
+}
+
+impl Built {
+    /// The rows as last drawn.
+    pub(super) fn last(&self) -> Build<'_> {
+        Build {
+            rows: &self.rows,
+            keys: &self.row_keys,
+            moving: &self.moving,
+        }
+    }
 }
 
 /// What draws the rows this frame, which decides what else the frame does with them: see
@@ -278,6 +294,10 @@ impl Navigator {
     /// Build the rows and bring the list up to date, as [`Self::prepare`] does for a frame but
     /// without going on to one, for what reads them while nothing draws them.
     pub(crate) fn catch_up_rows(&mut self, window: &Window, cx: &App) {
+        // Scrolled, the row under the pointer stays where it is.
+        let hovered = (std::mem::take(&mut self.hold_still) && !at_top(&self.list))
+            .then(|| self.hovered_row(window))
+            .flatten();
         let Rows {
             rows,
             insets,
@@ -287,26 +307,28 @@ impl Navigator {
             drawer,
             first_hit,
             hits,
+            from,
             ..
-        } = self.rows_now(cx);
-        self.built.moving = moving;
-        self.sync_list(rows, insets, drawer, window, cx);
+        } = self.rows_now(hovered.map(|(ix, _)| ix), cx);
+        self.sync_list(rows, insets, moving, drawer, hovered, cx);
         self.built.guides = guides;
         self.built.tips = tips;
+        self.built.from = from;
         self.first_hit = first_hit;
         self.found = hits;
         self.terms = self.filter_terms(cx);
     }
 
     /// The rows as they're built now, any fold that opened or shut since they were last built
-    /// set moving first, which changes what they hold.
-    pub(super) fn rows_now(&mut self, cx: &App) -> Rows {
+    /// set moving first, which changes what they hold, then those that went or came, with the
+    /// row at `still` to hold where it is.
+    pub(super) fn rows_now(&mut self, still: Option<usize>, cx: &App) -> Rows {
         let built = self.build_rows(cx);
         let mut built = match self.follow_folds(&built.folds, cx) {
             true => self.build_rows(cx),
             false => built,
         };
-        self.list_left(&mut built, cx);
+        self.follow_rows(&mut built, still, cx);
         built
     }
 
@@ -349,19 +371,24 @@ impl Navigator {
         if !self.folds.any() {
             return;
         }
-        let (list, scale) = (&self.list, Theme::get(cx).scale);
-        let view = list.viewport_bounds();
-        let room = |above: Option<usize>| {
-            (above.and_then(|ix| list.bounds_for_item(ix)))
-                .map(|row| f32::from(view.bottom() - row.bottom()).max(0.) / scale)
-        };
         let mut rooms = HashMap::new();
-        for m in self.built.moving.iter_mut().flatten() {
-            let room = *rooms.entry(m.above).or_insert_with(|| room(m.above));
+        let mut moving = std::mem::take(&mut self.built.moving);
+        for m in moving.iter_mut().flatten() {
+            let room = *rooms
+                .entry(m.above)
+                .or_insert_with(|| self.room_under(m.above?, cx));
             if let Some(room) = room {
-                m.extent = m.extent.min(room);
+                m.room = room;
             }
         }
+        self.built.moving = moving;
+    }
+
+    /// How much of the list shows under row `above`, as last drawn.
+    pub(super) fn room_under(&self, above: usize, cx: &App) -> Option<f32> {
+        let bottom = self.list.viewport_bounds().bottom();
+        let row = self.list.bounds_for_item(above)?;
+        Some(f32::from(bottom - row.bottom()).max(0.) / Theme::get(cx).scale)
     }
 
     /// Bring the lists up to date with `rows` and `drawer`, and show the selection if it just
@@ -372,8 +399,9 @@ impl Navigator {
         &mut self,
         rows: Vec<Row>,
         insets: Vec<f32>,
+        moving: Vec<Option<Moving>>,
         drawer: Drawer,
-        window: &Window,
+        hovered: Option<(usize, Pixels)>,
         cx: &App,
     ) {
         // Rows not drawn yet count as one row tall, which a project's row is.
@@ -393,11 +421,7 @@ impl Navigator {
         }
         self.built.drawer = drawer;
         let crossed = crossing.is_some_and(|crossing| self.cross(crossing));
-        // Scrolled, the row under the pointer stays where it is.
         let at_top = at_top(&self.list);
-        let hovered = (std::mem::take(&mut self.hold_still) && !at_top)
-            .then(|| self.hovered_row(window))
-            .flatten();
         // The hovered row's index before and after, and how far below the top it is.
         let anchor = hovered.and_then(|(old_ix, offset)| {
             let old = self.built.rows.get(old_ix)?;
@@ -499,7 +523,15 @@ impl Navigator {
             let above_view = room && top.item_ix != self.list.logical_scroll_top().item_ix;
             let (offsets, steps) = match above_view {
                 true => (HashMap::new(), HashMap::new()),
-                false => self.slides(&rows, &keys, &insets, held, every || room, landing),
+                false => {
+                    let landing = store.selection.as_ref().filter(|_| landing);
+                    let new = Build {
+                        rows: &rows,
+                        keys: &keys,
+                        moving: &moving,
+                    };
+                    self.slides(new, &insets, held, every || room, landing)
+                }
             };
             self.reorder.start(offsets, cx);
             self.steps.start(steps, cx);
@@ -510,6 +542,7 @@ impl Navigator {
         }
         self.built.rows = rows;
         self.built.insets = insets;
+        self.built.moving = moving;
         // The bar goes with the rows that made it a stop, or once something moves.
         if self.off_row == Some(OffRow::DrawerBar)
             && !(self.drawer_toggles(cx) && self.store.read(cx).moving.is_none())

@@ -79,6 +79,8 @@ impl TerminalCounts {
 pub struct Terminals {
     opened: u64,
     open: Vec<Open>,
+    /// Those closed, by the titles they had.
+    closed: Vec<(TerminalId, SharedString)>,
     /// Waiting out [`RETITLE_EVERY`] to show the titles that changed.
     retitling: Option<Task<()>>,
 }
@@ -141,6 +143,12 @@ impl Terminals {
         (self.open.iter())
             .find(|open| open.id == id)
             .map(|open| open.named.as_ref().unwrap_or(&open.title))
+    }
+
+    /// What a terminal that's been closed went by, for its row to show as it closes up.
+    pub fn closed_title(&self, id: TerminalId) -> Option<&SharedString> {
+        let (_, title) = self.closed.iter().find(|(closed, _)| *closed == id)?;
+        Some(title)
     }
 
     pub fn count(&self) -> usize {
@@ -759,6 +767,9 @@ impl Store {
         if closed.is_empty() {
             return;
         }
+        let titled = |id: &TerminalId| Some((*id, self.terminals.title(*id)?.clone()));
+        let titles: Vec<_> = closed.keys().filter_map(titled).collect();
+        self.terminals.closed.extend(titles);
         (self.terminals.open).retain(|open| !ids.contains(&open.id));
         let heir = selected.and_then(|_| self.hand_home_on(ids, cx));
         self.unpin_terminals(&closed, cx);

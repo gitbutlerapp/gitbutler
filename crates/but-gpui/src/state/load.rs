@@ -792,7 +792,7 @@ impl Store {
             cx.notify();
         }
         // Loads of one project don't overlap, so what's shown is still current.
-        let (shown, kept) = match entry.workspace.as_ref().filter(|_| !reload.full) {
+        let (shown, kept) = match entry.workspace.as_deref().filter(|_| !reload.full) {
             Some(shown) if reload.commits => (
                 None,
                 backend::Kept::from(shown, reload.main, &reload.linked),
@@ -911,7 +911,7 @@ impl Store {
         // files, and what was seen waits for the workspace to come back.
         if workspace.editing.is_some() {
             if let Some(entry) = self.project_mut(id) {
-                entry.workspace = Some(workspace);
+                entry.workspace = Some(Rc::new(workspace));
                 entry.read();
             }
             let elsewhere = (self.selection.as_ref()).is_some_and(|s| {
@@ -1038,16 +1038,9 @@ impl Store {
         });
         self.remember_commits(id, &workspace, cx);
         self.order_worktrees(id, &workspace, cx);
-        let updating = self.updating(id);
         if let Some(entry) = self.project_mut(id) {
-            let before = entry.workspace.replace(workspace);
+            entry.workspace = Some(Rc::new(workspace));
             entry.read();
-            if let Some(before) = before.filter(|old| updating && old.editing.is_none()) {
-                cx.emit(StoreEvent::Updated {
-                    project: id.clone(),
-                    before: Rc::new(before),
-                });
-            }
         }
         if unwatched {
             self.rewatch(id, cx);

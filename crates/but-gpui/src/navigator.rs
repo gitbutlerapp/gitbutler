@@ -1,6 +1,7 @@
 //! The left column: every project as a card, each listing its uncommitted changes,
 //! stacks, branches and commits as one tree of rows.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
@@ -35,7 +36,7 @@ use crate::transfer::{
     Changes, Dragged, Move, Op, PageDrag, drag_preview, page_preview, row_preview,
 };
 use crate::ui::emoji::ProjectIcon;
-use crate::ui::fold::{self, Folds, Reorder, clipped, curtain, inert, on_top, reordered, shifted};
+use crate::ui::fold::{self, Folds, Reorder, clipped, inert, on_top, reordered, shifted};
 use crate::ui::scrollbar::{Scroll, scrolled_in_gap};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{
@@ -80,6 +81,7 @@ use drop::on_any_drag_move;
 use frame::{Built, RowsIn};
 pub(crate) use keys::find_keys;
 use keys::{List, NavigatorKeys};
+use leaving::Build;
 pub(crate) use rows::{lists_changes, worktrees_listed};
 pub(crate) use tabs::NavigatorTabs;
 pub(crate) use terminals::TerminalOverview;
@@ -89,7 +91,7 @@ use moving::Mark;
 use rows::{
     CARD_EDGE, CARD_PADDING, COMMIT_INDENT, Drawer, EmptyCard, Fold, GONE_HEIGHT, GONE_INSET,
     GONE_PADDING, HEADER_RULE, HEADING_HEIGHT, LOADING_WIDTHS, ROW_LEFT, ROW_MARGIN, Row, RowKey,
-    Tip, caption, card_ends, checkout_holds, in_checkout, in_inactive, inactive_open, span_height,
+    Tip, caption, card_ends, checkout_holds, in_checkout, in_inactive, inactive_open,
 };
 
 /// How far apart the cards are, as the detail's are: but-ui's `gap/stack`, the one gap between
@@ -651,8 +653,9 @@ pub struct Navigator {
     steps: Reorder<RowKey>,
     /// Rows a move just took away, drawn where they were while the rows close over them.
     stand_ins: Vec<moving::StandIn>,
-    /// The rows an update took, until they've closed up.
-    leaving: Option<leaving::Leaving>,
+    /// How many changes set rows closing up or opening, which tells the folds of one from the
+    /// next's: see [`Self::follow_rows`].
+    changes: usize,
     /// The terminal sliding from one card to another, which floats over the cards on its way
     /// rather than taking a slice of the card it's going to with it.
     crossing: Option<RowKey>,
@@ -672,6 +675,8 @@ pub struct Navigator {
     /// Whether the row being drawn is the drawer's, so what reads a row's place by its index
     /// reads it there.
     drawing_drawer: Cell<bool>,
+    /// The row being drawn, if it's one closing up.
+    drawing_left: Cell<Option<usize>>,
     /// How tall it's drawn in this frame, which the app sets once the window's laid out and
     /// before this draws, and how tall it was when the list was last laid out: see
     /// [`Self::fit_footer`].
@@ -878,10 +883,12 @@ impl Navigator {
                 StoreEvent::Retitled => cx.notify(),
                 StoreEvent::MoveToward(item) => this.click_move(item, window, cx),
                 StoreEvent::Loaded(_) | StoreEvent::MeshRead(_) => this.hold_still = true,
-                StoreEvent::Updated { project, before } => this.updated(project, before, cx),
                 // A renamed branch stays open or folded as it was.
                 StoreEvent::Renamed(project, from, to) => {
                     let to = Some(to.clone());
+                    for key in this.built.row_keys.iter_mut().flatten() {
+                        key.rename_branch(project, from, &to);
+                    }
                     if this.flipped_folds.remove(&(project.clone(), from.clone())) {
                         this.flipped_folds.insert((project.clone(), to.clone()));
                     }
@@ -925,7 +932,7 @@ impl Navigator {
             reorder: Reorder::default(),
             steps: Reorder::default(),
             stand_ins: Vec::new(),
-            leaving: None,
+            changes: 0,
             crossing: None,
             travel: None,
             folds_seen: HashMap::new(),
@@ -935,6 +942,7 @@ impl Navigator {
             footer: Cell::new((0., 0.)),
             drawer_open: HashSet::new(),
             drawing_drawer: Cell::new(false),
+            drawing_left: Cell::new(None),
             drawn_height: Cell::new(Pixels::ZERO),
             listed_height: Cell::new(Pixels::ZERO),
             off_row: None,
@@ -1651,43 +1659,43 @@ impl Navigator {
         }
     }
 
-    /// How far each of the rows slides as the list goes from its rows to `rows`, keyed by `keys`,
+    /// How far each of the rows slides as the list goes from its rows to `new`'s,
     /// from where it was on screen: those a reorder moved, or with `every`, all of them, as
     /// [`shifted`] says. With the row under the pointer `held` still, from its index before to
     /// after, as a load holds it, the list scrolls by as far as that row moved, so the rows on
     /// screen slide that far too, but only with a reorder. Then how far each slides across, from
     /// where it was set in to where `insets` set it, as it steps in or out with what it's under:
-    /// with `every`, each row that came from one.
+    /// with `every`, each row that came from one. As a move or a commit lands, `landing` is the
+    /// selection.
     fn slides(
         &self,
-        rows: &[Row],
-        keys: &[Option<RowKey>],
+        new: Build,
         insets: &[f32],
         held: Option<(usize, usize)>,
         every: bool,
-        landing: bool,
+        landing: Option<&Selection>,
     ) -> (HashMap<RowKey, f32>, HashMap<RowKey, f32>) {
-        let row = self.row;
-        let sized = |keys: &[Option<RowKey>], rows: &[Row]| -> Vec<(Option<RowKey>, f32)> {
-            keys.iter()
-                .cloned()
-                .zip(rows.iter().map(|r| r.height(row)))
-                .collect()
+        let Build { rows, keys, .. } = new;
+        // As they're drawn now, so one a fold is opening takes no room yet.
+        let sized = |build: Build| -> Vec<(Option<RowKey>, f32)> {
+            let heights = build.heights(&self.folds, self.row);
+            build.keys.iter().cloned().zip(heights).collect()
         };
-        let (old, new) = (
-            sized(&self.built.row_keys, &self.built.rows),
-            sized(keys, rows),
-        );
+        let (old, new) = (sized(self.built.last()), sized(new));
         let mut offsets = match every {
             true => shifted(&old, &new),
             false => reordered(&old, &new),
         };
+        // Rows that only round differently stay put.
+        offsets.retain(|_, by| by.abs() > 0.01);
         let inset = |insets: &[f32], ix: usize| insets.get(ix).copied().unwrap_or_default();
         let mut steps = match every {
             true => stepped(&self.built.row_keys, &self.built.insets, keys, insets),
             false => HashMap::new(),
         };
-        let top = |rows: &[Row], ix: usize| span_height(rows, 0..ix, row);
+        let top = |rows: &[(Option<RowKey>, f32)], ix: usize| -> f32 {
+            rows.iter().take(ix).map(|(_, height)| height).sum()
+        };
         // The row of what's moving is keyed apart while it moves, as its copy takes its key,
         // but they're the same thing: as a move starts, the row stays where it was under its
         // own key; the copy comes out from it rather than showing up in place, and slides back
@@ -1710,7 +1718,7 @@ impl Navigator {
                     let left = RowKey::Left(Box::new(own.clone()));
                     let was = at(&self.built.row_keys, own);
                     let from_left = match rows.get(is) {
-                        Some(Row::Item(_)) => !landing,
+                        Some(Row::Item(_)) => landing.is_none(),
                         // Moved instead of squashed, its copy shows where it'd land at once,
                         // as the squash's outline went, rather than coming out from its row.
                         Some(Row::Ghost(_))
@@ -1729,12 +1737,40 @@ impl Navigator {
                 }
             };
             if let Some((key, was)) = from {
-                offsets.insert(key.clone(), top(&self.built.rows, was) - top(rows, is));
-                steps.insert(key, inset(&self.built.insets, was) - inset(insets, is));
+                let down = top(&old, was) - top(&new, is);
+                let across = inset(&self.built.insets, was) - inset(insets, is);
+                // The copy drawn over a row as its move starts comes with it.
+                if let RowKey::Left(own) = &key
+                    && at(keys, own).is_none()
+                {
+                    offsets.insert((**own).clone(), down);
+                    steps.insert((**own).clone(), across);
+                }
+                offsets.insert(key.clone(), down);
+                steps.insert(key, across);
             }
         }
+        // The commit made, which is selected, comes from where the row it was written in is
+        // drawn, rather than showing up in place.
+        let written = |key: &Option<RowKey>| matches!(key, Some(RowKey::NewCommit(_)));
+        let made = |row: &Row| matches!(row, Row::Item(item) if Some(item) == landing);
+        if let Some(was) = self.built.row_keys.iter().position(written)
+            && !keys.iter().any(written)
+            && let Some(is) = rows.iter().position(made)
+            && let Some(key) = keys.get(is).cloned().flatten()
+            && at(&self.built.row_keys, &key).is_none()
+        {
+            let slid = |by: &Reorder<RowKey>| {
+                (self.built.row_keys.get(was).and_then(Option::as_ref))
+                    .map_or(0., |key| by.offset(key))
+            };
+            let down = top(&old, was) - top(&new, is);
+            let across = inset(&self.built.insets, was) - inset(insets, is);
+            offsets.insert(key.clone(), down + slid(&self.reorder));
+            steps.insert(key, across + slid(&self.steps));
+        }
         if let Some((old_ix, new_ix)) = held.filter(|_| !offsets.is_empty()) {
-            let scrolled = top(rows, new_ix) - top(&self.built.rows, old_ix);
+            let scrolled = top(&new, new_ix) - top(&old, old_ix);
             let before: HashSet<&RowKey> = self.built.row_keys.iter().flatten().collect();
             for key in keys.iter().flatten().filter(|key| before.contains(key)) {
                 *offsets.entry(key.clone()).or_default() += scrolled;
@@ -1869,8 +1905,8 @@ impl Navigator {
         let theme = Theme::get(cx);
         // Only the navigator's own rows slide, which across the top are those of the tab the
         // selection's in.
-        let sliding = (self.reorder.any() || self.steps.any())
-            && (self.scope.is_none() || self.scope == self.top_scope(cx));
+        let sliding =
+            self.reorder.any() && (self.scope.is_none() || self.scope == self.top_scope(cx));
         let key = self.built.row_keys.get(ix).and_then(Option::as_ref);
         // Set in as far as stepping in or out has it across, on its way to its own inset.
         let inset = self.built.insets.get(ix).copied().unwrap_or_default()
@@ -1880,16 +1916,15 @@ impl Navigator {
         // curtain, it isn't drawn at all.
         let folding = (self.built.moving.get(ix).and_then(Option::as_ref)).and_then(|m| {
             let open = self.folds.openness(&m.fold)?;
-            Some((
-                curtain(open, m.extent, m.top, m.height),
-                self.folds.closing(&m.fold),
-            ))
+            Some((m.shown(open), self.folds.closing(&m.fold)))
         });
         let hidden = folding.is_some_and(|(height, _)| height <= 0.);
         // A row at the end of commits, as but-ui-react's MoreItem: its glyph under theirs, its
         // words under their titles.
         let under_commits = |row: SidebarRow| RowStyle::plain(theme, inset).draw(row, STEP);
-        let row = self.built.rows.get(ix).map(Row::drawn);
+        let row = self.built.rows.get(ix);
+        (self.drawing_left).set(matches!(row, Some(Row::Leaving(_))).then_some(ix));
+        let row = row.map(Row::drawn);
         let el = match row {
             None | Some(Row::Gap | Row::Leaving(_)) => {
                 return div().h(dp(CARD_GAP)).into_any_element();
@@ -2010,6 +2045,7 @@ impl Navigator {
                     .into_any_element()
             }
         };
+        self.drawing_left.set(None);
         // Items and the copies of what's moving step in by their style, keeping the highlight
         // full width; the rest as a whole.
         let full_width = matches!(
@@ -2391,7 +2427,8 @@ impl Navigator {
         let el = match item {
             Selection::Project(id) => self.project_row(item, id, style, cx),
             Selection::Uncommitted(id, Checkout::Main)
-                if store.workspace(id).is_some_and(|ws| ws.editing.is_some()) =>
+                if (self.left_from().or_else(|| store.workspace(id)))
+                    .is_some_and(|ws| ws.editing.is_some()) =>
             {
                 Some(self.editing_row(item, id, style, cx))
             }
@@ -2681,10 +2718,7 @@ impl Navigator {
     fn drawer_folding(&self, ix: usize) -> Option<(f32, bool)> {
         let m = self.built.drawer.moving.get(ix)?.as_ref()?;
         let open = self.folds.openness(&m.fold)?;
-        Some((
-            curtain(open, m.extent, m.top, m.height),
-            self.folds.closing(&m.fold),
-        ))
+        Some((m.shown(open), self.folds.closing(&m.fold)))
     }
 
     /// How tall the hidden projects' row `ix` is drawn: the line and padding over a project's part
@@ -2821,10 +2855,12 @@ impl Navigator {
     }
 
     /// How far row `ix` is drawn from where it's laid out in this frame: as far as a reorder
-    /// slid it, but not while a fold moves it, which draws it as far as the fold's open.
+    /// slid it, but not while a fold moves it, which draws it as far as the fold's open. A row
+    /// closing up slides too, as it closes where it was.
     fn slid_by(&self, ix: usize) -> f32 {
+        let leaving = matches!(self.built.rows.get(ix), Some(Row::Leaving(_)));
         match self.built.moving.get(ix).and_then(Option::as_ref) {
-            Some(m) if self.folds.openness(&m.fold).is_some() => 0.,
+            Some(m) if !leaving && self.folds.openness(&m.fold).is_some() => 0.,
             _ => (self.built.row_keys.get(ix).and_then(Option::as_ref))
                 .map_or(0., |key| self.reorder.offset(key)),
         }
@@ -2855,7 +2891,6 @@ impl Navigator {
         }
         let still = self.scope.is_none()
             && !self.reorder.any()
-            && !self.steps.any()
             && self.crossing.is_none()
             && self.built.held_card.is_none();
         // The card at the list's top, or coming up through the gap there, from its first row to
@@ -3366,7 +3401,8 @@ impl Navigator {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
-        let title = store.terminals.title(id)?.clone();
+        let title = store.terminals.title(id);
+        let title = title.or_else(|| store.terminals.closed_title(id))?.clone();
         let status = store.row_status(item);
         let field = self.rename_field(item, style.theme, cx);
         let renaming = field.is_some();
@@ -3395,7 +3431,8 @@ impl Navigator {
         cx: &Context<Self>,
     ) -> AnyElement {
         let store = self.store.read(cx);
-        let files = store.workspace(id).map_or(&[][..], |ws| &ws.uncommitted);
+        let workspace = self.left_from().or_else(|| store.workspace(id));
+        let files = workspace.map_or(&[][..], |ws| &ws.uncommitted);
         let row = sidebar_row(ElementId::Name(format!("uncommitted-{id}").into()))
             .glyph(icon_at(Icon::Diff, 14.).text_color(style.meta(style.theme.warning_text)))
             .label(item_name("Editing a commit"));
@@ -3453,7 +3490,12 @@ impl Navigator {
         cx: &App,
     ) -> Option<String> {
         let store = self.store.read(cx);
-        let (lane, at) = store.lane_for(item)?;
+        let left = self.left_from().and_then(|ws| match item {
+            Selection::Commit(_, id) => ws.lane_holding(*id),
+            Selection::Branch(_, name) => ws.lane_of(name.as_ref()),
+            _ => None,
+        });
+        let (lane, at) = left.or_else(|| store.lane_for(item))?;
         let branch = lane.branches.get(at)?;
         let name = store.name_of(item.project(), branch);
         let below_tip = match item {
@@ -3481,7 +3523,8 @@ impl Navigator {
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
         let id = item.project();
-        let (entry, workspace) = (store.project(id)?, store.workspace(id)?);
+        let entry = store.project(id)?;
+        let workspace = self.left_from().or(entry.workspace.as_deref())?;
         let worktree = (checkout.linked()).and_then(|name| workspace.find_worktree(name));
         let (label, path, uncommitted) = match worktree {
             Some(wt) => (wt.name.to_string(), &wt.path, &wt.uncommitted),
@@ -3557,13 +3600,18 @@ impl Navigator {
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
         let id = item.project();
-        let workspace = store.workspace(id)?;
+        let left = self.left_from();
+        let workspace = left.or_else(|| store.workspace(id))?;
         let checkout = store.checkout_of(item)?;
         let uncommitted = match checkout.linked() {
             Some(name) => &workspace.find_worktree(name)?.uncommitted,
             None => &workspace.uncommitted,
         };
-        let uncommitted = store.uncommitted_shown(id, &checkout, uncommitted);
+        // Closing up, it counts what it did.
+        let uncommitted = match left {
+            Some(_) => Cow::Borrowed(&**uncommitted),
+            None => store.uncommitted_shown(id, &checkout, uncommitted),
+        };
         let label = "Uncommitted changes";
         let row_id = format!("changes-{id}-{}", checkout.linked().unwrap_or_default());
         let (n, conflicted, (added, removed)) = tally(&uncommitted);
@@ -3679,9 +3727,11 @@ impl Navigator {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
-        let (lane, _) = (self.left_from(item).and_then(|ws| ws.lane_of(bottom)))
-            .or_else(|| store.lane_for(item))?;
-        let branches = store.pending_lane(id, &lane.branches);
+        let left = self.left_from().and_then(|ws| ws.lane_of(bottom));
+        let branches = match left {
+            Some((lane, _)) => Cow::Borrowed(&*lane.branches),
+            None => store.pending_lane(id, &store.lane_for(item)?.0.branches),
+        };
         // Open even when folded while the selection's in it.
         let open = self.section_open(ix);
         let unread = (branches.iter()).any(|branch| store.branch_unread(id, branch));
@@ -3749,7 +3799,7 @@ impl Navigator {
         let store = self.store.read(cx);
         let row_id = ref_name.map(ToString::to_string).unwrap_or_default();
         let theme = style.theme;
-        let branch = (self.left_from(item).and_then(|ws| ws.find_branch(ref_name)))
+        let branch = (self.left_from().and_then(|ws| ws.find_branch(ref_name)))
             .or_else(|| store.branch_for(item))?;
         let name = store.name_of(id, branch);
         let unpushed_n = unpushed(std::iter::once(branch));
@@ -3928,7 +3978,7 @@ impl Navigator {
         cx: &Context<Self>,
     ) -> Option<Step> {
         let store = self.store.read(cx);
-        let ws = store.workspace(project)?;
+        let ws = self.left_from().or_else(|| store.workspace(project))?;
         if let Some(why) = ws.push_blocked(ref_name) {
             return count(MetaCountType::Unpushed, n, why.to_owned(), style)
                 .map(|count| Step::Count(count.into_any_element()));
@@ -4034,10 +4084,8 @@ impl Navigator {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
-        let (_, commit) = (self
-            .left_from(item)
-            .and_then(|ws| ws.find_commit(*commit_id)))
-        .or_else(|| store.find_commit(id, *commit_id))?;
+        let left = self.left_from().and_then(|ws| ws.find_commit(*commit_id));
+        let (_, commit) = left.or_else(|| store.find_commit(id, *commit_id))?;
         // A picked commit takes the other picks along.
         let moved = store.with_picks(id, *commit_id);
         let several = moved.len() > 1;
@@ -4059,7 +4107,10 @@ impl Navigator {
                     self.rename_field(item, style.theme, cx),
                 )
                 // Selected but on its way out.
-                .when(store.hides_commit(id, &commit.key), |el| el.opacity(0.5))
+                .when(
+                    left.is_none() && store.hides_commit(id, &commit.key),
+                    |el| el.opacity(0.5),
+                )
                 .when(store.lock_marks(id, *commit_id), |el| {
                     el.bg(style.theme.info_soft)
                 })
@@ -4125,7 +4176,7 @@ impl Navigator {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
-        let workspace = self.left_from(item).or_else(|| store.workspace(id))?;
+        let workspace = self.left_from().or_else(|| store.workspace(id))?;
         let listed = (workspace.upstream(ref_name).iter()).find(|c| c.id == *commit_id);
         // One a merge listed brought in sits a step in under it.
         let (title, merge, nested, author, email) = match listed {
@@ -4392,8 +4443,7 @@ impl Navigator {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
-        let item = Selection::Section(project.clone(), Section::Upstream(ref_name.clone()));
-        let workspace = self.left_from(&item).or_else(|| store.workspace(project));
+        let workspace = self.left_from().or_else(|| store.workspace(project));
         let can_pull = workspace.is_some_and(|ws| ws.can_pull(ref_name));
         let open = self.upstream_open(store, project, ref_name);
         let (_, count, tip) = upstream_label(workspace, ref_name);

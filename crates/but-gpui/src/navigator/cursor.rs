@@ -261,10 +261,9 @@ impl Navigator {
     /// Unfold the branch's "N more" right under the selection, saying whether there was one.
     fn unfold_after_selection(&mut self, cx: &App) -> bool {
         let selection = self.store.read(cx).selection.as_ref();
-        let at = (self.built.rows.iter())
-            .position(|row| matches!(row, Row::Item(item) if Some(item) == selection));
-        let Some(Row::More(project, ref_name, _)) = at.and_then(|at| self.built.rows.get(at + 1))
-        else {
+        let mut rows = (self.built.rows.iter()).filter(|row| !matches!(row, Row::Leaving(_)));
+        rows.find(|row| matches!(row, Row::Item(item) if Some(item) == selection));
+        let Some(Row::More(project, ref_name, _)) = rows.next() else {
             return false;
         };
         self.set_unfolded((project.clone(), ref_name.clone()), true);
