@@ -1863,6 +1863,11 @@ impl AppView {
                     .and_then(|status| {
                         status_mark(status, !store.hidden(), RowStyle::plain(&theme, 0.))
                     });
+                // A phrase shows till something's typed, and what was found last is in the label.
+                let marked = match typed.is_empty() {
+                    true => &[][..],
+                    false => &found.label[..],
+                };
                 let el = list_row(("command", ix), selected, &theme)
                     .gap(dp(12.))
                     .when_some(choice.icon, |el, icon| {
@@ -1872,7 +1877,7 @@ impl AppView {
                         div()
                             .flex_1()
                             .truncate()
-                            .child(matched(label, found.label.iter().cloned())),
+                            .child(matched(label, marked.iter().cloned())),
                     )
                     .when_some(choice.detail.clone(), |el, detail| {
                         let detail = muted(matched(detail, found.detail.iter().cloned()), &theme);
