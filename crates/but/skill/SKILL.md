@@ -160,6 +160,8 @@ For more than two replacement commits, repeat `but split ... -m "<message>"` usi
 4. Multiple independent groups may run in sequence off one status read (targets keep their change-ID refs); prefer newer/top groups first. Take fresh refs only when a ref is sha-based or `#N`-suffixed.
 5. Add `--status-after` to the final squash when you need to inspect the resulting history; do not re-verify with a separate status.
 
+A squash is refused, and changes nothing, when one of the commits is `{conflicted}`: resolve it first (Resolve conflicted commits below). It is also refused when the commits would conflict once next to each other: if the commits between them belong in the result, add those as sources too.
+
 ### Stack existing branches
 
 To make one existing branch depend on another: `but move <child-branch-name> --above <parent-branch-name>` (use full branch names; commit reordering uses commit IDs). To unstack: `but move <branch-name> --unstack`.
