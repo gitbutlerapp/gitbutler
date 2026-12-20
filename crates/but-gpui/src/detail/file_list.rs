@@ -15,8 +15,8 @@ use super::blame::Blamed;
 use super::file_tree::{self, TreeRow};
 use super::panes::{rows_under, side_list};
 use super::{
-    CheckAll, Copied, Detail, FilterFiles, LoadedDiff, Messages, PageFold, UncheckAll, keeps_path,
-    merged, ranked,
+    CheckAll, Copied, Detail, FilterFiles, LoadedDiff, Messages, PageFold, UncheckAll, in_dir,
+    keeps_path, merged, ranked,
 };
 actions!(changes, [MarkResolved, UncommitChanges, SplitIntoNewCommit]);
 
@@ -978,11 +978,15 @@ impl Detail {
             .collect()
     }
 
-    /// As [`Self::listed_paths`], with the files in folded folders too, which their folder's
-    /// checkbox still stands for.
-    pub(super) fn held_paths(&self, cx: &App) -> Vec<String> {
-        (self.files_in_list_order(&HashSet::new(), cx).into_iter())
-            .filter_map(|file| self.diff_path(file))
+    /// The paths of the files the list shows, or only those under the folder `dir`, with the
+    /// files in folded folders too, which their folder's checkbox still stands for. In no
+    /// order: each folder's row asks on every frame, and the list's takes sorting every file.
+    pub(super) fn held_paths(&self, dir: Option<&str>, cx: &App) -> Vec<&str> {
+        let terms = self.filter_terms(cx);
+        (self.diff.iter())
+            .flat_map(|diff| diff.shown.iter().filter_map(|ix| diff.files.get(*ix)))
+            .map(|file| file.file.path.as_str())
+            .filter(|path| dir.is_none_or(|dir| in_dir(path, dir)) && keeps_path(&terms, path))
             .collect()
     }
 
@@ -1375,7 +1379,7 @@ impl Detail {
         if !self.composing {
             return None;
         }
-        let all = self.checks.all_check(&self.checkable_paths(cx))?;
+        let all = self.checks.all_check(&self.checkable_paths(None, cx))?;
         let check = all != Toggled::True;
         let (tip, key) = match check {
             true => ("Check all files", shortcut(&CheckAll, cx)),
