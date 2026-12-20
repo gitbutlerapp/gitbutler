@@ -1376,6 +1376,38 @@ Hint: run `but help` for all commands
 Error: The changes conflict with the destination commit, so they can't move into it
 
 "#]]);
+
+    // "change file" has no conflicts, but would get one without the file it changes.
+    env.but("squash lrm:q -t qon -u")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: The changes conflict with the destination commit, so they can't move into it
+
+"#]]);
+}
+
+#[test]
+fn cannot_move_changes_into_a_conflicted_commit() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("zero-stacks");
+    env.setup_metadata(&[]);
+
+    env.file("file", "file content");
+    env.but("commit -m 'add file'").assert().success();
+    env.file("file", "changed");
+    env.but("commit -m 'change file'").assert().success();
+    env.file("other", "other");
+    env.but("commit -m 'add other'").assert().success();
+    // Below the commit that adds the file it changes, "change file" is conflicted.
+    env.but("move qon --below lrm").assert().success();
+
+    env.but("squash mwo:m -t qon -u")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: The commit to move changes into has conflicts. Resolve them first.
+
+"#]]);
 }
 
 #[test]
