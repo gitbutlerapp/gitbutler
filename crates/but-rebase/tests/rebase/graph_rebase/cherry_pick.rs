@@ -866,6 +866,76 @@ FailedToMergeBases {
     Ok(())
 }
 
+/// Rebase `feature` onto where `main` moved to, then its merge with the old `main`.
+#[test]
+fn resolved_merge_keeps_its_resolution() -> Result<()> {
+    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick-resolved-merge")?;
+    let pick = |target: &str, ontos: &[gix::ObjectId]| -> Result<(gix::ObjectId, String)> {
+        let outcome = cherry_pick(
+            &repo,
+            repo.rev_parse_single(target)?.detach(),
+            ontos,
+            PickMode::IfChanged,
+            TreeMergeMode::WithRenames,
+            SignCommit::No,
+        )?;
+        let CherryPickOutcome::Commit { id, conflicted, .. } = outcome else {
+            return Ok((repo.object_hash().null(), "failed".into()));
+        };
+        let file = repo
+            .rev_parse_single(format!("{id}:file").as_str())?
+            .object()?;
+        let conflicted = if conflicted { " (conflicted)" } else { "" };
+        Ok((id, format!("{}{conflicted}", file.data.trim().as_bstr())))
+    };
+
+    let mut actual = String::new();
+    for new_main in ["adds-other", "edits-again"] {
+        let main = repo.rev_parse_single(new_main)?.detach();
+        let (feature, _) = pick("feature", &[main])?;
+        for (merge, ontos) in [
+            ("keeps-feature", [feature, main]),
+            ("takes-main", [feature, main]),
+            ("combines", [main, feature]),
+        ] {
+            let (_, file) = pick(merge, &ontos)?;
+            actual.push_str(&format!("{new_main} {merge}: {file}\n"));
+        }
+    }
+    // The resolution stays until `main` edits the same line again.
+    snapbox::assert_data_eq!(
+        actual,
+        snapbox::str![[r#"
+adds-other keeps-feature: feature
+adds-other takes-main: main
+adds-other combines: feature and main
+edits-again keeps-feature: main again (conflicted)
+edits-again takes-main: main again
+edits-again combines: main again (conflicted)
+
+"#]]
+    );
+
+    let main = repo.rev_parse_single("main")?.detach();
+    let reverts = repo.rev_parse_single("reverts")?.detach();
+    let (feature, _) = pick("feature", &[reverts])?;
+    for (merge, ontos, why) in [
+        (
+            "keeps-feature",
+            [main, main],
+            "`feature` stays behind, but the merge would still bring its change",
+        ),
+        (
+            "takes-main",
+            [feature, reverts],
+            "`main` undid its side, so the merge would switch to the side of `feature`",
+        ),
+    ] {
+        assert_eq!(pick(merge, &ontos)?.1, "failed", "{why}");
+    }
+    Ok(())
+}
+
 // multiple parents to multiple parents - identity
 #[test]
 fn multiple_parents_to_multiple_parents_identity() -> Result<()> {
