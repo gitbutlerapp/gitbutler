@@ -1017,7 +1017,9 @@ pub(super) fn remote_failure(err: anyhow::Error) -> anyhow::Error {
     let remote = (text.lines().map(str::trim))
         .any(|line| line.starts_with("remote:") || line.starts_with("! [remote rejected]"))
         || text.contains("Could not read from remote repository")
-        || text.contains("unable to access '");
+        || text.contains("unable to access '")
+        || text.contains("RPC failed")
+        || text.contains("closed by remote host");
     match remote {
         true => err.context(but_error::Code::PreconditionFailed),
         false => err,
@@ -1400,7 +1402,8 @@ impl Intent for MergeIntoTarget {
                 false,
                 self.whole_stack,
                 Some(self.tip.0),
-            )?;
+            )
+            .map_err(remote_failure)?;
             Ok(MergedIntoTarget {
                 update_needed: merged.reconcile_skipped,
                 conflicted: newly_conflicted(&info, &merged.workspace.conflicted_commits),
@@ -2266,6 +2269,15 @@ refs/heads/wt
             let shown = crate::backend::failure_detail(&err);
             assert!(shown.starts_with(says), "the card says what to do: {shown}");
         }
+        let dropped = remote_failure(git_said(
+            "error: RPC failed; HTTP 503 curl 22 The requested URL returned error: 503\n\
+             fatal: the remote end hung up unexpectedly",
+        ));
+        assert_eq!(
+            dropped.custom_context().map(|said| said.code),
+            Some(Code::PreconditionFailed),
+            "a connection that broke off isn't a fault here: {dropped:#}"
+        );
         let own = remote_failure(git_said(
             "error: cannot lock ref 'refs/remotes/origin/main'",
         ));
