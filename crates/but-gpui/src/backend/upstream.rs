@@ -1235,7 +1235,7 @@ impl Update {
     fn rebase(self, run: &mut Run) -> Result<UpdateOutcome> {
         run.locked(|ctx, perm| {
             // The engine updates nothing without HEAD's commit.
-            super::ops::refuse_unborn(ctx)?;
+            super::ops::refuse_unborn(&*ctx.repo.get()?)?;
             let info = but_api::legacy::workspace::head_info(ctx)?;
             let (behind, tip, base) = {
                 let repo = ctx.repo.get()?;

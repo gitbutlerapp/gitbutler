@@ -297,8 +297,8 @@ fn post_commit(ctx: &but_ctx::Context) -> Option<String> {
 
 /// GitButler's branches build on a commit; core's own error for a repository without one
 /// names its internals.
-pub(super) fn refuse_unborn(ctx: &but_ctx::Context) -> Result<()> {
-    if ctx.repo.get()?.head()?.is_unborn() {
+pub(super) fn refuse_unborn(repo: &gix::Repository) -> Result<()> {
+    if repo.head()?.is_unborn() {
         but_error::bail_precondition!(
             "The repository has no commits yet. Make the first one, then try again."
         );
@@ -1085,10 +1085,11 @@ fn commit_locked(
             before,
             name,
         } => {
-            refuse_unborn(ctx)?;
+            let repo = ctx.repo.get()?;
+            refuse_unborn(&repo)?;
             let name = match name {
                 Some(name) => branch_ref(&name)?,
-                None => but_core::branch::unique_canned_refname(&*ctx.repo.get()?)?,
+                None => but_core::branch::unique_canned_refname(&repo)?,
             };
             (name, Some((beside, before)), None)
         }
@@ -1236,26 +1237,24 @@ impl Intent for CreateBranch {
 
     fn apply(self, run: &mut Run) -> Result<FullName> {
         let name = self.name.as_deref().map(branch_ref).transpose()?;
-        run.locked(|ctx, perm| {
-            refuse_unborn(ctx)?;
+        let (new_ref, _workspace) = run.transaction(|mut tx| {
+            refuse_unborn(tx.repo())?;
             // A branch made here and checked out couldn't be undone: the oplog takes a detached
             // HEAD for the workspace and would restore that instead.
-            refuse_unfinished(&*ctx.repo.get()?, true)?;
+            refuse_unfinished(tx.repo(), true)?;
             let new_ref = match name {
                 Some(name) => name,
-                None => but_core::branch::unique_canned_refname(&*ctx.repo.get()?)?,
+                None => but_core::branch::unique_canned_refname(tx.repo())?,
             };
             let details = SnapshotDetails::new(OperationKind::CreateBranch)
                 .with_trailers([Trailer::Name(new_ref.to_string())]);
-            but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |mut tx| {
-                tx.create_reference(new_ref.as_ref(), None, None)?;
-                Ok(Done {
-                    undo: Some(details),
-                    value: (),
-                })
-            })?;
-            Ok(new_ref)
-        })
+            tx.create_reference(new_ref.as_ref(), None, None)?;
+            Ok(Done {
+                undo: Some(details),
+                value: new_ref,
+            })
+        })?;
+        Ok(new_ref)
     }
 }
 
@@ -1269,20 +1268,18 @@ impl Intent for CreateDependentBranch {
     type Done = FullName;
 
     fn apply(self, run: &mut Run) -> Result<FullName> {
-        run.locked(|ctx, perm| {
-            let new_ref = but_core::branch::unique_canned_refname(&*ctx.repo.get()?)?;
+        let (new_ref, _workspace) = run.transaction(|mut tx| {
+            let new_ref = but_core::branch::unique_canned_refname(tx.repo())?;
             let details = SnapshotDetails::new(OperationKind::CreateBranch)
                 .with_trailers([Trailer::Name(new_ref.to_string())]);
-            but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |mut tx| {
-                let above = Anchor::at_segment(self.below.as_ref(), position(false));
-                tx.create_reference(new_ref.as_ref(), above, None)?;
-                Ok(Done {
-                    undo: Some(details),
-                    value: (),
-                })
-            })?;
-            Ok(new_ref)
-        })
+            let above = Anchor::at_segment(self.below.as_ref(), position(false));
+            tx.create_reference(new_ref.as_ref(), above, None)?;
+            Ok(Done {
+                undo: Some(details),
+                value: new_ref,
+            })
+        })?;
+        Ok(new_ref)
     }
 }
 
@@ -1306,19 +1303,17 @@ impl Intent for CreateBranchAtCommit {
             commit_id: self.commit.0,
             position,
         };
-        run.locked(|ctx, perm| {
-            let new_ref = but_core::branch::unique_canned_refname(&*ctx.repo.get()?)?;
+        let (new_ref, _workspace) = run.transaction(|mut tx| {
+            let new_ref = but_core::branch::unique_canned_refname(tx.repo())?;
             let details = SnapshotDetails::new(OperationKind::CreateBranch)
                 .with_trailers([Trailer::Name(new_ref.to_string())]);
-            but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |mut tx| {
-                tx.create_reference(new_ref.as_ref(), anchor, None)?;
-                Ok(Done {
-                    undo: Some(details),
-                    value: (),
-                })
-            })?;
-            Ok(new_ref)
-        })
+            tx.create_reference(new_ref.as_ref(), anchor, None)?;
+            Ok(Done {
+                undo: Some(details),
+                value: new_ref,
+            })
+        })?;
+        Ok(new_ref)
     }
 }
 
@@ -4124,6 +4119,52 @@ feature: CreateCommit on gitbutler/workspace; undid Created commit: on feature, 
             let err = crate::backend::apply(path, CreateBranch { name: None }).unwrap_err();
             assert!(err.to_string().contains("detached"), "{err}");
             assert_eq!(git(path, &["branch", "--list"]), before, "nothing is made");
+        })
+    }
+
+    #[test]
+    fn a_new_branch_is_refused_without_commits_or_while_git_is_partway() {
+        but_testsupport::isolated_app_data_dir(|| {
+            let refused = |path: &Path, says: &str| {
+                let before = git(path, &["for-each-ref"]);
+                let err = crate::backend::apply(path, CreateBranch { name: None }).unwrap_err();
+                assert!(err.to_string().contains(says), "{says}: {err:#}");
+                assert_eq!(git(path, &["for-each-ref"]), before, "nothing is made");
+            };
+            let unborn = tempfile::tempdir().unwrap();
+            git(unborn.path(), &["init", "-q"]);
+            refused(unborn.path(), "The repository has no commits yet");
+
+            let conflicting = || {
+                let dir = repo_with("one\n");
+                let path = dir.path();
+                target_origin_main(path);
+                git(path, &["checkout", "-q", "-b", "theirs"]);
+                std::fs::write(path.join("file"), "theirs\n").unwrap();
+                git(path, &["commit", "-q", "-am", "theirs"]);
+                git(path, &["checkout", "-q", "-b", "ours", "main"]);
+                std::fs::write(path.join("file"), "ours\n").unwrap();
+                git(path, &["commit", "-q", "-am", "ours"]);
+                dir
+            };
+            let orphan = conflicting();
+            git(orphan.path(), &["checkout", "-q", "--orphan", "fresh"]);
+            refused(orphan.path(), "The repository has no commits yet");
+
+            for op in ["merge", "rebase"] {
+                let dir = conflicting();
+                let stopped = std::process::Command::new("git")
+                    .args([op, "theirs"])
+                    .current_dir(dir.path())
+                    .output()
+                    .unwrap();
+                assert!(!stopped.status.success(), "git {op} stops at the conflict");
+                refused(dir.path(), &format!("git {op} isn't finished"));
+            }
+
+            let bisecting = conflicting();
+            git(bisecting.path(), &["bisect", "start", "ours", "main"]);
+            refused(bisecting.path(), "git bisect isn't finished");
         })
     }
 
