@@ -872,6 +872,7 @@ impl Navigator {
             }),
             cx.subscribe_in(&store, window, |this, _, event, window, cx| match event {
                 StoreEvent::SelectionChanged => this.reveal(cx),
+                StoreEvent::Retitled => cx.notify(),
                 StoreEvent::MoveToward(item) => this.click_move(item, window, cx),
                 StoreEvent::Loaded(_) | StoreEvent::MeshRead(_) => this.hold_still = true,
                 // A renamed branch stays open or folded as it was.

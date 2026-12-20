@@ -740,6 +740,15 @@ impl Detail {
                 }
                 // The page draws in the home tile's room.
                 StoreEvent::TilingChanged => cx.notify(),
+                // A terminal's page ends its crumbs in its title, and a brief's button that tells
+                // an agent names the terminal it's in.
+                StoreEvent::Retitled => {
+                    if matches!(this.selection(), Some(Selection::Terminal(..)))
+                        || this.showing_brief()
+                    {
+                        cx.notify();
+                    }
+                }
                 StoreEvent::CodeAsked(row, place) => this.code_asked(row, place, cx),
                 // The app view asks for it, and gives a terminal opened the keys.
                 StoreEvent::AuthorMissing(_)

@@ -5,9 +5,9 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use gpui::{Context, Entity, SharedString, Subscription};
+use gpui::{Context, Entity, SharedString, Subscription, Task};
 
 use super::tiling::{Opened, Then};
 use super::{ProjectId, RowKey, Selection, Store, StoreEvent, Tile, Tiling};
@@ -16,6 +16,10 @@ use crate::terminal::{Terminal, TerminalEvent, TerminalId, shell_quoted};
 #[cfg(unix)]
 use but_tty::Detached;
 use but_tty::{Ghostty, Shell, Status};
+
+/// How long changes of titles wait to show together, as agents turn a spinner in theirs many
+/// times a second, each on its own.
+const RETITLE_EVERY: Duration = Duration::from_millis(100);
 
 /// A project's checkout, which terminals are listed under.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +79,8 @@ impl TerminalCounts {
 pub struct Terminals {
     opened: u64,
     open: Vec<Open>,
+    /// Waiting out [`RETITLE_EVERY`] to show the titles that changed.
+    retitling: Option<Task<()>>,
 }
 
 /// Where a terminal handed to the next build was open.
@@ -541,9 +547,16 @@ impl Store {
             && open.title != title
         {
             open.title = title;
-            // Under the user's name it doesn't show, and agents retitle often.
-            if open.named.is_none() {
-                cx.notify();
+            // Under the user's name it doesn't show.
+            if open.named.is_none() && self.terminals.retitling.is_none() {
+                self.terminals.retitling = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(RETITLE_EVERY).await;
+                    this.update(cx, |this, cx| {
+                        this.terminals.retitling = None;
+                        cx.emit(StoreEvent::Retitled)
+                    })
+                    .ok();
+                }));
             }
         }
     }
