@@ -4077,11 +4077,12 @@ impl Detail {
         }
     }
 
-    /// The graph, drawn only when it notifies.
+    /// The graph. It isn't `cached`, which would save nothing: gpui draws the graph again
+    /// whenever it draws this view. It would also panic in a zoomed tile. That's drawn after the
+    /// rest of the window, so a cached graph could be one from frames ago, when the window had
+    /// more in it.
     fn graph_view(&self) -> AnyElement {
-        (self.graph.clone())
-            .cached(gpui::StyleRefinement::default().size_full())
-            .into_any_element()
+        self.graph.clone().into_any_element()
     }
 
     fn showing_graph(&self) -> bool {
