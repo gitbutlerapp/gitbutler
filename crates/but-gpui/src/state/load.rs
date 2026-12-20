@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -1037,9 +1038,16 @@ impl Store {
         });
         self.remember_commits(id, &workspace, cx);
         self.order_worktrees(id, &workspace, cx);
+        let updating = self.updating(id);
         if let Some(entry) = self.project_mut(id) {
-            entry.workspace = Some(workspace);
+            let before = entry.workspace.replace(workspace);
             entry.read();
+            if let Some(before) = before.filter(|old| updating && old.editing.is_none()) {
+                cx.emit(StoreEvent::Updated {
+                    project: id.clone(),
+                    before: Rc::new(before),
+                });
+            }
         }
         if unwatched {
             self.rewatch(id, cx);

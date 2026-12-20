@@ -57,6 +57,7 @@ mod cursor;
 mod drop;
 mod frame;
 mod keys;
+mod leaving;
 mod menu;
 pub(crate) use menu::{
     ArchiveWorktree, OpenProjectSettings, OpenRepository, Reveal, StopWatching, UnarchiveWorktree,
@@ -650,6 +651,8 @@ pub struct Navigator {
     steps: Reorder<RowKey>,
     /// Rows a move just took away, drawn where they were while the rows close over them.
     stand_ins: Vec<moving::StandIn>,
+    /// The rows an update took, until they've closed up.
+    leaving: Option<leaving::Leaving>,
     /// The terminal sliding from one card to another, which floats over the cards on its way
     /// rather than taking a slice of the card it's going to with it.
     crossing: Option<RowKey>,
@@ -875,6 +878,7 @@ impl Navigator {
                 StoreEvent::Retitled => cx.notify(),
                 StoreEvent::MoveToward(item) => this.click_move(item, window, cx),
                 StoreEvent::Loaded(_) | StoreEvent::MeshRead(_) => this.hold_still = true,
+                StoreEvent::Updated { project, before } => this.updated(project, before, cx),
                 // A renamed branch stays open or folded as it was.
                 StoreEvent::Renamed(project, from, to) => {
                     let to = Some(to.clone());
@@ -921,6 +925,7 @@ impl Navigator {
             reorder: Reorder::default(),
             steps: Reorder::default(),
             stand_ins: Vec::new(),
+            leaving: None,
             crossing: None,
             travel: None,
             folds_seen: HashMap::new(),
@@ -1884,8 +1889,11 @@ impl Navigator {
         // A row at the end of commits, as but-ui-react's MoreItem: its glyph under theirs, its
         // words under their titles.
         let under_commits = |row: SidebarRow| RowStyle::plain(theme, inset).draw(row, STEP);
-        let el = match self.built.rows.get(ix) {
-            None | Some(Row::Gap) => return div().h(dp(CARD_GAP)).into_any_element(),
+        let row = self.built.rows.get(ix).map(Row::drawn);
+        let el = match row {
+            None | Some(Row::Gap | Row::Leaving(_)) => {
+                return div().h(dp(CARD_GAP)).into_any_element();
+            }
             _ if hidden => div().into_any_element(),
             Some(Row::Item(_)) => self.render_item(&self.built.rows, ix, inset, theme, cx),
             // A dashed line, as but-ui-react's WorktreeDivider.
@@ -2005,7 +2013,7 @@ impl Navigator {
         // Items and the copies of what's moving step in by their style, keeping the highlight
         // full width; the rest as a whole.
         let full_width = matches!(
-            self.built.rows.get(ix),
+            row,
             Some(
                 Row::Item(_)
                     | Row::Ghost(..)
@@ -2288,7 +2296,7 @@ impl Navigator {
         theme: &Theme,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let Some(Row::Item(item)) = rows.get(ix) else {
+        let Some(Row::Item(item)) = rows.get(ix).map(Row::drawn) else {
             return div().into_any_element();
         };
         let store = self.store.read(cx);
@@ -3646,10 +3654,13 @@ impl Navigator {
 
     /// Whether row `ix` heads rows stepped in under it that show: an open worktree or stack.
     fn section_open(&self, ix: usize) -> bool {
-        let insets = match self.drawing_drawer.get() {
-            true => &self.built.drawer.insets,
-            false => &self.built.insets,
+        let (rows, insets) = match self.drawing_drawer.get() {
+            true => (&self.built.drawer.rows, &self.built.drawer.insets),
+            false => (&self.built.rows, &self.built.insets),
         };
+        if let Some(Row::Leaving(left)) = rows.get(ix) {
+            return left.open;
+        }
         let next = insets.get(ix + 1);
         (next.zip(insets.get(ix))).is_some_and(|(next, this)| next > this)
     }
@@ -3668,7 +3679,9 @@ impl Navigator {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
-        let branches = store.pending_lane(id, &store.lane_for(item)?.0.branches);
+        let (lane, _) = (self.left_from(item).and_then(|ws| ws.lane_of(bottom)))
+            .or_else(|| store.lane_for(item))?;
+        let branches = store.pending_lane(id, &lane.branches);
         // Open even when folded while the selection's in it.
         let open = self.section_open(ix);
         let unread = (branches.iter()).any(|branch| store.branch_unread(id, branch));
@@ -3736,7 +3749,8 @@ impl Navigator {
         let store = self.store.read(cx);
         let row_id = ref_name.map(ToString::to_string).unwrap_or_default();
         let theme = style.theme;
-        let branch = store.branch_for(item)?;
+        let branch = (self.left_from(item).and_then(|ws| ws.find_branch(ref_name)))
+            .or_else(|| store.branch_for(item))?;
         let name = store.name_of(id, branch);
         let unpushed_n = unpushed(std::iter::once(branch));
         let conflicted = branch.commits.iter().filter(|c| c.conflicted).count();
@@ -4020,7 +4034,10 @@ impl Navigator {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
-        let (_, commit) = store.find_commit(id, *commit_id)?;
+        let (_, commit) = (self
+            .left_from(item)
+            .and_then(|ws| ws.find_commit(*commit_id)))
+        .or_else(|| store.find_commit(id, *commit_id))?;
         // A picked commit takes the other picks along.
         let moved = store.with_picks(id, *commit_id);
         let several = moved.len() > 1;
@@ -4108,7 +4125,7 @@ impl Navigator {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
-        let workspace = store.workspace(id)?;
+        let workspace = self.left_from(item).or_else(|| store.workspace(id))?;
         let listed = (workspace.upstream(ref_name).iter()).find(|c| c.id == *commit_id);
         // One a merge listed brought in sits a step in under it.
         let (title, merge, nested, author, email) = match listed {
@@ -4375,7 +4392,8 @@ impl Navigator {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
-        let workspace = store.workspace(project);
+        let item = Selection::Section(project.clone(), Section::Upstream(ref_name.clone()));
+        let workspace = self.left_from(&item).or_else(|| store.workspace(project));
         let can_pull = workspace.is_some_and(|ws| ws.can_pull(ref_name));
         let open = self.upstream_open(store, project, ref_name);
         let (_, count, tip) = upstream_label(workspace, ref_name);

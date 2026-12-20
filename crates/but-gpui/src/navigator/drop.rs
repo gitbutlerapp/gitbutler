@@ -590,7 +590,7 @@ pub(super) fn starts_stack(rows: &[Row], heading: usize) -> bool {
 
 /// Whether `row` is a branch's, or listed with one: its commits, its remote's, their folds, and
 /// what stands in for commits on their way.
-fn of_a_branch(row: &Row) -> bool {
+pub(super) fn of_a_branch(row: &Row) -> bool {
     matches!(
         row,
         Row::Item(

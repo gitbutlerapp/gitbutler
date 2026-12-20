@@ -761,6 +761,7 @@ impl Detail {
                 | StoreEvent::MoveToward(_)
                 | StoreEvent::CommitBlocked
                 | StoreEvent::UpdateConflicts { .. }
+                | StoreEvent::Updated { .. }
                 | StoreEvent::LinkOpened { .. }
                 | StoreEvent::RowDragEnded => {}
             }),

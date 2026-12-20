@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -275,6 +276,12 @@ pub enum StoreEvent {
     /// A project's branch, by full ref, is gone by that name while its newest commit is on
     /// another now, as when an agent renames it.
     Renamed(ProjectId, Option<FullName>, FullName),
+    /// An update of a project landed on the workspace it had `before`, so the navigator can draw
+    /// the branches it found merged going.
+    Updated {
+        project: ProjectId,
+        before: Rc<Workspace>,
+    },
     /// What the user's other machines have of a project was read again, and changed.
     MeshRead(ProjectId),
     /// An operation on a project started or finished, which hides or shows
