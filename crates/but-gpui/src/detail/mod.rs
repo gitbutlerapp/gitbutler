@@ -1861,8 +1861,6 @@ impl Detail {
                         Ok(files) => {
                             let partial = files.iter().any(|file| !file.annotated);
                             this.show_diff(key.clone(), Arc::new(files), cx);
-                            // The files as shown: sorted into the list's order, they're a copy,
-                            // which the full load checks it still replaces.
                             if partial {
                                 shown = this.diff.as_ref().map(|diff| diff.files.clone());
                             }
@@ -1887,16 +1885,18 @@ impl Detail {
             let Some(shown) = shown else {
                 return;
             };
-            let previous = Some(shown.clone());
             let result = backend::run(move || {
-                backend::load_diff(&path, source, worktree, previous, None, scope_lines)
+                backend::load_diff(&path, source, worktree, Some(shown), None, scope_lines)
             })
             .await;
             this.update(cx, |this, cx| {
-                // Unless something newer landed in the meantime.
-                let current = this.diff.as_ref().map(|diff| &diff.files);
+                // Unless something else is shown by now. Put in another order, as the list was,
+                // it's still these files, and a newer load of them takes this one's place.
+                let waits = (this.diff.as_ref()).is_some_and(|diff| {
+                    diff.key == key && diff.files.iter().any(|file| !file.annotated)
+                });
                 if this.loading.is_none()
-                    && current.is_some_and(|files| Arc::ptr_eq(files, &shown))
+                    && waits
                     && let Ok(files) = result
                 {
                     this.show_diff(key, Arc::new(files), cx);
