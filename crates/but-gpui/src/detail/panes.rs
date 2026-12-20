@@ -1859,7 +1859,18 @@ pub(super) fn reveal_side_row(
         resize_side_list(scroll, count, theme);
     }
     match middle {
-        false => scroll.scroll_to_reveal_item(ix),
+        false => {
+            scroll.scroll_to_reveal_item(ix);
+            let row = match scroll.bounds_for_item(ix) {
+                Some(row) => row.top() - scroll.viewport_bounds().top(),
+                None if scroll.logical_scroll_top().item_ix == ix => Pixels::ZERO,
+                // Not drawn yet, and at the list's bottom now.
+                None => return,
+            };
+            // The label pinned over the list's top covers a row and its rule there.
+            let covered = theme.scaled(theme.sizes.control + 1.) - row;
+            scroll.scroll_by(-covered.max(Pixels::ZERO));
+        }
         true => {
             scroll.scroll_to(ListOffset {
                 item_ix: ix,
