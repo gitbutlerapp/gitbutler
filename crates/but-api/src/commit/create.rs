@@ -3,7 +3,7 @@ use but_api_macros::but_api;
 use but_core::{DiffSpec, DryRun, sync::RepoExclusive};
 use but_oplog::legacy::{OperationKind, SnapshotDetails};
 use but_rebase::graph_rebase::mutate::{InsertSide, RelativeTo};
-use but_transaction::{Commit, with_transaction_with_perm};
+use but_transaction::{Done, TransactionOptions, with_transaction_options};
 use but_workspace::commit::ChangeSource;
 use gix::bstr::ByteSlice;
 use tracing::instrument;
@@ -36,12 +36,14 @@ pub fn commit_create(
 ) -> anyhow::Result<CommitCreateResult> {
     let worktree_ref = crate::worktrees::changes_source_ref(ctx, &changes_source)?;
     let worktree = crate::worktrees::open_changes_source(ctx, &changes_source)?;
-    let (created, workspace) = with_transaction_with_perm(
+    let (created, workspace) = with_transaction_options(
         ctx,
         perm,
-        SnapshotDetails::new(OperationKind::CreateCommit),
-        worktree_ref.as_ref().map(|name| name.as_ref()).as_slice(),
-        dry_run,
+        TransactionOptions {
+            snapshot_refs: worktree_ref.as_ref().map(|name| name.as_ref()).as_slice(),
+            dry_run,
+            ..Default::default()
+        },
         |mut tx| {
             let source = worktree
                 .as_ref()
@@ -49,14 +51,18 @@ pub fn commit_create(
                     repo,
                     name: name.as_bstr(),
                 });
-            Ok(Commit(tx.create_commit(
+            let value = tx.create_commit(
                 relative_to,
                 side,
                 changes,
                 message,
                 source,
                 but_workspace::commit::Conflicts::Reject,
-            )?))
+            )?;
+            Ok(Done {
+                undo: Some(SnapshotDetails::new(OperationKind::CreateCommit)),
+                value,
+            })
         },
     )?;
 

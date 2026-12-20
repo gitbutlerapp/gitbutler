@@ -16,7 +16,7 @@ use but_core::{
 };
 use but_ctx::Context;
 use but_rebase::graph_rebase::mutate::{InsertSide, RelativeTo};
-use but_transaction::{IntermediateCommitCreateResult, Transaction};
+use but_transaction::{Done, IntermediateCommitCreateResult, Transaction};
 use but_workspace::{RefInfo, branch::create_reference::Anchor, commit::ChangeSource};
 use gitbutler_oplog::entry::{OperationKind, SnapshotDetails};
 use gitbutler_repo::hooks::{ErrorData, HookResult, MessageData, MessageHookResult};
@@ -503,17 +503,11 @@ pub fn run(
     }
 
     let changed_path_count = changes.len();
-    let snapshot_details = SnapshotDetails::new(OperationKind::CreateCommit);
     // The transaction borrows `ctx`, so the commit-msg hook gets a context of its own.
     let hooks_ctx = run_hooks.then(|| ctx.to_sync().into_thread_local());
 
-    let ((new_commit, branch_name), ws) = but_transaction::with_transaction_with_perm(
-        ctx,
-        perm,
-        snapshot_details,
-        &[],
-        DryRun::No,
-        |tx| {
+    let ((new_commit, branch_name), ws) =
+        but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |tx| {
             commit_with_transaction(
                 tx,
                 commit_op,
@@ -524,9 +518,10 @@ pub fn run(
                 &mut hook_time,
             )
             .map_err(CliError::carry)
-        },
-    )
-    .map_err(|err| rejection::explain_after_rollback(ctx, perm, "commit", rejection_target, err))?;
+        })
+        .map_err(|err| {
+            rejection::explain_after_rollback(ctx, perm, "commit", rejection_target, err)
+        })?;
 
     let outcome = CommitOutcome {
         new_commit,
@@ -547,7 +542,7 @@ fn commit_with_transaction(
     reword_op: CommitMessageSource,
     hooks_ctx: Option<&Context>,
     hook_time: &mut Duration,
-) -> CliResult<but_transaction::Commit<(CommitId, Option<BranchNameTarget>)>> {
+) -> CliResult<Done<(CommitId, Option<BranchNameTarget>)>> {
     let (
         IntermediateCommitCreateResult {
             new_commit,
@@ -578,7 +573,10 @@ fn commit_with_transaction(
         }
     }
 
-    Ok(but_transaction::Commit((new_commit, branch_name)))
+    Ok(Done {
+        undo: Some(SnapshotDetails::new(OperationKind::CreateCommit)),
+        value: (new_commit, branch_name),
+    })
 }
 
 pub enum CommitOperationTargetIsh {

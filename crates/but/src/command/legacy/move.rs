@@ -8,7 +8,7 @@ use but_api::{
 use but_core::{DiffSpec, DryRun, sync::RepoExclusive};
 use but_ctx::Context;
 use but_rebase::graph_rebase::mutate::RelativeTo;
-use but_transaction::Transaction;
+use but_transaction::{Done, Transaction};
 use gitbutler_oplog::entry::{OperationKind, SnapshotDetails};
 use gix::refs::FullName;
 use itertools::Itertools;
@@ -1034,7 +1034,18 @@ pub fn run(
     if switch {
         refuse_switch_with_detached_head(&*ctx.repo.get()?)?;
     }
-    let snapshot_details = match &move_op {
+    let moved = but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |tx| {
+        move_with_transaction(tx, move_op, switch).map_err(CliError::carry)
+    })?;
+    Ok(moved)
+}
+
+fn move_with_transaction(
+    mut tx: Transaction<'_, '_>,
+    move_op: MoveOperation,
+    switch: bool,
+) -> CliResult<Done<MoveOutcome>> {
+    let undo = match &move_op {
         MoveOperation::CommitsRelativeTo(_) | MoveOperation::CommitsToNewBranch(_) => {
             SnapshotDetails::new(OperationKind::MoveCommit)
         }
@@ -1044,22 +1055,6 @@ pub fn run(
         MoveOperation::StackBranch(_) => SnapshotDetails::new(OperationKind::MoveBranch),
         MoveOperation::UnstackBranch(_) => SnapshotDetails::new(OperationKind::TearOffBranch),
     };
-    let moved = but_transaction::with_transaction_with_perm(
-        ctx,
-        perm,
-        snapshot_details,
-        &[],
-        DryRun::No,
-        |tx| move_with_transaction(tx, move_op, switch).map_err(CliError::carry),
-    )?;
-    Ok(moved)
-}
-
-fn move_with_transaction(
-    mut tx: Transaction<'_, '_>,
-    move_op: MoveOperation,
-    switch: bool,
-) -> CliResult<but_transaction::Commit<MoveOutcome>> {
     let outcome = match move_op {
         MoveOperation::CommitsRelativeTo(op) => {
             let sources = op.sources.clone();
@@ -1157,5 +1152,8 @@ fn move_with_transaction(
         };
         tx.checkout(branch.as_ref())?;
     }
-    Ok(but_transaction::Commit(outcome))
+    Ok(Done {
+        undo: Some(undo),
+        value: outcome,
+    })
 }

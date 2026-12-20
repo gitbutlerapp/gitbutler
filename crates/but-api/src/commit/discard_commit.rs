@@ -1,7 +1,7 @@
 use but_api_macros::but_api;
 use but_core::{DryRun, sync::RepoExclusive};
 use but_oplog::legacy::{OperationKind, SnapshotDetails, Trailer};
-use but_transaction::with_transaction_with_perm;
+use but_transaction::{Done, with_transaction_with_perm};
 use tracing::instrument;
 
 use crate::commit::types::CommitDiscardResult;
@@ -55,8 +55,12 @@ pub fn commit_discard_with_perm(
     let details = SnapshotDetails::new(OperationKind::DiscardCommit)
         .with_count(subject_commit_ids.len())
         .with_trailers(subject_commit_ids.iter().copied().map(Trailer::Sha));
-    let workspace = with_transaction_with_perm(ctx, perm, details, &[], dry_run, |mut tx| {
-        tx.discard_commits(subject_commit_ids.iter().copied())
+    let ((), workspace) = with_transaction_with_perm(ctx, perm, dry_run, |mut tx| {
+        tx.discard_commits(subject_commit_ids.iter().copied())?;
+        Ok(Done {
+            undo: Some(details),
+            value: (),
+        })
     })?;
 
     Ok(CommitDiscardResult {

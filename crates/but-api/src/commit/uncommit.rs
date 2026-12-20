@@ -8,9 +8,7 @@ use but_core::{
 };
 use but_hunk_assignment::{HunkAssignmentRequest, HunkAssignmentTarget};
 use but_oplog::legacy::{OperationKind, SnapshotDetails, Trailer};
-use but_transaction::{
-    Commit, TransactionOptions, with_transaction_options, with_transaction_with_perm,
-};
+use but_transaction::{Done, with_transaction_with_perm};
 use tracing::instrument;
 
 use super::types::{
@@ -144,7 +142,7 @@ pub fn commit_uncommit_with_perm(
         .with_trailers(subject_commit_ids.iter().copied().map(Trailer::Sha));
     let surfaced = SurfacedHunks::record_before(ctx, assign_to, dry_run, perm.read_permission())?;
 
-    let workspace = with_transaction_with_perm(ctx, perm, details, &[], dry_run, |mut tx| {
+    let ((), workspace) = with_transaction_with_perm(ctx, perm, dry_run, |mut tx| {
         tx.uncommit_commits(subject_commit_ids.iter().copied())
             .with_context(|| {
                 format!(
@@ -155,7 +153,11 @@ pub fn commit_uncommit_with_perm(
                         .collect::<Vec<_>>()
                         .join(", ")
                 )
-            })
+            })?;
+        Ok(Done {
+            undo: Some(details),
+            value: (),
+        })
     })?;
 
     if let Some(surfaced) = surfaced {
@@ -197,9 +199,9 @@ pub fn commit_uncommit_changes(
 /// access and record an oplog snapshot on success.
 ///
 /// When `assign_to` is set, newly surfaced hunks are assigned to that stack
-/// after the rebase is materialized. This prepares a best-effort
-/// `DiscardChanges` oplog snapshot and commits it only if the operation
-/// succeeds. When `dry_run` is enabled, it returns a preview of the resulting
+/// after the rebase is materialized. This records a best-effort
+/// `DiscardChanges` oplog snapshot if the operation succeeds and replaced
+/// `commit_id`. When `dry_run` is enabled, it returns a preview of the resulting
 /// workspace state and skips both hunk-assignment persistence and oplog
 /// persistence. For lower-level implementation details, see
 /// [`but_workspace::commit::uncommit_changes()`].
@@ -211,34 +213,19 @@ pub fn commit_uncommit_changes_with_perm(
     dry_run: DryRun,
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<MoveChangesResult> {
-    let maybe_oplog_entry = but_oplog::UnmaterializedOplogSnapshot::from_details_with_perm(
-        ctx,
-        SnapshotDetails::new(OperationKind::DiscardChanges),
-        perm.read_permission(),
-        dry_run,
-    );
     let surfaced = SurfacedHunks::record_before(ctx, assign_to, dry_run, perm.read_permission())?;
 
-    let workspace = with_transaction_options(
-        ctx,
-        perm,
-        TransactionOptions {
-            dry_run,
-            ..Default::default()
-        },
-        |mut tx| {
-            tx.uncommit_changes_from_commit(commit_id, changes)?;
-            Ok(())
-        },
-    )?;
+    let ((), workspace) = with_transaction_with_perm(ctx, perm, dry_run, |mut tx| {
+        let new_commit = tx.uncommit_changes_from_commit(commit_id, changes)?;
+        let replaced = new_commit.id != commit_id;
+        Ok(Done {
+            undo: replaced.then(|| SnapshotDetails::new(OperationKind::DiscardChanges)),
+            value: (),
+        })
+    })?;
 
     if let Some(surfaced) = surfaced {
         surfaced.assign_after(ctx, perm.read_permission())?;
-    }
-    if let Some(snapshot) = maybe_oplog_entry
-        && !workspace.replaced_commits.is_empty()
-    {
-        snapshot.commit(ctx, perm).ok();
     }
 
     Ok(MoveChangesResult { workspace })
@@ -280,23 +267,19 @@ pub fn commit_uncommit_changes_from_commits_with_perm(
 ) -> anyhow::Result<UncommitChangesFromCommitsResult> {
     let surfaced = SurfacedHunks::record_before(ctx, assign_to, dry_run, perm.read_permission())?;
 
-    let (failures, workspace) = with_transaction_with_perm(
-        ctx,
-        perm,
-        SnapshotDetails::new(OperationKind::DiscardChanges),
-        &[],
-        dry_run,
-        |mut tx| {
-            let sources =
-                sources
-                    .into_iter()
-                    .map(|source| but_workspace::commit::UncommitChangesSource {
-                        commit_id: source.commit_id,
-                        changes: source.changes,
-                    });
-            Ok(Commit(tx.uncommit_changes_from_commits(sources)?))
-        },
-    )?;
+    let (failures, workspace) = with_transaction_with_perm(ctx, perm, dry_run, |mut tx| {
+        let sources =
+            sources
+                .into_iter()
+                .map(|source| but_workspace::commit::UncommitChangesSource {
+                    commit_id: source.commit_id,
+                    changes: source.changes,
+                });
+        Ok(Done {
+            value: tx.uncommit_changes_from_commits(sources)?,
+            undo: Some(SnapshotDetails::new(OperationKind::DiscardChanges)),
+        })
+    })?;
 
     if let Some(surfaced) = surfaced {
         surfaced.assign_after(ctx, perm.read_permission())?;

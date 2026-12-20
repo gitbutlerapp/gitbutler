@@ -1,7 +1,7 @@
 use but_api_macros::but_api;
 use but_core::{DryRun, sync::RepoExclusive};
 use but_oplog::legacy::{OperationKind, SnapshotDetails};
-use but_transaction::{Commit, with_transaction_with_perm};
+use but_transaction::{Done, with_transaction_with_perm};
 use but_workspace::commit::squash_commits::MessageCombinationStrategy;
 use tracing::instrument;
 
@@ -53,21 +53,17 @@ pub fn commit_squash_with_perm(
     if subject_commit_ids.is_empty() {
         anyhow::bail!("No commits were provided to squash")
     }
-    let (new_commit, workspace) = with_transaction_with_perm(
-        ctx,
-        perm,
-        SnapshotDetails::new(OperationKind::SquashCommit),
-        &[],
-        dry_run,
-        |mut tx| {
-            let squashed = tx.squash_commits(
-                subject_commit_ids,
-                target_commit_id,
-                how_to_combine_messages,
-            )?;
-            Ok(Commit(squashed.id))
-        },
-    )?;
+    let (new_commit, workspace) = with_transaction_with_perm(ctx, perm, dry_run, |mut tx| {
+        let squashed = tx.squash_commits(
+            subject_commit_ids,
+            target_commit_id,
+            how_to_combine_messages,
+        )?;
+        Ok(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::SquashCommit)),
+            value: squashed.id,
+        })
+    })?;
 
     Ok(CommitSquashResult {
         new_commit,

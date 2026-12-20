@@ -2,7 +2,7 @@ use bstr::{BString, ByteSlice};
 use but_api_macros::but_api;
 use but_core::{DryRun, sync::RepoExclusive};
 use but_oplog::legacy::{OperationKind, SnapshotDetails};
-use but_transaction::{Commit, with_transaction_with_perm};
+use but_transaction::{Done, with_transaction_with_perm};
 use tracing::instrument;
 
 use super::types::CommitRewordResult;
@@ -43,14 +43,12 @@ pub fn commit_reword_with_perm(
     dry_run: DryRun,
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<CommitRewordResult> {
-    let (new_commit, workspace) = with_transaction_with_perm(
-        ctx,
-        perm,
-        SnapshotDetails::new(OperationKind::UpdateCommitMessage),
-        &[],
-        dry_run,
-        |mut tx| Ok(Commit(tx.reword_commit(commit_id, message.as_bstr())?.id)),
-    )?;
+    let (new_commit, workspace) = with_transaction_with_perm(ctx, perm, dry_run, |mut tx| {
+        Ok(Done {
+            value: tx.reword_commit(commit_id, message.as_bstr())?.id,
+            undo: Some(SnapshotDetails::new(OperationKind::UpdateCommitMessage)),
+        })
+    })?;
 
     Ok(CommitRewordResult {
         new_commit,

@@ -4,6 +4,7 @@ use but_core::{
     sync::{RepoExclusive, RepoShared},
 };
 use but_ctx::Context;
+use but_transaction::Done;
 use but_workspace::{RefInfo, branch::create_reference::Anchor};
 use gitbutler_oplog::entry::{OperationKind, SnapshotDetails};
 use gix::refs::FullName;
@@ -185,23 +186,18 @@ impl NewUnstackedBranchOperation {
         if switch {
             refuse_switch_with_detached_head(&*ctx.repo.get()?)?;
         }
-        let snapshot_details = SnapshotDetails::new(OperationKind::CreateBranch);
         let new_ref = match name {
             Some(name) => name,
             None => but_core::branch::unique_canned_refname(&*ctx.repo.get()?)?,
         };
 
-        but_transaction::with_transaction_with_perm(
-            ctx,
-            perm,
-            snapshot_details,
-            &[],
-            DryRun::No,
-            |mut tx| {
-                tx.create_unstacked_reference(Some(new_ref.clone()), switch)?;
-                anyhow::Ok(())
-            },
-        )?;
+        but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |mut tx| {
+            tx.create_unstacked_reference(Some(new_ref.clone()), switch)?;
+            anyhow::Ok(Done {
+                undo: Some(SnapshotDetails::new(OperationKind::CreateBranch)),
+                value: (),
+            })
+        })?;
 
         Ok(NewOutcome {
             name: new_ref,
@@ -222,53 +218,48 @@ impl NewStackedBranchOperation {
         if switch {
             refuse_switch_with_detached_head(&*ctx.repo.get()?)?;
         }
-        let snapshot_details = SnapshotDetails::new(OperationKind::CreateBranch);
         let new_ref = match name {
             Some(name) => name,
             None => but_core::branch::unique_canned_refname(&*ctx.repo.get()?)?,
         };
 
-        but_transaction::with_transaction_with_perm(
-            ctx,
-            perm,
-            snapshot_details,
-            &[],
-            DryRun::No,
-            |mut tx| {
-                match &target {
-                    NewStackedBranchTarget::Commit(commit_target) => {
-                        let anchor = Anchor::AtCommit {
-                            commit_id: commit_target.commit_id,
-                            position: side.into(),
-                        };
-                        tx.create_reference(new_ref.as_ref(), anchor.clone(), Some(0))
-                            .with_context(|| {
-                                format!(
-                                    "failed to create reference. anchor={anchor:?}; new_ref={new_ref:?}"
-                                )
-                            })?;
-                    }
-                    NewStackedBranchTarget::Branch(branch_target) => {
-                        tx.create_reference(
-                            new_ref.as_ref(),
-                            Anchor::at_segment(branch_target.as_ref(), side.into()),
-                            None,
-                        )
+        but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |mut tx| {
+            match &target {
+                NewStackedBranchTarget::Commit(commit_target) => {
+                    let anchor = Anchor::AtCommit {
+                        commit_id: commit_target.commit_id,
+                        position: side.into(),
+                    };
+                    tx.create_reference(new_ref.as_ref(), anchor.clone(), Some(0))
                         .with_context(|| {
                             format!(
-                                "failed to create reference. relative_to={branch_target:?}; side={side}; new_ref={new_ref:?}"
+                                "failed to create reference. anchor={anchor:?}; new_ref={new_ref:?}"
                             )
                         })?;
-                    }
                 }
-
-                if switch {
-                    tx.checkout(new_ref.as_ref())?;
+                NewStackedBranchTarget::Branch(branch_target) => {
+                    tx.create_reference(
+                        new_ref.as_ref(),
+                        Anchor::at_segment(branch_target.as_ref(), side.into()),
+                        None,
+                    )
+                    .with_context(|| {
+                        format!(
+                            "failed to create reference. relative_to={branch_target:?}; side={side}; new_ref={new_ref:?}"
+                        )
+                    })?;
                 }
+            }
 
-                Ok(())
-            },
-        )?;
+            if switch {
+                tx.checkout(new_ref.as_ref())?;
+            }
+
+            Ok(Done {
+                undo: Some(SnapshotDetails::new(OperationKind::CreateBranch)),
+                value: (),
+            })
+        })?;
 
         Ok(NewOutcome {
             name: new_ref,

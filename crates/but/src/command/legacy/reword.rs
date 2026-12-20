@@ -3,6 +3,7 @@ use bstr::{BString, ByteSlice};
 use but_api::diff::ComputeLineStats;
 use but_core::{DryRun, sync::RepoExclusive};
 use but_ctx::Context;
+use but_transaction::Done;
 use gitbutler_oplog::entry::{OperationKind, SnapshotDetails};
 
 use super::{
@@ -201,17 +202,14 @@ fn create_branch_for_anonymous_segment(
         crate::id::LaneId::Stack(_) => but_graph::WorktreeKind::Main,
         crate::id::LaneId::Worktree(name) => but_graph::WorktreeKind::LinkedId(name),
     };
-    let (new_ref, _ws) = but_transaction::with_transaction_with_perm(
-        ctx,
-        perm,
-        SnapshotDetails::new(OperationKind::CreateBranch),
-        &[],
-        DryRun::No,
-        |mut tx| {
+    let (new_ref, _ws) =
+        but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |mut tx| {
             tx.name_segment(&checkout, anchor_commit_id, new_ref.as_ref())?;
-            Ok(but_transaction::Commit(new_ref))
-        },
-    )?;
+            Ok(Done {
+                undo: Some(SnapshotDetails::new(OperationKind::CreateBranch)),
+                value: new_ref,
+            })
+        })?;
 
     Ok(RewordOutcome::NamedAnonymousBranch {
         cli_id,

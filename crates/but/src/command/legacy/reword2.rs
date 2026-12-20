@@ -9,7 +9,7 @@ use but_api::{
 use but_core::{DryRun, diff::CommitDetails, sync::RepoExclusive};
 use but_ctx::Context;
 use but_error::Code;
-use but_transaction::Transaction;
+use but_transaction::{Done, Transaction};
 use gitbutler_oplog::entry::{OperationKind, SnapshotDetails};
 use gix::{prelude::ObjectIdExt as _, refs::FullName};
 use serde::Serialize;
@@ -481,19 +481,15 @@ fn reword_commit(
         return Ok((RewordOutcome::CommitUnchanged { target }, None));
     };
 
-    let snapshot_details = SnapshotDetails::new(OperationKind::UpdateCommitMessage);
-    let (new_commit, ws) = but_transaction::with_transaction_with_perm(
-        ctx,
-        perm,
-        snapshot_details,
-        &[],
-        DryRun::No,
-        |mut tx| {
+    let (new_commit, ws) =
+        but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |mut tx| {
             let new_commit =
                 tx.reword_commit(target.commit_id, BString::from(new_message).as_ref())?;
-            Ok(but_transaction::Commit(new_commit))
-        },
-    )?;
+            Ok(Done {
+                undo: Some(SnapshotDetails::new(OperationKind::UpdateCommitMessage)),
+                value: new_commit,
+            })
+        })?;
 
     Ok((
         RewordOutcome::CommitUpdated {

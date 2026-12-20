@@ -16,7 +16,7 @@ use but_core::tree::create_tree::RejectionReason;
 use but_core::{DiffSpec, DryRun};
 use but_oplog::legacy::{OperationKind, SnapshotDetails, Trailer};
 use but_rebase::graph_rebase::mutate::{InsertSide, RelativeTo};
-use but_transaction::{DynamicOutcome, Transaction};
+use but_transaction::{Done, DynamicOutcome, Transaction};
 use but_workspace::branch::create_reference::Anchor;
 use but_workspace::commit::ChangeSource;
 
@@ -897,7 +897,10 @@ fn dry_run(
             };
             Ok(
                 match made.new_commit.filter(|_| made.rejected_specs.is_empty()) {
-                    Some(made) => DynamicOutcome::Commit(made.change_id),
+                    Some(made) => DynamicOutcome::Done(Done {
+                        undo: None,
+                        value: made.change_id,
+                    }),
                     None => DynamicOutcome::Rollback(()),
                 },
             )
@@ -906,7 +909,7 @@ fn dry_run(
     // What the dry run read of the workspace isn't what's there.
     ctx.invalidate_workspace_cache()?;
     Ok(match outcome {
-        DynamicOutcome::Commit((made, workspace)) => {
+        DynamicOutcome::Done((made, workspace)) => {
             let others: Vec<_> = (workspace.conflicted_commits.into_iter())
                 .filter(|(_, change)| *change != made)
                 .collect();
@@ -1100,21 +1103,21 @@ fn commit_locked(
         Some(name) => ctx.worktree_head(name)?.and_then(|head| head.ref_name),
         None => None,
     };
-    let details = SnapshotDetails::new(OperationKind::CreateCommit);
     let at = (&branch, below);
     let order = match &new_at {
         Some((None, before)) => stack_order(ctx, before.as_ref(), None)?,
         _ => None,
     };
-    let outcome = but_transaction::with_transaction_with_perm(
+    let outcome = but_transaction::with_transaction_options(
         ctx,
         perm,
-        details,
-        worktree_branch
-            .as_ref()
-            .map(|name| name.as_ref())
-            .as_slice(),
-        DryRun::No,
+        but_transaction::TransactionOptions {
+            snapshot_refs: worktree_branch
+                .as_ref()
+                .map(|name| name.as_ref())
+                .as_slice(),
+            ..Default::default()
+        },
         |mut tx| {
             stack_in(&mut tx, restack.as_ref())?;
             // A branch made for it is placed as `but commit` places one.
@@ -1132,10 +1135,13 @@ fn commit_locked(
         },
     )?;
     match outcome {
-        DynamicOutcome::Commit(((made, rejected), _workspace)) => {
+        DynamicOutcome::Done(((made, rejected), _workspace)) => {
             Ok((branch.clone(), made, rejected))
         }
-        DynamicOutcome::Rollback((rejected, takes_others)) => Err(refused(rejected, takes_others)),
+        DynamicOutcome::Rollback(Refused {
+            rejected,
+            takes_others,
+        }) => Err(refused(rejected, takes_others)),
     }
 }
 
@@ -1166,7 +1172,7 @@ fn commit_in(
     source: ChangeSource<'_>,
     leave_out: bool,
     conflicts: Conflicts,
-) -> Result<DynamicOutcome<(Made, Rejected), (Rejected, bool)>> {
+) -> Result<DynamicOutcome<Done<(Made, Rejected)>, Refused>> {
     let made = tx.create_commit(
         relative_to((branch, below)),
         InsertSide::Below,
@@ -1177,10 +1183,14 @@ fn commit_in(
     )?;
     let rejected = made.rejected_specs;
     Ok(match made.new_commit {
-        Some(commit) if leave_out || rejected.is_empty() => {
-            DynamicOutcome::Commit((Made::from(commit), rejected))
-        }
-        commit => DynamicOutcome::Rollback((rejected, commit.is_some())),
+        Some(commit) if leave_out || rejected.is_empty() => DynamicOutcome::Done(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::CreateCommit)),
+            value: (Made::from(commit), rejected),
+        }),
+        commit => DynamicOutcome::Rollback(Refused {
+            rejected,
+            takes_others: commit.is_some(),
+        }),
     })
 }
 
@@ -1237,14 +1247,13 @@ impl Intent for CreateBranch {
             };
             let details = SnapshotDetails::new(OperationKind::CreateBranch)
                 .with_trailers([Trailer::Name(new_ref.to_string())]);
-            but_transaction::with_transaction_with_perm(
-                ctx,
-                perm,
-                details,
-                &[],
-                DryRun::No,
-                |mut tx| tx.create_reference(new_ref.as_ref(), None, None),
-            )?;
+            but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |mut tx| {
+                tx.create_reference(new_ref.as_ref(), None, None)?;
+                Ok(Done {
+                    undo: Some(details),
+                    value: (),
+                })
+            })?;
             Ok(new_ref)
         })
     }
@@ -1264,17 +1273,14 @@ impl Intent for CreateDependentBranch {
             let new_ref = but_core::branch::unique_canned_refname(&*ctx.repo.get()?)?;
             let details = SnapshotDetails::new(OperationKind::CreateBranch)
                 .with_trailers([Trailer::Name(new_ref.to_string())]);
-            but_transaction::with_transaction_with_perm(
-                ctx,
-                perm,
-                details,
-                &[],
-                DryRun::No,
-                |mut tx| {
-                    let above = Anchor::at_segment(self.below.as_ref(), position(false));
-                    tx.create_reference(new_ref.as_ref(), above, None)
-                },
-            )?;
+            but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |mut tx| {
+                let above = Anchor::at_segment(self.below.as_ref(), position(false));
+                tx.create_reference(new_ref.as_ref(), above, None)?;
+                Ok(Done {
+                    undo: Some(details),
+                    value: (),
+                })
+            })?;
             Ok(new_ref)
         })
     }
@@ -1304,14 +1310,13 @@ impl Intent for CreateBranchAtCommit {
             let new_ref = but_core::branch::unique_canned_refname(&*ctx.repo.get()?)?;
             let details = SnapshotDetails::new(OperationKind::CreateBranch)
                 .with_trailers([Trailer::Name(new_ref.to_string())]);
-            but_transaction::with_transaction_with_perm(
-                ctx,
-                perm,
-                details,
-                &[],
-                DryRun::No,
-                |mut tx| tx.create_reference(new_ref.as_ref(), anchor, None),
-            )?;
+            but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |mut tx| {
+                tx.create_reference(new_ref.as_ref(), anchor, None)?;
+                Ok(Done {
+                    undo: Some(details),
+                    value: (),
+                })
+            })?;
             Ok(new_ref)
         })
     }
@@ -1391,19 +1396,19 @@ fn move_branch(
             BranchTo::Apart(before) => stack_order(ctx, before.as_ref(), Some(branch))?,
             BranchTo::Beside(..) => None,
         };
-        let moved = but_transaction::with_transaction_with_perm(
-            ctx,
-            perm,
-            SnapshotDetails::new(kind),
-            &[],
-            DryRun::No,
-            |mut tx| match to {
-                BranchTo::Beside(relative_to, side) => {
-                    tx.move_branch(branch.as_ref(), relative_to, side)
+        let ((), moved) =
+            but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |mut tx| {
+                match to {
+                    BranchTo::Beside(relative_to, side) => {
+                        tx.move_branch(branch.as_ref(), relative_to, side)?
+                    }
+                    BranchTo::Apart(_) => tx.tear_off_branch(branch.as_ref(), order)?,
                 }
-                BranchTo::Apart(_) => tx.tear_off_branch(branch.as_ref(), order),
-            },
-        )?;
+                Ok(Done {
+                    undo: Some(SnapshotDetails::new(kind)),
+                    value: (),
+                })
+            })?;
         Ok(super::upstream::newly_conflicted(
             &was,
             &moved.conflicted_commits,
@@ -1474,13 +1479,13 @@ impl Intent for InsertEmptyCommit {
 
     fn apply(self, run: &mut Run) -> Result<CommitId> {
         let (relative_to, side) = self.at.relative_to();
-        let (made, _workspace) = run.transaction(
-            SnapshotDetails::new(OperationKind::InsertBlankCommit),
-            |mut tx| {
-                let made = tx.insert_blank_commit(relative_to, side)?;
-                Ok(but_transaction::Commit(CommitId(made.id)))
-            },
-        )?;
+        let (made, _workspace) = run.transaction(|mut tx| {
+            let made = tx.insert_blank_commit(relative_to, side)?;
+            Ok(Done {
+                undo: Some(SnapshotDetails::new(OperationKind::InsertBlankCommit)),
+                value: CommitId(made.id),
+            })
+        })?;
         Ok(made)
     }
 }
@@ -1499,15 +1504,17 @@ impl Intent for CherryPick {
     fn apply(self, run: &mut Run) -> Result<(Rewritten, Option<CommitId>)> {
         let Self { commits, to } = self;
         let (relative_to, side) = to.relative_to();
-        let (newest, workspace) = run.transaction(
-            SnapshotDetails::new(OperationKind::CherryPick).with_count(commits.len()),
-            |mut tx| {
-                let oldest_first = commits.iter().rev().map(|id| id.0);
-                let copies = tx.cherry_pick_commits(oldest_first, relative_to, side, false)?;
-                let newest = copies.last().map(|copy| CommitId(copy.id));
-                Ok(but_transaction::Commit(newest))
-            },
-        )?;
+        let (newest, workspace) = run.transaction(|mut tx| {
+            let oldest_first = commits.iter().rev().map(|id| id.0);
+            let copies = tx.cherry_pick_commits(oldest_first, relative_to, side, false)?;
+            let newest = copies.last().map(|copy| CommitId(copy.id));
+            Ok(Done {
+                undo: Some(
+                    SnapshotDetails::new(OperationKind::CherryPick).with_count(commits.len()),
+                ),
+                value: newest,
+            })
+        })?;
         Ok((rewritten(&workspace), newest))
     }
 }
@@ -1603,21 +1610,19 @@ impl Intent for DeleteBranchAndCommits {
                     short_ref(&branch)
                 );
             }
-            but_transaction::with_transaction_with_perm(
-                ctx,
-                perm,
-                SnapshotDetails::new(OperationKind::DeleteBranch)
-                    .with_trailers([Trailer::Name(branch.to_string())]),
-                &[],
-                DryRun::No,
-                |mut tx| {
-                    if !commits.is_empty() {
-                        tx.discard_commits(commits)?;
-                    }
-                    tx.remove_reference(branch.as_ref())?;
-                    Ok(())
-                },
-            )?;
+            but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |mut tx| {
+                if !commits.is_empty() {
+                    tx.discard_commits(commits)?;
+                }
+                tx.remove_reference(branch.as_ref())?;
+                Ok(Done {
+                    undo: Some(
+                        SnapshotDetails::new(OperationKind::DeleteBranch)
+                            .with_trailers([Trailer::Name(branch.to_string())]),
+                    ),
+                    value: (),
+                })
+            })?;
             Ok(())
         })
     }
@@ -1721,15 +1726,16 @@ impl Intent for Amend {
                 Some(name) => ctx.worktree_head(name)?.and_then(|head| head.ref_name),
                 None => None,
             };
-            let outcome = but_transaction::with_transaction_with_perm(
+            let outcome = but_transaction::with_transaction_options(
                 ctx,
                 perm,
-                SnapshotDetails::new(OperationKind::AmendCommit),
-                worktree_branch
-                    .as_ref()
-                    .map(|name| name.as_ref())
-                    .as_slice(),
-                DryRun::No,
+                but_transaction::TransactionOptions {
+                    snapshot_refs: worktree_branch
+                        .as_ref()
+                        .map(|name| name.as_ref())
+                        .as_slice(),
+                    ..Default::default()
+                },
                 |mut tx| {
                     stack_in(&mut tx, restack.as_ref())?;
                     let made = tx.amend_commit(into.0, specs, source, conflicts)?;
@@ -1748,14 +1754,14 @@ impl Intent for Amend {
                         Some(message) => tx.reword_commit(into.0, message.as_str().into())?,
                         None => amended,
                     };
-                    Ok(DynamicOutcome::Commit((
-                        CommitId(amended.id),
-                        made.rejected_specs,
-                    )))
+                    Ok(DynamicOutcome::Done(Done {
+                        undo: Some(SnapshotDetails::new(OperationKind::AmendCommit)),
+                        value: (CommitId(amended.id), made.rejected_specs),
+                    }))
                 },
             )?;
             Ok(match outcome {
-                DynamicOutcome::Commit(amended) => Ok(amended),
+                DynamicOutcome::Done(amended) => Ok(amended),
                 DynamicOutcome::Rollback(refused) => Err(blocked(
                     ctx,
                     perm,
@@ -1792,10 +1798,15 @@ impl Intent for MoveCommits {
     fn apply(self, run: &mut Run) -> Result<Rewritten> {
         let Self { commits, to } = self;
         let (relative_to, side) = to.relative_to();
-        let workspace = run.transaction(
-            SnapshotDetails::new(OperationKind::MoveCommit).with_count(commits.len()),
-            |mut tx| tx.move_commits(commits.iter().map(|id| id.0), relative_to, side),
-        )?;
+        let ((), workspace) = run.transaction(|mut tx| {
+            tx.move_commits(commits.iter().map(|id| id.0), relative_to, side)?;
+            Ok(Done {
+                undo: Some(
+                    SnapshotDetails::new(OperationKind::MoveCommit).with_count(commits.len()),
+                ),
+                value: (),
+            })
+        })?;
         Ok(rewritten(&workspace))
     }
 }
@@ -1835,17 +1846,17 @@ impl Intent for Squash {
             Messages::Both => MessageCombinationStrategy::KeepBoth,
             Messages::Target => MessageCombinationStrategy::KeepTarget,
         };
-        let (made, workspace) = run.transaction(
-            SnapshotDetails::new(OperationKind::SquashCommit),
-            |mut tx| {
-                if let Some(branch) = &emptied {
-                    tx.remove_reference(branch.as_ref())?;
-                }
-                let oldest_first = commits.iter().rev().map(|id| id.0);
-                let made = tx.squash_commits(oldest_first, into.0, strategy)?;
-                Ok(but_transaction::Commit(CommitId(made.id)))
-            },
-        )?;
+        let (made, workspace) = run.transaction(|mut tx| {
+            if let Some(branch) = &emptied {
+                tx.remove_reference(branch.as_ref())?;
+            }
+            let oldest_first = commits.iter().rev().map(|id| id.0);
+            let made = tx.squash_commits(oldest_first, into.0, strategy)?;
+            Ok(Done {
+                undo: Some(SnapshotDetails::new(OperationKind::SquashCommit)),
+                value: CommitId(made.id),
+            })
+        })?;
         let mut rewritten = rewritten(&workspace);
         // The squashed commits live on in the result.
         rewritten.extend(commits.iter().chain([&into]).map(|id| (*id, made)));
@@ -1865,19 +1876,21 @@ impl Intent for Uncommit {
 
     fn apply(self, run: &mut Run) -> Result<()> {
         let Self { commits, emptied } = self;
-        run.transaction(
-            SnapshotDetails::new(OperationKind::UndoCommit)
-                .with_count(commits.len())
-                .with_trailers(commits.iter().map(|id| Trailer::Sha(id.0))),
-            |mut tx| {
-                refuse_buried_merges(tx.repo(), &commits)?;
-                tx.uncommit_commits(commits.iter().map(|id| id.0))?;
-                if let Some(branch) = &emptied {
-                    tx.remove_reference(branch.as_ref())?;
-                }
-                Ok(())
-            },
-        )?;
+        run.transaction(|mut tx| {
+            refuse_buried_merges(tx.repo(), &commits)?;
+            tx.uncommit_commits(commits.iter().map(|id| id.0))?;
+            if let Some(branch) = &emptied {
+                tx.remove_reference(branch.as_ref())?;
+            }
+            Ok(Done {
+                undo: Some(
+                    SnapshotDetails::new(OperationKind::UndoCommit)
+                        .with_count(commits.len())
+                        .with_trailers(commits.iter().map(|id| Trailer::Sha(id.0))),
+                ),
+                value: (),
+            })
+        })?;
         Ok(())
     }
 }
@@ -2031,14 +2044,14 @@ impl Intent for MoveFiles {
     fn apply(self, run: &mut Run) -> Result<Rewritten> {
         let Self { from, to, files } = self;
         let changes = taken_specs(&files)?;
-        let workspace = run.transaction(
-            SnapshotDetails::new(OperationKind::MoveCommitFile),
-            |mut tx| {
-                gather(&mut tx, &files)?;
-                tx.move_committed_changes_between(from.0, to.0, changes)?;
-                Ok(())
-            },
-        )?;
+        let ((), workspace) = run.transaction(|mut tx| {
+            gather(&mut tx, &files)?;
+            tx.move_committed_changes_between(from.0, to.0, changes)?;
+            Ok(Done {
+                undo: Some(SnapshotDetails::new(OperationKind::MoveCommitFile)),
+                value: (),
+            })
+        })?;
         Ok(rewritten(&workspace))
     }
 }
@@ -2055,15 +2068,17 @@ impl Intent for DiscardFromCommit {
     fn apply(self, run: &mut Run) -> Result<Rewritten> {
         let Self { commit, files } = self;
         let changes = taken_specs(&files)?;
-        let workspace = run.transaction(
-            SnapshotDetails::new(OperationKind::DiscardChanges)
-                .with_trailers([Trailer::Sha(commit.0)]),
-            |mut tx| {
-                gather(&mut tx, &files)?;
-                tx.discard_changes_from_commit(commit.0, changes)?;
-                Ok(())
-            },
-        )?;
+        let ((), workspace) = run.transaction(|mut tx| {
+            gather(&mut tx, &files)?;
+            tx.discard_changes_from_commit(commit.0, changes)?;
+            Ok(Done {
+                undo: Some(
+                    SnapshotDetails::new(OperationKind::DiscardChanges)
+                        .with_trailers([Trailer::Sha(commit.0)]),
+                ),
+                value: (),
+            })
+        })?;
         Ok(rewritten(&workspace))
     }
 }
@@ -2081,19 +2096,19 @@ impl Intent for SplitOff {
     fn apply(self, run: &mut Run) -> Result<(Rewritten, CommitId)> {
         let Self { commit, files } = self;
         let changes = taken_specs(&files)?;
-        let (new, workspace) = run.transaction(
-            // There's no kind for a split; it makes a commit, rather than moving a file.
-            SnapshotDetails::new(OperationKind::CreateCommit),
-            |mut tx| {
-                let split_off = tx.split_commit(
-                    commit.0,
-                    RelativeTo::Commit(commit.0),
-                    InsertSide::Above,
-                    changes,
-                )?;
-                Ok(but_transaction::Commit(CommitId(split_off.id)))
-            },
-        )?;
+        let (new, workspace) = run.transaction(|mut tx| {
+            let split_off = tx.split_commit(
+                commit.0,
+                RelativeTo::Commit(commit.0),
+                InsertSide::Above,
+                changes,
+            )?;
+            Ok(Done {
+                // There's no kind for a split; it makes a commit, rather than moving a file.
+                undo: Some(SnapshotDetails::new(OperationKind::CreateCommit)),
+                value: CommitId(split_off.id),
+            })
+        })?;
         Ok((rewritten(&workspace), new))
     }
 }
@@ -2127,13 +2142,8 @@ impl Intent for MoveToNewBranch {
         run.locked(|ctx, perm| {
             let name = but_core::branch::unique_canned_refname(&*ctx.repo.get()?)?;
             let order = stack_order(ctx, before.as_ref(), None)?;
-            let workspace = but_transaction::with_transaction_with_perm(
-                ctx,
-                perm,
-                details,
-                &[],
-                DryRun::No,
-                |mut tx| {
+            let ((), workspace) =
+                but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |mut tx| {
                     match &beside {
                         Some((branch, below)) => tx.create_reference(
                             name.as_ref(),
@@ -2148,11 +2158,14 @@ impl Intent for MoveToNewBranch {
                     match copy {
                         true => tx
                             .cherry_pick_commits(ids.rev(), to, InsertSide::Below, false)
-                            .map(drop),
-                        false => tx.move_commits(ids, to, InsertSide::Below),
+                            .map(drop)?,
+                        false => tx.move_commits(ids, to, InsertSide::Below)?,
                     }
-                },
-            )?;
+                    Ok(Done {
+                        undo: Some(details),
+                        value: (),
+                    })
+                })?;
             Ok((rewritten(&workspace), name))
         })
     }
@@ -2171,19 +2184,15 @@ impl Intent for Revert {
         let Self { commit } = self;
         run.locked(|ctx, perm| {
             let name = but_core::branch::unique_revert_refname(&*ctx.repo.get()?, commit.0)?;
-            but_transaction::with_transaction_with_perm(
-                ctx,
-                perm,
-                SnapshotDetails::new(OperationKind::RevertCommit),
-                &[],
-                DryRun::No,
-                |mut tx| {
-                    tx.create_reference(name.as_ref(), None, None)?;
-                    let to = RelativeTo::Reference(name.clone());
-                    tx.revert_commits([commit.0], to, InsertSide::Below)
-                        .map(drop)
-                },
-            )?;
+            but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |mut tx| {
+                tx.create_reference(name.as_ref(), None, None)?;
+                let to = RelativeTo::Reference(name.clone());
+                tx.revert_commits([commit.0], to, InsertSide::Below)?;
+                Ok(Done {
+                    undo: Some(SnapshotDetails::new(OperationKind::RevertCommit)),
+                    value: (),
+                })
+            })?;
             Ok(name)
         })
     }
@@ -2200,13 +2209,13 @@ impl Intent for Reword {
 
     fn apply(self, run: &mut Run) -> Result<Rewritten> {
         let Self { commit, message } = self;
-        let (made, workspace) = run.transaction(
-            SnapshotDetails::new(OperationKind::UpdateCommitMessage),
-            |mut tx| {
-                let made = tx.reword_commit(commit.0, message.as_str().into())?;
-                Ok(but_transaction::Commit(CommitId(made.id)))
-            },
-        )?;
+        let (made, workspace) = run.transaction(|mut tx| {
+            let made = tx.reword_commit(commit.0, message.as_str().into())?;
+            Ok(Done {
+                undo: Some(SnapshotDetails::new(OperationKind::UpdateCommitMessage)),
+                value: CommitId(made.id),
+            })
+        })?;
         let mut rewritten = rewritten(&workspace);
         rewritten.insert(commit, made);
         Ok(rewritten)
@@ -2223,15 +2232,18 @@ impl Intent for DiscardCommits {
 
     fn apply(self, run: &mut Run) -> Result<()> {
         let Self { commits } = self;
-        run.transaction(
-            SnapshotDetails::new(OperationKind::DiscardCommit)
-                .with_count(commits.len())
-                .with_trailers(commits.iter().map(|id| Trailer::Sha(id.0))),
-            |mut tx| {
-                refuse_buried_merges(tx.repo(), &commits)?;
-                tx.discard_commits(commits.iter().map(|id| id.0))
-            },
-        )?;
+        run.transaction(|mut tx| {
+            refuse_buried_merges(tx.repo(), &commits)?;
+            tx.discard_commits(commits.iter().map(|id| id.0))?;
+            Ok(Done {
+                undo: Some(
+                    SnapshotDetails::new(OperationKind::DiscardCommit)
+                        .with_count(commits.len())
+                        .with_trailers(commits.iter().map(|id| Trailer::Sha(id.0))),
+                ),
+                value: (),
+            })
+        })?;
         Ok(())
     }
 }

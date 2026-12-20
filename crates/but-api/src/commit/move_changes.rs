@@ -1,7 +1,7 @@
 use but_api_macros::but_api;
 use but_core::{DryRun, sync::RepoExclusive};
 use but_oplog::legacy::{OperationKind, SnapshotDetails};
-use but_transaction::with_transaction_with_perm;
+use but_transaction::{Done, with_transaction_with_perm};
 use tracing::instrument;
 
 use super::types::MoveChangesResult;
@@ -52,17 +52,13 @@ pub fn commit_move_changes_between_with_perm(
     dry_run: DryRun,
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<MoveChangesResult> {
-    let workspace = with_transaction_with_perm(
-        ctx,
-        perm,
-        SnapshotDetails::new(OperationKind::MoveCommitFile),
-        &[],
-        dry_run,
-        |mut tx| {
-            tx.move_committed_changes_between(source_commit_id, destination_commit_id, changes)?;
-            Ok(())
-        },
-    )?;
+    let ((), workspace) = with_transaction_with_perm(ctx, perm, dry_run, |mut tx| {
+        tx.move_committed_changes_between(source_commit_id, destination_commit_id, changes)?;
+        Ok(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::MoveCommitFile)),
+            value: (),
+        })
+    })?;
 
     Ok(MoveChangesResult { workspace })
 }

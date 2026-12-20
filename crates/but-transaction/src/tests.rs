@@ -10,7 +10,7 @@ use but_workspace::{
 use gix::{ObjectId, refs::FullName};
 
 use crate::{
-    Commit, DynamicOutcome, TransactionOptions, WorkspaceState, with_transaction,
+    Done, DynamicOutcome, Rollback, TransactionOptions, WorkspaceState, with_transaction,
     with_transaction_options, with_transaction_with_perm,
 };
 
@@ -62,10 +62,8 @@ fn squashing_three_commits() {
 
     assert_num_snapshots(&ctx, 0);
 
-    let snapshot_details = SnapshotDetails::new(OperationKind::SquashCommit);
-
-    let _must_return_workspace: WorkspaceState =
-        with_transaction(&mut ctx, snapshot_details, DryRun::No, |mut tx| {
+    let _must_return_workspace: ((), WorkspaceState) =
+        with_transaction(&mut ctx, DryRun::No, |mut tx| {
             let new_two = tx.squash_commits(
                 Vec::from([three]),
                 two,
@@ -78,7 +76,10 @@ fn squashing_three_commits() {
             )?;
             tx.reword_commit(new_one.id, "squashed".into())?;
 
-            Ok(())
+            Ok(Done {
+                undo: Some(SnapshotDetails::new(OperationKind::SquashCommit)),
+                value: (),
+            })
         })
         .unwrap();
 
@@ -108,16 +109,13 @@ fn rollback() {
 
     assert_num_snapshots(&ctx, 0);
 
-    let snapshot_details = SnapshotDetails::new(OperationKind::SquashCommit);
+    let _must_return_unit: () = with_transaction(&mut ctx, DryRun::No, |mut tx| {
+        tx.squash_commits([three], two, MessageCombinationStrategy::KeepBoth)?;
+        tx.squash_commits([two], one, MessageCombinationStrategy::KeepBoth)?;
 
-    let _must_return_unit: () =
-        with_transaction(&mut ctx, snapshot_details, DryRun::No, |mut tx| {
-            tx.squash_commits([three], two, MessageCombinationStrategy::KeepBoth)?;
-            tx.squash_commits([two], one, MessageCombinationStrategy::KeepBoth)?;
-
-            Ok(tx.rollback(()))
-        })
-        .unwrap();
+        Ok(Rollback(()))
+    })
+    .unwrap();
 
     snapbox::assert_data_eq!(
         env.git_log(),
@@ -135,6 +133,37 @@ fn rollback() {
 }
 
 #[test]
+fn undo_none_records_nothing() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["branch"]);
+
+    let [_three, two, _one] = find_commits(&env, ["1e25c58", "9b3b3d5", "dbdbcea"]);
+
+    let repo = but_testsupport::open_repo(env.projects_root()).unwrap();
+    let mut ctx = Context::from_repo_for_testing(repo)
+        .map(Context::with_memory_app_cache)
+        .unwrap();
+
+    assert_num_snapshots(&ctx, 0);
+
+    let ((), workspace): ((), WorkspaceState) = with_transaction(&mut ctx, DryRun::No, |mut tx| {
+        tx.reword_commit(two, "reworded".into())?;
+
+        Ok(Done {
+            undo: None,
+            value: (),
+        })
+    })
+    .unwrap();
+
+    assert!(
+        workspace.replaced_commits.contains_key(&two),
+        "the reworded commit is replaced even though nothing is recorded"
+    );
+    assert_num_snapshots(&ctx, 0);
+}
+
+#[test]
 fn create_reference_without_creating_commits() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
     env.setup_metadata(&["branch"]);
@@ -146,20 +175,21 @@ fn create_reference_without_creating_commits() {
         .map(Context::with_memory_app_cache)
         .unwrap();
 
-    let snapshot_details = SnapshotDetails::new(OperationKind::CreateBranch);
     let refname = FullName::try_from("refs/heads/created-without-commits").unwrap();
 
-    let _workspace: WorkspaceState =
-        with_transaction(&mut ctx, snapshot_details, DryRun::No, |mut tx| {
-            tx.create_reference(
-                refname.as_ref(),
-                Anchor::at_id(three, Position::Above),
-                None,
-            )?;
+    let _workspace: ((), WorkspaceState) = with_transaction(&mut ctx, DryRun::No, |mut tx| {
+        tx.create_reference(
+            refname.as_ref(),
+            Anchor::at_id(three, Position::Above),
+            None,
+        )?;
 
-            Ok(())
+        Ok(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::CreateBranch)),
+            value: (),
         })
-        .unwrap();
+    })
+    .unwrap();
 
     assert_eq!(
         Some(three),
@@ -182,16 +212,14 @@ fn name_segment_attaches_head_to_a_commit_rewritten_earlier_in_the_transaction()
         .unwrap();
     let refname = FullName::try_from("refs/heads/named").unwrap();
 
-    let _workspace: WorkspaceState = with_transaction(
-        &mut ctx,
-        SnapshotDetails::new(OperationKind::CreateBranch),
-        DryRun::No,
-        |mut tx| {
-            tx.reword_commit(top, "reworded".into())?;
-            tx.name_segment(&but_graph::WorktreeKind::Main, top, refname.as_ref())?;
-            Ok(())
-        },
-    )
+    let _workspace: ((), WorkspaceState) = with_transaction(&mut ctx, DryRun::No, |mut tx| {
+        tx.reword_commit(top, "reworded".into())?;
+        tx.name_segment(&but_graph::WorktreeKind::Main, top, refname.as_ref())?;
+        Ok(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::CreateBranch)),
+            value: (),
+        })
+    })
     .unwrap();
 
     let repo = env.open_repo();
@@ -224,29 +252,27 @@ fn create_reference_at_commit_then_commit_and_checkout() {
             .map(Context::with_memory_app_cache)
             .unwrap();
         let new_branch = FullName::try_from("refs/heads/independent").unwrap();
-        let outcome = with_transaction(
-            &mut ctx,
-            SnapshotDetails::new(OperationKind::CreateBranch),
-            dry_run,
-            |mut tx| {
-                tx.create_reference_at_commit(new_branch.as_ref(), base)?;
-                tx.checkout(new_branch.as_ref())?;
-                assert_eq!(
-                    tx.repo().head_name()?.unwrap(),
-                    original_head,
-                    "checkout must remain deferred while composing operations"
-                );
-                let commit = tx.insert_blank_commit(
-                    RelativeTo::Reference(new_branch.clone()),
-                    InsertSide::Below,
-                )?;
-                Ok(if rollback {
-                    DynamicOutcome::Rollback(())
-                } else {
-                    DynamicOutcome::Commit(commit.id)
+        let outcome = with_transaction(&mut ctx, dry_run, |mut tx| {
+            tx.create_reference_at_commit(new_branch.as_ref(), base)?;
+            tx.checkout(new_branch.as_ref())?;
+            assert_eq!(
+                tx.repo().head_name()?.unwrap(),
+                original_head,
+                "checkout must remain deferred while composing operations"
+            );
+            let commit = tx.insert_blank_commit(
+                RelativeTo::Reference(new_branch.clone()),
+                InsertSide::Below,
+            )?;
+            Ok(if rollback {
+                DynamicOutcome::Rollback(())
+            } else {
+                DynamicOutcome::Done(Done {
+                    undo: Some(SnapshotDetails::new(OperationKind::CreateBranch)),
+                    value: commit.id,
                 })
-            },
-        )
+            })
+        })
         .unwrap();
         let repo = env.open_repo();
         assert_eq!(
@@ -267,8 +293,8 @@ fn create_reference_at_commit_then_commit_and_checkout() {
             );
             assert_num_snapshots(&ctx, 0);
         } else {
-            let DynamicOutcome::Commit((commit, _workspace)) = outcome else {
-                panic!("transaction must commit");
+            let DynamicOutcome::Done((commit, _workspace)) = outcome else {
+                panic!("transaction must land");
             };
             assert_eq!(
                 repo.head_name().unwrap().unwrap(),
@@ -328,17 +354,15 @@ fn create_reference_at_commit_failure_rolls_back_without_overwriting_existing_br
         .map(Context::with_memory_app_cache)
         .unwrap();
     let new_branch = FullName::try_from("refs/heads/independent").unwrap();
-    let result = with_transaction(
-        &mut ctx,
-        SnapshotDetails::new(OperationKind::CreateBranch),
-        DryRun::No,
-        |mut tx| {
-            tx.create_reference_at_commit(new_branch.as_ref(), base)?;
-            tx.checkout(new_branch.as_ref())?;
-            tx.create_reference_at_commit(original_head.as_ref(), base)?;
-            Ok(())
-        },
-    );
+    let result = with_transaction(&mut ctx, DryRun::No, |mut tx| {
+        tx.create_reference_at_commit(new_branch.as_ref(), base)?;
+        tx.checkout(new_branch.as_ref())?;
+        tx.create_reference_at_commit(original_head.as_ref(), base)?;
+        Ok(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::CreateBranch)),
+            value: (),
+        })
+    });
     assert!(result.is_err(), "creating an existing reference must fail");
     assert_eq!(
         ref_target(&env, new_branch.as_ref()),
@@ -368,17 +392,18 @@ fn create_reference_and_checkout_are_undoable_together() {
     let mut ctx = Context::from_repo_for_testing(repo)
         .map(Context::with_memory_app_cache)
         .unwrap();
-    let snapshot_details = SnapshotDetails::new(OperationKind::CreateBranch);
     let new_branch = FullName::try_from("refs/heads/checkout-in-transaction").unwrap();
 
-    let _workspace: WorkspaceState =
-        with_transaction(&mut ctx, snapshot_details, DryRun::No, |mut tx| {
-            tx.create_reference(new_branch.as_ref(), None, None)?;
-            tx.checkout(new_branch.as_ref())?;
+    let _workspace: ((), WorkspaceState) = with_transaction(&mut ctx, DryRun::No, |mut tx| {
+        tx.create_reference(new_branch.as_ref(), None, None)?;
+        tx.checkout(new_branch.as_ref())?;
 
-            Ok(())
+        Ok(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::CreateBranch)),
+            value: (),
         })
-        .unwrap();
+    })
+    .unwrap();
 
     assert_eq!(
         ctx.repo
@@ -426,18 +451,15 @@ fn undo_deletes_a_reference_the_transaction_created() {
     let new_branch = FullName::try_from("refs/heads/named-in-snapshot").unwrap();
 
     let mut guard = ctx.exclusive_worktree_access();
-    let _workspace: WorkspaceState = with_transaction_with_perm(
-        &mut ctx,
-        guard.write_permission(),
-        SnapshotDetails::new(OperationKind::CreateBranch),
-        &[],
-        DryRun::No,
-        |mut tx| {
+    let _workspace: ((), WorkspaceState) =
+        with_transaction_with_perm(&mut ctx, guard.write_permission(), DryRun::No, |mut tx| {
             tx.create_reference(new_branch.as_ref(), None, None)?;
-            Ok(())
-        },
-    )
-    .unwrap();
+            Ok(Done {
+                undo: Some(SnapshotDetails::new(OperationKind::CreateBranch)),
+                value: (),
+            })
+        })
+        .unwrap();
     drop(guard);
     assert!(
         ref_target(&env, new_branch.as_ref()).is_some(),
@@ -471,14 +493,13 @@ fn checkout_is_not_applied_when_transaction_rolls_back() {
     let mut ctx = Context::from_repo_for_testing(repo)
         .map(Context::with_memory_app_cache)
         .unwrap();
-    let snapshot_details = SnapshotDetails::new(OperationKind::CreateBranch);
     let new_branch = FullName::try_from("refs/heads/rolled-back-checkout").unwrap();
 
-    let outcome = with_transaction(&mut ctx, snapshot_details, DryRun::No, |mut tx| {
+    let outcome = with_transaction(&mut ctx, DryRun::No, |mut tx| {
         tx.create_reference(new_branch.as_ref(), None, None)?;
         tx.checkout(new_branch.as_ref())?;
 
-        Ok(tx.rollback("rolled back"))
+        Ok(Rollback("rolled back"))
     })
     .unwrap();
 
@@ -511,17 +532,18 @@ fn checkout_dry_run_only_previews_the_new_head() {
     let mut ctx = Context::from_repo_for_testing(repo)
         .map(Context::with_memory_app_cache)
         .unwrap();
-    let snapshot_details = SnapshotDetails::new(OperationKind::CreateBranch);
     let new_branch = FullName::try_from("refs/heads/dry-run-checkout").unwrap();
 
-    let _preview: WorkspaceState =
-        with_transaction(&mut ctx, snapshot_details, DryRun::Yes, |mut tx| {
-            tx.create_reference(new_branch.as_ref(), None, None)?;
-            tx.checkout(new_branch.as_ref())?;
+    let _preview: ((), WorkspaceState) = with_transaction(&mut ctx, DryRun::Yes, |mut tx| {
+        tx.create_reference(new_branch.as_ref(), None, None)?;
+        tx.checkout(new_branch.as_ref())?;
 
-            Ok(())
+        Ok(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::CreateBranch)),
+            value: (),
         })
-        .unwrap();
+    })
+    .unwrap();
 
     assert_eq!(
         ctx.repo
@@ -550,22 +572,23 @@ fn create_reference_records_branch_stack_order_in_single_branch_mode() {
     let mut ctx = Context::from_repo_for_testing(repo)
         .map(Context::with_memory_app_cache)
         .unwrap();
-    let snapshot_details = SnapshotDetails::new(OperationKind::CreateBranch);
     let main = FullName::try_from("refs/heads/main").unwrap();
     let new_branch = FullName::try_from("refs/heads/new-branch").unwrap();
     let main_target = ref_target(&env, main.as_ref()).unwrap();
 
-    let _workspace: WorkspaceState =
-        with_transaction(&mut ctx, snapshot_details, DryRun::No, |mut tx| {
-            tx.create_reference(
-                new_branch.as_ref(),
-                Anchor::at_reference(main.as_ref(), Position::Above),
-                None,
-            )?;
+    let _workspace: ((), WorkspaceState) = with_transaction(&mut ctx, DryRun::No, |mut tx| {
+        tx.create_reference(
+            new_branch.as_ref(),
+            Anchor::at_reference(main.as_ref(), Position::Above),
+            None,
+        )?;
 
-            Ok(())
+        Ok(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::CreateBranch)),
+            value: (),
         })
-        .unwrap();
+    })
+    .unwrap();
 
     assert_eq!(
         Some(main_target),
@@ -592,18 +615,17 @@ fn create_reference_rolls_back_branch_stack_order_in_single_branch_mode() {
     let mut ctx = Context::from_repo_for_testing(repo)
         .map(Context::with_memory_app_cache)
         .unwrap();
-    let snapshot_details = SnapshotDetails::new(OperationKind::CreateBranch);
     let main = FullName::try_from("refs/heads/main").unwrap();
     let new_branch = FullName::try_from("refs/heads/rolled-back").unwrap();
 
-    let outcome = with_transaction(&mut ctx, snapshot_details, DryRun::No, |mut tx| {
+    let outcome = with_transaction(&mut ctx, DryRun::No, |mut tx| {
         tx.create_reference(
             new_branch.as_ref(),
             Anchor::at_reference(main.as_ref(), Position::Above),
             None,
         )?;
 
-        Ok(tx.rollback("rolled back"))
+        Ok(Rollback("rolled back"))
     })
     .unwrap();
 
@@ -636,7 +658,6 @@ fn create_reference_relative_to_various_anchors() {
         .map(Context::with_memory_app_cache)
         .unwrap();
 
-    let snapshot_details = SnapshotDetails::new(OperationKind::CreateBranch);
     let branch = FullName::try_from("refs/heads/branch").unwrap();
     let at_commit_above = FullName::try_from("refs/heads/at-commit-above").unwrap();
     let at_commit_below = FullName::try_from("refs/heads/at-commit-below").unwrap();
@@ -644,33 +665,35 @@ fn create_reference_relative_to_various_anchors() {
     let at_segment_below = FullName::try_from("refs/heads/at-segment-below").unwrap();
     let independent = FullName::try_from("refs/heads/independent").unwrap();
 
-    let _workspace: WorkspaceState =
-        with_transaction(&mut ctx, snapshot_details, DryRun::No, |mut tx| {
-            for (refname, anchor) in [
-                (
-                    at_commit_above.as_ref(),
-                    Some(Anchor::at_id(three, Position::Above)),
-                ),
-                (
-                    at_commit_below.as_ref(),
-                    Some(Anchor::at_id(three, Position::Below)),
-                ),
-                (
-                    at_segment_above.as_ref(),
-                    Some(Anchor::at_segment(branch.as_ref(), Position::Above)),
-                ),
-                (
-                    at_segment_below.as_ref(),
-                    Some(Anchor::at_segment(branch.as_ref(), Position::Below)),
-                ),
-                (independent.as_ref(), None),
-            ] {
-                tx.create_reference(refname, anchor, None)?;
-            }
+    let _workspace: ((), WorkspaceState) = with_transaction(&mut ctx, DryRun::No, |mut tx| {
+        for (refname, anchor) in [
+            (
+                at_commit_above.as_ref(),
+                Some(Anchor::at_id(three, Position::Above)),
+            ),
+            (
+                at_commit_below.as_ref(),
+                Some(Anchor::at_id(three, Position::Below)),
+            ),
+            (
+                at_segment_above.as_ref(),
+                Some(Anchor::at_segment(branch.as_ref(), Position::Above)),
+            ),
+            (
+                at_segment_below.as_ref(),
+                Some(Anchor::at_segment(branch.as_ref(), Position::Below)),
+            ),
+            (independent.as_ref(), None),
+        ] {
+            tx.create_reference(refname, anchor, None)?;
+        }
 
-            Ok(())
+        Ok(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::CreateBranch)),
+            value: (),
         })
-        .unwrap();
+    })
+    .unwrap();
 
     assert_eq!(Some(three), ref_target(&env, at_commit_above.as_ref()));
     assert_eq!(Some(two), ref_target(&env, at_commit_below.as_ref()));
@@ -696,21 +719,22 @@ fn create_reference_then_remove_it_in_same_transaction() {
         .map(Context::with_memory_app_cache)
         .unwrap();
 
-    let snapshot_details = SnapshotDetails::new(OperationKind::CreateBranch);
     let refname = FullName::try_from("refs/heads/create-then-remove").unwrap();
 
-    let _workspace: WorkspaceState =
-        with_transaction(&mut ctx, snapshot_details, DryRun::No, |mut tx| {
-            tx.create_reference(
-                refname.as_ref(),
-                Anchor::at_id(three, Position::Above),
-                None,
-            )?;
-            tx.remove_reference(refname.as_ref())?;
+    let _workspace: ((), WorkspaceState) = with_transaction(&mut ctx, DryRun::No, |mut tx| {
+        tx.create_reference(
+            refname.as_ref(),
+            Anchor::at_id(three, Position::Above),
+            None,
+        )?;
+        tx.remove_reference(refname.as_ref())?;
 
-            Ok(())
+        Ok(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::CreateBranch)),
+            value: (),
         })
-        .unwrap();
+    })
+    .unwrap();
 
     assert_eq!(
         None,
@@ -732,11 +756,10 @@ fn create_reference_then_commit_below_anchor_keeps_commit_in_workspace() {
         .map(Context::with_memory_app_cache)
         .unwrap();
 
-    let snapshot_details = SnapshotDetails::new(OperationKind::CreateCommit);
     let branch = FullName::try_from("refs/heads/branch").unwrap();
     let refname = FullName::try_from("refs/heads/new-lower-branch").unwrap();
 
-    let outcome = with_transaction(&mut ctx, snapshot_details, DryRun::No, |mut tx| {
+    let outcome = with_transaction(&mut ctx, DryRun::No, |mut tx| {
         tx.create_reference(
             refname.as_ref(),
             Anchor::at_segment(branch.as_ref(), Position::Below),
@@ -745,12 +768,15 @@ fn create_reference_then_commit_below_anchor_keeps_commit_in_workspace() {
         let new_commit =
             tx.insert_blank_commit(RelativeTo::Reference(refname.clone()), InsertSide::Below)?;
 
-        Ok(DynamicOutcome::<_, ()>::Commit(new_commit))
+        Ok(DynamicOutcome::<_, ()>::Done(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::CreateCommit)),
+            value: new_commit,
+        }))
     })
     .unwrap();
 
-    let DynamicOutcome::Commit((new_commit, _workspace)) = outcome else {
-        panic!("transaction should commit");
+    let DynamicOutcome::Done((new_commit, _workspace)) = outcome else {
+        panic!("transaction should land");
     };
 
     assert_eq!(Some(new_commit.id), ref_target(&env, refname.as_ref()));
@@ -795,19 +821,20 @@ fn cherry_pick_then_reword_copied_commit() {
         .map(Context::with_memory_app_cache)
         .unwrap();
 
-    let snapshot_details = SnapshotDetails::new(OperationKind::CherryPick);
-
-    let outcome = with_transaction(&mut ctx, snapshot_details, DryRun::No, |mut tx| {
+    let outcome = with_transaction(&mut ctx, DryRun::No, |mut tx| {
         let copied =
             tx.cherry_pick_commits([one], RelativeTo::Commit(three), InsertSide::Above, false)?;
         let reworded = tx.reword_commit(copied[0].id, "copied commit".into())?;
 
-        Ok(DynamicOutcome::<_, ()>::Commit(reworded))
+        Ok(DynamicOutcome::<_, ()>::Done(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::CherryPick)),
+            value: reworded,
+        }))
     })
     .unwrap();
 
-    let DynamicOutcome::Commit((reworded, _workspace)) = outcome else {
-        panic!("transaction should commit");
+    let DynamicOutcome::Done((reworded, _workspace)) = outcome else {
+        panic!("transaction should land");
     };
     let branch = FullName::try_from("refs/heads/branch").unwrap();
     assert_eq!(
@@ -844,17 +871,14 @@ fn extra_mutable_refs_outside_the_workspace_can_be_rewritten() {
         .unwrap();
     let mut guard = ctx.exclusive_worktree_access();
 
-    let undeclared = with_transaction_with_perm(
-        &mut ctx,
-        guard.write_permission(),
-        SnapshotDetails::new(OperationKind::UpdateCommitMessage),
-        &[],
-        DryRun::No,
-        |mut tx| {
+    let undeclared =
+        with_transaction_with_perm(&mut ctx, guard.write_permission(), DryRun::No, |mut tx| {
             tx.reword_commit(outside_commit, "reworded".into())?;
-            Ok(())
-        },
-    );
+            Ok(Done {
+                undo: Some(SnapshotDetails::new(OperationKind::UpdateCommitMessage)),
+                value: (),
+            })
+        });
     assert!(
         undeclared.is_err(),
         "operations only see the workspace and the references the transaction declares"
@@ -864,11 +888,15 @@ fn extra_mutable_refs_outside_the_workspace_can_be_rewritten() {
         &mut ctx,
         guard.write_permission(),
         TransactionOptions {
-            snapshot_details: Some(SnapshotDetails::new(OperationKind::UpdateCommitMessage)),
             extra_mutable_refs: vec![outside.clone()],
             ..Default::default()
         },
-        |mut tx| Ok(Commit(tx.reword_commit(outside_commit, "reworded".into())?)),
+        |mut tx| {
+            Ok(Done {
+                undo: Some(SnapshotDetails::new(OperationKind::UpdateCommitMessage)),
+                value: tx.reword_commit(outside_commit, "reworded".into())?,
+            })
+        },
     )
     .unwrap();
 
@@ -900,12 +928,16 @@ fn undo_restores_a_listed_extra_mutable_ref_the_transaction_rewrote() {
         &mut ctx,
         guard.write_permission(),
         TransactionOptions {
-            snapshot_details: Some(SnapshotDetails::new(OperationKind::UpdateCommitMessage)),
             snapshot_refs: &[outside.as_ref()],
             extra_mutable_refs: vec![outside.clone()],
             ..Default::default()
         },
-        |mut tx| Ok(Commit(tx.reword_commit(outside_commit, "reworded".into())?)),
+        |mut tx| {
+            Ok(Done {
+                undo: Some(SnapshotDetails::new(OperationKind::UpdateCommitMessage)),
+                value: tx.reword_commit(outside_commit, "reworded".into())?,
+            })
+        },
     )
     .unwrap();
     drop(guard);
@@ -944,18 +976,19 @@ fn move_commits_then_commit_relative_to_moved_commit() {
         .map(Context::with_memory_app_cache)
         .unwrap();
 
-    let snapshot_details = SnapshotDetails::new(OperationKind::MoveCommit);
-
-    let outcome = with_transaction(&mut ctx, snapshot_details, DryRun::No, |mut tx| {
+    let outcome = with_transaction(&mut ctx, DryRun::No, |mut tx| {
         tx.move_commits([one], RelativeTo::Commit(three), InsertSide::Above)?;
         let new_commit = tx.insert_blank_commit(RelativeTo::Commit(one), InsertSide::Above)?;
 
-        Ok(DynamicOutcome::<_, ()>::Commit(new_commit))
+        Ok(DynamicOutcome::<_, ()>::Done(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::MoveCommit)),
+            value: new_commit,
+        }))
     })
     .unwrap();
 
-    let DynamicOutcome::Commit((new_commit, _workspace)) = outcome else {
-        panic!("transaction should commit");
+    let DynamicOutcome::Done((new_commit, _workspace)) = outcome else {
+        panic!("transaction should land");
     };
 
     assert_eq!(
@@ -992,15 +1025,15 @@ fn move_commits_reorders_multiple_subjects() {
         .map(Context::with_memory_app_cache)
         .unwrap();
 
-    let snapshot_details = SnapshotDetails::new(OperationKind::MoveCommit);
+    let _workspace: ((), WorkspaceState) = with_transaction(&mut ctx, DryRun::No, |mut tx| {
+        tx.move_commits([one, two], RelativeTo::Commit(three), InsertSide::Above)?;
 
-    let _workspace: WorkspaceState =
-        with_transaction(&mut ctx, snapshot_details, DryRun::No, |mut tx| {
-            tx.move_commits([one, two], RelativeTo::Commit(three), InsertSide::Above)?;
-
-            Ok(())
+        Ok(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::MoveCommit)),
+            value: (),
         })
-        .unwrap();
+    })
+    .unwrap();
 
     snapbox::assert_data_eq!(
         env.git_log(),
@@ -1027,10 +1060,9 @@ fn create_reference_then_commit_relative_to_it() {
         .map(Context::with_memory_app_cache)
         .unwrap();
 
-    let snapshot_details = SnapshotDetails::new(OperationKind::CreateCommit);
     let refname = FullName::try_from("refs/heads/new-branch").unwrap();
 
-    let new_commit = with_transaction(&mut ctx, snapshot_details, DryRun::No, |mut tx| {
+    let new_commit = with_transaction(&mut ctx, DryRun::No, |mut tx| {
         tx.create_reference(
             refname.as_ref(),
             Anchor::at_id(three, Position::Above),
@@ -1039,12 +1071,15 @@ fn create_reference_then_commit_relative_to_it() {
         let new_commit =
             tx.insert_blank_commit(RelativeTo::Reference(refname.clone()), InsertSide::Below)?;
 
-        Ok(DynamicOutcome::<_, ()>::Commit(new_commit))
+        Ok(DynamicOutcome::<_, ()>::Done(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::CreateCommit)),
+            value: new_commit,
+        }))
     })
     .unwrap();
 
-    let DynamicOutcome::Commit((new_commit, _workspace)) = new_commit else {
-        panic!("transaction should commit");
+    let DynamicOutcome::Done((new_commit, _workspace)) = new_commit else {
+        panic!("transaction should land");
     };
     assert_eq!(
         Some(new_commit.id),
@@ -1066,17 +1101,16 @@ fn create_reference_is_removed_on_rollback() {
         .map(Context::with_memory_app_cache)
         .unwrap();
 
-    let snapshot_details = SnapshotDetails::new(OperationKind::CreateCommit);
     let refname = FullName::try_from("refs/heads/rolled-back").unwrap();
 
-    let outcome = with_transaction(&mut ctx, snapshot_details, DryRun::No, |mut tx| {
+    let outcome = with_transaction(&mut ctx, DryRun::No, |mut tx| {
         tx.create_reference(
             refname.as_ref(),
             Anchor::at_id(three, Position::Above),
             None,
         )?;
 
-        Ok(DynamicOutcome::<(), _>::Rollback("nope"))
+        Ok(DynamicOutcome::<Done<()>, _>::Rollback("nope"))
     })
     .unwrap();
 
@@ -1103,14 +1137,15 @@ fn dynamic_rollback() {
 
     assert_num_snapshots(&ctx, 0);
 
-    let snapshot_details = SnapshotDetails::new(OperationKind::SquashCommit);
-
-    let outcome = with_transaction(&mut ctx, snapshot_details, DryRun::No, |mut tx| {
+    let outcome = with_transaction(&mut ctx, DryRun::No, |mut tx| {
         tx.squash_commits([three], two, MessageCombinationStrategy::KeepBoth)?;
         tx.squash_commits([two], one, MessageCombinationStrategy::KeepBoth)?;
 
         if 2 == 4 {
-            Ok(DynamicOutcome::Commit(1))
+            Ok(DynamicOutcome::Done(Done {
+                undo: Some(SnapshotDetails::new(OperationKind::SquashCommit)),
+                value: 1,
+            }))
         } else {
             Ok(DynamicOutcome::Rollback(2))
         }
@@ -1160,14 +1195,15 @@ fn discarding_three_commits() {
 
     assert_num_snapshots(&ctx, 0);
 
-    let snapshot_details = SnapshotDetails::new(OperationKind::SquashCommit);
-
-    with_transaction(&mut ctx, snapshot_details, DryRun::No, |mut tx| {
+    with_transaction(&mut ctx, DryRun::No, |mut tx| {
         tx.discard_commits([one])?;
         tx.discard_commits([two])?;
         tx.discard_commits([three])?;
 
-        Ok(())
+        Ok(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::SquashCommit)),
+            value: (),
+        })
     })
     .unwrap();
 
@@ -1196,17 +1232,18 @@ fn discard_changes_from_commit() {
 
     assert_num_snapshots(&ctx, 0);
 
-    let snapshot_details = SnapshotDetails::new(OperationKind::DiscardChanges);
-
-    let outcome = with_transaction(&mut ctx, snapshot_details, DryRun::No, |mut tx| {
+    let outcome = with_transaction(&mut ctx, DryRun::No, |mut tx| {
         let new_two = tx.discard_changes_from_commit(two, vec![diff_spec_for_file("file-two")])?;
 
-        Ok(DynamicOutcome::<_, ()>::Commit(new_two))
+        Ok(DynamicOutcome::<_, ()>::Done(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::DiscardChanges)),
+            value: new_two,
+        }))
     })
     .unwrap();
 
-    let DynamicOutcome::Commit((new_two, _workspace)) = outcome else {
-        panic!("transaction should commit");
+    let DynamicOutcome::Done((new_two, _workspace)) = outcome else {
+        panic!("transaction should land");
     };
 
     let repo = env.open_repo();
@@ -1243,17 +1280,12 @@ fn uncommit_changes_from_commit() {
         .map(Context::with_memory_app_cache)
         .unwrap();
 
-    let (new_two, _workspace) = with_transaction(
-        &mut ctx,
-        SnapshotDetails::new(OperationKind::DiscardChanges),
-        DryRun::No,
-        |mut tx| {
-            Ok(Commit(tx.uncommit_changes_from_commit(
-                two,
-                vec![diff_spec_for_file("file-two")],
-            )?))
-        },
-    )
+    let (new_two, _workspace) = with_transaction(&mut ctx, DryRun::No, |mut tx| {
+        Ok(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::DiscardChanges)),
+            value: tx.uncommit_changes_from_commit(two, vec![diff_spec_for_file("file-two")])?,
+        })
+    })
     .unwrap();
 
     let repo = env.open_repo();
@@ -1287,12 +1319,10 @@ fn uncommit_changes_from_commits_reports_what_it_could_not_uncommit() {
         .map(Context::with_memory_app_cache)
         .unwrap();
 
-    let (failures, _workspace) = with_transaction(
-        &mut ctx,
-        SnapshotDetails::new(OperationKind::DiscardChanges),
-        DryRun::No,
-        |mut tx| {
-            Ok(Commit(tx.uncommit_changes_from_commits([
+    let (failures, _workspace) = with_transaction(&mut ctx, DryRun::No, |mut tx| {
+        Ok(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::DiscardChanges)),
+            value: tx.uncommit_changes_from_commits([
                 UncommitChangesSource {
                     commit_id: two,
                     changes: vec![diff_spec_for_file("file-two")],
@@ -1301,9 +1331,9 @@ fn uncommit_changes_from_commits_reports_what_it_could_not_uncommit() {
                     commit_id: three,
                     changes: vec![diff_spec_for_file("file-missing")],
                 },
-            ])?))
-        },
-    )
+            ])?,
+        })
+    })
     .unwrap();
 
     assert_eq!(
@@ -1333,16 +1363,14 @@ fn leaving_the_workspace_removes_its_metadata() {
     let a = FullName::try_from("refs/heads/A").unwrap();
     let [a_tip] = find_commits(&env, ["A"]);
 
-    with_transaction(
-        &mut ctx,
-        SnapshotDetails::new(OperationKind::SquashCommit),
-        DryRun::No,
-        |mut tx| {
-            tx.remove_reference(a.as_ref())?;
-            tx.discard_commits([a_tip])?;
-            Ok(())
-        },
-    )
+    with_transaction(&mut ctx, DryRun::No, |mut tx| {
+        tx.remove_reference(a.as_ref())?;
+        tx.discard_commits([a_tip])?;
+        Ok(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::SquashCommit)),
+            value: (),
+        })
+    })
     .unwrap();
 
     assert_eq!(
@@ -1380,17 +1408,15 @@ fn removing_the_last_two_stacks_together_leaves_the_workspace() {
     let b = FullName::try_from("refs/heads/B").unwrap();
     let [a_tip, b_tip] = find_commits(&env, ["A", "B"]);
 
-    with_transaction(
-        &mut ctx,
-        SnapshotDetails::new(OperationKind::SquashCommit),
-        DryRun::No,
-        |mut tx| {
-            tx.remove_reference(a.as_ref())?;
-            tx.remove_reference(b.as_ref())?;
-            tx.discard_commits([a_tip, b_tip])?;
-            Ok(())
-        },
-    )
+    with_transaction(&mut ctx, DryRun::No, |mut tx| {
+        tx.remove_reference(a.as_ref())?;
+        tx.remove_reference(b.as_ref())?;
+        tx.discard_commits([a_tip, b_tip])?;
+        Ok(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::SquashCommit)),
+            value: (),
+        })
+    })
     .unwrap();
 
     assert_eq!(
@@ -1420,12 +1446,13 @@ fn removing_the_branch_checked_out_on_its_own_keeps_head_on_a_branch() {
             .unwrap();
         let lone = FullName::try_from("refs/heads/lone").unwrap();
 
-        with_transaction(
-            &mut ctx,
-            SnapshotDetails::new(OperationKind::DeleteBranch),
-            DryRun::No,
-            |mut tx| tx.remove_reference(lone.as_ref()),
-        )
+        with_transaction(&mut ctx, DryRun::No, |mut tx| {
+            tx.remove_reference(lone.as_ref())?;
+            Ok(Done {
+                undo: Some(SnapshotDetails::new(OperationKind::DeleteBranch)),
+                value: (),
+            })
+        })
         .unwrap();
 
         assert_eq!(
@@ -1455,16 +1482,15 @@ fn removing_the_last_two_stacks_one_after_the_other_keeps_head_on_a_branch() {
     let a = FullName::try_from("refs/heads/A").unwrap();
     let b = FullName::try_from("refs/heads/B").unwrap();
 
-    with_transaction(
-        &mut ctx,
-        SnapshotDetails::new(OperationKind::DeleteBranch),
-        DryRun::No,
-        |mut tx| {
-            tx.discard_commits([a_tip, b_tip])?;
-            tx.remove_reference(a.as_ref())?;
-            tx.remove_reference(b.as_ref())
-        },
-    )
+    with_transaction(&mut ctx, DryRun::No, |mut tx| {
+        tx.discard_commits([a_tip, b_tip])?;
+        tx.remove_reference(a.as_ref())?;
+        tx.remove_reference(b.as_ref())?;
+        Ok(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::DeleteBranch)),
+            value: (),
+        })
+    })
     .unwrap();
 
     assert_eq!(
@@ -1488,15 +1514,14 @@ fn removing_the_branch_checked_out_on_its_own_before_its_commits_keeps_head_belo
         .unwrap();
     let top = FullName::try_from("refs/heads/top").unwrap();
 
-    with_transaction(
-        &mut ctx,
-        SnapshotDetails::new(OperationKind::SquashCommit),
-        DryRun::No,
-        |mut tx| {
-            tx.remove_reference(top.as_ref())?;
-            tx.discard_commits([top_commit])
-        },
-    )
+    with_transaction(&mut ctx, DryRun::No, |mut tx| {
+        tx.remove_reference(top.as_ref())?;
+        tx.discard_commits([top_commit])?;
+        Ok(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::SquashCommit)),
+            value: (),
+        })
+    })
     .unwrap();
 
     assert_eq!(
@@ -1532,16 +1557,17 @@ fn remove_references() {
 
     assert_num_snapshots(&ctx, 0);
 
-    let snapshot_details = SnapshotDetails::new(OperationKind::SquashCommit);
-
     let refname = FullName::try_from("refs/heads/branch").unwrap();
 
-    with_transaction(&mut ctx, snapshot_details, DryRun::No, |mut tx| {
+    with_transaction(&mut ctx, DryRun::No, |mut tx| {
         tx.remove_reference(refname.as_ref())?;
 
         tx.discard_commits([one, two, three])?;
 
-        Ok(())
+        Ok(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::SquashCommit)),
+            value: (),
+        })
     })
     .unwrap();
 
@@ -1569,16 +1595,14 @@ fn rename_reference_then_reword_a_commit_of_it() {
     let branch = FullName::try_from("refs/heads/branch").unwrap();
     let renamed = FullName::try_from("refs/heads/renamed").unwrap();
 
-    with_transaction(
-        &mut ctx,
-        SnapshotDetails::new(OperationKind::UpdateBranchName),
-        DryRun::No,
-        |mut tx| {
-            tx.rename_reference(branch.as_ref(), renamed.as_ref())?;
-            tx.reword_commit(three, "reworded".into())?;
-            Ok(())
-        },
-    )
+    with_transaction(&mut ctx, DryRun::No, |mut tx| {
+        tx.rename_reference(branch.as_ref(), renamed.as_ref())?;
+        tx.reword_commit(three, "reworded".into())?;
+        Ok(Done {
+            undo: Some(SnapshotDetails::new(OperationKind::UpdateBranchName)),
+            value: (),
+        })
+    })
     .unwrap();
 
     // The branch has its new name and follows its reworded commit.

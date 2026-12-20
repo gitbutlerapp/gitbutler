@@ -9,7 +9,7 @@ use but_api::{
 use but_core::{DiffSpec, DryRun, sync::RepoExclusive};
 use but_ctx::Context;
 use but_graph::Workspace;
-use but_transaction::{IntermediateCommitCreateResult, Transaction};
+use but_transaction::{Done, IntermediateCommitCreateResult, Rollback, Transaction};
 use but_workspace::{
     RefInfo,
     commit::{
@@ -826,22 +826,14 @@ fn squash_works(
     along: &[ObjectId],
     target: ObjectId,
 ) -> anyhow::Result<bool> {
-    let outcome = but_transaction::with_transaction_options(
-        ctx,
-        perm,
-        but_transaction::TransactionOptions {
-            dry_run: DryRun::Yes,
-            ..Default::default()
-        },
-        |mut tx| {
-            tx.squash_commits(
-                sources.iter().chain(along).copied(),
-                target,
-                MessageCombinationStrategy::KeepTarget,
-            )?;
-            Ok(tx.rollback(()))
-        },
-    );
+    let outcome = but_transaction::with_transaction_with_perm(ctx, perm, DryRun::Yes, |mut tx| {
+        tx.squash_commits(
+            sources.iter().chain(along).copied(),
+            target,
+            MessageCombinationStrategy::KeepTarget,
+        )?;
+        Ok(Rollback(()))
+    });
     match outcome {
         Ok(_) => Ok(true),
         Err(err) if err.is::<SquashConflicts>() => Ok(false),
@@ -877,15 +869,14 @@ fn dry_run_uncommit(
     perm: &mut RepoExclusive,
     commits: Vec<ObjectId>,
 ) -> anyhow::Result<WorkspaceState> {
-    let workspace = but_transaction::with_transaction_options(
-        ctx,
-        perm,
-        but_transaction::TransactionOptions {
-            dry_run: DryRun::Yes,
-            ..Default::default()
-        },
-        |mut tx| tx.uncommit_commits(commits),
-    )?;
+    let ((), workspace) =
+        but_transaction::with_transaction_with_perm(ctx, perm, DryRun::Yes, |mut tx| {
+            tx.uncommit_commits(commits)?;
+            Ok(Done {
+                undo: None,
+                value: (),
+            })
+        })?;
     Ok(workspace)
 }
 
@@ -1634,14 +1625,8 @@ pub fn run(
 
     match executable_op {
         ExecutableSquashOperation::TransactionCompatible(op) => {
-            let snapshot_details = SnapshotDetails::new(OperationKind::SquashCommit);
-            let (new_commit, ws) = but_transaction::with_transaction_with_perm(
-                ctx,
-                perm,
-                snapshot_details,
-                &[],
-                DryRun::No,
-                |mut tx| {
+            let (new_commit, ws) =
+                but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |mut tx| {
                     let new_commit = match op.clone() {
                         TransactionCompatibleOperation::Commits(op) => op.execute(&mut tx)?,
                         TransactionCompatibleOperation::Branch(op) => op.execute(&mut tx)?,
@@ -1653,23 +1638,27 @@ pub fn run(
                         }
                     };
 
-                    Ok(but_transaction::Commit(new_commit))
-                },
-            )
-            .map_err(|err| -> CliError {
-                match &op {
-                    TransactionCompatibleOperation::UncommittedHunks(
-                        AmendUncommittedDiffSpecsOperation { target, .. },
-                    ) => {
-                        let target = rejection::Target::Commit(target.clone());
-                        rejection::explain_after_rollback(ctx, perm, "amend", target, err)
+                    Ok(Done {
+                        undo: Some(SnapshotDetails::new(OperationKind::SquashCommit)),
+                        value: new_commit,
+                    })
+                })
+                .map_err(|err| -> CliError {
+                    match &op {
+                        TransactionCompatibleOperation::UncommittedHunks(
+                            AmendUncommittedDiffSpecsOperation { target, .. },
+                        ) => {
+                            let target = rejection::Target::Commit(target.clone());
+                            rejection::explain_after_rollback(ctx, perm, "amend", target, err)
+                        }
+                        TransactionCompatibleOperation::Commits(op)
+                            if err.is::<SquashConflicts>() =>
+                        {
+                            squash_conflicts_error(ctx, perm, op)
+                        }
+                        _ => err.into(),
                     }
-                    TransactionCompatibleOperation::Commits(op) if err.is::<SquashConflicts>() => {
-                        squash_conflicts_error(ctx, perm, op)
-                    }
-                    _ => err.into(),
-                }
-            })?;
+                })?;
 
             let outcome = match op.clone() {
                 TransactionCompatibleOperation::Commits(SquashCommitsOperation {
@@ -1703,14 +1692,8 @@ pub fn run(
                 ensure_uncommit_causes_no_conflicts(ctx, perm, "commits", &workspace)?;
             }
 
-            let snapshot_details = SnapshotDetails::new(OperationKind::UndoCommit);
-            let ws = but_transaction::with_transaction_with_perm(
-                ctx,
-                perm,
-                snapshot_details,
-                &[],
-                DryRun::No,
-                |mut tx| {
+            let ((), ws) =
+                but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |mut tx| {
                     match &op {
                         UncommitOperation::Commits { sources } => {
                             if !sources.is_empty() {
@@ -1731,9 +1714,11 @@ pub fn run(
                         }
                     }
 
-                    Ok(())
-                },
-            )?;
+                    Ok(Done {
+                        undo: Some(SnapshotDetails::new(OperationKind::UndoCommit)),
+                        value: (),
+                    })
+                })?;
 
             let outcome = match op {
                 UncommitOperation::Commits { sources } => SquashOutcome::UncommitCommit {
@@ -1750,18 +1735,14 @@ pub fn run(
             Ok((outcome, Some(ws)))
         }
         ExecutableSquashOperation::UncommitHunks { source, changes } => {
-            let workspace = but_transaction::with_transaction_options(
-                ctx,
-                perm,
-                but_transaction::TransactionOptions {
-                    dry_run: DryRun::Yes,
-                    ..Default::default()
-                },
-                |mut tx| {
+            let ((), workspace) =
+                but_transaction::with_transaction_with_perm(ctx, perm, DryRun::Yes, |mut tx| {
                     tx.uncommit_changes_from_commit(source.commit_id, changes.clone())?;
-                    Ok(())
-                },
-            )?;
+                    Ok(Done {
+                        undo: None,
+                        value: (),
+                    })
+                })?;
             ensure_uncommit_causes_no_conflicts(ctx, perm, "hunks", &workspace)?;
 
             let but_api::commit::types::MoveChangesResult { workspace: _ } =

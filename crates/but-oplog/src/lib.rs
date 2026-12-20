@@ -65,6 +65,9 @@ pub struct UnmaterializedOplogSnapshot {
     details: gitbutler_oplog::entry::SnapshotDetails,
 }
 
+#[cfg(feature = "legacy")]
+pub use oplog_snapshot::UndescribedOplogSnapshot;
+
 /// legacy types for easy of use, all provided by `gitbutler-oplog`.
 #[cfg(feature = "legacy")]
 pub mod legacy {
@@ -81,6 +84,59 @@ mod oplog_snapshot {
     use gitbutler_oplog::OplogExt;
 
     use crate::UnmaterializedOplogSnapshot;
+
+    /// An [`UnmaterializedOplogSnapshot`] for an effect that only says how to describe it, or
+    /// whether to record it at all, once it ran. Drop it to record nothing.
+    pub struct UndescribedOplogSnapshot {
+        tree_id: gix::ObjectId,
+    }
+
+    impl UndescribedOplogSnapshot {
+        /// Prepare a snapshot that also preserves `ref_names`, with the rules and failures of
+        /// [`UnmaterializedOplogSnapshot::from_details_with_refs_and_perm()`].
+        pub fn from_refs_with_perm(
+            ctx: &Context,
+            ref_names: &[&gix::refs::FullNameRef],
+            perm: &RepoShared,
+            dry_run: DryRun,
+        ) -> Option<Self> {
+            if dry_run.into() {
+                return None;
+            }
+
+            match Self::prepare(ctx, ref_names, perm) {
+                Ok(snapshot) => Some(snapshot),
+                Err(err) => {
+                    tracing::warn!(?err, "Failed to prepare unmaterialized oplog snapshot");
+                    None
+                }
+            }
+        }
+
+        fn prepare(
+            ctx: &Context,
+            ref_names: &[&gix::refs::FullNameRef],
+            perm: &RepoShared,
+        ) -> anyhow::Result<Self> {
+            let tree_id = if ref_names.is_empty() {
+                ctx.prepare_snapshot(perm)?
+            } else {
+                ctx.prepare_snapshot_with_refs(ref_names, perm)?
+            };
+            Ok(Self { tree_id })
+        }
+
+        /// Describe the snapshot with `details`, so it can be committed to the oplog.
+        pub fn with_details(
+            self,
+            details: gitbutler_oplog::entry::SnapshotDetails,
+        ) -> UnmaterializedOplogSnapshot {
+            UnmaterializedOplogSnapshot {
+                tree_id: self.tree_id,
+                details,
+            }
+        }
+    }
 
     impl UnmaterializedOplogSnapshot {
         /// Create a new instance from `details`, which is a snapshot that isn't committed to the oplog yet.
@@ -109,17 +165,8 @@ mod oplog_snapshot {
             perm: &RepoShared,
             dry_run: DryRun,
         ) -> Option<Self> {
-            if dry_run.into() {
-                return None;
-            }
-
-            match UnmaterializedOplogSnapshot::prepare(ctx, details, ref_names, perm) {
-                Ok(snapshot) => Some(snapshot),
-                Err(err) => {
-                    tracing::warn!(?err, "Failed to prepare unmaterialized oplog snapshot");
-                    None
-                }
-            }
+            UndescribedOplogSnapshot::from_refs_with_perm(ctx, ref_names, perm, dry_run)
+                .map(|snapshot| snapshot.with_details(details))
         }
     }
 
@@ -134,21 +181,7 @@ mod oplog_snapshot {
             ref_names: &[&gix::refs::FullNameRef],
             perm: &RepoShared,
         ) -> anyhow::Result<UnmaterializedOplogSnapshot> {
-            UnmaterializedOplogSnapshot::prepare(ctx, details, ref_names, perm)
-        }
-
-        fn prepare(
-            ctx: &Context,
-            details: gitbutler_oplog::entry::SnapshotDetails,
-            ref_names: &[&gix::refs::FullNameRef],
-            perm: &RepoShared,
-        ) -> anyhow::Result<UnmaterializedOplogSnapshot> {
-            let tree_id = if ref_names.is_empty() {
-                ctx.prepare_snapshot(perm)?
-            } else {
-                ctx.prepare_snapshot_with_refs(ref_names, perm)?
-            };
-            Ok(UnmaterializedOplogSnapshot { tree_id, details })
+            Ok(UndescribedOplogSnapshot::prepare(ctx, ref_names, perm)?.with_details(details))
         }
 
         /// Also preserve `ref_names` for undo and redo, restoring or, if one did not exist yet,

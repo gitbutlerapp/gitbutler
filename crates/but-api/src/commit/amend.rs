@@ -2,7 +2,7 @@ use crate::commit::json::ChangesSource;
 use but_api_macros::but_api;
 use but_core::{DiffSpec, DryRun};
 use but_oplog::legacy::{OperationKind, SnapshotDetails};
-use but_transaction::{Commit, with_transaction_with_perm};
+use but_transaction::{Done, TransactionOptions, with_transaction_options};
 use but_workspace::commit::ChangeSource;
 use gix::bstr::ByteSlice;
 use tracing::instrument;
@@ -31,12 +31,14 @@ pub fn commit_amend(
     let mut guard = ctx.exclusive_worktree_access();
     let worktree_ref = crate::worktrees::changes_source_ref(ctx, &changes_source)?;
     let worktree = crate::worktrees::open_changes_source(ctx, &changes_source)?;
-    let (amended, workspace) = with_transaction_with_perm(
+    let (amended, workspace) = with_transaction_options(
         ctx,
         guard.write_permission(),
-        SnapshotDetails::new(OperationKind::AmendCommit),
-        worktree_ref.as_ref().map(|name| name.as_ref()).as_slice(),
-        dry_run,
+        TransactionOptions {
+            snapshot_refs: worktree_ref.as_ref().map(|name| name.as_ref()).as_slice(),
+            dry_run,
+            ..Default::default()
+        },
         |mut tx| {
             let source = worktree
                 .as_ref()
@@ -44,12 +46,16 @@ pub fn commit_amend(
                     repo,
                     name: name.as_bstr(),
                 });
-            Ok(Commit(tx.amend_commit(
+            let value = tx.amend_commit(
                 commit_id,
                 changes,
                 source,
                 but_workspace::commit::Conflicts::Reject,
-            )?))
+            )?;
+            Ok(Done {
+                undo: Some(SnapshotDetails::new(OperationKind::AmendCommit)),
+                value,
+            })
         },
     )?;
 
