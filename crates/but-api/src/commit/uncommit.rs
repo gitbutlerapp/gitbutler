@@ -8,7 +8,9 @@ use but_core::{
 };
 use but_hunk_assignment::{HunkAssignmentRequest, HunkAssignmentTarget};
 use but_oplog::legacy::{OperationKind, SnapshotDetails, Trailer};
-use but_transaction::{Commit, TransactionOptions, with_transaction_options};
+use but_transaction::{
+    Commit, TransactionOptions, with_transaction_options, with_transaction_with_perm,
+};
 use tracing::instrument;
 
 use super::types::{
@@ -140,41 +142,24 @@ pub fn commit_uncommit_with_perm(
     let details = SnapshotDetails::new(OperationKind::UndoCommit)
         .with_count(subject_commit_ids.len())
         .with_trailers(subject_commit_ids.iter().copied().map(Trailer::Sha));
-    let maybe_oplog_entry = but_oplog::UnmaterializedOplogSnapshot::from_details_with_perm(
-        ctx,
-        details,
-        perm.read_permission(),
-        dry_run,
-    );
     let surfaced = SurfacedHunks::record_before(ctx, assign_to, dry_run, perm.read_permission())?;
 
-    let workspace = with_transaction_options(
-        ctx,
-        perm,
-        TransactionOptions {
-            dry_run,
-            ..Default::default()
-        },
-        |mut tx| {
-            tx.uncommit_commits(subject_commit_ids.iter().copied())
-                .with_context(|| {
-                    format!(
-                        "failed to uncommit commits: {}",
-                        subject_commit_ids
-                            .iter()
-                            .map(|id| id.to_hex().to_string())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                })
-        },
-    )?;
+    let workspace = with_transaction_with_perm(ctx, perm, details, &[], dry_run, |mut tx| {
+        tx.uncommit_commits(subject_commit_ids.iter().copied())
+            .with_context(|| {
+                format!(
+                    "failed to uncommit commits: {}",
+                    subject_commit_ids
+                        .iter()
+                        .map(|id| id.to_hex().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })
+    })?;
 
     if let Some(surfaced) = surfaced {
         surfaced.assign_after(ctx, perm.read_permission())?;
-    }
-    if let Some(snapshot) = maybe_oplog_entry {
-        snapshot.commit(ctx, perm).ok();
     }
 
     Ok(UncommitResult {
@@ -293,21 +278,14 @@ pub fn commit_uncommit_changes_from_commits_with_perm(
     dry_run: DryRun,
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<UncommitChangesFromCommitsResult> {
-    let maybe_oplog_entry = but_oplog::UnmaterializedOplogSnapshot::from_details_with_perm(
-        ctx,
-        SnapshotDetails::new(OperationKind::DiscardChanges),
-        perm.read_permission(),
-        dry_run,
-    );
     let surfaced = SurfacedHunks::record_before(ctx, assign_to, dry_run, perm.read_permission())?;
 
-    let (failures, workspace) = with_transaction_options(
+    let (failures, workspace) = with_transaction_with_perm(
         ctx,
         perm,
-        TransactionOptions {
-            dry_run,
-            ..Default::default()
-        },
+        SnapshotDetails::new(OperationKind::DiscardChanges),
+        &[],
+        dry_run,
         |mut tx| {
             let sources =
                 sources
@@ -322,9 +300,6 @@ pub fn commit_uncommit_changes_from_commits_with_perm(
 
     if let Some(surfaced) = surfaced {
         surfaced.assign_after(ctx, perm.read_permission())?;
-    }
-    if let Some(snapshot) = maybe_oplog_entry {
-        snapshot.commit(ctx, perm).ok();
     }
 
     Ok(UncommitChangesFromCommitsResult {
