@@ -81,6 +81,11 @@ pub enum PickMode {
 /// Except in the case where X is conflicted. In that case we then make use of
 /// X's "base" sub-tree as the base.
 ///
+/// If A and B conflict, X is where somebody resolved that. If D is newer than B, and C is
+/// built on D, N takes B's side of the conflicts, as M did when A was rebased onto D. The
+/// same goes with A and B swapped. A change could get lost or come back unnoticed that way,
+/// so N is only used if the pick then gives the same tree as merging D into X.
+///
 /// Special case: when a synthetic merge template has no original parents, an
 /// empty tree, and exactly two new parents whose trees conflict with each
 /// other, we materialize that conflict as a GitButler conflicted merge commit
@@ -115,11 +120,19 @@ pub fn cherry_pick(
         });
     }
 
-    let base_t = find_base_tree(&target, tree_merge_mode)?;
+    let mut base_t = find_base_tree(&target, tree_merge_mode)?;
     // We always want the "theirs-ist" side of the target if it's conflicted.
     let target_t = find_real_tree(&target, TreeKind::Theirs)?;
     // We want to cherry-pick onto the merge result.
     let onto_t = merged_tree_from_commits(repo, ontos, tree_merge_mode, TreeKind::AutoResolution)?;
+    // Only workspace commits are merged without renames, and nobody resolves conflicts in those.
+    if matches!(base_t, MergeOutcome::Conflict { .. })
+        && tree_merge_mode == TreeMergeMode::WithRenames
+        && let Some(onto_t) = onto_t.object_id()
+        && let Some(tree) = resolved_base_tree(&target, ontos, onto_t)?
+    {
+        base_t = MergeOutcome::Success(tree);
+    }
 
     match (&base_t, &onto_t) {
         (MergeOutcome::NoCommit, MergeOutcome::NoCommit) if pick_mode == PickMode::Force => {
@@ -367,6 +380,48 @@ fn find_base_tree(
             TreeKind::AutoResolution,
         )
     }
+}
+
+/// Merge the two conflicting parents of `target` in favor of the one that moved to a newer
+/// commit, which all `ontos` are built on.
+///
+/// Return `None` if there is no such parent, or if picking `target` with this base gives
+/// another tree than merging that newer commit into `target`.
+fn resolved_base_tree(
+    target: &but_core::Commit,
+    ontos: &[gix::ObjectId],
+    onto_tree: gix::ObjectId,
+) -> Result<Option<gix::ObjectId>> {
+    let repo = target.id.repo();
+    let &[a, b] = &target.parents[..] else {
+        return Ok(None);
+    };
+    let Some(new) = repo
+        .merge_base_octopus(ontos.iter().copied())?
+        .map(gix::Id::detach)
+        .filter(|id| ontos.contains(id) && !target.parents.contains(id))
+    else {
+        return Ok(None);
+    };
+    let (kept, replaced) = match (repo.is_ancestor(a, new)?, repo.is_ancestor(b, new)?) {
+        (true, false) => (a, b),
+        (false, true) => (b, a),
+        _ => return Ok(None),
+    };
+
+    let tree = |id| peel_to_tree_or_empty(repo, id);
+    let merge_in_favor_of_ours = |base, ours, theirs| -> Result<_> {
+        let labels = repo.default_merge_labels();
+        let options = repo.merge_options_force_ours()?;
+        let mut outcome = repo.merge_trees(base, ours, theirs, labels, options)?;
+        Ok(outcome.tree.write()?)
+    };
+    let resolved = target.tree.attach(repo);
+    let (kept, replaced, new) = (tree(Some(kept))?, tree(Some(replaced))?, tree(Some(new))?);
+    let base = merge_in_favor_of_ours(tree(merge_base(repo, a, b)?)?, kept, replaced)?;
+    let picked = merge_in_favor_of_ours(base, onto_tree.attach(repo), resolved)?;
+    let merged = merge_in_favor_of_ours(kept, new, resolved)?;
+    Ok((picked == merged).then_some(base.detach()))
 }
 
 /// Merge together many commits, making use of the preferred tree.
