@@ -487,6 +487,21 @@ pub fn shown_row(list: &gpui::ListState, ix: usize) -> Option<gpui::Bounds<Pixel
     (row.bottom() > view.top() && row.top() < view.bottom()).then_some(row)
 }
 
+/// Scroll `list` only as far as it takes to show row `ix`. GPUI's own lines a row below the top
+/// one up with the list's bottom, which scrolls up, even to the list's top, when the row shows
+/// already. That stays for a row `covered` by a heading pinned over the list's top, which the
+/// scroll up can uncover.
+pub fn reveal_row(list: &gpui::ListState, ix: usize, covered: bool) {
+    let was = list.logical_scroll_top();
+    #[expect(clippy::disallowed_methods, reason = "its scroll up is undone below")]
+    list.scroll_to_reveal_item(ix);
+    let now = list.logical_scroll_top();
+    let went_up = now.item_ix == was.item_ix && now.offset_in_item < was.offset_in_item;
+    if ix > was.item_ix && went_up && !covered {
+        list.scroll_to(was);
+    }
+}
+
 /// A selected `row` whose neighbours are selected too, `above` and `below`: a run of them
 /// reads as one block, as Finder draws one, rounded only where it starts and ends, with a
 /// faint line between its rows. `solid` as `list_row`'s selection is while its list has

@@ -1860,7 +1860,8 @@ pub(super) fn reveal_side_row(
     }
     match middle {
         false => {
-            scroll.scroll_to_reveal_item(ix);
+            // A row not drawn since the list changed goes where GPUI puts it, below the label.
+            crate::ui::reveal_row(scroll, ix, scroll.bounds_for_item(ix).is_none());
             let row = match scroll.bounds_for_item(ix) {
                 Some(row) => row.top() - scroll.viewport_bounds().top(),
                 None if scroll.logical_scroll_top().item_ix == ix => Pixels::ZERO,

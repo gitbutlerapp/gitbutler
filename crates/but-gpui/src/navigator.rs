@@ -1605,14 +1605,15 @@ impl Navigator {
         let at = |rows: &[Row]| rows.iter().position(&wanted);
         match (at(&self.built.rows), at(&self.built.drawer.rows)) {
             (Some(ix), _) => {
+                let covered = self.under_stuck_heading(ix, f32::from(row) / self.row);
                 // Rows not drawn since the list's width changed, as zooming changes it,
                 // count as one row tall rather than none, so the reveal lands on it.
                 self.list.clone().with_uniform_item_height(row);
-                self.list.scroll_to_reveal_item(ix);
+                crate::ui::reveal_row(&self.list, ix, covered);
                 true
             }
             (None, Some(ix)) => {
-                self.drawer_list.scroll_to_reveal_item(ix);
+                crate::ui::reveal_row(&self.drawer_list, ix, false);
                 self.reveal_in_drawer(ix, row);
                 true
             }
@@ -1620,11 +1621,23 @@ impl Navigator {
         }
     }
 
+    /// Whether row `ix` starts under the heading kept at the list's top, at `scale`, counting the
+    /// rows above it as [`Row::height`] does: the list hasn't measured rows that just changed.
+    fn under_stuck_heading(&self, ix: usize, scale: f32) -> bool {
+        let ListTop::Stuck(stuck) = self.list_top(scale) else {
+            return false;
+        };
+        let top = self.list.logical_scroll_top();
+        let starts = span_height(&self.built.rows, top.item_ix..ix, self.row)
+            - f32::from(top.offset_in_item) / scale;
+        starts < stuck.at + stuck.height
+    }
+
     /// Scroll the hidden projects' row `ix` into view: the list does, as their card is its last
     /// item, as tall as its rows; with no cards, the card's own list does.
     fn reveal_in_drawer(&self, ix: usize, row: Pixels) {
         if self.built.rows.is_empty() {
-            return self.drawer_list.scroll_to_reveal_item(ix);
+            return crate::ui::reveal_row(&self.drawer_list, ix, false);
         }
         let scale = f32::from(row) / self.row;
         let above: f32 = (0..ix).map(|ix| self.drawer_row_height(ix)).sum();
@@ -2833,15 +2846,15 @@ impl Navigator {
     /// Whether anything has gone up under the header: once the cards scroll, unless it's only
     /// the first card's rows, under its heading resting at the top.
     fn under_header(&self, theme: &Theme) -> bool {
-        match self.list_top(theme) {
+        match self.list_top(theme.scale) {
             ListTop::Stuck(stuck) => stuck.first > 0 || stuck.at < 0.,
-            _ => self.scrolled_by(theme) > 0.,
+            _ => self.scrolled_by(theme.scale) > 0.,
         }
     }
 
-    /// How far the cards are scrolled from their top, in design pixels.
-    fn scrolled_by(&self, theme: &Theme) -> f32 {
-        -f32::from(self.list.scroll_px_offset_for_scrollbar().y) / theme.scale
+    /// How far the cards are scrolled from their top, in design pixels at `scale`.
+    fn scrolled_by(&self, scale: f32) -> f32 {
+        -f32::from(self.list.scroll_px_offset_for_scrollbar().y) / scale
     }
 
     /// What the list's top cuts as the cards scroll, as 🍑 But UI's sidebar has it: the heading
@@ -2849,8 +2862,8 @@ impl Navigator {
     /// passing under it, until the card's end comes up to it. Then the card closes under the
     /// heading and pushes it up and away. Not while rows slide or a card is dragged, which move
     /// the cards' edges, nor for what has no heading.
-    fn list_top(&self, theme: &Theme) -> ListTop {
-        if self.scrolled_by(theme) <= 0. {
+    fn list_top(&self, scale: f32) -> ListTop {
+        if self.scrolled_by(scale) <= 0. {
             return ListTop::Clear;
         }
         let still = self.scope.is_none()
@@ -2868,7 +2881,7 @@ impl Navigator {
             return ListTop::Cut;
         }
         let list_top = self.list.viewport_bounds().top();
-        let down = |y: Pixels| f32::from(y - list_top) / theme.scale;
+        let down = |y: Pixels| f32::from(y - list_top) / scale;
         let top_of = |ix: usize| self.list.bounds_for_item(ix).map(|row| down(row.top()));
         let first = match gap(&cut) {
             true => cut + 1,
@@ -2923,7 +2936,7 @@ impl Navigator {
             height,
             closes,
             room,
-        }) = self.list_top(theme)
+        }) = self.list_top(theme.scale)
         else {
             return None;
         };
