@@ -741,38 +741,47 @@ fn short_commit_ids(
         .collect())
 }
 
-/// Refuse a squash that would conflict, and name the earlier commits to squash along.
+/// Refuse a squash that would conflict, and name what to resolve or squash along first.
 fn squash_conflicts_error(
     ctx: &mut Context,
     perm: &mut RepoExclusive,
     op: &SquashCommitsOperation,
 ) -> CliError {
     let err = bad_input("Cannot squash commits that would result in merge conflicts");
-    match squash_along_hint(ctx, perm, op) {
+    match squash_conflicts_hint(ctx, perm, op) {
         Ok(Some(hint)) => err.hint(hint),
         Ok(None) => err,
         Err(hint_err) => {
             // Explaining the refusal must never mask it.
-            tracing::warn!(?hint_err, "Failed to find the commits to squash along");
+            tracing::warn!(?hint_err, "Failed to find what the squash conflicts on");
             err
         }
     }
     .into()
 }
 
-/// A hint with the command that squashes `op.sources` into `op.target` together with the commits
-/// the sources depend on, or `None` if taking all of them along conflicts too. These are ancestors
-/// of the sources that the target doesn't have, which on one stack are the commits in between.
+/// A hint to resolve a commit that is conflicted already. Otherwise one with the command that
+/// squashes `op.sources` into `op.target` together with the commits the sources depend on, or
+/// `None` if taking all of them along conflicts too. These are ancestors of the sources that the
+/// target doesn't have, which on one stack are the commits in between.
 ///
 /// Dry runs choose the commits, so the hinted command works: they start with all of these commits
 /// and leave out each one that the squash works without.
-fn squash_along_hint(
+fn squash_conflicts_hint(
     ctx: &mut Context,
     perm: &mut RepoExclusive,
     op: &SquashCommitsOperation,
 ) -> anyhow::Result<Option<String>> {
     let target = op.target.commit_id;
     let sources: Vec<_> = op.sources.iter().map(|source| source.commit_id).collect();
+    for id in sources.iter().copied().chain([target]) {
+        if but_core::Commit::from_id(id.attach(&*ctx.repo.get()?))?.is_conflicted() {
+            let id = short_commit_ids(ctx, perm, [id])?.join(" ");
+            return Ok(Some(format!(
+                "Start resolving with `but resolve conflicts {id}`, then squash again"
+            )));
+        }
+    }
     let mut along = Vec::new();
     for info in ctx
         .repo

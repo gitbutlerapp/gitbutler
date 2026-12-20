@@ -1092,8 +1092,7 @@ impl Transfer {
             }
             (Moving::Commits(ids), Selection::Commit(_, target_id)) if !ids.contains(target_id) => {
                 let to = match place {
-                    // Not with a conflicted commit on either side, whose change the squash
-                    // would drop, or the engine refuses.
+                    // Not with a conflicted commit on either side, which the engine won't squash.
                     Place::Into => {
                         let clean = !(ids.iter().chain([target_id])).any(|id| conflicted(*id));
                         return clean.then(|| Transfer::Squash {

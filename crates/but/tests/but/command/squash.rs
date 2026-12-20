@@ -870,6 +870,33 @@ Hint: Earlier commits change the same lines. To squash them along, run `but squa
 }
 
 #[test]
+fn refuses_to_squash_into_a_conflicted_commit() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("zero-stacks");
+    env.setup_metadata(&[]);
+
+    env.file("file.txt", "first\n");
+    env.but("commit -m 'add file'").assert().success();
+    env.file("file.txt", "first\nsecond\n");
+    env.but("commit -m 'change file'").assert().success();
+    env.file("other.txt", "other content");
+    env.but("commit -m 'add other file'").assert().success();
+
+    // `uzk` builds on `mrl`, so it conflicts below it.
+    env.but("move mrl --above uzk").assert().success();
+
+    env.but("squash loz -t uzk")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot squash commits that would result in merge conflicts
+
+Hint: Start resolving with `but resolve conflicts uzk`, then squash again
+
+"#]]);
+    env.but("resolve conflicts uzk").assert().success();
+}
+
+#[test]
 fn cannot_squash_into_commits_on_unapplied_branches() {
     let env = two_branches();
 
