@@ -1967,7 +1967,7 @@ impl Detail {
     }
 
     /// Show a loaded diff, keeping the scroll position and checks when it's a reload.
-    fn show_diff(&mut self, key: DiffKey, files: Arc<Vec<FileDiff>>, cx: &mut Context<Self>) {
+    fn show_diff(&mut self, key: DiffKey, mut files: Arc<Vec<FileDiff>>, cx: &mut Context<Self>) {
         // A branch's or stack's diff is of its commits' range, which an agent rewriting or
         // adding one changes: still selected, it's the same diff to look at.
         let selection = self.selection();
@@ -1989,6 +1989,18 @@ impl Detail {
         }
         for file in files.iter() {
             self.sideways.entry(file.file.path.clone()).or_default();
+        }
+        // The keys step through the files as the list shows them: in the order picked, and
+        // in a tree, folder by folder. Sorted where they are, as a copy of thousands of them
+        // holds up a frame, unless they were kept in another order.
+        let prefs = &self.store.read(cx).prefs;
+        let (tree, sort) = (prefs.file_view == FileView::Tree, prefs.file_sort);
+        let order = |a: &FileDiff, b: &FileDiff| match tree {
+            true => file_tree::tree_order(sort, &a.file, &b.file),
+            false => file_tree::file_order(sort, &a.file, &b.file),
+        };
+        if !files.is_sorted_by(|a, b| order(a, b).is_le()) {
+            Arc::make_mut(&mut files).sort_by(order);
         }
         // At most this many, holding about this many lines in all (some 80 MB highlighted,
         // at some 400 bytes a line, which an image's pixels count as too), the oldest going
@@ -2019,22 +2031,6 @@ impl Detail {
             gone.push(self.recent.remove(0));
         }
         self.forget(gone, cx);
-        // The keys step through the files as the list shows them: in the order picked, and
-        // in a tree, folder by folder. Copied only when that's not how they came.
-        let prefs = &self.store.read(cx).prefs;
-        let (tree, sort) = (prefs.file_view == FileView::Tree, prefs.file_sort);
-        let order = |a: &FileDiff, b: &FileDiff| match tree {
-            true => file_tree::tree_order(sort, &a.file, &b.file),
-            false => file_tree::file_order(sort, &a.file, &b.file),
-        };
-        let files = match files.is_sorted_by(|a, b| order(a, b).is_le()) {
-            true => files,
-            false => {
-                let mut sorted = files.to_vec();
-                sorted.sort_by(order);
-                Arc::new(sorted)
-            }
-        };
         // Before the rows, which can show the cursor's file alone. The file scrolled to is
         // found again in the new files once they're drawn. A page shown again goes back to
         // where it was left.
