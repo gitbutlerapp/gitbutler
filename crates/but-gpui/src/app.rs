@@ -570,6 +570,8 @@ impl AppView {
                 }
                 StoreEvent::TilingMoved { from, to } => this.move_pages(from, to, cx),
                 StoreEvent::Loaded(project) => this.forget_gone_rows(project, cx),
+                // A terminal's tile is named by its title.
+                StoreEvent::Retitled => cx.notify(),
                 StoreEvent::TilePinned { tile: pinned, keys } => {
                     let tile = Tile::Pinned(pinned.clone());
                     let shown = (this.store.read(cx).tiling()).is_some_and(|t| t.has(&tile));

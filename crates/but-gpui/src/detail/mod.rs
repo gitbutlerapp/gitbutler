@@ -740,6 +740,15 @@ impl Detail {
                 }
                 // The page draws in the home tile's room.
                 StoreEvent::TilingChanged => cx.notify(),
+                // A terminal's page ends its crumbs in its title, and a brief's button that tells
+                // an agent names the terminal it's in.
+                StoreEvent::Retitled => {
+                    if matches!(this.selection(), Some(Selection::Terminal(..)))
+                        || this.showing_brief()
+                    {
+                        cx.notify();
+                    }
+                }
                 StoreEvent::CodeAsked(row, place) => this.code_asked(row, place, cx),
                 // The app view asks for it, and gives a terminal opened the keys.
                 StoreEvent::AuthorMissing(_)
@@ -1861,8 +1870,6 @@ impl Detail {
                         Ok(files) => {
                             let partial = files.iter().any(|file| !file.annotated);
                             this.show_diff(key.clone(), Arc::new(files), cx);
-                            // The files as shown: sorted into the list's order, they're a copy,
-                            // which the full load checks it still replaces.
                             if partial {
                                 shown = this.diff.as_ref().map(|diff| diff.files.clone());
                             }
@@ -1887,16 +1894,18 @@ impl Detail {
             let Some(shown) = shown else {
                 return;
             };
-            let previous = Some(shown.clone());
             let result = backend::run(move || {
-                backend::load_diff(&path, source, worktree, previous, None, scope_lines)
+                backend::load_diff(&path, source, worktree, Some(shown), None, scope_lines)
             })
             .await;
             this.update(cx, |this, cx| {
-                // Unless something newer landed in the meantime.
-                let current = this.diff.as_ref().map(|diff| &diff.files);
+                // Unless something else is shown by now. Put in another order, as the list was,
+                // it's still these files, and a newer load of them takes this one's place.
+                let waits = (this.diff.as_ref()).is_some_and(|diff| {
+                    diff.key == key && diff.files.iter().any(|file| !file.annotated)
+                });
                 if this.loading.is_none()
-                    && current.is_some_and(|files| Arc::ptr_eq(files, &shown))
+                    && waits
                     && let Ok(files) = result
                 {
                     this.show_diff(key, Arc::new(files), cx);
@@ -1958,7 +1967,7 @@ impl Detail {
     }
 
     /// Show a loaded diff, keeping the scroll position and checks when it's a reload.
-    fn show_diff(&mut self, key: DiffKey, files: Arc<Vec<FileDiff>>, cx: &mut Context<Self>) {
+    fn show_diff(&mut self, key: DiffKey, mut files: Arc<Vec<FileDiff>>, cx: &mut Context<Self>) {
         // A branch's or stack's diff is of its commits' range, which an agent rewriting or
         // adding one changes: still selected, it's the same diff to look at.
         let selection = self.selection();
@@ -1980,6 +1989,18 @@ impl Detail {
         }
         for file in files.iter() {
             self.sideways.entry(file.file.path.clone()).or_default();
+        }
+        // The keys step through the files as the list shows them: in the order picked, and
+        // in a tree, folder by folder. Sorted where they are, as a copy of thousands of them
+        // holds up a frame, unless they were kept in another order.
+        let prefs = &self.store.read(cx).prefs;
+        let (tree, sort) = (prefs.file_view == FileView::Tree, prefs.file_sort);
+        let order = |a: &FileDiff, b: &FileDiff| match tree {
+            true => file_tree::tree_order(sort, &a.file, &b.file),
+            false => file_tree::file_order(sort, &a.file, &b.file),
+        };
+        if !files.is_sorted_by(|a, b| order(a, b).is_le()) {
+            Arc::make_mut(&mut files).sort_by(order);
         }
         // At most this many, holding about this many lines in all (some 80 MB highlighted,
         // at some 400 bytes a line, which an image's pixels count as too), the oldest going
@@ -2010,22 +2031,6 @@ impl Detail {
             gone.push(self.recent.remove(0));
         }
         self.forget(gone, cx);
-        // The keys step through the files as the list shows them: in the order picked, and
-        // in a tree, folder by folder. Copied only when that's not how they came.
-        let prefs = &self.store.read(cx).prefs;
-        let (tree, sort) = (prefs.file_view == FileView::Tree, prefs.file_sort);
-        let order = |a: &FileDiff, b: &FileDiff| match tree {
-            true => file_tree::tree_order(sort, &a.file, &b.file),
-            false => file_tree::file_order(sort, &a.file, &b.file),
-        };
-        let files = match files.is_sorted_by(|a, b| order(a, b).is_le()) {
-            true => files,
-            false => {
-                let mut sorted = files.to_vec();
-                sorted.sort_by(order);
-                Arc::new(sorted)
-            }
-        };
         // Before the rows, which can show the cursor's file alone. The file scrolled to is
         // found again in the new files once they're drawn. A page shown again goes back to
         // where it was left.

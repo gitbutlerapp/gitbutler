@@ -31,7 +31,7 @@ use crate::clock;
 use crate::edits::{Discard, RenameTerminal};
 use crate::overlays::MenuItem;
 use crate::palette::StatusGroup;
-use crate::state::{Axis, NavigatorPlace, Part, ProjectId, Store, TerminalGrouping};
+use crate::state::{Axis, NavigatorPlace, Part, ProjectId, Store, StoreEvent, TerminalGrouping};
 use crate::terminal::TerminalId;
 use crate::theme::Theme;
 use crate::ui::fold::{Folds, Place, Slide, clipped};
@@ -214,7 +214,7 @@ pub struct TerminalOverview {
     /// Its card is sliding out from under its tab, which had the keys, so no row shows as
     /// selected, as it was left, as found for this frame.
     left_unselected: bool,
-    _store: Subscription,
+    _store: [Subscription; 2],
 }
 
 /// A terminal's name edited in its row, as the navigator's rows edit theirs.
@@ -240,7 +240,12 @@ impl TerminalOverview {
     }
 
     pub fn new(app: AppHandle, store: Entity<Store>, cx: &mut Context<Self>) -> Self {
-        let _store = cx.observe(&store, |this, store, cx| {
+        let retitled = cx.subscribe(&store, |_, _, event, cx| {
+            if let StoreEvent::Retitled = event {
+                cx.notify();
+            }
+        });
+        let changed = cx.observe(&store, |this, store, cx| {
             let store = store.read(cx);
             let shown = store.terminal_shown();
             if shown != this.shown {
@@ -281,7 +286,7 @@ impl TerminalOverview {
             focus: cx.focus_handle(),
             keys: NavigatorKeys::Away,
             left_unselected: false,
-            _store,
+            _store: [changed, retitled],
         }
     }
 

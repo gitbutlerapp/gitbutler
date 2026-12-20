@@ -75,8 +75,8 @@ impl Checks {
     }
 
     /// How much of `paths` goes in the next commit, if there are any.
-    pub(super) fn all_check(&self, paths: &[String]) -> Option<Toggled> {
-        let mut checks = paths.iter().map(|path| self.file_check(path));
+    pub(super) fn all_check(&self, paths: &[impl AsRef<str>]) -> Option<Toggled> {
+        let mut checks = paths.iter().map(|path| self.file_check(path.as_ref()));
         let first = checks.next()?;
         Some(match checks.all(|check| check == first) {
             true => first,
@@ -1528,34 +1528,31 @@ impl Detail {
     /// Put every file the list shows in the next commit, or with `check` false, leave them all
     /// out. Not one that starts out of it, which only its own checkbox brings in.
     pub(super) fn set_all_checked(&mut self, check: bool, cx: &mut Context<Self>) {
-        let paths = match check {
-            true => self.checkable_paths(cx),
-            false => self.held_paths(cx),
-        };
-        self.set_checked(paths, check, cx);
+        self.set_checked(self.paths_to_check(check, None, cx), check, cx);
     }
 
     /// As [`Self::set_all_checked`], for the files under the folder `dir` only.
     pub(super) fn set_folder_checked(&mut self, dir: &str, check: bool, cx: &mut Context<Self>) {
-        let mut paths = match check {
-            true => self.checkable_paths(cx),
-            false => self.held_paths(cx),
+        self.set_checked(self.paths_to_check(check, Some(dir), cx), check, cx);
+    }
+
+    /// The files checking all the list shows, or only those under the folder `dir`, puts in the
+    /// next commit, or with `check` false, unchecking them leaves out.
+    fn paths_to_check(&self, check: bool, dir: Option<&str>, cx: &App) -> Vec<String> {
+        let paths = match check {
+            true => self.checkable_paths(dir, cx),
+            false => self.held_paths(dir, cx),
         };
-        let prefix = format!("{dir}/");
-        paths.retain(|path| path.starts_with(&prefix));
-        self.set_checked(paths, check, cx);
+        paths.into_iter().map(str::to_owned).collect()
     }
 
     /// How much of the folder `dir`'s files goes in the next commit, if it has any it can take.
     pub(super) fn folder_check(&self, dir: &str, cx: &App) -> Option<Toggled> {
-        let prefix = format!("{dir}/");
-        let mut paths = self.checkable_paths(cx);
-        paths.retain(|path| path.starts_with(&prefix));
-        self.checks.all_check(&paths)
+        self.checks.all_check(&self.checkable_paths(Some(dir), cx))
     }
 
-    /// The files the list shows, but those that start out of the commit.
-    pub(super) fn checkable_paths(&self, cx: &App) -> Vec<String> {
+    /// The files [`Self::held_paths`] has, but those that start out of the commit.
+    pub(super) fn checkable_paths(&self, dir: Option<&str>, cx: &App) -> Vec<&str> {
         let files = (self.checks_project.as_ref())
             .and_then(|project| self.store.read(cx).workspace(project))
             .and_then(|ws| ws.uncommitted_in(&self.checks_worktree))
@@ -1564,8 +1561,8 @@ impl Detail {
             .filter(|file| file.conflicted || file.nested_repository())
             .map(|file| file.path.as_str())
             .collect();
-        let mut paths = self.held_paths(cx);
-        paths.retain(|path| !left_out.contains(path.as_str()));
+        let mut paths = self.held_paths(dir, cx);
+        paths.retain(|path| !left_out.contains(path));
         paths
     }
 
@@ -2001,7 +1998,7 @@ mod tests {
     #[test]
     fn no_files_have_no_check_for_them_all() {
         assert_eq!(
-            Checks::default().all_check(&[]),
+            Checks::default().all_check(&paths(&[])),
             None,
             "with nothing to check, there's nothing to say about it"
         );

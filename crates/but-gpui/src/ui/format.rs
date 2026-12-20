@@ -170,12 +170,25 @@ pub fn local_day(seconds: i64) -> String {
 
 /// The day `seconds` fell on, as Tauri's history heads a day's operations: Today, Yesterday,
 /// or the weekday and date, with the year when it isn't this one.
+///
+/// Lists ask for it for every row on every frame, so it formats only what it gives.
 pub fn day_label(seconds: i64) -> String {
-    let today = now();
-    match local_day(seconds) {
-        day if day == local_day(today) => "Today".into(),
-        day if day == local_day(today - 86_400) => "Yesterday".into(),
-        _ if local(seconds, "%Y") == local(today, "%Y") => local_weekday(seconds),
+    use chrono::{Datelike as _, TimeZone as _};
+    let day = |seconds| {
+        Some(
+            chrono::Local
+                .timestamp_opt(seconds, 0)
+                .single()?
+                .date_naive(),
+        )
+    };
+    let (Some(then), Some(today)) = (day(seconds), day(now())) else {
+        return seconds.to_string();
+    };
+    match (today - then).num_days() {
+        0 => "Today".into(),
+        1 => "Yesterday".into(),
+        _ if then.year() == today.year() => local_weekday(seconds),
         _ => local(seconds, "%a, %-d %b %Y"),
     }
 }

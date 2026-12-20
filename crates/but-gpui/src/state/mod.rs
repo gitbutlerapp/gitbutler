@@ -292,6 +292,9 @@ pub enum StoreEvent {
     },
     /// A terminal was opened and selected, to type in.
     TerminalOpened,
+    /// Shells titled their terminals anew. Not a notify, which every page would draw on, as
+    /// only what lists terminals shows a title.
+    Retitled,
     /// A tile was pinned, to use, and to take the keys with `keys`: not when `but _ui` opened it
     /// in the background.
     TilePinned {

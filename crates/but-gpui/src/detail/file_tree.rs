@@ -26,8 +26,8 @@ pub enum TreeRow {
 }
 
 #[derive(Default)]
-struct Node {
-    dirs: IndexMap<String, Node>,
+struct Node<'a> {
+    dirs: IndexMap<&'a str, Node<'a>>,
     /// What's in it, in the order the paths reach it.
     children: Vec<Child>,
 }
@@ -39,7 +39,7 @@ enum Child {
     File(usize),
 }
 
-impl Node {
+impl Node<'_> {
     fn count(&self) -> usize {
         let files = (self.children.iter()).filter(|child| matches!(child, Child::File(_)));
         files.count() + self.dirs.values().map(Node::count).sum::<usize>()
@@ -52,10 +52,9 @@ impl Node {
 pub fn tree_rows(paths: &[&str], collapsed: &HashSet<String>) -> Vec<TreeRow> {
     let mut root = Node::default();
     for (pos, path) in paths.iter().enumerate() {
-        let mut parts: Vec<&str> = path.split('/').collect();
-        parts.pop();
-        let node = parts.into_iter().fold(&mut root, |node, part| {
-            let entry = node.dirs.entry(part.to_owned());
+        let dirs = path.rsplit_once('/').map(|(dir, _)| dir.split('/'));
+        let node = dirs.into_iter().flatten().fold(&mut root, |node, part| {
+            let entry = node.dirs.entry(part);
             if let indexmap::map::Entry::Vacant(_) = entry {
                 node.children.push(Child::Dir(entry.index()));
             }
@@ -181,7 +180,7 @@ fn walk(
                 None => continue,
             },
         };
-        let mut name = name.clone();
+        let mut name = (*name).to_owned();
         while let [Child::Dir(only)] = dir.children.as_slice()
             && let Some((child, inner)) = dir.dirs.get_index(*only)
         {
