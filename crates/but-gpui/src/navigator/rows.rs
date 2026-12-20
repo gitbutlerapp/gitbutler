@@ -3,11 +3,13 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, SharedString};
 
+use super::leaving::Left;
 use super::moving::{landing_at, left_behind};
 use super::{BranchKey, ClickOpened, MERGE_GUIDE, Navigator, STEP, UPSTREAM_GUIDE};
 use crate::backend::{
@@ -109,6 +111,8 @@ pub(super) enum Row {
     /// Under the heading of a project with nothing to list, why, in one quiet line, as 🍑 But
     /// UI's empty project cards say so.
     Empty(ProjectId, EmptyCard),
+    /// A row an update took, until it has closed up. It only shows: nothing selects or lands on it.
+    Leaving(Rc<Left>),
 }
 
 /// Why a project's card has nothing under its heading.
@@ -190,6 +194,7 @@ pub(super) fn row_keys(rows: &[Row], store: &Store) -> Vec<Option<RowKey>> {
             Row::GhostStack(project) => Some(RowKey::GhostStack(project.clone())),
             Row::NewCommit(project) => Some(RowKey::NewCommit(project.clone())),
             Row::Pending(_, _, Some(moved)) => Some(moved.clone()),
+            Row::Leaving(left) => Some(left.key.clone()),
             Row::HeaderRule(_) => {
                 (before.clone()).map(|before| RowKey::HeaderRule(Box::new(before)))
             }
@@ -200,7 +205,11 @@ pub(super) fn row_keys(rows: &[Row], store: &Store) -> Vec<Option<RowKey>> {
         // folded, and slide from there as it opens or shuts.
         if !matches!(
             row,
-            Row::Ghost(_) | Row::GhostBranch(..) | Row::GhostStack(_) | Row::NewCommit(_)
+            Row::Ghost(_)
+                | Row::GhostBranch(..)
+                | Row::GhostStack(_)
+                | Row::NewCommit(_)
+                | Row::Leaving(_)
         ) {
             before = key.clone();
         }
@@ -232,6 +241,14 @@ pub(super) fn span_height(rows: &[Row], span: Range<usize>, row: f32) -> f32 {
 }
 
 impl Row {
+    /// What's drawn for it: for a row closing up after an update, that row.
+    pub(super) fn drawn(&self) -> &Row {
+        match self {
+            Row::Leaving(left) => &left.row,
+            row => row,
+        }
+    }
+
     /// How tall the row is drawn, near enough for a fold moving it to count by. The gap between
     /// two cards counts their edges too, rather than the rows either side of it, so a row that
     /// comes to start or end a card, as a heading does as its card folds, keeps its height, and
@@ -247,6 +264,7 @@ impl Row {
             Row::HeaderRule(_) => HEADER_RULE,
             Row::Gone(_) => GONE_HEIGHT,
             Row::Item(Selection::Project(_)) => HEADING_HEIGHT,
+            Row::Leaving(left) => left.row.height(row),
             Row::Item(_)
             | Row::More(..)
             | Row::Fewer(..)
@@ -265,13 +283,16 @@ impl Row {
 }
 
 /// What a fold in the cards holds: the rows under an item's row, a branch's commits past the
-/// first few, the drawer's projects, or the rows of a project unfolded in the drawer.
+/// first few, the drawer's projects, or the rows of a project unfolded in the drawer. Or no row's:
+/// what an update took, which closes up, and what came in its place, which opens.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum Fold {
     Under(Selection),
     More(BranchKey),
     Drawer,
     InDrawer(ProjectId),
+    Leaving,
+    Came,
 }
 
 /// Where a row is in the fold it moves with: how far down the fold's rows, by their heights,
@@ -442,13 +463,16 @@ impl Rows {
             return;
         }
         self.truncate(self.rows.len().min(from + MOVING_ROWS));
-        let row = self.row;
-        let heights: Vec<f32> = (self.rows.iter().skip(from))
-            .map(|r| r.height(row))
-            .collect();
-        let extent = heights.iter().sum();
+        self.move_with(&fold, from..self.rows.len(), above);
+    }
+
+    /// Move rows `span`, under row `above`, with `fold`, as one curtain.
+    pub(super) fn move_with(&mut self, fold: &Fold, span: Range<usize>, above: Option<usize>) {
+        let extent = span_height(&self.rows, span.clone(), self.row);
         let mut top = 0.;
-        for (moving, height) in self.moving.iter_mut().skip(from).zip(heights) {
+        let rows = self.rows.iter().zip(&mut self.moving);
+        for (row, moving) in rows.skip(span.start).take(span.len()) {
+            let height = row.height(self.row);
             *moving = Some(Moving {
                 fold: fold.clone(),
                 top,
@@ -458,6 +482,31 @@ impl Rows {
             });
             top += height;
         }
+    }
+
+    /// List `left` under row `above` as it closes up. The rows after it keep what they hang from.
+    pub(super) fn insert_left(&mut self, above: usize, left: &[Rc<Left>]) {
+        let at = above + 1;
+        let shift = |ix: &mut usize| {
+            if *ix >= at {
+                *ix += left.len();
+            }
+        };
+        (self.guides.iter_mut().flatten()).for_each(|guide| shift(&mut guide.from));
+        (self.moving.iter_mut().flatten())
+            .filter_map(|moving| moving.above.as_mut())
+            .for_each(shift);
+        for (ix, left) in (at..).zip(left) {
+            let hang = |at: &f32| Guide { at: *at, from: ix };
+            self.rows.insert(ix, Row::Leaving(left.clone()));
+            self.insets.insert(ix, left.inset);
+            self.guides
+                .insert(ix, left.guides.iter().map(hang).collect());
+            self.tips.insert(ix, left.tip);
+            self.depths.insert(ix, left.guides.len());
+            self.moving.insert(ix, None);
+        }
+        self.move_with(&Fold::Leaving, at..at + left.len(), Some(above));
     }
 
     /// Set the rows pushed until [`Self::close`] under the row just pushed, a guide running

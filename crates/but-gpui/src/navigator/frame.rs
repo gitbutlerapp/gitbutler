@@ -302,10 +302,24 @@ impl Navigator {
     /// set moving first, which changes what they hold.
     pub(super) fn rows_now(&mut self, cx: &App) -> Rows {
         let built = self.build_rows(cx);
-        match self.follow_folds(&built.folds, cx) {
+        let mut built = match self.follow_folds(&built.folds, cx) {
             true => self.build_rows(cx),
             false => built,
-        }
+        };
+        self.list_left(&mut built, cx);
+        built
+    }
+
+    /// Whether what goes or comes under row `above` starts on screen. The rows above it were drawn
+    /// where they'll be. A card's rows are all in view, and aren't in the list here, which isn't
+    /// drawn while they're a card's.
+    pub(super) fn on_screen(&self, above: Option<usize>, cx: &App) -> bool {
+        let Some(above) = above.filter(|_| self.rows_scope(cx).is_none()) else {
+            return true;
+        };
+        let view = self.list.viewport_bounds();
+        (self.list.bounds_for_item(above))
+            .is_some_and(|row| row.bottom() > view.top() && row.bottom() < view.bottom())
     }
 
     /// Set moving the folds `seen` building the rows that opened or shut since they were last
@@ -318,22 +332,9 @@ impl Navigator {
             self.folds.stop_all();
             return false;
         }
-        // Where the rows above them were drawn, which is where they'll be. A card's rows are
-        // all in view, and aren't in the list here, which isn't drawn while they're a card's.
-        let in_card = self.rows_scope(cx).is_some();
-        let list = &self.list;
-        let view = list.viewport_bounds();
-        let on_screen = |above: Option<usize>| {
-            in_card
-                || above.is_none_or(|ix| {
-                    (list.bounds_for_item(ix)).is_some_and(|row| {
-                        row.bottom() > view.top() && row.bottom() < view.bottom()
-                    })
-                })
-        };
         let mut started = false;
         for (fold, open, above) in folds_changed(&mut self.folds_seen, seen) {
-            if on_screen(*above) {
+            if self.on_screen(*above, cx) {
                 self.folds.start(fold.clone(), *open, cx);
                 started = true;
             }
