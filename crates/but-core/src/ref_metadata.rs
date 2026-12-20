@@ -1201,21 +1201,31 @@ pub enum LocalTrackingBranchMatch {
 /// Find local branches whose configured upstream is `remote_ref`, without checking their tips.
 /// Of several, the one named as the branch on the remote is picked, as branches made from the
 /// remote branch, like with `git worktree add -b <name> origin/main`, track it too.
-/// Repository and upstream-configuration errors propagate independently of the match result.
+/// Repository and upstream-configuration errors propagate independently of the match result, but
+/// a branch that can't be read only matters if it tracks `remote_ref`.
 pub fn find_local_tracking_branch(
     remote_ref: &FullNameRef,
     repo: &gix::Repository,
 ) -> Result<LocalTrackingBranchMatch> {
     let references = repo.references()?;
-    let mut first = None;
-    let mut second = None;
-    for reference in references.local_branches()? {
-        let reference = reference?;
-        let local_ref = reference.name();
+    let tracks_remote_ref = |local_ref: &FullNameRef| -> Result<bool> {
         let upstream = repo
             .branch_remote_tracking_ref_name(local_ref, gix::remote::Direction::Fetch)
             .transpose()?;
-        if upstream.as_ref().map(AsRef::as_ref) != Some(remote_ref) {
+        Ok(upstream.as_ref().map(AsRef::as_ref) == Some(remote_ref))
+    };
+    let mut tracking = Vec::new();
+    let mut unreadable = None;
+    for reference in references.local_branches()? {
+        let reference = match reference {
+            Ok(reference) => reference,
+            Err(err) => {
+                unreadable = Some(err);
+                continue;
+            }
+        };
+        let local_ref = reference.name();
+        if !tracks_remote_ref(local_ref)? {
             continue;
         }
         let ref_on_remote = repo
@@ -1226,14 +1236,33 @@ pub fn find_local_tracking_branch(
         if named_as_on_remote {
             return Ok(LocalTrackingBranchMatch::Unique(local_ref));
         }
-        if first.is_none() {
-            first = Some(local_ref);
-        } else if second.is_none() {
-            second = Some(local_ref);
+        tracking.push(local_ref);
+    }
+    if let Some(err) = unreadable {
+        // Fail if it's one that tracks `remote_ref`, also if `git pack-refs` only moved it meanwhile.
+        let config = repo.config_snapshot();
+        let sections = config.plumbing().sections_by_name("branch");
+        for name in sections.into_iter().flatten() {
+            let Some(name) = name.header().subsection_name() else {
+                continue;
+            };
+            let Ok(name) = gix::refs::Category::LocalBranch.to_full_name(name) else {
+                continue;
+            };
+            let is_listed =
+                (tracking.iter()).any(|listed| listed.as_local_full_name_ref() == name.as_ref());
+            if !is_listed
+                && tracks_remote_ref(name.as_ref())?
+                && (crate::branch::has_loose_file(repo, name.as_ref())
+                    || repo.try_find_reference(&name)?.is_some())
+            {
+                return Err(err.into());
+            }
         }
     }
 
-    Ok(match (first, second) {
+    let mut tracking = tracking.into_iter();
+    Ok(match (tracking.next(), tracking.next()) {
         (Some(first), Some(second)) => LocalTrackingBranchMatch::Ambiguous { first, second },
         (Some(name), None) => LocalTrackingBranchMatch::Unique(name),
         (None, _) => LocalTrackingBranchMatch::None,

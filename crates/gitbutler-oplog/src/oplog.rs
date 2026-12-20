@@ -1297,6 +1297,7 @@ fn restore_snapshot(
 ) -> Result<gix::ObjectId> {
     // Use a separate repo without caching so we are sure the 'has commit' checks pick up all changes.
     let repo = ctx.repo.get()?;
+    but_core::branch::ensure_all_readable(&repo)?;
     let snapshot_commit = repo.find_commit(snapshot_commit_id)?;
     let gix_repo = ctx.clone_repo_for_merging()?;
     let workdir_tree_id = get_workdir_tree(None, snapshot_commit_id, &gix_repo)?;

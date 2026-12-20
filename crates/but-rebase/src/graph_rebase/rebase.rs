@@ -1,7 +1,11 @@
-use std::{collections::HashMap, fmt::Write as _};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::Write as _,
+};
 
 use anyhow::{Context, Result, bail};
-use but_core::RefMetadata;
+use but_core::{RefMetadata, commit::padding::is_padding_by_message};
+use but_graph::workspace::commit::is_managed_workspace_by_message;
 use gix::refs::transaction::{PreviousValue, RefEdit};
 use petgraph::{algo::toposort, visit::EdgeRef};
 
@@ -204,6 +208,27 @@ impl<'ws, 'graph, M: RefMetadata> Editor<'ws, 'graph, M> {
         }
 
         history.add_revision(graph_mapping);
+
+        let kept: HashSet<_> = (output_graph.node_weights())
+            .filter_map(|step| match step {
+                Step::Pick(pick) => Some(pick.id),
+                _ => None,
+            })
+            .collect();
+        // Adding a commit replaces the workspace commit, too, and padding is never among the picks.
+        let is_our_own = |id| {
+            (self.repo.find_commit(id)).is_ok_and(|commit| {
+                (commit.message_raw()).is_ok_and(|message| {
+                    is_managed_workspace_by_message(message) || is_padding_by_message(message)
+                })
+            })
+        };
+        let graph = &self.workspace.graph;
+        if (graph.segments().flat_map(|sid| &graph[sid].commits))
+            .any(|commit| !kept.contains(&commit.id) && !is_our_own(commit.id))
+        {
+            but_core::branch::ensure_all_readable(&self.repo)?;
+        }
 
         Ok(SuccessfulRebase {
             repo: self.repo,

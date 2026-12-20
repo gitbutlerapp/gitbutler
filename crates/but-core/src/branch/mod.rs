@@ -80,6 +80,37 @@ pub fn is_technical_branch_name(identity: &bstr::BStr) -> bool {
         || identity.starts_with(b"gitbutler/rename-backup/")
 }
 
+/// Fail if a local branch can't be read. To call before commits are replaced or dropped: the graph
+/// leaves such a branch out, so if it's on one of them, it would stay behind.
+pub fn ensure_all_readable(repo: &gix::Repository) -> anyhow::Result<()> {
+    for branch in repo.references()?.local_branches()? {
+        match branch {
+            // `git pack-refs` moved it meanwhile.
+            Err(err) if err.is_not_found() => {}
+            Err(err) => but_error::bail_precondition!(
+                "Can't change existing commits while a branch can't be read, as it may contain \
+                 them: {:#}",
+                anyhow::Error::from(err)
+            ),
+            Ok(_) => {}
+        }
+    }
+    Ok(())
+}
+
+/// Whether the reference `name` has a file of its own, readable or not. A lookup by name can't tell,
+/// as on Windows it takes a file it isn't allowed to read for none.
+pub fn has_loose_file(repo: &gix::Repository, name: &gix::refs::FullNameRef) -> bool {
+    let mut path = repo.common_dir().to_owned();
+    if let Some(namespace) = &repo.refs.namespace {
+        let Ok(namespace) = namespace.to_path() else {
+            return false;
+        };
+        path.push(namespace);
+    }
+    gix::path::from_bstr(name.as_bstr()).is_ok_and(|name| path.join(name).is_file())
+}
+
 /// A way to safely delete branches, which is only the case it's checked out nowhere.
 pub mod safe_delete;
 

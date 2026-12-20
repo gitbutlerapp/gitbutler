@@ -655,6 +655,8 @@ fn validate_branch_landing(
             scan.conflicted.join(", "),
         );
     }
+    // It would stop the rebase of the remaining branches, which only comes once this landed.
+    but_core::branch::ensure_all_readable(&*ctx.repo.get()?)?;
     Ok(scan.lower_segments)
 }
 

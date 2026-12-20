@@ -265,6 +265,8 @@ pub(crate) fn enter_edit_mode(
     };
 
     ensure_stack_in_workspace(ctx, stack_id)?;
+    // Leaving it with changes to the commit would fail otherwise.
+    but_core::branch::ensure_all_readable(repo)?;
 
     // Fail before writing anything if the index is already locked, as checkout would only
     // notice after refs and HEAD were moved. The probe is released so checkout can take it.

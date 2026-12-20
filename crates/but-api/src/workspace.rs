@@ -461,15 +461,18 @@ fn fetch_lock(gitdir: &std::path::Path) -> std::sync::Arc<std::sync::Mutex<()>> 
     std::sync::Arc::clone(map.entry(gitdir.to_owned()).or_default())
 }
 
-/// Reconcile branch-order metadata against the current local branch refs.
+/// Reconcile branch-order metadata against the current local branch refs, unless one of them can't
+/// be read, as that one isn't missing.
 pub(crate) fn prune_missing_branch_stack_order(ctx: &but_ctx::Context) -> anyhow::Result<()> {
     let local_branch_refs = {
         let repo = ctx.repo.get()?;
         repo.references()?
             .prefixed("refs/heads/")?
-            .filter_map(Result::ok)
-            .map(|reference| reference.name().to_owned())
-            .collect::<Vec<_>>()
+            .map(|reference| reference.map(|reference| reference.name().to_owned()))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let Ok(local_branch_refs) = local_branch_refs else {
+        return Ok(());
     };
     ctx.meta()?
         .remove_missing_branch_stack_order_references(&local_branch_refs)?;

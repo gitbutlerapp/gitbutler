@@ -204,19 +204,24 @@ mod util {
         env
     }
 
-    /// Create a conflicted edit-mode session by integrating upstream and entering `resolve`.
-    pub fn enter_edit_mode_with_conflicted_commit() -> Sandbox {
-        let env = sandbox_with_conflicted_commit();
-        let status = status_json(&env);
+    /// The CLI id of the conflicted commit of [`sandbox_with_conflicted_commit`].
+    pub fn conflicted_commit_cli_id(env: &Sandbox) -> String {
+        let status = status_json(env);
         let branch = find_branch(&status, "A");
-        let conflicted_commit_cli_id = branch["commits"]
+        branch["commits"]
             .as_array()
             .expect("branch commits should be an array")
             .iter()
             .find(|commit| commit["conflicted"].as_bool() == Some(true))
             .and_then(|commit| commit["cliId"].as_str())
-            .expect("should find conflicted commit cli id");
+            .expect("should find conflicted commit cli id")
+            .to_owned()
+    }
 
+    /// Create a conflicted edit-mode session by integrating upstream and entering `resolve`.
+    pub fn enter_edit_mode_with_conflicted_commit() -> Sandbox {
+        let env = sandbox_with_conflicted_commit();
+        let conflicted_commit_cli_id = conflicted_commit_cli_id(&env);
         env.file("uncommitted.txt", "uncommitted work\n");
         env.but(format!("resolve {conflicted_commit_cli_id}"))
             .assert()
