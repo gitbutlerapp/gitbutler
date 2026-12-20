@@ -318,12 +318,10 @@ impl SettingsView {
             )
         });
         row.with_below(
-            v_flex()
+            div()
                 .pt(dp(4.))
-                .gap(dp(16.))
                 .child(
-                    v_flex()
-                        .gap(dp(8.))
+                    div()
                         .child(
                             ui::field_leading(
                                 &self.theme_search,
@@ -334,13 +332,13 @@ impl SettingsView {
                             )
                             .w_full(),
                         )
-                        .child(chips),
+                        .child(chips.mt(dp(8.))),
                 )
                 .when(cards.is_empty(), |el| {
-                    el.child(muted("No themes match", theme))
+                    el.child(muted("No themes match", theme).mt(dp(16.)))
                 })
-                .child(grid(cards))
-                .children(more.map(|more| h_flex().child(more))),
+                .child(grid(cards).mt(dp(16.)))
+                .children(more.map(|more| h_flex().mt(dp(16.)).child(more))),
         )
     }
 
@@ -409,7 +407,7 @@ impl SettingsView {
             None => family.name.clone(),
         };
         let hover = theme.border_hover;
-        let card = v_flex()
+        let card = div()
             .id(SharedString::from(format!("colours-{}", family.name)))
             .role(Role::Button)
             .aria_label(SharedString::from(format!(
@@ -457,7 +455,7 @@ fn selected<'a>(themes: &'a Themes, prefs: &Prefs) -> Vec<&'a Family> {
 }
 
 /// `cards` three to a row, 8 apart, each a third of the width.
-fn grid(cards: Vec<AnyElement>) -> impl IntoElement {
+fn grid(cards: Vec<AnyElement>) -> Div {
     let mut rows = Vec::new();
     let mut cards = cards.into_iter().peekable();
     while cards.peek().is_some() {
@@ -465,6 +463,7 @@ fn grid(cards: Vec<AnyElement>) -> impl IntoElement {
         let empty = 3 - row.len();
         rows.push(
             h_flex()
+                .when(!rows.is_empty(), |el| el.mt(dp(8.)))
                 .items_start()
                 .gap(dp(8.))
                 .children(
@@ -474,7 +473,7 @@ fn grid(cards: Vec<AnyElement>) -> impl IntoElement {
                 .children((0..empty).map(|_| div().flex_1().min_w_0())),
         );
     }
-    v_flex().gap(dp(8.)).children(rows)
+    div().children(rows)
 }
 
 /// A scheme's shade as the Figma mock's tile: its ground, "Aa" in its text colour and five of its

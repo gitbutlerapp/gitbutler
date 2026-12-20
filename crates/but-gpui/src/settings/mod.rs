@@ -1459,20 +1459,22 @@ impl SettingsView {
 
     /// A card: its heading outside it, then its rows divided by
     /// hairlines.
-    fn render_card(card: Card, theme: &Theme) -> AnyElement {
-        v_flex()
-            .gap(dp(8.))
+    fn render_card(card: Card, theme: &Theme) -> gpui::Div {
+        // Blocks rather than flex columns, down to the rows: one in another is measured again
+        // and again, and Appearance, all of which is laid out on each frame, missed frames.
+        div()
             .children(card.heading.map(|heading| {
                 // In a hair, so it sits in from the card's rounded corner below it.
                 div()
                     .pl(dp(2.))
+                    .pb(dp(8.))
                     .text_12()
                     .semibold()
                     .text_color(theme.subtle_foreground)
                     .child(heading)
             }))
             .child(
-                v_flex()
+                div()
                     .rounded(dp(theme.shape.popup))
                     .border_1()
                     .border_color(theme.border_subtle)
@@ -1491,7 +1493,6 @@ impl SettingsView {
                             .child(footer)
                     })),
             )
-            .into_any_element()
     }
 
     /// One setting: its name over what it does, the control at the end; under a hairline
@@ -1518,11 +1519,10 @@ impl SettingsView {
         });
         let line = align(h_flex().gap(dp(16.)))
             .child(
-                v_flex()
+                div()
                     .flex_1()
                     .min_w_0()
                     .opacity(fade)
-                    .gap(dp(6.))
                     .child(
                         h_flex()
                             .gap(dp(crate::theme::tokens::SPACE_SM))
@@ -1539,6 +1539,7 @@ impl SettingsView {
                     .when(hint, |el| {
                         el.child(
                             div()
+                                .pt(dp(6.))
                                 .text_12()
                                 .body()
                                 .text_color(theme.muted_foreground)
@@ -1556,7 +1557,7 @@ impl SettingsView {
                 el.border_t_1().border_color(theme.border_subtle)
             })
             .children(leading)
-            .child(v_flex().flex_1().min_w_0().child(line).children(below))
+            .child(div().flex_1().min_w_0().child(line).children(below))
             // Over the control, so it doesn't answer the pointer.
             .when(row.disabled, |el| {
                 el.child(div().absolute().inset_0().occlude())
@@ -1803,31 +1804,25 @@ impl Render for SettingsView {
                     .children(app_links),
             )
             .children(projects);
-        let cards = v_flex()
+        let cards = div()
             .id("settings-cards")
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.cards_scroll)
             .child(
-                v_flex()
+                div()
                     .p(dp(16.))
-                    .gap(dp(16.))
                     // At the page's top, scrolling away with it.
                     .child(self.crumbs(searching, cx))
                     .when(empty, |el| {
-                        el.child(muted(
-                            if searching {
-                                "No settings match"
-                            } else {
-                                "Loading…"
-                            },
-                            &theme,
-                        ))
+                        let says = match searching {
+                            true => "No settings match",
+                            false => "Loading…",
+                        };
+                        el.child(muted(says, &theme).mt(dp(16.)))
                     })
                     .children(
-                        cards
-                            .into_iter()
-                            .map(|card| Self::render_card(card, &theme)),
+                        (cards.into_iter()).map(|card| Self::render_card(card, &theme).mt(dp(16.))),
                     ),
             );
         let (content, scroll) = (
