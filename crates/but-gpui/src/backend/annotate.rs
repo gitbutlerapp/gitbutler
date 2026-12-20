@@ -134,7 +134,17 @@ fn aborts_parser(path: &str, text: &str) -> bool {
             let quote = word.chars().next().filter(|c| "\"'`".contains(*c));
             let more = |c: &char| quote.map_or(c.is_alphanumeric() || *c == '_', |q| *c != q);
             let word = word.chars().skip(usize::from(quote.is_some()));
-            word.take(121).take_while(more).count() > 120
+            // A quote that closes a string, as in `when '<<'`, names nothing.
+            let closes = |quote| {
+                let before = text.get(..at).unwrap_or_default();
+                let line = before.rsplit('\n').next().unwrap_or_default();
+                let open = line.chars().fold(None, |open, c| match open {
+                    None => Some(c).filter(|c| "\"'`".contains(*c)),
+                    Some(quote) => open.filter(|_| c != quote),
+                });
+                open == Some(quote)
+            };
+            word.take(121).take_while(more).count() > 120 && !quote.is_some_and(closes)
         }),
         _ => false,
     }
@@ -289,6 +299,7 @@ mod tests {
                 (0..300).map(|n| " ".repeat(n) + "a:\n").collect(),
             ),
             ("page.rb", format!("html <<\"{long}\"\n")),
+            ("page.rb", format!("puts \"it's\" <<'{long}'\n")),
             ("page.rb", format!("html <<~{}\n", "A".repeat(300))),
         ] {
             assert!(aborts_parser(path, &text), "{path} {text:.20}");
@@ -304,6 +315,7 @@ mod tests {
                 (0..120).map(|n| " ".repeat(n) + "a:\n").collect(),
             ),
             ("page.rb", format!("html << \"{long}\"\n")),
+            ("page.rb", format!("when '<<'\n# {long}\nwhen '>>'\n")),
             (
                 "page.rb",
                 format!("html <<~{0}\n{long}\n{0}\n", "A".repeat(120)),
