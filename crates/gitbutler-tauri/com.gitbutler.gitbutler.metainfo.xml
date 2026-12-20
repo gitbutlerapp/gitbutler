@@ -42,6 +42,9 @@
   </screenshots>
 
   <releases>
+    <release version="0.23.7" date="2026-12-21">
+      <url>https://github.com/gitbutlerapp/gitbutler/releases/tag/release%2F0.23.7</url>
+    </release>
     <release version="0.23.6" date="2026-12-17">
       <url>https://github.com/gitbutlerapp/gitbutler/releases/tag/release%2F0.23.6</url>
     </release>
