@@ -1,4 +1,8 @@
-use std::{ffi::OsString, path::PathBuf, process::Stdio};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+    process::Stdio,
+};
 
 use bstr::BStr;
 use tracing::instrument;
@@ -9,10 +13,18 @@ use tracing::instrument;
 pub fn extract_interactive_login_shell_environment() -> Option<Vec<(OsString, OsString)>> {
     // NOTE that `SHELL` isn't usually set on Windows, so this will not usually run there.
     let shell_path: PathBuf = std::env::var_os("SHELL")?.into();
+    login_shell_environment(&shell_path)
+}
+
+fn login_shell_environment(shell_path: &Path) -> Option<Vec<(OsString, OsString)>> {
     let stdout = std::process::Command::try_from(
         // This automatically prevents a Window from popping up on Windows.
         gix::command::prepare(shell_path)
             .args(["-i", "-l", "-c", "env"])
+            // Without this, the `env` of coreutils 9.12 quotes values for a shell to read, and those
+            // quotes would end up in the variables set from its output. It isn't part of the command
+            // as `env` may be an alias in the user's shell.
+            .env("QUOTING_STYLE", "literal")
             .stderr(Stdio::null()),
     )
     .ok()?
@@ -20,7 +32,9 @@ pub fn extract_interactive_login_shell_environment() -> Option<Vec<(OsString, Os
     .ok()?
     .stdout;
 
-    let vars = parse_key_value_pairs(stdout.as_slice());
+    let mut vars = parse_key_value_pairs(stdout.as_slice());
+    // A line starting with `=` is the rest of a value with several lines. Setting it would panic.
+    vars.retain(|(key, _)| !key.is_empty() && key != "QUOTING_STYLE");
     (!vars.is_empty()).then_some(vars)
 }
 
@@ -52,6 +66,21 @@ mod extract_login_shell_command {
     use std::ffi::OsString;
 
     use super::parse_key_value_pairs;
+
+    #[test]
+    #[cfg(unix)]
+    fn values_come_without_the_quotes_of_newer_coreutils() {
+        let shell = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/login-shell-with-quoting-env.sh");
+        assert_eq!(
+            super::login_shell_environment(&shell),
+            Some(osvec([
+                ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/flatpak/bus"),
+                ("LINES", "first"),
+            ])),
+            "the address is usable, and only variables that can be set are returned"
+        );
+    }
 
     #[test]
     fn parse_key_value_pairs_various_inputs() {

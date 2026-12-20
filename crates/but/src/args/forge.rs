@@ -27,9 +27,11 @@ pub mod pr {
             #[clap(value_name = "BRANCH")]
             branch: Option<String>,
             /// Review title and description: the first line is the title, the rest is the
-            /// description. A non-interactive run needs `-m`, `-F`, or `-t`.
+            /// description. Can be supplied any amount of times, each value being appended to the
+            /// preceding ones with a blank line in between. A non-interactive run needs `-m`, `-F`,
+            /// or `-t`.
             #[clap(short = 'm', long = "message", conflicts_with_all = &["file", "default"])]
-            message: Option<String>,
+            message: Option<Vec<String>>,
             /// Read review title and description from `FILE`, or from stdin when `FILE` is `-`.
             /// The first line is the title, the rest is the description.
             #[clap(short = 'F', long = "file", value_name = "FILE", conflicts_with_all = &["message", "default"])]

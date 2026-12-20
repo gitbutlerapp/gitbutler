@@ -148,7 +148,7 @@ pub async fn merge(
     GitLabClient::from_storage(storage, preferred_account)?
         .merge_merge_request(&params)
         .await
-        .context("Faile to merge MR")
+        .context("Failed to merge MR")
 }
 
 pub async fn set_draft_state(

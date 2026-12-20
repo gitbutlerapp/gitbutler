@@ -102,7 +102,7 @@ pub trait ResultMetricsExt<T, E> {
 fn json_pretty_to_stdout(value: &impl serde::Serialize) -> std::io::Result<()> {
     let stdout = std::io::stdout();
     let mut stdout = stdout.lock();
-    json_pretty_to(value, &mut stdout)
+    json_pretty_to(value, &mut stdout).or_else(output_channel::ignore_broken_pipe)
 }
 
 fn json_pretty_to(

@@ -51,6 +51,31 @@ fn pushing_a_worktree_branch_pushes_what_it_rests_on_first() {
 }
 
 #[test]
+fn push_accepts_force_but_not_force_with_lease() {
+    let env = repo_with_unpushed_branch();
+
+    // It would promise a check that isn't made by default.
+    env.but("push branchB --force-with-lease")
+        .assert()
+        .failure()
+        .stderr_eq(str![[r#"
+error: unexpected argument '--force-with-lease' found
+...
+"#]]);
+
+    env.but("push branchB --force")
+        .assert()
+        .success()
+        .stdout_eq(str![[r#"
+
+✓ Push completed successfully
+
+  branchB -> origin/branchB ((new branch) -> 7566fe0)
+
+"#]]);
+}
+
+#[test]
 fn bare_push_includes_worktree_lanes() {
     let env = repo_with_worktree_on_unpushed_branch();
 

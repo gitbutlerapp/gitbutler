@@ -3,7 +3,7 @@ use std::fs;
 use snapbox::IntoData as _;
 
 use crate::{
-    command::util::add_dirty_worktree,
+    command::util::{add_dirty_worktree, but_std_cmd},
     utils::{CommandExt, Sandbox},
 };
 
@@ -483,6 +483,27 @@ Error: Worktree wt-feature is not managed by GitButler
 Hint: Run `but worktree list` to see the worktrees GitButler manages
 
 "#]]);
+}
+
+#[test]
+fn json_output_may_be_cut_short_by_its_reader() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+    env.file("new.txt", "content\n");
+
+    let (reader, writer) = std::io::pipe().unwrap();
+    // As `head` does once it has read enough.
+    drop(reader);
+    let output = but_std_cmd(&env, "diff --json")
+        .env_remove("BUT_OUTPUT_FORMAT")
+        .stdout(writer)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "a reader that stops early isn't a failure: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]

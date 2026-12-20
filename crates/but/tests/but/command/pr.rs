@@ -110,6 +110,23 @@ Error: No authenticated forge users found.
 "#]]);
 }
 
+#[test]
+fn new_joins_several_messages() {
+    let env = sandbox();
+    env.invoke_git("remote set-url origin https://github.com/o/r.git");
+
+    // An empty message has no title, so getting as far as the account check means the other counts.
+    for messages in ["-m '' -m title", "-m title -m ''"] {
+        env.but(format!("pr new A {messages}"))
+            .assert()
+            .failure()
+            .stderr_eq(snapbox::str![[r#"
+Error: No authenticated forge users found.
+...
+"#]]);
+    }
+}
+
 fn sandbox() -> Sandbox {
     let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
     env.setup_metadata(&["A"]);

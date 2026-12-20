@@ -7,7 +7,15 @@ pub struct Command {
     pub branch_id: Option<String>,
     /// Force push even if it's not fast-forward. Always on; the flag is kept for
     /// compatibility.
-    #[clap(long, short = 'f', default_value_t = true, hide = true)]
+    // Not an alias for `--force-with-lease`, which in Git refuses to overwrite commits that
+    // weren't fetched yet. A push here only does with the project's force push protection on.
+    #[clap(
+        long,
+        short = 'f',
+        alias = "force",
+        default_value_t = true,
+        hide = true
+    )]
     pub with_force: bool,
     /// Skip force push protection checks
     #[clap(long, short = 's')]

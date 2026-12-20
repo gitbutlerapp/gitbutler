@@ -1483,7 +1483,7 @@ async fn dispatch_subcommand(
         } => {
             let message = match file {
                 Some(file) => Some(file.read_non_empty(&args.current_dir)?),
-                None => message,
+                None => message.map(|parts| parts.join("\n\n")),
             };
             let status_after = args.status_after;
             out.begin_status_after(status_after);
@@ -1637,7 +1637,7 @@ async fn dispatch_subcommand(
                     let draft = top_level_draft || draft;
                     let message_content = match &file {
                         Some(file) => Some(file.read(&args.current_dir)?),
-                        None => message.clone(),
+                        None => message.map(|parts| parts.join("\n\n")),
                     };
                     // Parse early to fail fast on invalid content
                     let review_message = match message_content {

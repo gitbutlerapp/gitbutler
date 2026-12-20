@@ -189,7 +189,7 @@ Amend uncommitted changes into the commits they belong to
 ### but reword <TARGET>
 Edit the commit message of the specified commit
 - `<TARGET>` Commit ID to edit, branch ID to rename, or anonymous branch ID to name
-- `-m, --message <MESSAGE>` The new commit message or branch name. Without it or -F, a terminal opens the editor and a non-interactive run fails
+- `-m, --message <MESSAGE>` The new commit message or branch name. A message can be supplied any amount of times, each value being appended to the preceding ones with a blank line in between. Without it or -F, a terminal opens the editor and a non-interactive run fails
 - `-F, --file <FILE>` Read the new commit message or branch name from FILE, or from stdin when FILE is -
 - `-f, --fix-formatting` Format the existing commit message to 72-char line wrapping without opening an editor
 
@@ -252,7 +252,7 @@ Commands for creating and managing reviews on a forge, e.g. GitHub PRs or GitLab
 ### but pr new [BRANCH]
 Create a new review for a branch, force-pushing it first
 - `[BRANCH]` The branch to create a review for. Without it, a terminal prompts for one (or confirms when only one branch lacks a review); a non-interactive run needs it
-- `-m, --message <MESSAGE>` Review title and description: the first line is the title, the rest is the description. A non-interactive run needs -m, -F, or -t
+- `-m, --message <MESSAGE>` Review title and description: the first line is the title, the rest is the description. Can be supplied any amount of times, each value being appended to the preceding ones with a blank line in between. A non-interactive run needs -m, -F, or -t
 - `-F, --file <FILE>` Read review title and description from FILE, or from stdin when FILE is -. The first line is the title, the rest is the description
 - `-s, --skip-force-push-protection` Skip force push protection checks
 - `--no-hooks` Bypass pre-push hooks
