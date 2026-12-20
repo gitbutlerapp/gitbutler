@@ -144,11 +144,17 @@ impl GitHubClient {
         let url = format!("{}/user", self.base_url);
         let response = self.client.get(&url).send().await?;
 
-        if !response.status().is_success() {
-            return Err(HttpStatusError {
-                status: response.status(),
-            }
-            .into());
+        let status = response.status();
+        if !status.is_success() {
+            let status = HttpStatusError { status };
+            // Only GitHub's own words: a proxy on the way answers with a web page.
+            let said = response.json::<serde_json::Value>().await.ok();
+            return Err(
+                match said.as_ref().and_then(|said| said["message"].as_str()) {
+                    Some(reason) => anyhow::Error::msg(reason.to_owned()).context(status),
+                    None => status.into(),
+                },
+            );
         }
 
         let user: User = response.json().await?;
@@ -2340,6 +2346,35 @@ mod tests {
             GitHubUser::from(user).is_bot,
             "the REST api reports the type as `Bot`, capitalized"
         );
+    }
+
+    #[tokio::test]
+    async fn a_refused_token_comes_with_githubs_reason_but_no_web_page() {
+        for (body, said) in [
+            (
+                r#"{"message":"Sorry. Your account was suspended.","status":"403"}"#,
+                "HTTP 403 Forbidden: Sorry. Your account was suspended.",
+            ),
+            ("<html>blocked</html>", "HTTP 403 Forbidden"),
+        ] {
+            let (base_url, server) = serve(vec![("GET /user ", "403 Forbidden", body)]);
+            let client = GitHubClient {
+                client: reqwest::Client::new(),
+                base_url,
+            };
+            let err = client.get_authenticated().await.expect_err("refused");
+            server.join().unwrap();
+            assert_eq!(
+                format!("{err:#}"),
+                said,
+                "GitHub's own reason shows when it gives one"
+            );
+            assert_eq!(
+                err.downcast_ref::<HttpStatusError>().map(|err| err.status),
+                Some(reqwest::StatusCode::FORBIDDEN),
+                "callers still tell a refusal from other failures"
+            );
+        }
     }
 
     #[test]

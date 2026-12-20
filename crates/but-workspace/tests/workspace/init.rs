@@ -287,6 +287,13 @@ fn returns_none_for_several_branches_without_a_remote() -> anyhow::Result<()> {
         None,
         "without main or master, picking among several branches is left to the user"
     );
+
+    std::fs::write(repo.git_dir().join("refs/heads/trunk"), "")?;
+    assert_eq!(
+        inferred_target(&repo)?,
+        None,
+        "one that can't be read doesn't make the other the only one"
+    );
     Ok(())
 }
 

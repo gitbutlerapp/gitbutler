@@ -64,12 +64,38 @@ pub(crate) fn graph(
     target_commit_id: Option<gix::ObjectId>,
     commits_limit: Option<usize>,
 ) -> Result<WorkspaceGraph> {
+    let workspace_ref_name: &FullNameRef = WORKSPACE_REF_NAME.try_into()?;
+    let workspace_metadata = overlay_meta.workspace_opt(workspace_ref_name)?;
     let (workspace_commit, local_tip_to_remote_tips, mut oid_to_refs, ref_to_oid) = {
         let mut workspace_commit = None;
         let mut local_tip_to_remote_tips = HashMap::<gix::ObjectId, Vec<gix::ObjectId>>::new();
         let mut oid_to_refs = HashMap::<gix::ObjectId, Vec<FullName>>::new();
         let mut ref_to_oid = BTreeMap::<FullName, gix::ObjectId>::new();
-        for reference in overlay_repo.references_with_prefix("refs/heads/")? {
+        // Without one of these, a change to the commits below it would leave it on its old ones, or
+        // stop halfway.
+        let needed_branches = || -> Result<Vec<FullName>> {
+            let mut needed: Vec<_> = (workspace_metadata.iter())
+                .flat_map(|workspace| &workspace.stacks)
+                .filter(|stack| stack.is_in_workspace())
+                .flat_map(|stack| stack.branches.iter().map(|branch| branch.ref_name.clone()))
+                .collect();
+            let checked_out = head_ref.map(ToOwned::to_owned);
+            for name in checked_out
+                .into_iter()
+                .chain(overlay_repo.checked_out_branches()?)
+            {
+                needed.extend(
+                    overlay_meta
+                        .branch_stack_order(name.as_ref())?
+                        .into_iter()
+                        .flatten(),
+                );
+                needed.push(name);
+            }
+            needed.push(target_ref.to_owned());
+            Ok(needed)
+        };
+        for reference in overlay_repo.references_with_prefix("refs/heads/", needed_branches)? {
             let Some(id) = reference.try_id() else {
                 continue;
             };
@@ -84,7 +110,12 @@ pub(crate) fn graph(
             ref_to_oid.insert(full_name.clone(), id.detach());
             oid_to_refs.entry(id.detach()).or_default().push(full_name);
         }
-        for reference in overlay_repo.references_with_prefix("refs/remotes/")? {
+        for reference in overlay_repo.references_with_prefix("refs/remotes/", || {
+            Ok(target_upstream_ref
+                .map(ToOwned::to_owned)
+                .into_iter()
+                .collect())
+        })? {
             let Some(id) = reference.try_id() else {
                 continue;
             };
@@ -105,7 +136,9 @@ pub(crate) fn graph(
             oid_to_refs.entry(id.detach()).or_default().push(full_name);
         }
         if collect_tags {
-            for mut reference in overlay_repo.references_with_prefix("refs/tags/")? {
+            for mut reference in
+                overlay_repo.references_with_prefix("refs/tags/", || Ok(Vec::new()))?
+            {
                 let Ok(commit) = reference.peel_to_commit() else {
                     continue;
                 };
@@ -126,7 +159,6 @@ pub(crate) fn graph(
         branches: NonEmpty<FullName>,
         tip: gix::ObjectId,
     }
-    let workspace_ref_name: &FullNameRef = WORKSPACE_REF_NAME.try_into()?;
     let (mut workspace_stacks, other_stacks, unstacked_workspace_branches) = {
         let live_stack = |branches: Vec<FullName>| {
             let branches = NonEmpty::collect(
@@ -142,7 +174,7 @@ pub(crate) fn graph(
         let mut other_stacks = Vec::<Stack>::new();
         let mut unstacked_workspace_branches = BTreeSet::<FullName>::new();
         if ref_to_oid.contains_key(workspace_ref_name)
-            && let Some(workspace_metadata) = overlay_meta.workspace_opt(workspace_ref_name)?
+            && let Some(workspace_metadata) = workspace_metadata
         {
             for stack in workspace_metadata.stacks {
                 let in_workspace = stack.is_in_workspace();

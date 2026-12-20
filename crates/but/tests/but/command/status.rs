@@ -2355,3 +2355,88 @@ Hint: run `but commit` to create the initial commit
 
 "#]]);
 }
+
+#[test]
+fn single_branch_status_refuses_a_damaged_branch_of_the_stack_even_after_a_fetch() {
+    let env = Sandbox::open_with_default_settings("single-branch-mode");
+    env.but("branch new low").assert().success();
+    env.file("low", "low\n");
+    env.but("commit -m low").assert().success();
+    env.but("branch new top --above low").assert().success();
+    env.file("top", "top\n");
+    env.but("commit -m top").assert().success();
+
+    let low = env.invoke_git("rev-parse low");
+    env.file(".git/refs/heads/low", "");
+    // Git refuses to fetch with a damaged branch, and the order of the stack has to outlast that.
+    env.but("fetch").assert().failure();
+    env.but("status")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: The reference at "refs/heads/low" could not be decoded[..]
+
+Caused by:
+    Reference content could not be parsed[..]
+
+"#]]);
+
+    env.file(".git/refs/heads/low", format!("{low}\n"));
+    env.but("status")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+╭┄ @ [uncommitted] (no changes)
+┊
+┊╭┄ to [top] [HEAD]
+┊●   xur top
+┊│
+┊├┄ lo [low]
+┊●   mrr low
+├╯
+┊
+┴ b1540e5 (common base, main, origin/main) 2000-01-02 M
+
+Hint: run `but help` for all commands
+
+"#]]);
+}
+
+#[test]
+fn a_damaged_branch_only_blocks_changes_to_existing_commits() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+    env.setup_metadata(&["A", "B"]);
+    env.file(".git/refs/heads/damaged", "");
+    env.but("status").assert().success();
+    env.file("new", "new\n");
+    env.but("commit -b A -m new").assert().success();
+
+    let refs = env.invoke_git("show-ref --heads -- A B main");
+    let refused = snapbox::str![[r#"
+Error: Can't change existing commits while a branch can't be read, as it may contain them: The reference at "refs/heads/damaged" could not be decoded[..]
+
+"#]];
+    for command in ["reword 9477ae7 -m again", "discard B", "undo"] {
+        (env.but(command).assert())
+            .failure()
+            .stderr_eq(refused.clone());
+        assert_eq!(
+            env.invoke_git("show-ref --heads -- A B main"),
+            refs,
+            "`{command}` leaves every branch where it was"
+        );
+    }
+
+    // The same if the damaged branch is the only one on the commit to drop.
+    env.invoke_git("switch --detach B");
+    env.invoke_git("branch -D B");
+    let tip = env.invoke_git("rev-parse --short HEAD");
+    (env.but("discard").arg(&tip).assert())
+        .failure()
+        .stderr_eq(refused);
+    assert_eq!(
+        env.invoke_git("rev-parse --short HEAD"),
+        tip,
+        "the commit HEAD is on stays"
+    );
+}

@@ -67,14 +67,13 @@ pub fn infer_default_target_ref(repo: &gix::Repository) -> Result<Option<LocalRe
 }
 
 /// The repository's only local branch, not counting GitButler's own under `gitbutler/`, if it
-/// resolves to a commit.
+/// resolves to a commit. One that can't be read counts as another branch.
 fn only_local_branch(repo: &gix::Repository) -> Result<Option<LocalRefName>> {
     let references = repo.references()?;
-    let mut branches = references
-        .local_branches()?
-        .filter_map(Result::ok)
-        .filter(|branch| !branch.name().shorten().starts_with(b"gitbutler/"));
-    let (Some(mut branch), None) = (branches.next(), branches.next()) else {
+    let mut branches = references.local_branches()?.filter(|branch| {
+        !(branch.as_ref()).is_ok_and(|branch| branch.name().shorten().starts_with(b"gitbutler/"))
+    });
+    let (Some(Ok(mut branch)), None) = (branches.next(), branches.next()) else {
         return Ok(None);
     };
     if branch.peel_to_commit().is_err() {

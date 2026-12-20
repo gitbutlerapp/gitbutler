@@ -301,7 +301,16 @@ impl Journal {
         let to = match self.rename_aside(from, aside) {
             Ok(to) => to,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(err) => return Err(err).with_context(|| format!("moving {from:?} aside")),
+            Err(err) => {
+                let in_use = cfg!(windows) && err.raw_os_error() == Some(32); // ERROR_SHARING_VIOLATION
+                return Err(err).with_context(|| match in_use {
+                    true => format!(
+                        "Another program is using \"{}\". Close it there, then try again",
+                        from.display()
+                    ),
+                    false => format!("moving {from:?} aside"),
+                });
+            }
         };
         self.steps.push(Step::MovedAside {
             from: from.to_owned(),

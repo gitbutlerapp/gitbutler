@@ -3,7 +3,7 @@ use snapbox::{IntoData as _, str};
 
 use super::util::enter_edit_mode_with_conflicted_commit;
 use crate::{
-    command::util::sandbox_with_conflicted_commit,
+    command::util::{conflicted_commit_cli_id, sandbox_with_conflicted_commit},
     utils::{CommandExt, Sandbox},
 };
 
@@ -45,6 +45,25 @@ No conflicted commits remain.
 "#]]);
 
     assert_eq!(current_branch_name(&env), "gitbutler/workspace");
+}
+
+#[test]
+fn resolve_is_refused_before_it_starts_if_a_branch_is_damaged() {
+    let env = sandbox_with_conflicted_commit();
+    let commit = conflicted_commit_cli_id(&env);
+    env.file(".git/refs/heads/damaged", "");
+    (env.but("resolve").arg(&commit).assert())
+        .failure()
+        .stderr_eq(str![[r#"
+...
+[..]The reference at "refs/heads/damaged" could not be decoded[..]
+...
+"#]]);
+    assert_eq!(
+        current_branch_name(&env),
+        "gitbutler/workspace",
+        "it didn't start, so the workspace stays checked out"
+    );
 }
 
 #[test]

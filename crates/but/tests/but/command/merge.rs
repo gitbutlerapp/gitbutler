@@ -1358,3 +1358,34 @@ fn status_json(env: &Sandbox) -> serde_json::Value {
         .clone();
     serde_json::from_str(&String::from_utf8_lossy(&stdout)).unwrap()
 }
+
+/// The branches that stay applied are rebased after the target moved, so what would stop that has to
+/// stop the merge first.
+#[test]
+fn merge_into_a_local_target_is_refused_before_it_moves_if_a_branch_is_damaged() {
+    let env = Sandbox::open_with_default_settings("merge-gb-local-two-branches");
+    env.invoke_git("remote remove gb-local");
+    env.but("config target main").assert().success();
+    env.but("switch --workspace").assert().success();
+    for name in ["first", "second"] {
+        env.but(format!("branch new {name}")).assert().success();
+        env.file(name, "content");
+        env.but(format!("commit -b {name} -m {name}"))
+            .assert()
+            .success();
+    }
+    env.file(".git/refs/heads/damaged", "");
+    let main = env.invoke_git("rev-parse main");
+
+    (env.but("merge first --yes").assert())
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Can't change existing commits while a branch can't be read, as it may contain them: The reference at "refs/heads/damaged" could not be decoded[..]
+
+"#]]);
+    assert_eq!(
+        env.invoke_git("rev-parse main"),
+        main,
+        "the target stays where it was"
+    );
+}

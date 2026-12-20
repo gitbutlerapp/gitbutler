@@ -5,7 +5,7 @@ use std::{
 
 use anyhow::bail;
 use but_core::{RefMetadata, ref_metadata};
-use gix::{prelude::ReferenceExt, refs::Target};
+use gix::{prelude::ReferenceExt, refs::Target, utils::str::precompose_path};
 
 use crate::{
     Worktree, WorktreeKind,
@@ -159,6 +159,20 @@ pub(crate) struct OverlayRepo<'repo> {
     dropped_references: BTreeSet<gix::refs::FullName>,
 }
 
+/// Whether reading the file of the reference `name` caused `err`, or `None` if it names no file.
+fn is_about(err: &gix::Error, name: &gix::refs::FullName) -> Option<bool> {
+    let path = match err.metadata().find_map(|values| values.get("path")) {
+        Some(gix::error::MetadataValue::Path(path)) => path,
+        _ => {
+            let err = err.downcast_any_ref::<gix::refs::file::find::ReferenceDecode>()?;
+            &err.relative_path
+        }
+    };
+    let name = gix::path::from_bstr(name.as_bstr()).ok()?;
+    // macOS may have decomposed the name of the file.
+    Some(precompose_path(path.into()).ends_with(precompose_path(name)))
+}
+
 /// Note that functions with `'repo` in their return value technically leak the bare repo, and it's
 /// up to us to ensure it's not actually used directly, or only such that the in-memory feature isn't bypassed.
 impl<'repo> OverlayRepo<'repo> {
@@ -182,14 +196,66 @@ impl<'repo> OverlayRepo<'repo> {
     /// The references whose names start with `prefix`, sorted by name, as the overlay sees them:
     /// without those it drops, with those it overrides in place of the repository's, and with
     /// those it adds where the repository has none of that name.
+    ///
+    /// Like in Git, a reference that can't be read is left out. Only if it may be one of `needed`,
+    /// which is only called then, is that an error.
     pub fn references_with_prefix(
         &self,
         prefix: &str,
+        needed: impl FnOnce() -> anyhow::Result<Vec<gix::refs::FullName>>,
     ) -> anyhow::Result<Vec<gix::Reference<'repo>>> {
         let mut by_name = BTreeMap::new();
-        for reference in self.inner.references()?.prefixed(prefix)? {
-            let reference = reference.map_err(|err| anyhow::anyhow!(err))?;
-            by_name.insert(reference.name().to_owned(), reference);
+        let mut unreadable = Vec::new();
+        // TODO(gix): use `references().prefixed()` once past 0.91, which reads the packed ones first
+        // and then misses those that `git pack-refs` moves there meanwhile.
+        for reference in (self.inner.refs).loose_iter_prefixed(prefix.try_into()?)? {
+            match reference {
+                Ok(reference) => {
+                    by_name.insert(reference.name.clone(), reference.attach(self.inner));
+                }
+                Err(err) if err.is_not_found() => {}
+                Err(err) => unreadable.push(err),
+            }
+        }
+        if let Some(packed) = self.inner.refs.cached_packed_buffer()? {
+            let namespace = self.inner.refs.namespace.as_ref();
+            let packed_prefix = match namespace {
+                Some(namespace) => namespace.clone().into_namespaced_prefix(prefix.try_into()?),
+                None => prefix.into(),
+            };
+            for reference in packed.iter_prefixed(packed_prefix)? {
+                match reference.map(gix::refs::Reference::from) {
+                    Ok(mut reference) => {
+                        if let Some(namespace) = namespace {
+                            reference.strip_namespace(namespace);
+                        }
+                        // A file of the same name that can't be read makes this one outdated.
+                        if (unreadable.iter())
+                            .any(|err| is_about(err, &reference.name) == Some(true))
+                            && but_core::branch::has_loose_file(self.inner, reference.name.as_ref())
+                        {
+                            continue;
+                        }
+                        by_name
+                            .entry(reference.name.clone())
+                            .or_insert_with(|| reference.attach(self.inner));
+                    }
+                    Err(err) => unreadable.push(err),
+                }
+            }
+        }
+        if !unreadable.is_empty() {
+            let needed = needed()?;
+            for err in unreadable {
+                if (needed.iter()).any(|name| is_about(&err, name).unwrap_or(true)) {
+                    return Err(err.into());
+                }
+                tracing::warn!(?err, "Leaving out a reference that can't be read");
+            }
+            // It can also be there under a name that differs in case.
+            for name in needed {
+                self.inner.try_find_reference(&name)?;
+            }
         }
         let has_prefix = |name: &gix::refs::FullName| name.as_bstr().starts_with(prefix.as_bytes());
         for (name, reference) in &self.nonoverriding_references {
@@ -231,6 +297,19 @@ impl<'repo> OverlayRepo<'repo> {
                 Err(err)
             }
         })?)
+    }
+
+    /// The branches checked out in any worktree, also if they can't be read.
+    pub fn checked_out_branches(&self) -> anyhow::Result<Vec<gix::refs::FullName>> {
+        let linked = (self.inner.worktrees()?.into_iter())
+            .filter_map(|proxy| proxy.into_repo_with_possibly_inaccessible_worktree().ok());
+        Ok(std::iter::once(self.inner.main_repo()?)
+            .chain(linked)
+            .filter_map(|repo| match repo.find_reference("HEAD").ok()?.target() {
+                gix::refs::TargetRef::Symbolic(name) => Some(name.to_owned()),
+                gix::refs::TargetRef::Object(_) => None,
+            })
+            .collect())
     }
 
     pub fn config_snapshot(&self) -> gix::config::Snapshot<'repo> {
@@ -445,5 +524,89 @@ where
             return Ok(Some(branches.clone()));
         }
         self.inner.branch_stack_order(ref_name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use super::OverlayRepo;
+
+    fn list(repo: &gix::Repository, prefix: &str) -> anyhow::Result<Vec<String>> {
+        let overlay = OverlayRepo {
+            inner: repo,
+            nonoverriding_references: BTreeMap::new(),
+            overriding_references: BTreeMap::new(),
+            dropped_references: BTreeSet::new(),
+        };
+        let listed = overlay.references_with_prefix(prefix, || Ok(Vec::new()))?;
+        let names = listed.iter().map(|it| it.name().as_bstr().to_string());
+        Ok(names.collect())
+    }
+
+    #[test]
+    fn packed_references_go_by_their_full_name() -> anyhow::Result<()> {
+        let tmp = but_testsupport::gix_testtools::scripted_fixture_writable("scenarios.sh")
+            .map_err(anyhow::Error::from_boxed)?;
+        let mut repo = but_testsupport::open_repo(&tmp.path().join("history-below-target"))?;
+        but_testsupport::invoke_bash(
+            "git update-ref refs/remotes/healthy/main HEAD
+             git update-ref refs/namespaces/ns/refs/remotes/healthy/main HEAD
+             git update-ref refs/namespaces/ns/refs/remotes/only/here HEAD
+             git pack-refs --all
+             mkdir -p .git/refs/remotes/mirror/refs/remotes/healthy
+             touch .git/refs/remotes/mirror/refs/remotes/healthy/main",
+            &repo,
+        );
+        assert!(
+            list(&repo, "refs/remotes/")?.contains(&"refs/remotes/healthy/main".into()),
+            "a damaged one whose name ends with it is another"
+        );
+
+        repo.refs.namespace = Some(gix::refs::namespace::expand("ns")?);
+        assert_eq!(
+            list(&repo, "refs/remotes/")?,
+            ["refs/remotes/healthy/main", "refs/remotes/only/here"],
+            "only the namespace's packed ones show, without it in their names"
+        );
+        let dir = repo
+            .git_dir()
+            .join("refs/namespaces/ns/refs/remotes/healthy");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("main"), "")?;
+        assert_eq!(
+            list(&repo, "refs/remotes/")?,
+            ["refs/remotes/only/here"],
+            "a file that can't be read outdates what's packed"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn packing_references_meanwhile_loses_none() -> anyhow::Result<()> {
+        let tmp = but_testsupport::gix_testtools::scripted_fixture_writable("scenarios.sh")
+            .map_err(anyhow::Error::from_boxed)?;
+        let repo = but_testsupport::open_repo(&tmp.path().join("history-below-target"))?;
+        let tip = repo.head_id()?.to_string();
+        for _ in 0..10 {
+            for n in 0..400 {
+                let dir = repo.git_dir().join(format!("refs/heads/many/{}", n % 10));
+                std::fs::create_dir_all(&dir)?;
+                std::fs::write(dir.join(n.to_string()), &tip)?;
+            }
+            let mut pack = but_testsupport::git(&repo)
+                .args(["pack-refs", "--all"])
+                .spawn()?;
+            while pack.try_wait()?.is_none() {
+                assert_eq!(
+                    list(&repo, "refs/heads/many/")?.len(),
+                    400,
+                    "none goes missing while they move"
+                );
+            }
+            assert!(pack.wait()?.success(), "`git pack-refs` moved them all");
+        }
+        Ok(())
     }
 }

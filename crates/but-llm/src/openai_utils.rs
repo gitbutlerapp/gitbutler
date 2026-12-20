@@ -27,6 +27,25 @@ fn readable(err: OpenAIError) -> anyhow::Error {
         error: String,
     }
     let body = match &err {
+        OpenAIError::Reqwest(sent) if sent.is_connect() => {
+            let host = sent.url().and_then(|url| url.host_str());
+            let mut cause: &(dyn std::error::Error + 'static) = sent;
+            while let Some(source) = cause.source() {
+                cause = source;
+            }
+            let mut said = format!(
+                "Couldn't connect to the AI provider at {}: {cause}.",
+                host.unwrap_or("its address")
+            );
+            // As with Ollama or LM Studio while it's closed.
+            if (cause.downcast_ref::<std::io::Error>())
+                .is_some_and(|err| err.kind() == std::io::ErrorKind::ConnectionRefused)
+            {
+                said.push_str(" Check that it's running, and your proxy if you use one.");
+            }
+            let said = but_error::Context::new(said).with_code(but_error::Code::PreconditionFailed);
+            return anyhow::Error::new(err).context(said);
+        }
         OpenAIError::JSONDeserialize(_, body) => body,
         // A server error's body is kept as it came, whatever it is.
         OpenAIError::ApiError(said) => &said.message,
@@ -37,7 +56,8 @@ fn readable(err: OpenAIError) -> anyhow::Error {
     }
     if crate::is_web_page(body) {
         return anyhow::anyhow!(
-            "The AI provider answered with a web page, not as an API. Check its address."
+            "The AI provider answered with a web page, not as an API. A firewall may have \
+             blocked the request, or the provider's address may be wrong."
         );
     }
     err.into()
@@ -287,6 +307,23 @@ mod tests {
             "The AI provider answered: 401 Unauthorized",
             "the proxy's reason, not a decoding error"
         );
+    }
+
+    #[test]
+    fn a_provider_out_of_reach_says_why() -> anyhow::Result<()> {
+        let runtime = tokio::runtime::Runtime::new()?;
+        let client = reqwest::Client::builder().no_proxy().build()?;
+        let unused = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+        let refused = runtime
+            .block_on(client.get(format!("http://{unused}")).send())
+            .expect_err("nothing answers there");
+        let closed = super::readable(refused.into()).to_string();
+        assert!(
+            closed.starts_with("Couldn't connect to the AI provider at 127.0.0.1: ")
+                && closed.contains(" Check that it's running"),
+            "a refused connection names the host and asks to check it's running: {closed}"
+        );
+        Ok(())
     }
 
     #[test]

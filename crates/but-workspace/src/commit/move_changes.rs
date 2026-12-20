@@ -1,5 +1,6 @@
 use anyhow::{Result, bail};
 use but_core::{DiffSpec, RefMetadata, RepositoryExt};
+use but_error::bail_precondition;
 use but_rebase::{
     commit::DateMode,
     graph_rebase::{Editor, Selector, SuccessfulRebase, ToCommitSelector},
@@ -52,6 +53,8 @@ pub fn move_changes_between_commits<'ws, 'meta, M: RefMetadata>(
         });
     }
 
+    let destination_was_conflicted = destination_commit.attach(editor.repo()).is_conflicted();
+
     // Step 1: Get the source commit and its tree
     let source_tree_id = {
         let source_commit = source_commit.clone().attach(editor.repo());
@@ -88,7 +91,14 @@ pub fn move_changes_between_commits<'ws, 'meta, M: RefMetadata>(
     let destination_tree_id = {
         let rebased_destination_commit = rebased_destination_commit.clone().attach(editor.repo());
         if rebased_destination_commit.is_conflicted() {
-            bail!("Destination commit must not be conflicted")
+            if destination_was_conflicted {
+                bail_precondition!(
+                    "The commit to move changes into has conflicts. Resolve them first."
+                )
+            }
+            bail_precondition!(
+                "The changes conflict with the destination commit, so they can't move into it"
+            )
         }
         rebased_destination_commit.tree
     };
@@ -105,7 +115,7 @@ pub fn move_changes_between_commits<'ws, 'meta, M: RefMetadata>(
         )?;
 
         if merge_result.has_unresolved_conflicts(conflict_kind) {
-            but_error::bail_precondition!(
+            bail_precondition!(
                 "The changes conflict with the destination commit, so they can't move into it"
             );
         }

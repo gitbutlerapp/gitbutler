@@ -957,6 +957,42 @@ mod project_meta {
     }
 
     #[test]
+    fn tracking_lookup_with_a_damaged_branch() -> anyhow::Result<()> {
+        let (mut repo, _tmp) = but_testsupport::writable_scenario("project-target-metadata");
+        std::fs::write(repo.git_dir().join("refs/heads/a-damaged"), "")?;
+        let lookup = |repo: &gix::Repository| {
+            but_core::ref_metadata::find_local_tracking_branch(
+                "refs/remotes/origin/trunk".try_into()?,
+                repo,
+            )
+        };
+        let main = but_core::ref_metadata::LocalTrackingBranchMatch::Unique(LocalRefName::new(
+            "refs/heads/main".try_into()?,
+        )?);
+        assert_eq!(lookup(&repo)?, main, "the damaged one tracks nothing");
+
+        let track = |repo: &mut gix::Repository, name: &str| -> anyhow::Result<()> {
+            let mut config = repo.config_snapshot_mut();
+            config.set_raw_value(format!("branch.{name}.remote").as_str(), "origin")?;
+            config.set_raw_value(format!("branch.{name}.merge").as_str(), "refs/heads/trunk")?;
+            Ok(())
+        };
+        track(&mut repo, "deleted")?;
+        lookup(&repo).expect("it has no file that could be damaged");
+        let mut renamed_in_case = repo.clone();
+        track(&mut renamed_in_case, "MAIN")?;
+        if let Ok(found) = lookup(&renamed_in_case) {
+            assert_eq!(
+                found, main,
+                "a file system that ignores case finds MAIN too"
+            );
+        }
+        track(&mut repo, "a-damaged")?;
+        lookup(&repo).expect_err("without it, main would seem the only one");
+        Ok(())
+    }
+
+    #[test]
     fn resolve_local_target_accepts_local_name_without_lookup() -> anyhow::Result<()> {
         let repo = repo()?;
         let name: &gix::refs::FullNameRef = "refs/heads/not-created".try_into()?;
