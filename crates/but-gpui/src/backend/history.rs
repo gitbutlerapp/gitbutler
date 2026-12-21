@@ -850,7 +850,8 @@ fn moved_since(ctx: &but_ctx::Context, after: i64, spans: &[(i64, i64)]) -> Resu
 /// `spans`, when the app's own operations wrote files.
 fn written_since(ctx: &but_ctx::Context, after: i64, spans: &[(i64, i64)]) -> Result<Vec<String>> {
     let repo = ctx.repo.get()?;
-    Ok((super::own_changes(&repo)?.changes.iter())
+    let changes = super::own_changes(&repo, &super::LinkedRoots::new())?;
+    Ok((changes.changes.iter())
         .filter(|change| {
             let metadata = super::metadata(&repo, change.path.as_bstr());
             metadata.as_ref().and_then(super::millis).is_some_and(|at| {

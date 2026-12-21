@@ -78,10 +78,13 @@ impl WorktreeInfo {
 /// repositories built on the same database - which is what makes it usable as the
 /// source repository of a worktree-sourced commit or amend.
 pub fn open_worktree_repo(repo: &gix::Repository, name: &BStr) -> anyhow::Result<gix::Repository> {
+    // Gix joins the id onto the worktrees directory. Only accept a single directory name.
+    let id = gix::path::from_bstr(name)?;
+    if id.file_name() != Some(id.as_os_str()) {
+        bail!("Worktree {name} does not exist");
+    }
     let proxy = repo
-        .worktrees()?
-        .into_iter()
-        .find(|proxy| proxy.id().is_ok_and(|id| id == name))
+        .worktree_proxy_by_id(name)?
         .with_context(|| format!("Worktree {name} does not exist"))?;
     proxy.into_repo().map_err(Into::into)
 }
