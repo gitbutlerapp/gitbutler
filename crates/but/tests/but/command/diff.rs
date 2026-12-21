@@ -132,20 +132,22 @@ fn path_prefix() {
         .success()
         .stdout_eq(snapbox::str![[r#"
 ──────────────────╮
- up:2 A a/b/c.txt │
+ up:4 A a/b/c.txt │
 ──────────────────╯
 
 @@ -1,0 +1,1 @@
 ───────────────
   ┊ 1 │ +content of c
+/ No newline at end of file
 
 ──────────────────╮
- oz:8 A a/b/d.txt │
+ oz:0 A a/b/d.txt │
 ──────────────────╯
 
 @@ -1,0 +1,1 @@
 ───────────────
   ┊ 1 │ +content of d
+/ No newline at end of file
 
 "#]]);
 }
@@ -636,12 +638,13 @@ Created commit xnw on new branch 'a-branch-1'
         .success()
         .stdout_eq(snapbox::str![[r#"
 ────────────────────────╮
- x:x:2 A .gitattributes │
+ x:x:8 A .gitattributes │
 ────────────────────────╯
 
 @@ -1,0 +1,1 @@
 ───────────────
   ┊ 1 │ +*.png diff=png
+/ No newline at end of file
 
 ────────────────╮
  x:t A file.png │

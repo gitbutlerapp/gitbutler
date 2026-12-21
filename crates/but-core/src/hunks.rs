@@ -134,7 +134,7 @@ fn line_nums_from_hunk(diff: &BString, old_start: u32, new_start: u32) -> (Vec<u
                 line_nums_removed_old.push(old_line_num);
                 old_line_num += 1;
             }
-            b'@' => {
+            b'@' | b'\\' => {
                 continue;
             }
             // Context lines (' ') and anything else are treated as unchanged.

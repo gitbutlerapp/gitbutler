@@ -97,7 +97,7 @@
     <text x="250 258 266 274 282 290 298 306 314 322 330 338" y="204" style="fill:#CCCCCC;">origin/main)</text>
     <text x="354 362 370 378 386 394 402" y="204" style="fill:#CCCCCC;opacity:0.75;">2000-01</text>
     <text x="410" y="204" style="fill:#555555;">│</text>
-    <text x="426 434 442 450 458" y="204" style="fill:#0000AA;">x:q:d</text>
+    <text x="426 434 442 450 458" y="204" style="fill:#0000AA;">x:q:5</text>
     <text x="474" y="204" style="fill:#AA5500;">M</text>
     <text x="490 498 506 514" y="204" style="fill:#CCCCCC;">file</text>
     <text x="530" y="204" style="fill:#555555;">│</text>

@@ -1,5 +1,23 @@
-import { codeContentToTokens } from "$lib/utils/diffParsing";
+import { codeContentToTokens, parseHunk, SectionType } from "$lib/utils/diffParsing";
 import { describe, expect, test } from "vitest";
+
+test("parseHunk preserves line numbers around a missing newline and strips CRLF for display", () => {
+	const patch = "@@ -1,2 +1,2 @@\n same\r\n-last\n\\ No newline at end of file\n+last\r\n";
+	expect(parseHunk(patch).contentSections).toEqual([
+		{
+			sectionType: SectionType.Context,
+			lines: [{ beforeLineNumber: 1, afterLineNumber: 1, content: "same" }],
+		},
+		{
+			sectionType: SectionType.RemovedLines,
+			lines: [{ beforeLineNumber: 2, content: "last" }],
+		},
+		{
+			sectionType: SectionType.AddedLines,
+			lines: [{ afterLineNumber: 2, content: "last" }],
+		},
+	]);
+});
 
 describe.concurrent("codeContentToTokens", () => {
 	test("returns one token array per line", () => {

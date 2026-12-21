@@ -102,7 +102,7 @@
     <text x="410" y="312" style="fill:#555555;">│</text>
     <text x="410 418 426 434 442 450 458 466 474 482 490 498 506 514 522" y="330" style="fill:#555555;">│─────────────╮</text>
     <text x="410" y="348" style="fill:#555555;">│</text>
-    <text x="426 434 442 450 458" y="348" style="fill:#0000AA;">t:k:c</text>
+    <text x="426 434 442 450 458" y="348" style="fill:#0000AA;">t:k:0</text>
     <text x="474" y="348" style="fill:#00AA00;">A</text>
     <text x="490 498 506" y="348" style="fill:#CCCCCC;">one</text>
     <text x="522" y="348" style="fill:#555555;">│</text>

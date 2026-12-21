@@ -1192,7 +1192,7 @@ fn amend_uncommitted_hunks_into_commits() {
 3 ┊ 4 │  line
 
 ─────────────╮
- qs:d M file │
+ qs:5 M file │
 ─────────────╯
 
 @@ -7,4 +8,4 @@
@@ -1202,6 +1202,7 @@ fn amend_uncommitted_hunks_into_commits() {
  9 ┊ 10 │  line
 10 ┊    │ -line
    ┊ 11 │ +bottom
+/ No newline at end of file
 
 "#]]);
 
@@ -1218,7 +1219,7 @@ Amended nky
         .success()
         .stdout_eq(snapbox::str![[r#"
 ─────────────╮
- qs:d M file │
+ qs:5 M file │
 ─────────────╯
 
 @@ -8,4 +8,4 @@
@@ -1228,6 +1229,7 @@ Amended nky
 10 ┊ 10 │  line
 11 ┊    │ -line
    ┊ 11 │ +bottom
+/ No newline at end of file
 
 "#]]);
 }
@@ -2593,7 +2595,7 @@ Hint: run `but help` for all commands
 3 ┊ 4 │  three
 
 ──────────────╮
- s:q:8 M file │
+ s:q:e M file │
 ──────────────╯
 
 @@ -5,3 +6,4 @@
@@ -2602,6 +2604,7 @@ Hint: run `but help` for all commands
 6 ┊  7 │  six
 7 ┊  8 │  seven
   ┊  9 │ +end
+/ No newline at end of file
 
 "#]]);
 
@@ -2619,7 +2622,7 @@ Amended knw
         .success()
         .stdout_eq(snapbox::str![[r#"
 ──────────────╮
- s:q:8 M file │
+ s:q:e M file │
 ──────────────╯
 
 @@ -6,3 +6,4 @@
@@ -2628,6 +2631,7 @@ Amended knw
 7 ┊  7 │  six
 8 ┊  8 │  seven
   ┊  9 │ +end
+/ No newline at end of file
 
 "#]]);
 
@@ -2653,7 +2657,7 @@ Amended knw
 
 "#]]);
 
-    env.but("squash szk:q:8 -t @").assert().success();
+    env.but("squash szk:q:e -t @").assert().success();
 
     // "end" is now uncommitted and no longer in its source commit.
     env.but("diff")
@@ -2661,7 +2665,7 @@ Amended knw
         .success()
         .stdout_eq(snapbox::str![[r#"
 ─────────────╮
- qs:8 M file │
+ qs:e M file │
 ─────────────╯
 
 @@ -6,3 +6,4 @@
@@ -2670,6 +2674,7 @@ Amended knw
 7 ┊  7 │  six
 8 ┊  8 │  seven
   ┊  9 │ +end
+/ No newline at end of file
 
 "#]]);
     env.but("diff szk")
@@ -2730,7 +2735,7 @@ Hint: run `but help` for all commands
 3 ┊ 4 │  three
 
 ──────────────╮
- s:q:8 M file │
+ s:q:e M file │
 ──────────────╯
 
 @@ -5,3 +6,4 @@
@@ -2739,6 +2744,7 @@ Hint: run `but help` for all commands
 6 ┊  7 │  six
 7 ┊  8 │  seven
   ┊  9 │ +end
+/ No newline at end of file
 
 "#]]);
 
@@ -2750,7 +2756,7 @@ Hint: run `but help` for all commands
         .success()
         .stdout_eq(snapbox::str![[r#"
 ──────────────╮
- k:q:0 A file │
+ k:q:7 A file │
 ──────────────╯
 
 @@ -1,0 +1,9 @@
@@ -2764,12 +2770,13 @@ Hint: run `but help` for all commands
   ┊  7 │ +six
   ┊  8 │ +seven
   ┊  9 │ +end
+/ No newline at end of file
 
 "#]]);
 
     // hunk order
     env.but("undo").assert().success();
-    env.but("squash szk:q:3 szk:q:8 -t knw").assert().success();
+    env.but("squash szk:q:3 szk:q:e -t knw").assert().success();
     let output_hunk_order = env.but("diff knw").output().unwrap();
     assert_eq!(
         output_hunk_order, output_entire_file,
@@ -2778,7 +2785,7 @@ Hint: run `but help` for all commands
 
     // reverse hunk order
     env.but("undo").assert().success();
-    env.but("squash szk:q:8 szk:q:3 -t knw").assert().success();
+    env.but("squash szk:q:e szk:q:3 -t knw").assert().success();
     let output_reverse_hunk_order = env.but("diff knw").output().unwrap();
 
     assert_eq!(
@@ -2788,7 +2795,7 @@ Hint: run `but help` for all commands
 
     // repeated hunks
     env.but("undo").assert().success();
-    env.but("squash szk:q:8 szk:q:3 szk:q:8 -t knw")
+    env.but("squash szk:q:e szk:q:3 szk:q:e -t knw")
         .assert()
         .success();
     let output_repeated_hunks = env.but("diff knw").output().unwrap();
@@ -2800,7 +2807,7 @@ Hint: run `but help` for all commands
 
     // hunk then file
     env.but("undo").assert().success();
-    env.but("squash szk:q:8 szk:q -t knw").assert().success();
+    env.but("squash szk:q:e szk:q -t knw").assert().success();
     let output_hunk_then_file = env.but("diff knw").output().unwrap();
 
     assert_eq!(
@@ -2810,7 +2817,7 @@ Hint: run `but help` for all commands
 
     // file then hunk
     env.but("undo").assert().success();
-    env.but("squash szk:q szk:q:8 -t knw").assert().success();
+    env.but("squash szk:q szk:q:e -t knw").assert().success();
     let output_file_then_hunk = env.but("diff knw").output().unwrap();
 
     assert_eq!(
@@ -2997,7 +3004,7 @@ Hint: run `but help` for all commands
         .success()
         .stdout_eq(snapbox::str![[r#"
 ─────────────────────╮
- x:s:b R renamed.txt │
+ x:s:4 R renamed.txt │
 ─────────────────────╯
 
 @@ -1,3 +1,4 @@
@@ -3006,10 +3013,11 @@ Hint: run `but help` for all commands
 2 ┊ 2 │  two
 3 ┊ 3 │  three
   ┊ 4 │ +new line
+/ No newline at end of file
 
 "#]]);
 
-    env.but("squash xyk:s:b -t kzy -u").assert().success();
+    env.but("squash xyk:s:4 -t kzy -u").assert().success();
     env.but("status -f")
         .assert()
         .success()

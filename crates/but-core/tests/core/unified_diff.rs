@@ -3,6 +3,65 @@ use gix::object::tree::EntryKind;
 use snapbox::prelude::*;
 
 #[test]
+fn line_ending_changes_are_selectable_and_preserve_each_side() -> anyhow::Result<()> {
+    let repo =
+        crate::diff::worktree_changes::repo("added-modified-in-worktree")?.with_object_memory();
+    let state = |data: &[u8]| -> anyhow::Result<ChangeState> {
+        Ok(ChangeState {
+            id: repo.write_blob(data)?.detach(),
+            kind: EntryKind::Blob,
+        })
+    };
+    for (old, new, body) in [
+        (
+            "line",
+            "line\n",
+            "-line\n\\ No newline at end of file\n+line\n",
+        ),
+        (
+            "line\n",
+            "line",
+            "-line\n+line\n\\ No newline at end of file\n",
+        ),
+        ("line\r\n", "line\n", "-line\r\n+line\n"),
+    ] {
+        let patch = UnifiedPatch::compute(
+            &repo,
+            "file".into(),
+            None,
+            state(new.as_bytes())?,
+            state(old.as_bytes())?,
+            0,
+        )?;
+        let [hunk] = &extract_patch(patch)[..] else {
+            panic!("an ending-only change is one selectable hunk");
+        };
+        assert_eq!(
+            hunk.diff.as_slice(),
+            format!("@@ -1,1 +1,1 @@\n{body}").as_bytes(),
+            "the hunk preserves each side's ending"
+        );
+        let header = hunk.into();
+        let single = but_core::SingleHunk {
+            hunk_header: Some(header),
+            path: "file".into(),
+            diff: Some(hunk.diff.clone()),
+        };
+        assert_eq!(
+            single.line_nums(),
+            Some((vec![1], vec![1])),
+            "the marker takes no line number"
+        );
+        assert_eq!(
+            but_core::apply_hunks(old.into(), new.into(), &[header])?,
+            new,
+            "selecting the hunk applies the exact line ending"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn file_added_in_worktree() -> anyhow::Result<()> {
     let repo = crate::diff::worktree_changes::repo("added-modified-in-worktree")?;
     let actual = extract_patch(UnifiedPatch::compute(
@@ -275,11 +334,14 @@ fn symlink_modified_in_worktree() -> anyhow::Result<()> {
 [
     DiffHunk("@@ -1,1 +1,1 @@
     -target-to-be-changed
+    \ No newline at end of file
     +changed-target
+    \ No newline at end of file
     "),
 ]
 
 "#]]
+        .raw()
     );
     Ok(())
 }

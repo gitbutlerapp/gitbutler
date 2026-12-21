@@ -154,7 +154,7 @@ fn open_uncommitted_hunk() {
 3 ┊ 4 │  some
 
 ────────────────────────────────╮
- rn:4 M file-with-additions.txt │
+ rn:b M file-with-additions.txt │
 ────────────────────────────────╯
 
 @@ -7,3 +8,4 @@
@@ -163,6 +163,7 @@ fn open_uncommitted_hunk() {
  8 ┊  9 │  added
  9 ┊ 10 │  lines
    ┊ 11 │ +new last
+/ No newline at end of file
 
 ────────────────────────────────╮
  rw:b M file-with-deletions.txt │
@@ -213,7 +214,7 @@ fn open_uncommitted_hunk() {
 filepath='/[..]/file-with-additions.txt' line_number='1'
 
 "#]]);
-    env.but("_open rn:4 -p echo ")
+    env.but("_open rn:b -p echo ")
         .assert()
         .success()
         .stdout_eq(snapbox::str![[r#"
@@ -247,11 +248,11 @@ filepath='/[..]/file-with-mixed.txt' line_number='2'
 fn cannot_open_hunk_with_multiple_sources() {
     let env = setup_multi_hunk_uncommitted_changes("file.txt");
 
-    env.but("_open file.txt uv:4 -p echo")
+    env.but("_open file.txt uv:b -p echo")
         .assert()
         .failure()
         .stderr_eq(snapbox::str![[r#"
-Error: Only entire files can be opened when multiple sources are provided; 'uv:4' is a hunk
+Error: Only entire files can be opened when multiple sources are provided; 'uv:b' is a hunk
 
 "#]]);
 }
@@ -276,7 +277,7 @@ Hint: run `but diff` to see uncommitted changes and `but commit -b <branch> -m "
 
 "#]]);
 
-    env.but("_open pv:4 -p echo")
+    env.but("_open pv:b -p echo")
         .assert()
         .success()
         .stdout_eq(snapbox::str![[r#"
@@ -331,7 +332,7 @@ fn open_committed_hunks() {
 filepath='/[..]/file' line_number='1'
 
 "#]]);
-    env.but("_open szk:q:8 -p echo")
+    env.but("_open szk:q:e -p echo")
         .assert()
         .success()
         .stdout_eq(snapbox::str![[r#"
@@ -449,7 +450,7 @@ Test Program - Open File: filepath='/[..]/file with some $meta; cat A > new-file
 3 ┊ 4 │  some
 
 ─────────────────────────────────────────────────────────────────────╮
- pv:4 M file with some $meta; cat A > new-file.txt; spaces in it.txt │
+ pv:b M file with some $meta; cat A > new-file.txt; spaces in it.txt │
 ─────────────────────────────────────────────────────────────────────╯
 
 @@ -7,3 +8,4 @@
@@ -458,10 +459,11 @@ Test Program - Open File: filepath='/[..]/file with some $meta; cat A > new-file
  8 ┊  9 │  added
  9 ┊ 10 │  lines
    ┊ 11 │ +new last
+/ No newline at end of file
 
 "#]]);
 
-    env.but("_open pv:4 -p test-program ").assert().success().stdout_eq(snapbox::str![[r#"
+    env.but("_open pv:b -p test-program ").assert().success().stdout_eq(snapbox::str![[r#"
 Test Program - Open File At Line: line_number='11' filepath='/[..]/file with some $meta; cat A > new-file.txt; spaces in it.txt'
 
 "#]]);
@@ -553,7 +555,7 @@ Hint: run `but diff` to see uncommitted changes and `but commit -b <branch> -m "
 3 ┊ 4 │  some
 
 ─────────────────╮
- uv:4 M file.txt │
+ uv:b M file.txt │
 ─────────────────╯
 
 @@ -7,3 +8,4 @@
@@ -562,6 +564,7 @@ Hint: run `but diff` to see uncommitted changes and `but commit -b <branch> -m "
  8 ┊  9 │  added
  9 ┊ 10 │  lines
    ┊ 11 │ +new last
+/ No newline at end of file
 
 "#]]);
 
@@ -573,7 +576,7 @@ Hint: run `but diff` to see uncommitted changes and `but commit -b <branch> -m "
 /[..]/file.txt
 
 "#]]);
-    env.but("_open uv:4 -p test-program-no-args")
+    env.but("_open uv:b -p test-program-no-args")
         .assert()
         .success()
         .stdout_eq(snapbox::str![[r#"
@@ -589,7 +592,7 @@ Hint: run `but diff` to see uncommitted changes and `but commit -b <branch> -m "
 filepath='/[..]/file.txt'
 
 "#]]);
-    env.but("_open uv:4 -p test-program-only-open-args")
+    env.but("_open uv:b -p test-program-only-open-args")
         .assert()
         .success()
         .stdout_eq(snapbox::str![[r#"
@@ -605,7 +608,7 @@ filepath='/[..]/file.txt'
 /[..]/file.txt
 
 "#]]);
-    env.but("_open uv:4 -p test-program-only-open-at-args")
+    env.but("_open uv:b -p test-program-only-open-at-args")
         .assert()
         .success()
         .stdout_eq(snapbox::str![[r#"
@@ -926,7 +929,7 @@ Hint: run `but diff` to see uncommitted changes and `but commit -b <branch> -m "
 3 ┊ 4 │  some
 
 ─────────────────╮
- uv:4 M file.txt │
+ uv:b M file.txt │
 ─────────────────╯
 
 @@ -7,3 +8,4 @@
@@ -935,6 +938,7 @@ Hint: run `but diff` to see uncommitted changes and `but commit -b <branch> -m "
  8 ┊  9 │  added
  9 ┊ 10 │  lines
    ┊ 11 │ +new last
+/ No newline at end of file
 
 "#]]);
     env.but("diff zon")
@@ -1014,7 +1018,7 @@ Hint: run `but diff` to see uncommitted changes and `but commit -b <branch> -m "
 [..]://open?path=[..]&t=[..]&new_window=0&to=uncommitted&file=file.txt&line=1
 
 "#]]);
-    env.but("_open uv:4 --gui --dry-run")
+    env.but("_open uv:b --gui --dry-run")
         .assert()
         .success()
         .stdout_eq(snapbox::str![[r#"

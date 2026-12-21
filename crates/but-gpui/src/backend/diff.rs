@@ -1002,10 +1002,8 @@ fn scope_sides(filter: &gix::diff::blob::Platform) -> Option<(String, String)> {
     })
 }
 
-/// `hunk`'s patch as git prints it, each line as its side has it, ending and all: the diff
-/// engine reads lines without their endings, so its own text ends every line with a bare
-/// newline. A line without one is marked "\ No newline at end of file", which `git apply`
-/// needs, and an unchanged line whose ending changed is said as a change, as git says it.
+/// `hunk`'s patch in the original bytes for `git apply`, before the diff engine converts
+/// any detected encoding to UTF-8 for display.
 /// `None` if a side lacks a line the hunk numbers, or has one that isn't UTF-8, which no
 /// patch on the clipboard can match.
 fn raw_patch(hunk: &Hunk, old: &mut SideLines, new: &mut SideLines) -> Option<String> {
@@ -1018,26 +1016,11 @@ fn raw_patch(hunk: &Hunk, old: &mut SideLines, new: &mut SideLines) -> Option<St
         }
         Some(())
     };
-    // The new side of an unchanged line said as a change, which goes after the lines taken out
-    // below it.
-    let mut added = None;
-    for (ix, line) in hunk.lines.iter().enumerate() {
+    for line in &hunk.lines {
         match line.kind {
             LineKind::Removed => push(&mut patch, '-', old.line(line.old?)?)?,
             LineKind::Added => push(&mut patch, '+', new.line(line.new?)?)?,
-            LineKind::Context => {
-                let (before, after) = (old.line(line.old?)?, new.line(line.new?)?);
-                if before == after {
-                    push(&mut patch, ' ', before)?;
-                } else {
-                    push(&mut patch, '-', before)?;
-                    added = Some(after);
-                }
-            }
-        }
-        let removing = (hunk.lines.get(ix + 1)).is_some_and(|next| next.kind == LineKind::Removed);
-        if let Some(after) = added.take_if(|_| !removing) {
-            push(&mut patch, '+', after)?;
+            LineKind::Context => push(&mut patch, ' ', old.line(line.old?)?)?,
         }
     }
     Some(patch)
@@ -1607,13 +1590,14 @@ diff --git a/file b/file
     #[test]
     fn a_copied_diff_applied_writes_the_file_as_changed() {
         but_testsupport::isolated_app_data_dir(|| {
-            // Each file as committed and as changed, around a last line without a newline,
-            // which the diff engine shows unchanged when only its newline changed.
+            // Include files whose final newline is the only change.
             let cases = [
                 ("lines_added_after", "a\nb", "a\nb\nc"),
                 ("lines_added_after_ended", "a\nb", "a\nb\nc\n"),
                 ("newline_added", "x\nd", "y\nd\n"),
                 ("newline_dropped", "x\nd\n", "y\nd"),
+                ("only_newline_added", "x\nd", "x\nd\n"),
+                ("only_newline_dropped", "x\nd\n", "x\nd"),
                 ("last_line_removed", "a\nb\nc", "a\nb"),
                 ("last_line_dropped", "a\nb", "a"),
                 ("bare_line_added", "a\n", "a\nb"),

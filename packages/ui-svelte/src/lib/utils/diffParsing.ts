@@ -4,7 +4,7 @@ import diff_match_patch from "diff-match-patch";
 import type { BrandedId } from "$lib/utils/branding";
 
 export function parseHunk(hunkStr: string): Hunk {
-	const lines = hunkStr.split("\n");
+	const lines = hunkStr.split(/\r?\n/);
 	const headerLine = lines[0];
 	const bodyLines = lines.slice(1);
 
@@ -20,6 +20,7 @@ export function parseHunk(hunkStr: string): Hunk {
 	const lastLineNumberAfter = hunk.newStart + hunk.newLines - 1;
 
 	for (const line of bodyLines) {
+		if (line === "" || line.startsWith("\\")) continue;
 		const type = lineType(line);
 		let lastSection = hunk.contentSections.at(-1);
 		if (!lastSection) {

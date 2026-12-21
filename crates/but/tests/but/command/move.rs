@@ -1086,7 +1086,7 @@ Hint: run `but help` for all commands
         .success()
         .stdout_eq(snapbox::str![[r#"
 ──────────────╮
- w:q:8 M file │
+ w:q:e M file │
 ──────────────╯
 
 @@ -5,3 +5,4 @@
@@ -1095,6 +1095,7 @@ Hint: run `but help` for all commands
 6 ┊ 6 │  six
 7 ┊ 7 │  seven
   ┊ 8 │ +end
+/ No newline at end of file
 
 "#]]);
 }
@@ -2582,7 +2583,7 @@ seven
 3 ┊ 4 │  three
 
 ──────────────╮
- s:q:8 M file │
+ s:q:e M file │
 ──────────────╯
 
 @@ -5,3 +6,4 @@
@@ -2591,6 +2592,7 @@ seven
 6 ┊  7 │  six
 7 ┊  8 │  seven
   ┊  9 │ +end
+/ No newline at end of file
 
 "#]]);
 
@@ -2629,7 +2631,7 @@ Hint: run `but help` for all commands
         .success()
         .stdout_eq(snapbox::str![[r#"
 ──────────────╮
- s:q:8 M file │
+ s:q:e M file │
 ──────────────╯
 
 @@ -6,3 +6,4 @@
@@ -2638,6 +2640,7 @@ Hint: run `but help` for all commands
 7 ┊  7 │  six
 8 ┊  8 │  seven
   ┊  9 │ +end
+/ No newline at end of file
 
 "#]]);
 
@@ -2697,7 +2700,7 @@ seven
 
     // Hunk order.
     env.but("undo").assert().success();
-    env.but("move szk:q:3 szk:q:8 --above szk")
+    env.but("move szk:q:3 szk:q:e --above szk")
         .assert()
         .success();
     assert_eq!(
@@ -2708,7 +2711,7 @@ seven
 
     // Reverse hunk order.
     env.but("undo").assert().success();
-    env.but("move szk:q:8 szk:q:3 --above szk")
+    env.but("move szk:q:e szk:q:3 --above szk")
         .assert()
         .success();
     assert_eq!(
@@ -2719,7 +2722,7 @@ seven
 
     // Repeated hunks.
     env.but("undo").assert().success();
-    env.but("move szk:q:8 szk:q:3 szk:q:8 --above szk")
+    env.but("move szk:q:e szk:q:3 szk:q:e --above szk")
         .assert()
         .success();
     assert_eq!(
@@ -2730,7 +2733,7 @@ seven
 
     // Hunk then file.
     env.but("undo").assert().success();
-    env.but("move szk:q:8 szk:q --above szk").assert().success();
+    env.but("move szk:q:e szk:q --above szk").assert().success();
     assert_eq!(
         commit_trees(&env),
         trees_entire_file,
@@ -2739,7 +2742,7 @@ seven
 
     // File then hunk.
     env.but("undo").assert().success();
-    env.but("move szk:q szk:q:8 --above szk").assert().success();
+    env.but("move szk:q szk:q:e --above szk").assert().success();
     assert_eq!(
         commit_trees(&env),
         trees_entire_file,

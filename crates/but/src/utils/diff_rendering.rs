@@ -1335,7 +1335,7 @@ fn render_unified_patch(
                 new_line += 1;
             } else if line.starts_with(b"-") {
                 old_line += 1;
-            } else {
+            } else if !line.starts_with(b"\\") {
                 old_line += 1;
                 new_line += 1;
             }
@@ -1352,6 +1352,15 @@ fn render_unified_patch(
     let mut i = 0;
     for line in diff.lines_with_terminator() {
         if std::mem::take(&mut first_line) {
+            i += line.len();
+            continue;
+        }
+        if line.starts_with(b"\\") {
+            out.write_selectable_text(
+                id,
+                cli_id.as_ref().map(Arc::clone),
+                Span::styled(line.trim_end().to_str_lossy().into_owned(), theme.hint).into(),
+            )?;
             i += line.len();
             continue;
         }

@@ -253,12 +253,13 @@ fn resolves_committed_hunk() {
         .success()
         .stdout_eq(snapbox::str![[r#"
 ─────────────╮
- qs:7 A file │
+ qs:d A file │
 ─────────────╯
 
 @@ -1,0 +1,1 @@
 ───────────────
   ┊ 1 │ +content
+/ No newline at end of file
 
 "#]]);
 
@@ -270,7 +271,7 @@ Created commit oln on new branch 'a-branch-1'
 
 "#]]);
 
-    env.but("_expand oln:qs:7")
+    env.but("_expand oln:qs:d")
         .assert()
         .success()
         .stdout_eq(snapbox::str![[r#"

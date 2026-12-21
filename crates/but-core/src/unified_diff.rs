@@ -214,13 +214,13 @@ impl UnifiedPatch {
                         Ok(())
                     }
                 }
-                let input = change.patch_input_without_line_terminators();
+                let input = change.patch_input();
                 let diff = gix::diff::blob::diff_with_slider_heuristics(algorithm, &input);
                 let (lines_added, lines_removed) = compute_line_changes(&diff);
                 let hunks = gix::diff::blob::UnifiedDiff::new(
                     &diff,
                     &input,
-                    ConsumeBinaryHunk::new(ProduceDiffHunk::default(), "\n"),
+                    ConsumeBinaryHunk::with_line_terminators(ProduceDiffHunk::default()),
                     ContextSize::symmetrical(context_lines),
                 )
                 .consume()?

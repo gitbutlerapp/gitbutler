@@ -113,6 +113,7 @@ rename to aa-renamed-new-name
 +++ b/file-to-link
 @@ -1,0 +1,1 @@
 +link-target
+\ No newline at end of file
 
 --- a/modified
 +++ b/modified
@@ -124,6 +125,7 @@ rename to aa-renamed-new-name
 
 
 "#]]
+        .raw()
     );
 
     snapbox::assert_data_eq!(
@@ -146,6 +148,7 @@ rename to aa-renamed-new-name
         hunks: [
             DiffHunk("@@ -1,0 +1,1 @@
             +link-target
+            \ No newline at end of file
             "),
         ],
         is_result_of_binary_to_text_conversion: false,
@@ -171,6 +174,7 @@ rename to aa-renamed-new-name
 ]
 
 "#]]
+        .raw()
     );
 
     let changes = but_core::diff::tree_changes_with_line_stats(
@@ -278,6 +282,7 @@ rename to aa-renamed-old-name
 +++ b/file-to-link
 @@ -1,1 +1,0 @@
 -link-target
+\ No newline at end of file
 
 --- a/modified
 +++ b/modified
@@ -289,6 +294,7 @@ rename to aa-renamed-old-name
 
 
 "#]]
+        .raw()
     );
 
     snapbox::assert_data_eq!(
@@ -311,6 +317,7 @@ rename to aa-renamed-old-name
         hunks: [
             DiffHunk("@@ -1,1 +1,0 @@
             -link-target
+            \ No newline at end of file
             "),
         ],
         is_result_of_binary_to_text_conversion: false,
@@ -336,6 +343,7 @@ rename to aa-renamed-old-name
 ]
 
 "#]]
+        .raw()
     );
     Ok(())
 }
@@ -386,6 +394,7 @@ Some(
         hunks: [
             DiffHunk("@@ -1,0 +1,1 @@
             +link-target
+            \ No newline at end of file
             "),
         ],
         is_result_of_binary_to_text_conversion: false,
@@ -395,6 +404,7 @@ Some(
 )
 
 "#]]
+        .raw()
     );
     Ok(())
 }

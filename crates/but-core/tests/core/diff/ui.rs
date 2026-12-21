@@ -635,7 +635,7 @@ fn worktree_changes_unified_diffs_json_example() -> anyhow::Result<()> {
           "oldLines": 0,
           "newStart": 1,
           "newLines": 1,
-          "diff": "@@ -1,0 +1,1 @@\n+link-target\n"
+          "diff": "@@ -1,0 +1,1 @@\n+link-target\n\\ No newline at end of file\n"
         }
       ],
       "isResultOfBinaryToTextConversion": false,
@@ -740,6 +740,7 @@ fn worktree_changes_unified_diffs_json_example() -> anyhow::Result<()> {
   }
 ]
 "#]]
+        .raw()
         .raw()
     );
     Ok(())

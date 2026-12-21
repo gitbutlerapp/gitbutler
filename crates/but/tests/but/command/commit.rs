@@ -825,7 +825,7 @@ editing"#]]
         env.invoke_git("show feature:second"),
         snapbox::str!["original second"]
     );
-    env.but("commit -b feature -m 'remaining changes' qs:2 second")
+    env.but("commit -b feature -m 'remaining changes' qs:0 second")
         .assert()
         .success();
 
@@ -2260,19 +2260,23 @@ fn hunks_within_file_are_not_order_dependent() {
 3 ┊ 4 │  to
 
 ─────────────╮
- qs:2 M file │
+ qs:0 M file │
 ─────────────╯
 
-@@ -6,3 +7,4 @@
+@@ -5,4 +6,5 @@
 ───────────────
+5 ┊  6 │  multiple
 6 ┊  7 │  hunks
 7 ┊  8 │  when
-8 ┊  9 │  editing
+8 ┊    │ -editing
+/ No newline at end of file
+  ┊  9 │ +editing
   ┊ 10 │ +last hunk
+/ No newline at end of file
 
 "#]]);
 
-    env.but("commit --no-message qs:5 qs:2").assert().success();
+    env.but("commit --no-message qs:5 qs:0").assert().success();
 
     env.but("status -f")
         .assert()
@@ -2297,7 +2301,7 @@ Hint: run `but help` for all commands
 
     env.but("undo").assert().success();
 
-    env.but("commit --no-message qs:2 qs:5").assert().success();
+    env.but("commit --no-message qs:0 qs:5").assert().success();
 
     env.but("status -f")
         .assert()
@@ -2350,19 +2354,23 @@ fn overlapping_changes_to_modified_file_are_deduplicated() {
 3 ┊ 4 │  to
 
 ─────────────╮
- qs:2 M file │
+ qs:0 M file │
 ─────────────╯
 
-@@ -6,3 +7,4 @@
+@@ -5,4 +6,5 @@
 ───────────────
+5 ┊  6 │  multiple
 6 ┊  7 │  hunks
 7 ┊  8 │  when
-8 ┊  9 │  editing
+8 ┊    │ -editing
+/ No newline at end of file
+  ┊  9 │ +editing
   ┊ 10 │ +last hunk
+/ No newline at end of file
 
 "#]]);
 
-    env.but("commit --no-message qs:5 qs:2 qs:5")
+    env.but("commit --no-message qs:5 qs:0 qs:5")
         .assert()
         .success();
 
@@ -2567,29 +2575,34 @@ Hint: run `but help` for all commands
         .success()
         .stdout_eq(snapbox::str![[r#"
 ───────────────────────────╮
- w:l:e D dir/to_delete.txt │
+ w:l:0 D dir/to_delete.txt │
 ───────────────────────────╯
 
 @@ -1,1 +1,0 @@
 ───────────────
 1 ┊   │ -second
+/ No newline at end of file
 
 ──────────────────────────╮
- w:n:e M dir/to_empty.txt │
+ w:n:b M dir/to_empty.txt │
 ──────────────────────────╯
 
 @@ -1,1 +1,0 @@
 ───────────────
 1 ┊   │ -third
+/ No newline at end of file
 
 ───────────────────────────╮
- w:x:3 M dir/to_modify.txt │
+ w:x:9 M dir/to_modify.txt │
 ───────────────────────────╯
 
 @@ -1,1 +1,2 @@
 ───────────────
-1 ┊ 1 │  first
+1 ┊   │ -first
+/ No newline at end of file
+  ┊ 1 │ +first
   ┊ 2 │ +new line
+/ No newline at end of file
 
 "#]]);
 }
@@ -2871,19 +2884,20 @@ fn can_overspecify_hunk_id() {
     env.but("diff")
         .assert()
         .success()
-        // Full ID is qs:3c81ccd4449094b2becf2b846fc69cfdfcaa613c
+        // Full ID is qs:a9226938ec3acfd20a50a35660ab6500bbb2a353
         .stdout_eq(snapbox::str![[r#"
 ─────────────╮
- qs:3 A file │
+ qs:a A file │
 ─────────────╯
 
 @@ -1,0 +1,1 @@
 ───────────────
   ┊ 1 │ +hello
+/ No newline at end of file
 
 "#]]);
 
-    env.but("commit -m 'Add file' qs:3c81").assert().success();
+    env.but("commit -m 'Add file' qs:a922").assert().success();
 
     env.but("status -f")
         .assert()

@@ -32,7 +32,7 @@
     <text x="82" y="78" style="fill:#00AA00;">A</text>
     <text x="98 106 114" y="78" style="fill:#CCCCCC;">two</text>
     <text x="410" y="78" style="fill:#555555;">│</text>
-    <text x="426 434 442 450" y="78" style="fill:#0000AA;">or:f</text>
+    <text x="426 434 442 450" y="78" style="fill:#0000AA;">or:4</text>
     <text x="466" y="78" style="fill:#00AA00;">A</text>
     <text x="482 490 498 506 514" y="78" style="fill:#CCCCCC;">three</text>
     <text x="530" y="78" style="fill:#555555;">│</text>
@@ -61,6 +61,13 @@
     <text x="554 562" y="168" style="fill:#CDD6F4;">of</text>
     <text x="578 586 594 602 610" y="168" style="fill:#CDD6F4;">three</text>
     <text x="410" y="186" style="fill:#555555;">│</text>
+    <text x="418" y="186" style="fill:#CCCCCC;opacity:0.75;">/</text>
+    <text x="434 442" y="186" style="fill:#CCCCCC;opacity:0.75;">No</text>
+    <text x="458 466 474 482 490 498 506" y="186" style="fill:#CCCCCC;opacity:0.75;">newline</text>
+    <text x="522 530" y="186" style="fill:#CCCCCC;opacity:0.75;">at</text>
+    <text x="546 554 562" y="186" style="fill:#CCCCCC;opacity:0.75;">end</text>
+    <text x="578 586" y="186" style="fill:#CCCCCC;opacity:0.75;">of</text>
+    <text x="602 610 618 626" y="186" style="fill:#CCCCCC;opacity:0.75;">file</text>
     <text x="410" y="204" style="fill:#555555;">│</text>
     <text x="410" y="222" style="fill:#555555;">│</text>
     <text x="410" y="240" style="fill:#555555;">│</text>

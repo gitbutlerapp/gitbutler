@@ -835,6 +835,7 @@ WorktreeChanges {
             DiffHunk("@@ -1,1 +1,1 @@
             -content
             +does-not-exist
+            \ No newline at end of file
             "),
         ],
         is_result_of_binary_to_text_conversion: false,
@@ -844,6 +845,7 @@ WorktreeChanges {
 ]
 
 "#]]
+        .raw()
     );
     Ok(())
 }
@@ -911,6 +913,7 @@ WorktreeChanges {
             DiffHunk("@@ -1,1 +1,1 @@
             -content
             +does-not-exist
+            \ No newline at end of file
             "),
         ],
         is_result_of_binary_to_text_conversion: false,
@@ -920,6 +923,7 @@ WorktreeChanges {
 ]
 
 "#]]
+        .raw()
     );
     Ok(())
 }
@@ -964,6 +968,7 @@ WorktreeChanges {
         hunks: [
             DiffHunk("@@ -1,1 +1,1 @@
             -target
+            \ No newline at end of file
             +content
             "),
         ],
@@ -974,6 +979,7 @@ WorktreeChanges {
 ]
 
 "#]]
+        .raw()
     );
     Ok(())
 }
@@ -1018,6 +1024,7 @@ WorktreeChanges {
         hunks: [
             DiffHunk("@@ -1,1 +1,1 @@
             -target
+            \ No newline at end of file
             +content
             "),
         ],
@@ -1028,6 +1035,7 @@ WorktreeChanges {
 ]
 
 "#]]
+        .raw()
     );
     Ok(())
 }
@@ -1135,12 +1143,12 @@ fn non_utf8_decoding() -> Result<()> {
         ),
         (
             "windows1252",
-            b"+\x80\xc4\xc0\n".as_slice(),
+            b"+\x80\xc4\xc0\n\\ No newline at end of file\n".as_slice(),
             "without an encoding declaration, these bytes are ambiguous and kept as-is",
         ),
         (
             "windows1252-declared",
-            "+€ÄÀ\n".as_bytes(),
+            "+€ÄÀ\n\\ No newline at end of file\n".as_bytes(),
             "working-tree-encoding in .gitattributes tells Gitoxide to convert the same bytes to UTF-8 before diffing",
         ),
     ];
@@ -1601,9 +1609,12 @@ WorktreeChanges {
         snapbox::str![[r#"
 @@ -1,1 +1,1 @@
 -nonexisting-initial
+\ No newline at end of file
 +nonexisting-wt-change
+\ No newline at end of file
 
 "#]]
+        .raw()
     );
 
     let repo =
