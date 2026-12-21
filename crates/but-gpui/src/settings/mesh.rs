@@ -18,7 +18,7 @@ impl SettingsView {
                 "Approve this machine on the page that opened.".into(),
                 Some(
                     button("mesh-sign-in", "Sign in…")
-                        .busy(Some("Waiting for the browser"))
+                        .waiting(Some("Waiting for the browser"))
                         .into_any_element(),
                 ),
             ),

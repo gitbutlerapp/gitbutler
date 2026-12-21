@@ -1,8 +1,8 @@
 //! Buttons, as but-ui-react's `Button` and `DropdownButton`.
 
 use gpui::{
-    Action, AnyElement, App, ClickEvent, Div, ElementId, Hsla, Rems, Role, SharedString, Window,
-    div, prelude::*,
+    Action, AnyElement, App, ClickEvent, Div, ElementId, Hsla, Rems, Role, SharedString,
+    Transformation, Window, div, prelude::*, radians,
 };
 
 use crate::theme::{Hue, Theme, tokens};
@@ -41,6 +41,9 @@ pub struct Button {
     disabled: Option<SharedString>,
     /// What its own act is doing while it runs, shown in place of its tooltip, as React's `busy`.
     busy: Option<SharedString>,
+    /// Busy waiting on the user somewhere else, as a browser or a password prompt: the clock,
+    /// still, rather than the spinner.
+    waiting: bool,
     small: bool,
     /// 24px, as React's `medium`: a row of buttons in a dense header.
     medium: bool,
@@ -87,6 +90,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
         pressed: false,
         disabled: None,
         busy: None,
+        waiting: false,
         small: false,
         medium: false,
         min_width: None,
@@ -163,11 +167,22 @@ impl Button {
 
     /// Its own act is running, as React's `busy`: Push sending, Commit writing. It can't be
     /// pressed again but keeps its place among the tab stops, with `what` as its tooltip. The
-    /// clock, still, as GPUI's work under way is, takes its leading icon's place, or leads a label
-    /// with none, and the label, icons and clock step back together while the frame keeps its
-    /// colour. `None` keeps an earlier one.
+    /// spinner takes its leading icon's place, or leads a label with none, stepping round on a
+    /// [`Looping`] timer, and the label, icons and spinner step back together while the frame
+    /// keeps its colour. `None` keeps an earlier one.
     pub fn busy(mut self, what: Option<impl Into<SharedString>>) -> Self {
         self.busy = what.map(Into::into).or(self.busy);
+        self
+    }
+
+    /// [`Self::busy`], but waiting on the user somewhere else, for as long as they take: a
+    /// browser to sign in, a password prompt. The clock, still, takes the spinner's place, so the
+    /// window doesn't draw again while nothing here is at work.
+    pub fn waiting(mut self, what: Option<impl Into<SharedString>>) -> Self {
+        if let Some(what) = what {
+            self.busy = Some(what.into());
+            self.waiting = true;
+        }
         self
     }
 
@@ -391,14 +406,17 @@ impl RenderOnce for Button {
             ),
         };
         let (height, width) = (self.square).map_or((height, width), |side| (side, side));
-        // Busy, the label, icons and clock step back together, as React's do; the frame keeps
-        // its colour. The clock goes in the leading icon's place, or before a label with none. A
-        // dropdown's chevron is the menu's, not the act's, so it stays, quieted with the rest.
+        // Busy, the label, icons and spinner step back together, as React's do; the frame keeps
+        // its colour. The spinner, or the clock while `waiting`, goes in the leading icon's place,
+        // or before a label with none. A dropdown's chevron is the menu's, not the act's, so it
+        // stays, quieted with the rest.
         let quiet = busy && !pictured;
-        let clocked = quiet && !matches!(self.half, Some(Half::Menu));
-        let icon = match clocked {
-            true => Some(Icon::Clock),
-            false => self.icon,
+        let marked = quiet && !matches!(self.half, Some(Half::Menu));
+        let spinning = (marked && !self.waiting).then(|| Looping::now(SPINNER_STEPS));
+        let icon = match (marked, self.waiting) {
+            (true, true) => Some(Icon::Clock),
+            (true, false) => Some(Icon::Spinner),
+            (false, _) => self.icon,
         };
         let has_label = self.label.is_some();
         // Colour loses an icon at 0.7, so a coloured outline's glyph keeps a step up.
@@ -490,8 +508,14 @@ impl RenderOnce for Button {
             })
             .when(self.disabled.is_some() && pictured, |el| el.opacity(0.5))
             .when_some(icon, |el, kind| {
-                el.child((icon_at(kind, icon_size).text_color(fg)).opacity(icon_opacity))
+                let turned = spinning.map_or(0., |at| at.progress() * std::f32::consts::TAU);
+                el.child(
+                    (icon_at(kind, icon_size).text_color(fg))
+                        .opacity(icon_opacity)
+                        .with_transformation(Transformation::rotate(radians(turned))),
+                )
             })
+            .children(spinning.map(Looping::next))
             .children(self.picture)
             .when_some(self.label, |el, label| match shrinks {
                 true => el.child(
@@ -552,8 +576,11 @@ fn outlined(theme: &Theme, hue: Hue) -> (Hsla, Option<Hsla>, Option<Hsla>, Hsla)
 
 const DROPDOWN_GROUP: &str = "dropdown-button";
 
-/// How strong a busy button's label, icons and clock stay, as React's quieted `busy`.
+/// How strong a busy button's label, icons and spinner stay, as React's quieted `busy`.
 const QUIET: f32 = 0.45;
+
+/// The steps of a busy button's spinner's turn: one in 0.8s, as React's.
+const SPINNER_STEPS: usize = 8;
 
 /// `action` joined to a chevron that opens its menu, at the regular size, the only one it has.
 /// The chevron, named `menu_label`, is disabled or busy with the action.
@@ -568,6 +595,7 @@ pub fn dropdown_button(
         style: action.style,
         disabled: action.disabled.clone(),
         busy: action.busy.clone(),
+        waiting: action.waiting,
         tooltip: Some(menu_label.into()),
         half: Some(Half::Menu),
         ..button(

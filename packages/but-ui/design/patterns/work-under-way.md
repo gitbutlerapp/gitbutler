@@ -47,11 +47,17 @@ never stops, so the rule adapts to it. It draws the whole window again for
 every frame a motion asks for, and even a spinner that steps ten times a
 second redraws it that often for as long as a check runs. So wherever the GPUI
 client says something is under way, it shows the clock, still: in a row's
-glyph for your own action, in amber on the meta line for a check, in a busy
-button's icon's place or before its label, under the graph's oldest commits
-while it reads further back, and beside the status bar's note of what's
-running. A terminal keeps braille's dots stepping round, as in React, the one
-mark that moves, so a running program still reads apart from the rest.
+glyph for your own action, in amber on the meta line for a check, under the
+graph's oldest commits while it reads further back, and beside the status
+bar's note of what's running. A terminal keeps braille's dots stepping round,
+as in React, so a running program still reads apart from the rest.
+
+**A busy button spins.** Its wait is short and watched: a push, a fetch, a
+request to the forge, seconds at most, with your eyes on the button. So its
+spinner steps round ten times a second, one turn in 0.8s as React's, and the
+window rests again when it ends. A button waiting on you somewhere else, as a
+browser to sign in or a password prompt, is `waiting` instead: the clock,
+still, for as long as you take, since nothing here is at work.
 
 ## Never together
 
