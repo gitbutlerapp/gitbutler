@@ -29,7 +29,7 @@ export const UnderALeadingRow = meta.story({
 				backgroundColor: "var(--but-background)",
 			}}
 		>
-			<div style={{ display: "flex", flexDirection: "column", gap: 1, padding: 8 }}>
+			<div style={{ display: "flex", flexDirection: "column", padding: 8 }}>
 				<NavItem leadingRow name="Docs" icon="docs" />
 				<RowDivider />
 				<NavItem name="Overview" icon="docs" />

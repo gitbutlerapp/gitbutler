@@ -159,7 +159,6 @@ const Part: FC<{ children: ReactNode }> = ({ children }) => (
 		style={{
 			display: "flex",
 			flexDirection: "column",
-			gap: 1,
 			padding: 8,
 			borderTop: "1px solid var(--but-border-subtle)",
 		}}

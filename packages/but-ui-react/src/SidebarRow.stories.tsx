@@ -1601,7 +1601,7 @@ export const Loading = meta.story({
 	parameters: { design: { type: "figma", url: core("5500-237409") } },
 	render: () => (
 		<RepoCard label="but-dev" header={<RepoItem name="but-dev" folded={false} />}>
-			<div aria-busy style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+			<div aria-busy style={{ display: "flex", flexDirection: "column" }}>
 				{[156, 76, 199, 116].map((width) => (
 					<LoadingItem key={width} width={width} />
 				))}

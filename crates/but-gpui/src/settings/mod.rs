@@ -1765,7 +1765,6 @@ impl Render for SettingsView {
                 .mt(dp(6.))
                 .pt(dp(6.))
                 .px(dp(12.))
-                .gap(dp(1.))
                 .border_t_1()
                 .border_color(theme.border_subtle)
                 .child(heading("Projects"))
@@ -1799,7 +1798,6 @@ impl Render for SettingsView {
             .child(
                 v_flex()
                     .px(dp(12.))
-                    .gap(dp(1.))
                     .child(heading("App"))
                     .children(app_links),
             )

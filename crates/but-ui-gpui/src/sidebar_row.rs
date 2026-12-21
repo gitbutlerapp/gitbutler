@@ -102,7 +102,6 @@ pub struct SidebarRow {
     id: ElementId,
     depth: usize,
     guides: Vec<Guide>,
-    flush: bool,
     fold: Option<Fold>,
     on_toggle: Option<Toggle>,
     on_fold_press: Option<Press>,
@@ -138,7 +137,6 @@ pub fn sidebar_row(id: impl Into<ElementId>) -> SidebarRow {
         id: id.into(),
         depth: 0,
         guides: Vec::new(),
-        flush: false,
         fold: None,
         on_toggle: None,
         on_fold_press: None,
@@ -175,13 +173,6 @@ impl SidebarRow {
     pub fn depth(mut self, depth: usize, guides: Vec<Guide>) -> Self {
         self.depth = depth;
         self.guides = guides;
-        self
-    }
-
-    /// The list leaves no pixel between its rows, as the app's scrolling lists don't: the guides
-    /// stop at the row's end, where the next row's go on, rather than over theirs.
-    pub fn flush(mut self, flush: bool) -> Self {
-        self.flush = flush;
         self
     }
 
@@ -504,7 +495,6 @@ impl SidebarRow {
             let fold_step =
                 fold_step.or_else(|| fold_room.then(|| h_flex().flex_none().w(dp(12.))));
             let levels = self.depth;
-            let flush = self.flush;
             // How far past its step the last guide's tail reaches: to the step's end before a
             // glyph, which sits 3px on; a pixel on before a chevron's step; 3px on before a name.
             let tail = match (has_glyph, fold_step.is_some()) {
@@ -525,7 +515,6 @@ impl SidebarRow {
                     crate::file_list::guide(
                         kind,
                         if innermost { tail } else { 1. },
-                        flush,
                         radius,
                         guide_color,
                     )

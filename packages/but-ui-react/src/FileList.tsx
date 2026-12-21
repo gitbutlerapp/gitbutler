@@ -29,7 +29,7 @@ const plural = (count: number, word: string) =>
 
 /**
  * A panel of changed files: a header naming them, with their count and line totals, over the
- * {@link FileListItem}s, which scroll under it inset from the panel's edges and a pixel apart.
+ * {@link FileListItem}s, which scroll under it inset from the panel's edges, one against the next.
  *
  * - `actions` sit at the header's end, after the filter button that `onOpenFilter` adds. With
  *   `filter` given, the header is the filter field instead: typing narrows the list, Escape closes
@@ -38,8 +38,7 @@ const plural = (count: number, word: string) =>
  *   steps aside, the field widens in, and the filter button slides into the actions' place to
  *   become the close button; closing plays it back.
  * - The rows scroll in a {@link ScrollArea}, a hairline under the header once they move. Give a
- *   virtualizer `viewportRef`; a virtualised list positions its rows itself, so it takes the pixel
- *   between them from the virtualizer (`gap: 1`) rather than from the list.
+ *   virtualizer `viewportRef`; a virtualised list positions its rows itself.
  * - A selected item shows the solid fill while the list holds the selection focus, and the
  *   quieter one otherwise. Pass `focused`, or set `data-selection-focused="true"` on the element
  *   holding the rows without re-rendering; `data-selection-focus-styles="false"` further out turns

@@ -1346,7 +1346,6 @@ impl Detail {
             .line_counts(added, removed)
             .matches(found.iter().cloned(), [])
             .depth(depth, guides)
-            .flush(true)
             .selected(holds_cursor)
             .focused(solid)
             // Only the keys stop on a folder, so its chevron shows while they're on it.
@@ -1536,7 +1535,7 @@ impl Detail {
             .joined(extras.joined.0, extras.joined.1)
             .when_some(dir, |item, dir| item.directory(dir))
             .when_some(depth.zip(guides), |item, (depth, guides)| {
-                item.depth(depth, guides).flush(true)
+                item.depth(depth, guides)
             })
             .when_some(stats, |item, (added, removed)| {
                 item.line_counts(added, removed)

@@ -37,9 +37,8 @@ pub(super) const HEADING_HEIGHT: f32 = 28.;
 /// The room inside a card around its rows, as 🍑 But UI's sidebar cards have it.
 pub(super) const CARD_PADDING: f32 = 8.;
 
-/// How tall the line under a project's heading is with the room around it: a `row_divider`, and
-/// the pixel but-ui-react leaves between rows on either side of it.
-pub(super) const HEADER_RULE: f32 = ROW_DIVIDER + 2.;
+/// How tall the line under a project's heading is with the room around it: a `row_divider`.
+pub(super) const HEADER_RULE: f32 = ROW_DIVIDER;
 
 /// How far a row's ground sits in from its card's sides: the card's padding.
 pub(super) const ROW_MARGIN: f32 = CARD_PADDING;

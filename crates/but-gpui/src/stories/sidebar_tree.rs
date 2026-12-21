@@ -840,7 +840,6 @@ impl RenderOnce for GuidedTree {
                 })
                 .collect();
             v_flex()
-                .gap(dp(1.))
                 .children(rows)
                 .when(ix != last, |el| el.child(row_divider(&theme)))
         });
@@ -853,7 +852,6 @@ impl RenderOnce for GuidedTree {
             .border_color(theme.border_subtle)
             .rounded(dp(theme.shape.card))
             .bg(theme.background)
-            .gap(dp(1.))
             .p(dp(8.))
             .child(header)
             .when(!header_folded, |el| el.child(row_divider(&theme)))

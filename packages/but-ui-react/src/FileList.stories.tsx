@@ -427,8 +427,7 @@ const many = Array.from({ length: 2000 }, (_, index) => ({
 }));
 
 /**
- * A long list, virtualised: the virtualizer positions each row and supplies the pixel between
- * them, since rows it places don't take the list's gap.
+ * A long list, virtualised: the virtualizer positions each row.
  */
 export const Virtualised = meta.story({
 	render: function Render() {
@@ -438,7 +437,6 @@ export const Virtualised = meta.story({
 			count: many.length,
 			getScrollElement: () => scrollRef.current,
 			estimateSize: () => 28,
-			gap: 1,
 		});
 		return (
 			<div style={{ display: "flex", flexDirection: "column", height: 360 }}>
