@@ -152,12 +152,12 @@
 	width: 12px;
 }
 
-/* Runs the row's full height and on through the pixel between rows, so the guides of the rows
-   above and below join into one line under the row they sit in. */
+/* Runs the row's full height, so the guides of the rows above and below join into one line under
+   the row they sit in. */
 .guide::before {
 	position: absolute;
 	width: 1px;
-	inset-block: 0 -1px;
+	inset-block: 0;
 	background-color: var(--guide-color);
 	content: "";
 }
@@ -534,7 +534,7 @@ button.toggle {
 }
 
 /* Unread rows one after another make one line, its ends where a lone row's notch would be: a row
-   whose neighbour is unread too reaches across the pixel between them, square on that side. */
+   whose neighbour is unread too reaches to its edge, square on that side. */
 .row:has(> .unread) + .row:has(> .unread) > .unread {
 	height: auto;
 	inset-block: 0 calc(50% - 7px);
@@ -543,7 +543,7 @@ button.toggle {
 
 .row:has(> .unread):has(+ .row > .unread) > .unread {
 	height: auto;
-	inset-block-end: -1px;
+	inset-block-end: 0;
 	border-end-end-radius: 0;
 }
 

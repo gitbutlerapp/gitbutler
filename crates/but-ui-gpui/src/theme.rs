@@ -201,7 +201,7 @@ impl Derived {
             guide: c.muted_foreground.opacity(0.2),
             inverse_guide: c.inverse_muted_foreground.opacity(0.4),
             inverse_node: c.inverse_muted_foreground.opacity(0.7),
-            joined_line_on_solid: c.inverse_foreground.opacity(0.08),
+            joined_line_on_solid: c.inverse_foreground.opacity(0.16),
             inverse_success_text: on_inverse(c.success_text),
             inverse_danger_text: on_inverse(c.danger_text),
             snackbar_warning: color(snackbar_warning.unwrap_or(snackbar_ink)),

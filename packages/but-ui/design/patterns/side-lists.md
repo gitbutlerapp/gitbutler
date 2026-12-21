@@ -10,8 +10,8 @@ snapshot); its rows slot holds the rows. Every side list is one, so the three
 read as one kind of list and an inset changed once changes all of them.
 
 **The file list's inset.** The field and the rows stand 12 in from the list's
-edges, as `FileList`'s rows do, the rows 2 apart. A row's glyph lands where a
-file row's does.
+edges, as `FileList`'s rows do, the rows flush, as every list's are. A row's
+glyph lands where a file row's does.
 
 **Groups part by space, not a line.** Each day's `GroupLabel` after the first
 opens on an 8 gap, the divider's empty variant. The first sits right under the

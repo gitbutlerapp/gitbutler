@@ -31,7 +31,6 @@ fn card(theme: &Theme, repositories: impl IntoIterator<Item = Div>) -> Div {
         .border_color(theme.border_subtle)
         .rounded(dp(theme.shape.card))
         .bg(theme.background)
-        .gap(dp(1.))
         .p(dp(8.))
         .child(header)
         .child(row_divider(theme))
@@ -70,7 +69,6 @@ fn laid_out(rows: Vec<(usize, SidebarRow)>) -> impl Iterator<Item = SidebarRow> 
 /// `row_divider` after them unless `last`.
 pub(super) fn repository(theme: &Theme, last: bool, rows: Vec<(usize, SidebarRow)>) -> Div {
     v_flex()
-        .gap(dp(1.))
         .children(laid_out(rows).map(|row| row.build(theme)))
         .when(!last, |el| el.child(row_divider(theme)))
 }
@@ -547,7 +545,6 @@ fn repo_card(theme: &Theme, header: SidebarRow, rows: Vec<(usize, SidebarRow)>) 
         .border_color(theme.border_subtle)
         .rounded(dp(theme.shape.card))
         .bg(theme.background)
-        .gap(dp(1.))
         .p(dp(8.))
         .child(header.build(theme))
         .child(row_divider(theme))
@@ -854,7 +851,7 @@ fn statuses(theme: &Theme) -> Div {
 
 /// The terminal stories' `Column`, 316 wide as their page is.
 fn column(rows: impl IntoIterator<Item = impl IntoElement>) -> Div {
-    v_flex().w(dp(316.)).gap(dp(1.)).children(rows)
+    v_flex().w(dp(316.)).children(rows)
 }
 
 /// The stories of `TerminalItem.stories.tsx` this client can draw so far.

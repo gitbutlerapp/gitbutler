@@ -4612,7 +4612,7 @@ fn past_last_row(mut above: impl Iterator<Item = f32>, slid: f32) -> f32 {
 /// the card's last or first row: a stretch over those would show its square corners outside
 /// their round ones, which they're drawn with anyway, by the list or by [`Navigator::slid_in`].
 /// The line under a project's heading, as but-ui-react's `RowDivider` under a repository card's
-/// `RepoItem`: in the rows' column, with the pixel React leaves between rows above and below it.
+/// `RepoItem`: in the rows' column.
 fn header_rule(theme: &Theme) -> AnyElement {
     v_flex()
         .h(dp(HEADER_RULE))

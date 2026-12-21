@@ -45,17 +45,13 @@ use crate::ui::{
 /// 🍑 But UI's sidebar empty states all have it: 16 above and below, 18 in.
 pub(super) const EMPTY_CARD_PADDING: (f32, f32) = (16., 18.);
 
-/// The room between two rows of the card, as but-ui-react's `TerminalGroup` sets them apart.
-const ROW_GAP: f32 = 1.;
-
 /// The room above row `ix` of `items`, which its slot in the list holds: none over the first,
 /// a group's padding below, its hairline and the next group's padding above over a heading,
-/// as but-ui-react's `TerminalGroup`s are ruled off, and the gap between rows over the rest.
+/// as but-ui-react's `TerminalGroup`s are ruled off, and none over the rest.
 fn room_above(items: &[Item], ix: usize) -> f32 {
-    match (ix, items.get(ix)) {
-        (0, _) | (_, None) => 0.,
-        (_, Some(Item::Heading(_))) => CARD_PADDING + 1. + CARD_PADDING,
-        (_, Some(Item::Terminal(_))) => ROW_GAP,
+    match items.get(ix) {
+        Some(Item::Heading(_)) if ix > 0 => CARD_PADDING + 1. + CARD_PADDING,
+        _ => 0.,
     }
 }
 

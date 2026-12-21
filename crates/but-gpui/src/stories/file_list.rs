@@ -9,7 +9,7 @@ use gpui::{
 use super::{Example, example, page, section};
 use crate::theme::Theme;
 use crate::ui::text_input::{InputEvent, TextInput};
-use crate::ui::{FileStatus, Icon, dp, file_list, file_list_item, fixed, icon_button, tree_guides};
+use crate::ui::{FileStatus, Icon, dp, file_list, file_list_item, icon_button, tree_guides};
 
 /// The stories of `FileList.stories.tsx`, Discarding at rest, before its Discard, and Filter open
 /// on "comp", as it starts; the live filter after them takes typing.
@@ -138,10 +138,10 @@ pub(super) const EXAMPLES: [Example; 7] = [
         id: "components-filelist--virtualised",
         name: "Virtualised",
         draw: |_| {
-            // 360px tall, as the story's frame; each row ends on the pixel between rows.
+            // 360px tall, as the story's frame.
             let rows = uniform_list("many", MANY, |range, _, _| {
                 range
-                    .map(|ix| div().pb(fixed(1.)).child(many(ix, ix == 0)))
+                    .map(|ix| many(ix, ix == 0).into_any_element())
                     .collect()
             });
             sized(

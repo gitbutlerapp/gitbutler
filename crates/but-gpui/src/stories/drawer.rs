@@ -49,7 +49,6 @@ fn terminal_group(
             .build(theme)
         });
     v_flex()
-        .gap(dp(1.))
         .p(dp(8.))
         .when(!last, |el| {
             el.border_b_1().border_color(theme.border_subtle)

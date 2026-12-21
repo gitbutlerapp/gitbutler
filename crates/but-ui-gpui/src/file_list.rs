@@ -1,7 +1,7 @@
 //! A panel of changed files and its rows, as but-ui-react's `FileList` and `FileListItem`.
 //!
 //! [`file_list`] draws the panel: a header naming the files, with their count and line totals,
-//! over the rows, inset from its edges and a pixel apart. [`file_list_item`] draws a row: a
+//! over the rows, inset from its edges, one against the next. [`file_list_item`] draws a row: a
 //! file's icon, its name and path, its line counts and what happened to it, or a directory's,
 //! stepped in under the directory it sits in.
 
@@ -83,12 +83,12 @@ pub fn chain_guides(rows: &[(usize, bool)]) -> Vec<Vec<Guide>> {
 }
 
 /// A panel of changed files: its [`FileListHeader`], naming them, over the rows, its children,
-/// which scroll under the header inset from the panel's edges and a pixel apart.
+/// which scroll under the header inset from the panel's edges, one against the next.
 ///
 /// - The header's builder methods are the panel's too: [`FileList::actions`],
 ///   [`FileList::on_open_filter`], [`FileList::filter`] and the rest.
 /// - The rows scroll, a hairline under the header once they've moved. A long list goes in
-///   [`FileList::virtualised`], whose rows take the pixel between them themselves.
+///   [`FileList::virtualised`].
 /// - A selected row is solid while the list holds the selection focus: pass `focused` to its rows.
 #[derive(IntoElement)]
 pub struct FileList {
@@ -201,7 +201,7 @@ impl RenderOnce for FileList {
                 .min_h_0()
                 .overflow_y_scroll()
                 .track_scroll(&scroll.0.borrow().base_handle)
-                .child(inset(v_flex().gap(fixed(1.))).children(self.rows))
+                .child(inset(v_flex()).children(self.rows))
                 .into_any_element(),
         };
 
@@ -518,7 +518,6 @@ pub struct FileListItem {
     checkbox: Option<(Toggled, OnClick)>,
     depth: usize,
     guides: Vec<Guide>,
-    flush: bool,
     folded: Option<bool>,
     on_toggle_folded: Option<OnClick>,
     status: Option<FileStatus>,
@@ -550,7 +549,6 @@ pub fn file_list_item(id: impl Into<ElementId>, name: impl Into<SharedString>) -
         checkbox: None,
         depth: 0,
         guides: Vec::new(),
-        flush: false,
         folded: None,
         on_toggle_folded: None,
         status: None,
@@ -611,13 +609,6 @@ impl FileListItem {
     pub fn depth(mut self, depth: usize, guides: Vec<Guide>) -> Self {
         self.depth = depth;
         self.guides = guides;
-        self
-    }
-
-    /// The list leaves no pixel between its rows, as the app's scrolling lists don't: the guides
-    /// stop at the row's end, where the next row's go on, rather than over theirs.
-    pub fn flush(mut self, flush: bool) -> Self {
-        self.flush = flush;
         self
     }
 
@@ -741,7 +732,7 @@ impl FileListItem {
         let steps = (self.depth > 0).then(|| {
             let guides = (0..self.depth).map(|level| {
                 let kind = self.guides.get(level).copied().unwrap_or(Guide::Line);
-                guide(kind, 0., self.flush, theme.shape.control, guide_color)
+                guide(kind, 0., theme.shape.control, guide_color)
             });
             h_flex()
                 .flex_none()
@@ -930,33 +921,22 @@ impl FileListItem {
                 (false, _) => el.hover(|el| el.bg(theme.hover)),
             })
             .when(self.selected && self.joined.1, |el| el.rounded_b_none())
-            // The pixel between this row and the one above, filled with the selection, and the
-            // faint line across it, set in from the ends as the row's contents are.
+            // A faint line where this row meets the one above, set in from the ends as the row's
+            // contents are.
             .when(self.selected && self.joined.0, |el| {
-                let (fill, line) = match solid {
-                    true => (theme.inverse, theme.derived.joined_line_on_solid),
-                    false => (theme.selected_inactive, theme.secondary),
+                let line = match solid {
+                    true => theme.derived.joined_line_on_solid,
+                    false => theme.secondary,
                 };
-                el.relative()
-                    .rounded_t_none()
-                    .child(
-                        div()
-                            .absolute()
-                            .top(dp(-1.))
-                            .left_0()
-                            .right_0()
-                            .h(fixed(1.))
-                            .bg(fill),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .top(dp(-1.))
-                            .left(dp(tokens::SPACE_LG))
-                            .right(dp(tokens::SPACE_LG))
-                            .h(fixed(1.))
-                            .bg(line),
-                    )
+                el.relative().rounded_t_none().child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(dp(tokens::SPACE_LG))
+                        .right(dp(tokens::SPACE_LG))
+                        .h(fixed(1.))
+                        .bg(line),
+                )
             })
             .when(self.inert, |el| el.opacity(0.5))
             .child(
@@ -1008,20 +988,18 @@ fn centred(el: Div) -> Div {
 
 /// One level of the indent: the line that joins the rows under one directory, or on its last row
 /// the tail that turns into the row's glyph, reaching `past` the step's end (3px short of what
-/// follows), round by `radius`. The line runs on through the pixel between rows unless the list
-/// is `flush`, with none.
-pub(crate) fn guide(kind: Guide, past: f32, flush: bool, radius: f32, color: Hsla) -> Div {
+/// follows), round by `radius`.
+pub(crate) fn guide(kind: Guide, past: f32, radius: f32, color: Hsla) -> Div {
     let step = div().relative().flex_none().w(dp(STEP)).h_full();
     match kind {
         Guide::None => step,
-        // Through the pixel between rows too, so the guides of the rows above and below join; with
-        // none, it would lie over the next row's, and the faint ink shows twice there. A node
-        // draws as any line: no mark on it, which a dot would make read as unread.
+        // The row's full height, so the guides of the rows above and below join. A node draws as
+        // any line: no mark on it, which a dot would make read as unread.
         Guide::Line | Guide::Node => step.child(
             div()
                 .absolute()
                 .top_0()
-                .bottom(dp(if flush { 0. } else { -1. }))
+                .bottom_0()
                 .left(dp(STEP / 2. - 0.5))
                 .w(fixed(1.))
                 .bg(color),

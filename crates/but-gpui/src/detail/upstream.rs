@@ -2349,7 +2349,7 @@ impl Detail {
                                         Some(Row::Merged(..) | Row::Note(_))
                                     );
                                     let guide = if more { Guide::Line } else { Guide::Last };
-                                    row.depth(1, vec![guide]).flush(true)
+                                    row.depth(1, vec![guide])
                                 }
                                 // A merge's chevron folds the commits it brought in, by hand.
                                 None if commit.merge => {
@@ -2466,7 +2466,6 @@ impl Detail {
                             // Under a merge's commits, the last thing under it.
                             Row::Note(note) => sidebar_row(("target-note", ix))
                                 .depth(1, vec![Guide::Last])
-                                .flush(true)
                                 .quiet()
                                 .muted_text()
                                 .label(div().min_w_0().truncate().text_13().child(*note))

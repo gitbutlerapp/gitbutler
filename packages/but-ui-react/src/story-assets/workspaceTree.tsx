@@ -66,8 +66,8 @@ const cardStyle: CSSProperties = {
 	backgroundColor: "var(--but-background)",
 };
 
-/** Rows one after another, a pixel apart. */
-const column: CSSProperties = { display: "flex", flexDirection: "column", gap: 1 };
+/** Rows one after another. */
+const column: CSSProperties = { display: "flex", flexDirection: "column" };
 
 /** A card's one padded block, which every row and `RowDivider` in it sits in. */
 const block: CSSProperties = { ...column, padding: 8 };
