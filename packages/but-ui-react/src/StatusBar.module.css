@@ -2,7 +2,8 @@
 	display: flex;
 	column-gap: 10px;
 	align-items: center;
-	padding: 8px 12px;
+	/* As far in as the sidebar's cards, so the first note lines up with them. */
+	padding: 8px var(--but-space-xl);
 	background-color: var(--but-canvas);
 }
 
