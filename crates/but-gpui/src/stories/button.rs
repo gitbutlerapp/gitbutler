@@ -100,7 +100,8 @@ pub(super) const EXAMPLES: [Example; 7] = [
         id: "components-button--busy",
         name: "Busy",
         draw: |_| {
-            // As the docs site's: the row as it rests, then each busy, the clock where it shows.
+            // As the docs site's: the row as it rests, then each busy, the spinner where it shows,
+            // then GPUI's waits on the user, the clock still.
             let row = |busy: bool| {
                 let what = |what: &'static str| busy.then_some(what);
                 let id = |name: &'static str| (name, usize::from(busy));
@@ -132,10 +133,20 @@ pub(super) const EXAMPLES: [Example; 7] = [
                     .map(pressable),
                 )
             };
+            let waiting = h_flex().gap(dp(12.)).items_center().children(
+                [
+                    button("waiting-sign-in", "Sign in").waiting(Some("Waiting for the browser")),
+                    button("waiting-install", "Install")
+                        .style(ButtonStyle::Pop)
+                        .waiting(Some("Waiting for the administrator password")),
+                ]
+                .map(pressable),
+            );
             v_flex()
                 .gap(dp(12.))
                 .child(row(false))
                 .child(row(true))
+                .child(waiting)
                 .into_any_element()
         },
     },
