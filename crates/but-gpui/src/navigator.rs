@@ -91,7 +91,7 @@ use moving::Mark;
 use rows::{
     CARD_EDGE, CARD_PADDING, COMMIT_INDENT, Drawer, EmptyCard, Fold, GONE_HEIGHT, GONE_INSET,
     GONE_PADDING, HEADER_RULE, HEADING_HEIGHT, LOADING_WIDTHS, ROW_LEFT, ROW_MARGIN, Row, RowKey,
-    Tip, caption, card_ends, checkout_holds, in_checkout, in_inactive, inactive_open,
+    Tip, caption, card_ends, checkout_holds, in_checkout, in_inactive, inactive_open, span_height,
 };
 
 /// How far apart the cards are, as the detail's are: but-ui's `gap/stack`, the one gap between
