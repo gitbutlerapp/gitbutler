@@ -104,9 +104,18 @@ impl Pty {
         command: Option<&str>,
         env: &[(&str, &OsStr)],
     ) -> anyhow::Result<(Pty, Output)> {
+        Self::spawn_with_shell(&shell(), cwd, size, command, env)
+    }
+
+    pub(in crate::terminal) fn spawn_with_shell(
+        shell: &OsStr,
+        cwd: &Path,
+        size: Size,
+        command: Option<&str>,
+        env: &[(&str, &OsStr)],
+    ) -> anyhow::Result<(Pty, Output)> {
         let (master, slave) = open(size).context("Couldn't open a pseudo-terminal")?;
-        let shell = shell();
-        let child = shell_command(&shell, command, cwd, env, &slave)?
+        let child = shell_command(shell, command, cwd, env, &slave)?
             .spawn()
             .with_context(|| format!("Couldn't start {}", shell.display()))?;
         drop(slave);
@@ -317,7 +326,7 @@ fn shell() -> OsString {
 }
 
 fn shell_command(
-    shell: &OsString,
+    shell: &OsStr,
     run: Option<&str>,
     cwd: &Path,
     env: &[(&str, &OsStr)],
@@ -466,7 +475,9 @@ mod tests {
 
     #[test]
     fn a_shell_outrunning_its_reader_waits_and_nothing_is_lost_when_its_kept() {
-        let (mut pty, mut output) = Pty::spawn(&std::env::temp_dir(), SIZE, None, &[]).unwrap();
+        let (mut pty, mut output) =
+            Pty::spawn_with_shell("/bin/sh".as_ref(), &std::env::temp_dir(), SIZE, None, &[])
+                .unwrap();
         const LAST: u32 = 400_000;
         pty.write(format!("echo; seq 1 {LAST}; echo done-$((1+1))\n").as_bytes())
             .unwrap();
@@ -501,7 +512,14 @@ mod tests {
 
     /// All `command` writes, run in place of a prompt, once its output ends.
     fn run_to_end(command: &str) -> String {
-        let (_pty, output) = Pty::spawn(&std::env::temp_dir(), SIZE, Some(command), &[]).unwrap();
+        let (_pty, output) = Pty::spawn_with_shell(
+            "/bin/sh".as_ref(),
+            &std::env::temp_dir(),
+            SIZE,
+            Some(command),
+            &[],
+        )
+        .unwrap();
         let (ended, read) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let chunks = futures::executor::block_on(futures::StreamExt::collect::<Vec<_>>(output));
@@ -524,7 +542,7 @@ mod tests {
     #[test]
     fn a_command_runs_in_an_interactive_shell() {
         assert!(
-            run_to_end("case $- in *i*) echo interactive-shell;; esac")
+            run_to_end(r"case $- in *i*) printf 'interactive-%s\n' shell;; esac")
                 .contains("interactive-shell"),
             "the shell reads the config it reads at a prompt, as zsh does .zshrc only when interactive"
         );
@@ -576,7 +594,9 @@ mod tests {
 
     #[test]
     fn a_kept_shell_answers_whoever_adopts_it() {
-        let (pty, mut output) = Pty::spawn(&std::env::temp_dir(), SIZE, None, &[]).unwrap();
+        let (pty, mut output) =
+            Pty::spawn_with_shell("/bin/sh".as_ref(), &std::env::temp_dir(), SIZE, None, &[])
+                .unwrap();
         pty.write(b"echo $$-$((40+2))\n").unwrap();
         let before = wait_for_text(&mut output, "-42\r");
 
