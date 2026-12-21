@@ -63,9 +63,9 @@ impl StatusTone {
     }
 }
 
-/// A footer button, as React's `StatusNote`: quiet text/2 at rest, so the bar stays calm until
-/// something needs attention; `Warning` and `Danger` take their colour's soft fill, as a badge
-/// does, a step stronger under the pointer. Its label states a count and what it is, never a verb.
+/// A footer button, as React's `StatusNote`: quiet text/3 at rest, text/2 under the pointer, so
+/// the bar stays calm until something needs attention; `Warning` and `Danger` take their colour's
+/// soft fill, as a badge does, a step stronger under the pointer. Its label states a count and what it is, never a verb.
 ///
 /// With an `icon` and no `label` it's the glyph alone, square, and `name` says what the label
 /// would have. The caller adds the click and the tooltip.
@@ -75,17 +75,29 @@ pub fn status_note(
     note: StatusNote,
     theme: &Theme,
 ) -> Stateful<Div> {
-    let (text, fill, hover) = match note.tone.hue() {
-        None => (theme.muted_foreground, None, theme.hover),
+    let (text, hover_text, fill, hover) = match note.tone.hue() {
+        None => (
+            theme.subtle_foreground,
+            theme.muted_foreground,
+            None,
+            theme.hover,
+        ),
         Some(hue) => (
+            theme.on_soft(hue),
             theme.on_soft(hue),
             Some(theme.soft(hue)),
             theme.soft_hover(hue),
         ),
     };
     let glyph_only = note.label.is_none() && note.icon_end.is_none();
+    let glyph = move |icon: Icon| {
+        icon_at(icon, 14.)
+            .text_color(text)
+            .group_hover(NOTE, move |s| s.text_color(hover_text))
+    };
     h_flex()
         .id(id)
+        .group(NOTE)
         .role(Role::Button)
         .aria_label(name.into())
         .flex_none()
@@ -97,14 +109,14 @@ pub fn status_note(
         .text_color(text)
         .whitespace_nowrap()
         .when_some(fill, |el, fill| el.bg(fill))
-        .hover(move |el| el.bg(hover))
-        .children(note.icon.map(|icon| icon_at(icon, 14.).text_color(text)))
+        .hover(move |el| el.bg(hover).text_color(hover_text))
+        .children(note.icon.map(glyph))
         .children(note.label)
-        .children(
-            note.icon_end
-                .map(|icon| icon_at(icon, 14.).text_color(text)),
-        )
+        .children(note.icon_end.map(glyph))
 }
+
+/// The group a [`status_note`]'s glyphs take their hover colour from.
+const NOTE: &str = "status-note";
 
 /// What a [`status_note`] shows.
 #[derive(Debug, Clone, Default)]
@@ -173,7 +185,7 @@ pub fn status_location(
     place: impl Into<SharedString>,
     theme: &Theme,
 ) -> Div {
-    let color = theme.muted_foreground;
+    let color = theme.subtle_foreground;
     h_flex()
         .flex_none()
         .gap(dp(4.))
@@ -188,13 +200,13 @@ pub fn status_location(
         .child(place.into())
 }
 
-/// Plain words in the start of a [`status_bar`], quiet text/2 that isn't a way in, as React's
+/// Plain words in the start of a [`status_bar`], quiet text/3 that isn't a way in, as React's
 /// `StatusText`: where you are as you step through something, as "File 12 of 36".
 pub fn status_text(text: impl Into<SharedString>, theme: &Theme) -> Div {
     div()
         .flex_none()
         .text_12()
-        .text_color(theme.muted_foreground)
+        .text_color(theme.subtle_foreground)
         .whitespace_nowrap()
         .child(text.into())
 }
@@ -207,7 +219,7 @@ pub fn status_hint(keys: &str, label: impl Into<SharedString>, theme: &Theme) ->
         .flex_none()
         .gap(dp(8.))
         .text_12()
-        .text_color(theme.muted_foreground)
+        .text_color(theme.subtle_foreground)
         .whitespace_nowrap()
         .child(kbd(keys, theme))
         .child(label.into())
