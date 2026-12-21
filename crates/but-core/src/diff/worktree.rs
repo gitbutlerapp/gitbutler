@@ -89,7 +89,7 @@ fn worktree_changes_inner(
                     // (relevant if we had a pathspec), so that we can do rename tracking
                     // on a per-file basis.
                     .set_emit_untracked(EmissionMode::Matching)
-                    .set_emit_collapsed(None);
+                    .set_emit_collapsed(false);
             }
         })
         .into_iter(None)?;
@@ -525,6 +525,7 @@ fn worktree_changes_inner(
     let (mut filter, index) = repo.filter_pipeline(None)?;
     let mut path_check = gix::status::plumbing::SymlinkCheck::new(
         repo.workdir().map(ToOwned::to_owned).context("non-bare")?,
+        gix::fs::symlink::Junctions::Reject,
     );
     for index_wt_change in index_worktree_changes {
         // Claim the tree/index change this one continues: the entry at its index-side path,

@@ -216,20 +216,17 @@ pub mod bstring_lossy_opt {
     }
 }
 
-/// Use on `Vec<gix::remote::Name<'static>>` fields that should serialize as
+/// Use on `Vec<gix::remote::Name>` fields that should serialize as
 /// `string[]`.
 ///
 /// ```rust
 /// #[derive(serde::Serialize)]
 /// struct Example {
 ///     #[serde(serialize_with = "but_serde::as_string_lossy_vec_remote_name")]
-///     remotes: Vec<gix::remote::Name<'static>>,
+///     remotes: Vec<gix::remote::Name>,
 /// }
 /// ```
-pub fn as_string_lossy_vec_remote_name<S>(
-    v: &[gix::remote::Name<'static>],
-    s: S,
-) -> Result<S::Ok, S::Error>
+pub fn as_string_lossy_vec_remote_name<S>(v: &[gix::remote::Name], s: S) -> Result<S::Ok, S::Error>
 where
     S: serde::Serializer,
 {

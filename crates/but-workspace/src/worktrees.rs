@@ -8,8 +8,8 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io;
+use std::path::Path;
 use std::path::PathBuf;
-use std::{path::Path, sync::atomic::AtomicBool};
 
 use anyhow::{Context as _, bail};
 use bstr::{BStr, BString};
@@ -165,7 +165,7 @@ pub fn remove(repo: &gix::Repository, name: &BStr, force: bool) -> anyhow::Resul
         "Worktree {name} is locked and its checkout is unavailable; use --force to forget it"
     );
     let lock_reason = worktree
-        .lock_reason()
+        .lock_reason()?
         .context("Could not read the worktree lock reason")?;
     worktree
         .set_lock(None)
@@ -281,9 +281,9 @@ pub fn add(
     let prepared = source.prepare_add_worktree(
         path,
         gix::worktree::add::Head::Attached(branch.name().to_owned()),
-        &AtomicBool::default(),
+        &|| false,
     )?;
-    let (created, outcome) = prepared.checkout(gix::progress::Discard, &AtomicBool::default())?;
+    let (created, outcome) = prepared.checkout(gix::progress::Discard, &|| false)?;
     // Like Git, tolerate path collisions on case-insensitive filesystems.
     if !outcome.errors.is_empty()
         || !outcome.delayed_paths_unknown.is_empty()

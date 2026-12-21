@@ -255,7 +255,7 @@ impl RepositoryExt for gix::Repository {
                         .set_emit_pruned(false)
                         .set_emit_tracked(false)
                         .set_emit_untracked(gix::dir::walk::EmissionMode::Matching)
-                        .set_emit_collapsed(None);
+                        .set_emit_collapsed(false);
                 }
             })
             .into_iter(None)?
@@ -478,7 +478,7 @@ pub fn ensure_files_available(
             change,
             gix::diff::tree_with_rewrites::Change::Deletion { .. }
         ) && mode.is_blob_or_symlink()
-            && !repo.has_object(id)
+            && !repo.has_object(id).unwrap_or(false)
     });
     if let Some(missing) = missing {
         but_error::bail_precondition!(

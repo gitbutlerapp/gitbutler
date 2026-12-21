@@ -113,7 +113,7 @@ fn removing_a_branch_outside_the_workspace_can_be_undone_and_redone() -> anyhow:
         .run();
     git_at_dir(tmp.path()).args(["prune", "--expire=now"]).run();
     assert!(
-        !ctx.repo.get()?.has_object(outside_tip),
+        !ctx.repo.get()?.has_object(outside_tip)?,
         "nothing keeps the commit object itself"
     );
 

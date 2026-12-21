@@ -536,7 +536,9 @@ impl Intent for BringHere {
 pub fn fetch(path: &Path, mesh_id: &str, reported: Option<&str>) -> Result<CommitId> {
     let reported = reported.and_then(|tip| gix::ObjectId::from_hex(tip.as_bytes()).ok());
     if let Some(tip) = reported
-        && gix::open(path).is_ok_and(|repo| repo.has_object(tip))
+        && gix::open(path)
+            .and_then(|repo| repo.has_object(tip))
+            .is_ok_and(|present| present)
     {
         return Ok(CommitId(tip));
     }

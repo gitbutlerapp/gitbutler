@@ -4,7 +4,7 @@ use gix::diff::blob::{
     platform::prepare_diff::Operation,
     unified_diff::{ConsumeBinaryHunk, ContextSize, HunkHeader},
 };
-use gix_encoding::{Detection, Encoding};
+use gix::filter::plumbing::encoding::{self, Detection, Encoding};
 use serde::{Deserialize, Serialize};
 
 use super::{ChangeState, UnifiedPatch};
@@ -214,7 +214,7 @@ impl UnifiedPatch {
                         Ok(())
                     }
                 }
-                let input = change.patch_input();
+                let input = change.patch_input_without_line_terminators();
                 let diff = gix::diff::blob::diff_with_slider_heuristics(algorithm, &input);
                 let (lines_added, lines_removed) = compute_line_changes(&diff);
                 let hunks = gix::diff::blob::UnifiedDiff::new(
@@ -270,14 +270,14 @@ fn detect_and_convert_to_utf8(content: BString) -> BString {
     if content.find_byte(0).is_some() {
         return content;
     }
-    let Detection::Detected { encoding, .. } = gix_encoding::detect(&content) else {
+    let Detection::Detected { encoding, .. } = encoding::detect(&content) else {
         return content;
     };
     if matches!(encoding, Encoding::Ascii | Encoding::Utf8) {
         return content;
     }
 
-    gix_encoding::convert(&content, encoding, Encoding::Utf8).map_or(content, Into::into)
+    encoding::convert(&content, encoding, Encoding::Utf8).map_or(content, Into::into)
 }
 
 fn compute_line_changes(diff: &gix::diff::blob::Diff) -> (u32, u32) {

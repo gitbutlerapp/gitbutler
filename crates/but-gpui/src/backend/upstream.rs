@@ -756,7 +756,9 @@ pub fn merged_commits(
     let Some(first) = parents.next() else {
         return Ok((Vec::new(), false));
     };
-    let others: Vec<_> = parents.filter(|id| repo.has_object(id)).collect();
+    let others: Vec<_> = parents
+        .filter(|id| repo.has_object(id).unwrap_or(false))
+        .collect();
     anyhow::ensure!(
         !others.is_empty(),
         "this clone doesn't have the commits it merged"

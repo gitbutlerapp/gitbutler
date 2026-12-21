@@ -51,7 +51,7 @@ pub fn blame_lines(
         rewrites: Some(Default::default()),
         ..Default::default()
     };
-    let blame = repo.blame_file(file, tip.0, options)?;
+    let blame = repo.blame_file(file, gix::blame::Start::Commit(tip.0), options)?;
     Ok((blame.entries.iter())
         .map(|e| {
             let named = e.source_file_name.as_ref().map(|name| name.to_string());
