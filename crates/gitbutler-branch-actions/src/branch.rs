@@ -842,6 +842,7 @@ pub fn get_branch_listing_details(
                 move || -> anyhow::Result<()> {
                     let repo = repo.to_thread_local().for_tree_diffing()?;
                     let mut graph = repo.revision_graph()?;
+                    let mut walk_cache = repo.rev_walk_cache();
                     let _span = tracing::debug_span!(
                         parent: &parent_span,
                         "branch merge-bases and commits",
@@ -861,6 +862,7 @@ pub fn get_branch_listing_details(
                                 let revwalk = repo
                                     .rev_walk(Some(branch_head))
                                     .with_hidden(Some(base))
+                                    .with_cache(&mut walk_cache)
                                     .all()?;
                                 for commit_info in revwalk {
                                     let commit_info = commit_info?;

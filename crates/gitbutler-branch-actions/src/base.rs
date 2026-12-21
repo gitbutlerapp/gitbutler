@@ -525,11 +525,13 @@ fn upstream_commits_per_stack_head(
     {
         heads.push(entrypoint_commit.id);
     }
+    let mut walk_cache = repo.rev_walk_cache();
     heads
         .into_iter()
         .map(|head| {
             repo.rev_walk([target_ref_id])
                 .with_hidden([head])
+                .with_cache(&mut walk_cache)
                 .first_parent_only()
                 .all()?
                 .map(|info| Ok(info?.id))
