@@ -4,7 +4,7 @@
 
 use gpui::{AnyElement, Div, ElementId, Role, SharedString, Stateful, div, prelude::*};
 
-use crate::theme::{Hue, Theme};
+use crate::theme::{Hue, Theme, tokens};
 use crate::*;
 
 /// The window's footer, as React's `StatusBar`: `start` holds what needs attention, notes first,
@@ -19,7 +19,8 @@ pub fn status_bar(
     theme: &Theme,
 ) -> Div {
     h_flex()
-        .px(dp(12.))
+        // `space-xl`, as far in as the sidebar's cards, so the first note lines up with them.
+        .px(dp(tokens::SPACE_XL))
         .py(dp(8.))
         .gap(dp(10.))
         .bg(theme.canvas)
