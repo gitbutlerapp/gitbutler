@@ -31,7 +31,7 @@ use crate::clock;
 use crate::edits::{Discard, RenameTerminal};
 use crate::overlays::MenuItem;
 use crate::palette::StatusGroup;
-use crate::state::{Axis, NavigatorPlace, Part, ProjectId, Store, StoreEvent, TerminalGrouping};
+use crate::state::{NavigatorPlace, Part, ProjectId, Side, Store, StoreEvent, TerminalGrouping};
 use crate::terminal::TerminalId;
 use crate::theme::Theme;
 use crate::ui::fold::{Folds, Place, Slide, clipped};
@@ -577,13 +577,13 @@ impl TerminalOverview {
     /// a terminal, but Move, as one living in a tile can't, and with a way to its row there.
     /// Each holds the terminal it opened on.
     fn menu_items(id: TerminalId, cx: &App) -> Vec<MenuItem> {
-        let split = move |axis: Axis| {
+        let split = move |side: Side| {
             move |app: &mut AppView, window: &mut Window, cx: &mut Context<AppView>| {
                 let Some((_, tile)) = app.store.read(cx).terminal_tile(id) else {
                     return;
                 };
                 app.show_terminal(id, false, window, cx);
-                app.split_tile(tile, axis, window, cx)
+                app.split_tile(tile, side, window, cx)
             }
         };
         vec![
@@ -608,8 +608,8 @@ impl TerminalOverview {
                 }
             })
             .danger(),
-            MenuItem::keyed("Split right", &SplitRight, cx, split(Axis::Across)).separated(),
-            MenuItem::keyed("Split below", &SplitBelow, cx, split(Axis::Down)),
+            MenuItem::keyed("Split right", &SplitRight, cx, split(Side::Right)).separated(),
+            MenuItem::keyed("Split below", &SplitBelow, cx, split(Side::Bottom)),
         ]
     }
 

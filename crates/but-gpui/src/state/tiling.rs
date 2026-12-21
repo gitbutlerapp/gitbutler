@@ -369,8 +369,18 @@ pub fn junctions(dividers: &[Divider]) -> Vec<Junction> {
     junctions
 }
 
+/// An axis, as the side a split along it puts the new tile on: after the one it divides.
+impl From<Axis> for Side {
+    fn from(axis: Axis) -> Side {
+        match axis {
+            Axis::Across => Side::Right,
+            Axis::Down => Side::Bottom,
+        }
+    }
+}
+
 impl Side {
-    fn axis(self) -> Axis {
+    pub fn axis(self) -> Axis {
         match self {
             Side::Left | Side::Right => Axis::Across,
             Side::Top | Side::Bottom => Axis::Down,
@@ -497,18 +507,24 @@ impl Tiling {
         *self == Tiling::Tile(Tile::Home)
     }
 
-    /// Divide `at`'s room along `axis` with `pinned`, which takes the half after it. Beside
-    /// another part of a division along `axis`, it's a part of that one, so three across take
-    /// a third each once divided again, as tmux's panes do.
-    pub fn pin(&mut self, at: &Tile, axis: Axis, pinned: RowKey) {
+    /// Divide `at`'s room with `pinned`, which takes the half on `side` of it: an axis, the half
+    /// after it. Beside another part of a division along the same axis, it's a part of that
+    /// one, so three across take a third each once divided again, as tmux's panes do.
+    pub fn pin(&mut self, at: &Tile, side: impl Into<Side>, pinned: RowKey) {
+        self.pin_on(at, side.into(), pinned);
+    }
+
+    fn pin_on(&mut self, at: &Tile, side: Side, pinned: RowKey) {
+        let (axis, after) = (side.axis(), side.after());
         let new = Tiling::Tile(Tile::Pinned(pinned.clone()));
         match self {
             Tiling::Tile(tile) if tile == at => {
                 let old = std::mem::take(self);
-                *self = Tiling::Divided {
-                    axis,
-                    parts: vec![(0.5, old), (0.5, new)],
+                let parts = match after {
+                    true => vec![(0.5, old), (0.5, new)],
+                    false => vec![(0.5, new), (0.5, old)],
                 };
+                *self = Tiling::Divided { axis, parts };
             }
             Tiling::Tile(_) => {}
             Tiling::Divided { axis: along, parts } => {
@@ -520,11 +536,11 @@ impl Tiling {
                         for (share, _) in parts.iter_mut() {
                             *share *= n / (n + 1.);
                         }
-                        parts.insert(ix + 1, (1. / (n + 1.), new));
+                        parts.insert(ix + usize::from(after), (1. / (n + 1.), new));
                     }
                     _ => {
                         for (_, part) in parts.iter_mut() {
-                            part.pin(at, axis, pinned.clone());
+                            part.pin_on(at, side, pinned.clone());
                         }
                     }
                 }
@@ -1637,9 +1653,9 @@ impl Store {
     /// `axis`, once its shell has started: on the checkout `at` shows, which a pinned tile may
     /// have from another worktree or project, as a split of a pane opens where that pane is, or
     /// the main one when it's in none.
-    pub fn pin_terminal(&mut self, at: Tile, axis: Axis, cx: &mut Context<Self>) {
+    pub fn pin_terminal(&mut self, at: Tile, side: Side, cx: &mut Context<Self>) {
         let run = self.prefs.terminal_run().map(str::to_owned);
-        self.pin_terminal_then(at, axis, run, cx);
+        self.pin_terminal_then(at, side, run, cx);
     }
 
     /// Pin a terminal beside `at` as [`Store::pin_terminal`] does, that runs `command` through
@@ -1647,17 +1663,17 @@ impl Store {
     pub fn pin_terminal_running(
         &mut self,
         at: Tile,
-        axis: Axis,
+        side: Side,
         command: String,
         cx: &mut Context<Self>,
     ) {
-        self.pin_terminal_then(at, axis, Some(command), cx);
+        self.pin_terminal_then(at, side, Some(command), cx);
     }
 
     fn pin_terminal_then(
         &mut self,
         at: Tile,
-        axis: Axis,
+        side: Side,
         run: Option<String>,
         cx: &mut Context<Self>,
     ) {
@@ -1668,7 +1684,7 @@ impl Store {
         let Some((project, checkout)) = self.checkout_beside(&row, &at) else {
             return;
         };
-        self.open_terminal_then(project, checkout, run, Then::Pin((row, at, axis)), cx);
+        self.open_terminal_then(project, checkout, run, Then::Pin((row, at, side)), cx);
     }
 
     /// The project and checkout a terminal opened beside `at` of `row`'s tiling goes on: those
@@ -1685,7 +1701,7 @@ impl Store {
     /// Whether there was a checkout to open it on.
     pub fn pin_terminal_quietly(
         &mut self,
-        (row, at, axis): (RowKey, Tile, Axis),
+        (row, at, side): (RowKey, Tile, Side),
         run: Option<String>,
         opened: futures::channel::oneshot::Sender<Opened>,
         cx: &mut Context<Self>,
@@ -1693,25 +1709,25 @@ impl Store {
         let Some((project, checkout)) = self.checkout_beside(&row, &at) else {
             return false;
         };
-        let then = Then::PinQuietly((row, at, axis), opened);
+        let then = Then::PinQuietly((row, at, side), opened);
         self.open_terminal_then(project, checkout, run, then, cx)
     }
 
     /// Pin `pinned` beside `at` in the selected row's tiling, along `axis`, unless it's
     /// there already.
-    pub fn pin(&mut self, at: Tile, axis: Axis, pinned: RowKey, cx: &mut Context<Self>) {
+    pub fn pin(&mut self, at: Tile, side: Side, pinned: RowKey, cx: &mut Context<Self>) {
         let Some(selection) = &self.selection else {
             return;
         };
         let row = self.row_key(selection);
-        self.pin_into((row, at, axis), pinned, true, cx);
+        self.pin_into((row, at, side), pinned, true, cx);
     }
 
     /// Pin `pinned` beside `at` in `row`'s tiling, along `axis`, as `but _ui open` does,
     /// whichever row is selected, and leaving the keys where they are. Whether it did.
     pub fn pin_quietly(
         &mut self,
-        at: (RowKey, Tile, Axis),
+        at: (RowKey, Tile, Side),
         pinned: RowKey,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -1723,7 +1739,7 @@ impl Store {
     /// there already. Whether it did.
     pub(super) fn pin_into(
         &mut self,
-        (row, at, axis): (RowKey, Tile, Axis),
+        (row, at, side): (RowKey, Tile, Side),
         pinned: RowKey,
         keys: bool,
         cx: &mut Context<Self>,
@@ -1737,7 +1753,7 @@ impl Store {
         if !tiles.contains(&at) || pinned_there || pinned == row {
             return false;
         }
-        tiling.pin(&at, axis, pinned.clone());
+        tiling.pin(&at, side, pinned.clone());
         self.tilings.insert(row, tiling);
         self.show_terminals(cx);
         self.tiling_changed(cx);
@@ -2172,11 +2188,11 @@ pub(super) enum Then {
     Select,
     /// It's pinned beside a tile and takes the keys, or is selected if the tile is gone
     /// meanwhile.
-    Pin((RowKey, Tile, Axis)),
+    Pin((RowKey, Tile, Side)),
     /// It's pinned beside a tile, leaving the keys and the selection where they are, or is left
     /// in the navigator if the tile is gone meanwhile, and the sender is told which.
     PinQuietly(
-        (RowKey, Tile, Axis),
+        (RowKey, Tile, Side),
         futures::channel::oneshot::Sender<Opened>,
     ),
     /// It's left in the navigator, in a tile of its own, leaving the keys and the selection where
@@ -2611,6 +2627,34 @@ mod tests {
                 (Tile::Pinned(terminal(1)), area(0.5, 0., 0.5, 1.)),
             ],
             "the pinned tile takes the half after the home tile"
+        );
+    }
+
+    #[test]
+    fn pinning_on_the_left_or_above_takes_the_half_before() {
+        let mut tiling = Tiling::default();
+        tiling.pin(&Tile::Home, Side::Left, terminal(1));
+        tiling.pin(&Tile::Home, Side::Top, terminal(2));
+        assert_eq!(
+            tiling.areas(),
+            vec![
+                (Tile::Pinned(terminal(1)), area(0., 0., 0.5, 1.)),
+                (Tile::Pinned(terminal(2)), area(0.5, 0., 0.5, 0.5)),
+                (Tile::Home, area(0.5, 0.5, 0.5, 0.5)),
+            ],
+            "each takes the half of the home tile's room on its side"
+        );
+        tiling.pin(&Tile::Home, Side::Left, terminal(3));
+        let tiles: Vec<Tile> = tiling.areas().into_iter().map(|(tile, _)| tile).collect();
+        assert_eq!(
+            tiles,
+            vec![
+                Tile::Pinned(terminal(1)),
+                Tile::Pinned(terminal(2)),
+                Tile::Pinned(terminal(3)),
+                Tile::Home,
+            ],
+            "beside the home tile in a division across, it divides that tile alone, left of it"
         );
     }
 

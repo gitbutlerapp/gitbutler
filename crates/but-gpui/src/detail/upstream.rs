@@ -1983,7 +1983,7 @@ impl Detail {
             .child(trigger)
             .child(title_text(entry.project.name.clone()));
         let tabs = self.project_tabs(page, theme, window, cx);
-        self.project_page_header(title, meta, project, tabs, theme)
+        self.project_page_header(title, meta, project, tabs, theme, cx)
     }
 
     pub(crate) fn project_tabs_focused(&self, window: &Window) -> bool {

@@ -9,7 +9,7 @@ use crate::backend::briefs::{BriefCode, BriefPage, CodeSource, Standing};
 use crate::detail::Detail;
 use crate::detail::find::Spot;
 use crate::detail::page::PageTab;
-use crate::state::{Axis, CodePlace, RowKey, Selection, StoreEvent, Tile};
+use crate::state::{CodePlace, RowKey, Selection, Side, StoreEvent, Tile};
 use crate::theme::Theme;
 use crate::ui::Text;
 use crate::ui::diff::split_path;
@@ -383,7 +383,7 @@ impl Detail {
         };
         let at = (self.pinned.as_ref()).map_or(Tile::Home, |(_, row)| Tile::Pinned(row.clone()));
         (self.store).update(cx, |store, cx| {
-            store.pin(at, Axis::Across, RowKey::Changes(selection), cx)
+            store.pin(at, Side::Right, RowKey::Changes(selection), cx)
         });
         cx.defer_in(window, |this, window, cx| window.focus(&this.focus, cx));
     }

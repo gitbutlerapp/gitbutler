@@ -203,8 +203,8 @@ pub fn tab_after(len: usize, at: usize, forward: bool) -> Option<usize> {
     })
 }
 
-/// How tall a tile's bar is, which says what it shows, while its row has more than one.
-pub const TILE_BAR: f32 = 30.;
+/// How tall a terminal tile's bar is, which says what it shows, while its row has more than one.
+pub const TILE_BAR: f32 = 40.;
 
 /// How far a tile's card sits in from its area: half the gap between two, as the navigator's
 /// cards are apart, but-ui's `gap/stack`.

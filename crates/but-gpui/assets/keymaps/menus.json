@@ -197,6 +197,8 @@
       "app::Zoom",
       "-",
       "tiling::SplitRight",
+      "tiling::SplitLeft",
+      "tiling::SplitAbove",
       "tiling::SplitBelow",
       "-",
       "tiling::ZoomTile",

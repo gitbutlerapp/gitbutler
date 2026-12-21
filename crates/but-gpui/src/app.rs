@@ -9,11 +9,11 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyView, App, Bounds, Context, DispatchPhase, Div, DragMoveEvent, Entity, ExternalPaths,
-    FocusHandle, Focusable, FontFeatures, KeyDownEvent, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, PromptLevel, Role,
-    SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window, actions, div,
-    prelude::*, relative,
+    AnyView, App, Bounds, ClickEvent, Context, DispatchPhase, Div, DragMoveEvent, Entity,
+    ExternalPaths, FocusHandle, Focusable, FontFeatures, KeyDownEvent, ModifiersChangedEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point,
+    PromptLevel, Role, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window,
+    actions, div, prelude::*, relative,
 };
 
 use crate::backend::upstream::{UpdateConflicts, UpdateScope};
@@ -40,7 +40,7 @@ use crate::ui::Text;
 use crate::ui::fold::{OnTop, REORDER, Slide, edge, inert, on_top};
 use crate::ui::{
     Button, HEADER_HEIGHT, Icon, TILE_BAR, TILE_MARGIN, commit_title, dp, fixed, gap_divider,
-    gap_junction, h_flex, icon_button, mark_dragged, placed, resize_pane, small_icon, tile_card,
+    gap_junction, h_flex, icon, icon_button, mark_dragged, placed, resize_pane, tile_card,
     tile_content, v_flex,
 };
 use crate::{clipboard, clock};
@@ -139,6 +139,8 @@ actions!(
     [
         SplitRight,
         SplitBelow,
+        SplitLeft,
+        SplitAbove,
         NewTerminalRight,
         NewTerminalBelow,
         NewTerminalWithRight,
@@ -1522,7 +1524,7 @@ impl AppView {
     /// that tile shows, without asking what to show there as a split does.
     fn new_terminal_beside(&mut self, axis: Axis, window: &mut Window, cx: &mut Context<Self>) {
         let at = self.focused_tile(window, cx);
-        (self.store).update(cx, |store, cx| store.pin_terminal(at, axis, cx));
+        (self.store).update(cx, |store, cx| store.pin_terminal(at, axis.into(), cx));
     }
 
     /// The terminal the detail's place shows, while one is selected.
@@ -2831,11 +2833,14 @@ impl AppView {
         let close_home = self.close_home(cx);
         let home_bar = drawn_home.and_then(|_| {
             let store = self.store.read(cx);
+            // A page's header has its tile's controls.
+            if !matches!(store.selection, Some(Selection::Terminal(..))) {
+                return None;
+            }
             let (kind, title) = tile_label(store, &store.row_key(store.selection.as_ref()?));
             let focus = self.tile_focus(&Tile::Home, cx);
             let close = close_home.clone().map(|close| {
                 icon_button("close-home", Icon::Cross)
-                    .small()
                     .tooltip_for("Close", &CloseWindow)
                     .on_click(move |_, window, cx| close(window, cx))
             });
@@ -3138,7 +3143,6 @@ impl AppView {
         };
         let (on_key, on_click) = (close.clone(), close);
         let close = icon_button(id, Icon::Cross)
-            .small()
             .tooltip_for("Close", &CloseWindow)
             .on_click(move |_, window, cx| on_click(window, cx));
         let buttons = tile_buttons.into_iter().chain(Some(close));
@@ -3174,7 +3178,8 @@ impl AppView {
                 .child(tile_card(theme))
                 .child(
                     (tile_content().flex().flex_col())
-                        .child(bar)
+                        // A page's header has its tile's controls.
+                        .when(terminal, |el| el.child(bar))
                         .child(div().flex_1().min_h_0().relative().child(content)),
                 )
                 .children(crate::ui::tile_corners(theme))
@@ -4422,40 +4427,7 @@ impl AppView {
     /// Split below do with the keys in it. While it's zoomed only the one back out shows, filled
     /// to say the tile's not where it was.
     fn tile_buttons(&self, tile: &Tile, cx: &Context<Self>) -> Vec<Button> {
-        let button = |axis: Axis, icon: Icon, label: &'static str, action: &dyn gpui::Action| {
-            let (this, tile) = (cx.entity().downgrade(), tile.clone());
-            let id = SharedString::from(format!("{label}-{tile:?}"));
-            icon_button(id, icon)
-                .small()
-                .tooltip_for(label, action)
-                .on_click(move |_, window, cx| {
-                    let tile = tile.clone();
-                    (this.update(cx, |this, cx| this.split_tile(tile, axis, window, cx))).ok();
-                })
-        };
-        let zoomed = self.zoomed() == Some(tile);
-        // Pressed while zoomed, as a toggle that's on.
-        let (icon, label) = match zoomed {
-            true => (Icon::FullscreenExit, "Zoom out"),
-            false => (Icon::FullscreenEnter, "Zoom"),
-        };
-        let (this, target) = (cx.entity().downgrade(), tile.clone());
-        let zoom = icon_button(SharedString::from(format!("zoom-{tile:?}")), icon)
-            .small()
-            .selected(zoomed)
-            .tooltip_for(label, &ZoomTile)
-            .on_click(move |_, window, cx| {
-                let tile = target.clone();
-                (this.update(cx, |this, cx| this.toggle_zoom(tile, window, cx))).ok();
-            });
-        if zoomed {
-            return vec![zoom];
-        }
-        vec![
-            zoom,
-            button(Axis::Across, Icon::SplitRight, "Split right", &SplitRight),
-            button(Axis::Down, Icon::SplitBottom, "Split below", &SplitBelow),
-        ]
+        tile_controls(&AppHandle::of(cx), tile, self.zoomed() == Some(tile), false)
     }
 
     /// What pressing `tile`'s bar does, besides giving it the keys: it can be dragged.
@@ -4652,7 +4624,7 @@ impl AppView {
     }
 
     /// Close the tile showing `pinned`, as a terminal closing with it is closed any other way.
-    fn close_pinned_tile(
+    pub(crate) fn close_pinned_tile(
         &mut self,
         pinned: &RowKey,
         window: &mut Window,
@@ -4999,9 +4971,9 @@ fn card_edge(color: gpui::Hsla, shape: crate::theme::Shape) -> Div {
         .border_color(color)
 }
 
-/// A tile's bar, `TILE_BAR` tall: what it shows, by `kind`'s icon and `title`, and `buttons`, as
-/// its ×. A press anywhere else on it gives `focus` the keys, the tile's, and `grab`s the tile,
-/// to drag it.
+/// A terminal tile's bar, `TILE_BAR` tall: what it shows, by `kind`'s icon and `title`, and
+/// `buttons`, as its ×. A press anywhere else on it gives `focus` the keys, the tile's, and `grab`s
+/// the tile, to drag it. A page's header has its tile's buttons instead.
 fn tile_bar(
     kind: Icon,
     title: SharedString,
@@ -5012,20 +4984,94 @@ fn tile_bar(
 ) -> Div {
     h_flex()
         .h(dp(TILE_BAR))
-        .pl(dp(8.))
-        .pr(dp(2.))
-        .gap(dp(6.))
-        .text_12()
+        .pl(dp(12.))
+        .pr(dp(6.))
+        .gap(dp(8.))
+        .bg(theme.secondary)
+        .border_b_1()
+        .border_color(theme.border_subtle)
+        .text_13()
         .text_color(theme.muted_foreground)
-        .child(small_icon(kind).text_color(theme.subtle_foreground))
+        .child(icon(kind).text_color(theme.subtle_foreground))
         .child(div().flex_grow(1.).min_w_0().truncate().child(title))
-        .child(h_flex().flex_none().children(buttons))
+        .child(
+            h_flex()
+                .flex_none()
+                .gap(dp(TILE_CONTROLS_GAP))
+                .children(buttons),
+        )
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             if let Some(focus) = &focus {
                 window.focus(focus, cx);
             }
             grab(event, cx);
         })
+}
+
+/// The space between a tile's controls, in its header or bar.
+pub(crate) const TILE_CONTROLS_GAP: f32 = 3.;
+
+/// A tile's own controls, in its page's header or a terminal's bar: Split, a menu of the sides
+/// to split it on, and Zoom. A tile `alone` has nothing to zoom over, and one `zoomed` shows only
+/// Zoom, pressed, to come back.
+pub(crate) fn tile_controls(
+    app: &AppHandle,
+    tile: &Tile,
+    zoomed: bool,
+    alone: bool,
+) -> Vec<Button> {
+    let (icon, label) = match zoomed {
+        true => (Icon::FullscreenExit, "Zoom out"),
+        false => (Icon::FullscreenEnter, "Zoom"),
+    };
+    let (to_zoom, zoomed_tile) = (app.clone(), tile.clone());
+    let zoom = icon_button(SharedString::from(format!("zoom-{tile:?}")), icon)
+        .selected(zoomed)
+        .tooltip_for(label, &ZoomTile)
+        .on_click(move |_, window, cx| {
+            let tile = zoomed_tile.clone();
+            to_zoom.update_later(window, cx, move |app, window, cx| {
+                app.toggle_zoom(tile, window, cx)
+            });
+        });
+    if zoomed {
+        return vec![zoom];
+    }
+    let (to_split, split_tile) = (app.clone(), tile.clone());
+    let split = icon_button(
+        SharedString::from(format!("split-{tile:?}")),
+        Icon::SplitRight,
+    )
+    .tooltip("Split")
+    .on_click(move |event: &ClickEvent, window, cx| {
+        let (tile, at) = (split_tile.clone(), event.position());
+        to_split.update_later(window, cx, move |app, _, cx| {
+            let items = split_items(&tile, cx);
+            app.open_menu(at, items, cx)
+        });
+    });
+    match alone {
+        true => vec![split],
+        false => vec![split, zoom],
+    }
+}
+
+/// The sides to split `tile` on, as Split's menu offers them, with their keys.
+fn split_items(tile: &Tile, cx: &App) -> Vec<MenuItem> {
+    let sides: [(&str, &dyn gpui::Action, Side); 4] = [
+        ("Split right", &SplitRight, Side::Right),
+        ("Split left", &SplitLeft, Side::Left),
+        ("Split above", &SplitAbove, Side::Top),
+        ("Split below", &SplitBelow, Side::Bottom),
+    ];
+    (sides.into_iter())
+        .map(|(label, action, side)| {
+            let tile = tile.clone();
+            MenuItem::keyed(label, action, cx, move |app, window, cx| {
+                app.split_tile(tile.clone(), side, window, cx)
+            })
+        })
+        .collect()
 }
 
 /// Where a tile dragged by its bar lands, in a few words, the tiles by what they show.
@@ -5784,12 +5830,18 @@ impl Render for AppView {
             .on_action(cx.listener(Self::new_terminal))
             .on_action(cx.listener(Self::new_terminal_with))
             .on_action(
-                cx.listener(|this, _: &SplitRight, window, cx| {
-                    this.split(Axis::Across, window, cx)
+                cx.listener(|this, _: &SplitRight, window, cx| this.split(Side::Right, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &SplitBelow, window, cx| {
+                    this.split(Side::Bottom, window, cx)
                 }),
             )
             .on_action(
-                cx.listener(|this, _: &SplitBelow, window, cx| this.split(Axis::Down, window, cx)),
+                cx.listener(|this, _: &SplitLeft, window, cx| this.split(Side::Left, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &SplitAbove, window, cx| this.split(Side::Top, window, cx)),
             )
             .on_action(cx.listener(|this, _: &NewTerminalRight, window, cx| {
                 this.new_terminal_beside(Axis::Across, window, cx)
