@@ -5,7 +5,7 @@ use but_rebase::graph_rebase::cherry_pick::{
     CherryPickOutcome, PickMode, TreeMergeMode, cherry_pick,
 };
 use but_testsupport::{visualize_commit_graph_all, visualize_tree};
-use gix::prelude::ObjectIdExt;
+use gix::{objs::tree::EntryKind, prelude::ObjectIdExt};
 use snapbox::prelude::*;
 
 use crate::utils::fixture_writable;
@@ -311,19 +311,10 @@ fn single_parent_to_multiple_parents_parents_conflict() -> Result<()> {
     snapbox::assert_data_eq!(
         result.to_debug(),
         snapbox::str![[r#"
-FailedToMergeBases {
-    base_merge_failed: false,
-    bases: None,
-    onto_merge_failed: true,
-    ontos: Some(
-        [
-            Sha1(cc8998caa25bc039884eb893ec89b4880c6bd232),
-            Sha1(16cfd2c3707e064337a80ba66fc0f6d2171d6ddb),
-        ],
-    ),
-    conflicting_paths: [
-        "target-f",
-    ],
+Commit {
+    id: Sha1(b11f6c32e513776e516874433ddd4a5c2904f898),
+    change_id: "tluxvxwmqzsnmnkovynrsxsmkwnusryt",
+    conflicted: true,
 }
 
 "#]]
@@ -633,19 +624,10 @@ fn multiple_parents_to_single_parent_parents_conflict() -> Result<()> {
     snapbox::assert_data_eq!(
         result.to_debug(),
         snapbox::str![[r#"
-FailedToMergeBases {
-    base_merge_failed: true,
-    bases: Some(
-        [
-            Sha1(5183ac6942d0fc2fc0cca84e1a8ad06370f2952c),
-            Sha1(a3e84fbc36af1f7f48f9b8e3c61f71db360d6b7c),
-        ],
-    ),
-    onto_merge_failed: false,
-    ontos: None,
-    conflicting_paths: [
-        "clean-f",
-    ],
+Commit {
+    id: Sha1(0587fa75ff038a16b931572d51573d7100afcff6),
+    change_id: "quxkvostwkxmlqmpqonyzuotzxyqwsuu",
+    conflicted: true,
 }
 
 "#]]
@@ -804,19 +786,10 @@ fn multiple_parents_to_multiple_parents_base_parents_conflict() -> Result<()> {
     snapbox::assert_data_eq!(
         result.to_debug(),
         snapbox::str![[r#"
-FailedToMergeBases {
-    base_merge_failed: true,
-    bases: Some(
-        [
-            Sha1(5183ac6942d0fc2fc0cca84e1a8ad06370f2952c),
-            Sha1(a3e84fbc36af1f7f48f9b8e3c61f71db360d6b7c),
-        ],
-    ),
-    onto_merge_failed: false,
-    ontos: None,
-    conflicting_paths: [
-        "clean-f",
-    ],
+Commit {
+    id: Sha1(5321c7ebff7d28e2c057ebaae8b2c16ee2f9d043),
+    change_id: "quxkvostwkxmlqmpqonyzuotzxyqwsuu",
+    conflicted: true,
 }
 
 "#]]
@@ -845,19 +818,10 @@ fn multiple_parents_to_multiple_parents_target_parents_conflict() -> Result<()> 
     snapbox::assert_data_eq!(
         result.to_debug(),
         snapbox::str![[r#"
-FailedToMergeBases {
-    base_merge_failed: false,
-    bases: None,
-    onto_merge_failed: true,
-    ontos: Some(
-        [
-            Sha1(cc8998caa25bc039884eb893ec89b4880c6bd232),
-            Sha1(16cfd2c3707e064337a80ba66fc0f6d2171d6ddb),
-        ],
-    ),
-    conflicting_paths: [
-        "target-f",
-    ],
+Commit {
+    id: Sha1(d48bc91f36821d572afe41f9ee8b02ab7855a1c4),
+    change_id: "pnrsvxnoxmkuqzonwuwzttvnztymnrrm",
+    conflicted: true,
 }
 
 "#]]
@@ -866,28 +830,41 @@ FailedToMergeBases {
     Ok(())
 }
 
+/// Pick `target` onto `ontos` and describe its `file`, and `other` if it has one.
+fn pick_file(
+    repo: &gix::Repository,
+    target: &str,
+    ontos: &[gix::ObjectId],
+) -> Result<(gix::ObjectId, String)> {
+    let outcome = cherry_pick(
+        repo,
+        repo.rev_parse_single(target)?.detach(),
+        ontos,
+        PickMode::IfChanged,
+        TreeMergeMode::WithRenames,
+        SignCommit::No,
+    )?;
+    let (CherryPickOutcome::Commit { id, conflicted, .. }
+    | CherryPickOutcome::Identity { id, conflicted, .. }) = outcome
+    else {
+        return Ok((repo.object_hash().null(), "failed".into()));
+    };
+    let mut files = Vec::new();
+    for name in ["file", "other"] {
+        let blob = repo.rev_parse_single(format!("{id}:{name}").as_str());
+        if let Some(blob) = blob.ok().and_then(|id| id.object().ok()) {
+            files.push(blob.data.trim().as_bstr().to_string());
+        }
+    }
+    let conflicted = if conflicted { " (conflicted)" } else { "" };
+    Ok((id, format!("{}{conflicted}", files.join(", "))))
+}
+
 /// Rebase `feature` onto where `main` moved to, then its merge with the old `main`.
 #[test]
 fn resolved_merge_keeps_its_resolution() -> Result<()> {
     let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick-resolved-merge")?;
-    let pick = |target: &str, ontos: &[gix::ObjectId]| -> Result<(gix::ObjectId, String)> {
-        let outcome = cherry_pick(
-            &repo,
-            repo.rev_parse_single(target)?.detach(),
-            ontos,
-            PickMode::IfChanged,
-            TreeMergeMode::WithRenames,
-            SignCommit::No,
-        )?;
-        let CherryPickOutcome::Commit { id, conflicted, .. } = outcome else {
-            return Ok((repo.object_hash().null(), "failed".into()));
-        };
-        let file = repo
-            .rev_parse_single(format!("{id}:file").as_str())?
-            .object()?;
-        let conflicted = if conflicted { " (conflicted)" } else { "" };
-        Ok((id, format!("{}{conflicted}", file.data.trim().as_bstr())))
-    };
+    let pick = |target: &str, ontos: &[gix::ObjectId]| pick_file(&repo, target, ontos);
 
     let mut actual = String::new();
     for new_main in ["adds-other", "edits-again"] {
@@ -906,9 +883,9 @@ fn resolved_merge_keeps_its_resolution() -> Result<()> {
     snapbox::assert_data_eq!(
         actual,
         snapbox::str![[r#"
-adds-other keeps-feature: feature
-adds-other takes-main: main
-adds-other combines: feature and main
+adds-other keeps-feature: feature, other
+adds-other takes-main: main, other
+adds-other combines: feature and main, other
 edits-again keeps-feature: main again (conflicted)
 edits-again takes-main: main again
 edits-again combines: main again (conflicted)
@@ -919,20 +896,332 @@ edits-again combines: main again (conflicted)
     let main = repo.rev_parse_single("main")?.detach();
     let reverts = repo.rev_parse_single("reverts")?.detach();
     let (feature, _) = pick("feature", &[reverts])?;
-    for (merge, ontos, why) in [
+    for (merge, ontos, expected, why) in [
         (
             "keeps-feature",
             [main, main],
+            "main (conflicted)",
             "`feature` stays behind, but the merge would still bring its change",
         ),
         (
             "takes-main",
             [feature, reverts],
+            "feature (conflicted)",
             "`main` undid its side, so the merge would switch to the side of `feature`",
         ),
     ] {
-        assert_eq!(pick(merge, &ontos)?.1, "failed", "{why}");
+        assert_eq!(pick(merge, &ontos)?.1, expected, "{why}");
     }
+    Ok(())
+}
+
+/// Rebase `feature` onto something without `main`, then its merge with `main`. The two conflict again.
+#[test]
+fn resolved_merge_keeps_its_resolution_if_its_parents_still_conflict() -> Result<()> {
+    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick-resolved-merge")?;
+    let pick = |merge: &str, new_main: &str, new_base: &str| {
+        let new_main = repo.rev_parse_single(new_main)?.detach();
+        let new_base = repo.rev_parse_single(new_base)?.detach();
+        let (feature, _) = pick_file(&repo, "feature", &[new_base])?;
+        pick_file(&repo, merge, &[new_main, feature])
+    };
+
+    let mut actual = String::new();
+    let mut merge = "combines".to_owned();
+    for (new_main, new_base) in [
+        ("main", "upstream"),
+        ("main", "upstream-edits"),
+        ("main", "upstream-cleans-up"),
+        ("edits-again", "upstream-cleans-up"),
+        ("main", "upstream"),
+    ] {
+        let (id, files) = pick(&merge, new_main, new_base)?;
+        actual.push_str(&format!("{new_main} {new_base}: {files}\n"));
+        merge = id.to_string();
+    }
+    // The merge conflicts once `file` changes upstream, and does so until its parents have the conflict
+    // again that it resolves. What `upstream` deletes doesn't come back.
+    snapbox::assert_data_eq!(
+        actual,
+        snapbox::str![[r#"
+main upstream: feature and main, other
+main upstream-edits: main, other (conflicted)
+main upstream-cleans-up: main (conflicted)
+edits-again upstream-cleans-up: main again (conflicted)
+main upstream: feature and main, other
+
+"#]]
+    );
+
+    let mut actual = String::new();
+    for (merge, new_main, new_base) in [
+        ("keeps-feature", "edits-again", "feature~1"),
+        ("takes-main", "main", "upstream-edits"),
+        ("restores", "deletes", "upstream"),
+        ("restores", "main", "upstream"),
+        ("combines", "deletes", "upstream"),
+        ("clean", "main", "upstream"),
+    ] {
+        let (_, files) = pick(merge, new_main, new_base)?;
+        actual.push_str(&format!("{merge} {new_main} {new_base}: {files}\n"));
+    }
+    // It's a conflict even if only the side changes that the merge didn't take, or if it had none before.
+    snapbox::assert_data_eq!(
+        actual,
+        snapbox::str![[r#"
+keeps-feature edits-again feature~1: main again (conflicted)
+takes-main main upstream-edits: upstream, other (conflicted)
+restores deletes upstream: feature, other
+restores main upstream: main, other (conflicted)
+combines deletes upstream: other (conflicted)
+clean main upstream: main, other (conflicted)
+
+"#]]
+    );
+
+    let (id, _) = pick("combines", "main", "upstream-edits")?;
+    // The conflict is a single line in the base, for merging it as a whole.
+    snapbox::assert_data_eq!(
+        visualize_tree(id.attach(&repo)).to_string(),
+        snapbox::str![[r#"
+6553fd4
+├── .auto-resolution:cc7b863 
+│   ├── file:100644:ba2906d "main\n"
+│   └── other:100644:e45c9c2 "other\n"
+├── .conflict-base-0:0bc45e5 
+│   └── file:100644:b8fa2c7 "conflict: main\\n\\=\\nfeature\\n\n"
+├── .conflict-files:100644:57ef4f1 "ancestorEntries = [\"file\"]\nourEntries = [\"file\"]\ntheirEntries = [\"file\"]\n"
+├── .conflict-side-0:cc7b863 
+│   ├── file:100644:ba2906d "main\n"
+│   └── other:100644:e45c9c2 "other\n"
+├── .conflict-side-1:1d8c5ba 
+│   └── file:100644:fc9fc38 "feature and main\n"
+├── file:100644:ba2906d "main\n"
+└── other:100644:e45c9c2 "other\n"
+
+"#]].raw()
+    );
+    Ok(())
+}
+
+#[test]
+fn resolved_merge_keeps_its_resolution_if_a_partial_clone_lacks_another_file() -> Result<()> {
+    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick-resolved-merge")?;
+    let repo = but_testsupport::partial_clone_without(&repo, "upstream:other")?;
+    let main = repo.rev_parse_single("main")?.detach();
+    let upstream = repo.rev_parse_single("upstream")?.detach();
+    let (feature, _) = pick_file(&repo, "feature", &[upstream])?;
+    assert_eq!(
+        pick_file(&repo, "combines", &[main, feature])?.1,
+        "feature and main",
+        "`other` isn't in conflict, so it doesn't have to be there"
+    );
+    Ok(())
+}
+
+/// Commit `text` after some unchanged lines, or no file if it's empty.
+fn commit_file(
+    repo: &gix::Repository,
+    parents: &[gix::ObjectId],
+    (path, kind): (&str, EntryKind),
+    text: &str,
+) -> Result<gix::ObjectId> {
+    let mut tree = repo.empty_tree().edit()?;
+    if !text.is_empty() {
+        let text = format!("{}{text}\n", "unchanged\n".repeat(10));
+        tree.upsert(path, kind, repo.write_blob(text)?)?;
+    }
+    let commit = gix::objs::Commit {
+        tree: tree.write()?.detach(),
+        parents: parents.into(),
+        ..repo.find_commit(repo.head_id()?)?.decode()?.try_into()?
+    };
+    Ok(repo.write_object(&commit)?.detach())
+}
+
+#[test]
+fn merge_with_conflicting_parents_gets_other_changes_of_the_same_file() -> Result<()> {
+    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick-resolved-merge")?;
+    let commit = |parents: &[gix::ObjectId], conflict: &str, last_line: &str| {
+        let text = format!("{conflict}\n{}{last_line}", "unchanged\n".repeat(5));
+        commit_file(&repo, parents, ("file", EntryKind::Blob), &text)
+    };
+    let parents = |[first, second]: [&str; 2], last_line| {
+        let base = commit(&[], "base", last_line)?;
+        anyhow::Ok([
+            commit(&[base], first, last_line)?,
+            commit(&[base], second, last_line)?,
+        ])
+    };
+
+    // The line below the heading looks like a conflict marker.
+    let conflict = ["1", "Heading\n=========\n2"];
+    let merge = commit(&parents(conflict, "old")?, "both", "old")?;
+    let (_, file) = pick_file(&repo, &merge.to_string(), &parents(conflict, "new")?)?;
+    let expected = commit(&[], "both", "new")?;
+    assert_eq!(file, pick_file(&repo, &expected.to_string(), &[])?.1);
+
+    // Nobody resolves the new conflict, so it doesn't go away.
+    let mut merge = commit(&parents(["1", "base"], "old")?, "1", "old")?;
+    for last_line in ["new", "newer"] {
+        let ontos = parents(["1", "2"], last_line)?;
+        let (id, file) = pick_file(&repo, &merge.to_string(), &ontos)?;
+        assert!(
+            file.ends_with(&format!("{last_line} (conflicted)")),
+            "{file}"
+        );
+        merge = id;
+    }
+    Ok(())
+}
+
+#[test]
+fn parents_conflict_as_one_moves_the_file_and_puts_a_directory_there() -> Result<()> {
+    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick-resolved-merge")?;
+    let file = ("file", EntryKind::Blob);
+    let base = commit_file(&repo, &[], file, "base")?;
+    let target = commit_file(&repo, &[base], file, "target")?;
+    let edited = commit_file(&repo, &[base], file, "edited")?;
+    let moved = commit_file(&repo, &[base], ("moved", EntryKind::Blob), "moved")?;
+    let mut moved: gix::objs::Commit = repo.find_commit(moved)?.decode()?.try_into()?;
+    let mut tree = repo.find_tree(moved.tree)?.edit()?;
+    tree.upsert("file/new", EntryKind::Blob, repo.write_blob("new")?)?;
+    moved.tree = tree.write()?.detach();
+    let moved = repo.write_object(&moved)?.detach();
+
+    for ontos in [[edited, moved], [moved, edited]] {
+        let (_, file) = pick_file(&repo, &target.to_string(), &ontos)?;
+        assert!(file.ends_with(" (conflicted)"), "{file}");
+    }
+    Ok(())
+}
+
+/// `resolution` merges `first` and `second`, which conflict. Pick it onto `new_first` and `new_second`.
+#[test]
+fn resolved_merge_keeps_its_resolution_only_for_the_same_conflict() -> Result<()> {
+    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick-resolved-merge")?;
+    // The stored conflicts don't depend on this.
+    let attributes = repo.git_dir().join("info/attributes");
+    std::fs::write(attributes, "* conflict-marker-size=4")?;
+    let commit = |parents: &[gix::ObjectId], file: (&str, EntryKind), text: &str| {
+        commit_file(&repo, parents, file, text)
+    };
+    let pick =
+        |[first, second, resolution]: [&str; 3], file, resolved_file, new: [&str; 2], new_file| {
+            let base = commit(&[], file, "base")?;
+            let parents = [
+                commit(&[base], file, first)?,
+                commit(&[base], file, second)?,
+            ];
+            let merge = commit(&parents, resolved_file, resolution)?;
+            let ontos = [
+                commit(&[base], new_file, new[0])?,
+                commit(&[base], new_file, new[1])?,
+            ];
+            let (mode, renames) = (PickMode::IfChanged, TreeMergeMode::WithRenames);
+            match cherry_pick(&repo, merge, &ontos, mode, renames, SignCommit::No)? {
+                CherryPickOutcome::Commit { id, .. } => {
+                    Ok(visualize_tree(id.attach(&repo)).to_string())
+                }
+                outcome => bail!("{outcome:?}"),
+            }
+        };
+    let (text, script) = (
+        ("file", EntryKind::Blob),
+        ("file", EntryKind::BlobExecutable),
+    );
+
+    // Both parents rename the file and make it executable, which isn't about the conflict.
+    let new_file = ("new", EntryKind::BlobExecutable);
+    snapbox::assert_data_eq!(
+        pick(["1", "2", "both"], text, text, ["1", "2"], new_file)?,
+        snapbox::str![[r#"
+ad86eef
+└── new:100755:1b33cbf "unchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nboth\n"
+
+"#]].raw()
+    );
+    // Both parents make the script a normal file.
+    snapbox::assert_data_eq!(
+        pick(["1", "2", "both"], script, script, ["1", "2"], text)?,
+        snapbox::str![[r#"
+a6470a2
+└── file:100644:1b33cbf "unchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nboth\n"
+
+"#]].raw()
+    );
+    // Only the line breaks change in the conflict.
+    snapbox::assert_data_eq!(
+        pick(["1", "a b\nc", "a b\nc"], text, text, ["1", "a\nb c"], text)?,
+        snapbox::str![[r#"
+672566e
+├── .auto-resolution:87c0ffd 
+│   └── file:100644:0b218b6 "unchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\n1\n"
+├── .conflict-base-0:56dbbb7 
+│   └── file:100644:55b9e9f "unchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nconflict: 1\\n\\=\\na b\\nc\\n\n"
+├── .conflict-files:100644:57ef4f1 "ancestorEntries = [\"file\"]\nourEntries = [\"file\"]\ntheirEntries = [\"file\"]\n"
+├── .conflict-side-0:87c0ffd 
+│   └── file:100644:0b218b6 "unchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\n1\n"
+├── .conflict-side-1:896dfcf 
+│   └── file:100644:ddeccb0 "unchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\na b\nc\n"
+└── file:100644:0b218b6 "unchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\n1\n"
+
+"#]].raw()
+    );
+    // A line break becomes the text `\n`.
+    snapbox::assert_data_eq!(
+        pick(["1", "a\nb", "a\nb"], text, text, ["1", r"a\nb"], text)?,
+        snapbox::str![[r#"
+a50ffaa
+├── .auto-resolution:87c0ffd 
+│   └── file:100644:0b218b6 "unchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\n1\n"
+├── .conflict-base-0:e0d190d 
+│   └── file:100644:f6f4146 "unchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nconflict: 1\\n\\=\\na\\nb\\n\n"
+├── .conflict-files:100644:57ef4f1 "ancestorEntries = [\"file\"]\nourEntries = [\"file\"]\ntheirEntries = [\"file\"]\n"
+├── .conflict-side-0:87c0ffd 
+│   └── file:100644:0b218b6 "unchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\n1\n"
+├── .conflict-side-1:349e784 
+│   └── file:100644:0212517 "unchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\na\nb\n"
+└── file:100644:0b218b6 "unchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\n1\n"
+
+"#]].raw()
+    );
+    // The file has lines like the markers of a conflict, and one moves to the other side or out of it.
+    for (old, new) in [
+        (["a\n=========\nb", "c"], ["a", "b\n=========\nc"]),
+        (
+            ["a", "b\n>>>>>>>>> theirs\nc"],
+            ["a\nc\n>>>>>>>>> theirs", "b\nc\n>>>>>>>>> theirs"],
+        ),
+        (
+            ["<<<<<<<<< ours\na", "b"],
+            ["<<<<<<<<< ours\na", "<<<<<<<<< ours\nb"],
+        ),
+        // Only the second parent changes, and there was no conflict before.
+        (["1", "base"], ["1", "2"]),
+    ] {
+        let tree = pick([old[0], old[1], "resolved"], text, text, new, text)?;
+        assert!(
+            tree.contains(".auto-resolution"),
+            "{old:?} and {new:?} are different conflicts: {tree}"
+        );
+    }
+    // The first parent deletes the script, and the second one changes it again. The merge keeps it, but
+    // not as executable.
+    snapbox::assert_data_eq!(
+        pick(["", "2", "2"], script, text, ["", "3"], script)?,
+        snapbox::str![[r#"
+f1eb137
+├── .auto-resolution:4b825dc 
+├── .conflict-base-0:46421f6 
+│   └── file:120000:915a3bc "conflict: 100755 611da99cd79a256e4ebe6ba7724c954ac2256516 100755 48fac86bad790238d07d252fb691e92d04edfafc"
+├── .conflict-files:100644:200062c "ancestorEntries = []\nourEntries = [\"file\"]\ntheirEntries = [\"file\"]\n"
+├── .conflict-side-0:4b825dc 
+└── .conflict-side-1:68ceaa1 
+    └── file:100644:48fac86 "unchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\n2\n"
+
+"#]].raw()
+    );
     Ok(())
 }
 

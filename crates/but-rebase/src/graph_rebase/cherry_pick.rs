@@ -2,7 +2,7 @@
 
 use crate::{commit::DateMode, graph_rebase::merge_tree::MergeTree};
 use anyhow::{Context as _, Result};
-use bstr::BString;
+use bstr::{BString, ByteSlice as _};
 use but_core::{
     ChangeId, RepositoryExt as _,
     commit::{
@@ -26,7 +26,7 @@ pub enum CherryPickOutcome {
         conflicted: bool,
     },
     /// Represents the cases where either the source or the target commits failed to
-    /// merge cleanly.
+    /// merge cleanly, and [`TreeMergeMode::WithoutRenames`] is used or the target has no parents.
     FailedToMergeBases {
         base_merge_failed: bool,
         /// The shas of the commits that we were trying to cherry pick from.
@@ -84,7 +84,11 @@ pub enum PickMode {
 /// If A and B conflict, X is where somebody resolved that. If D is newer than B, and C is
 /// built on D, N takes B's side of the conflicts, as M did when A was rebased onto D. The
 /// same goes with A and B swapped. A change could get lost or come back unnoticed that way,
-/// so N is only used if the pick then gives the same tree as merging D into X.
+/// so N is only used if the pick then gives the same tree as merging D into X. Otherwise, N has
+/// conflict markers, and X conflicts there unless M already has its content.
+///
+/// If C and D conflict, M has the content of X where A and B have the same conflict. X conflicts
+/// where C and D have any other one.
 ///
 /// Special case: when a synthetic merge template has no original parents, an
 /// empty tree, and exactly two new parents whose trees conflict with each
@@ -124,14 +128,23 @@ pub fn cherry_pick(
     // We always want the "theirs-ist" side of the target if it's conflicted.
     let target_t = find_real_tree(&target, TreeKind::Theirs)?;
     // We want to cherry-pick onto the merge result.
-    let onto_t = merged_tree_from_commits(repo, ontos, tree_merge_mode, TreeKind::AutoResolution)?;
+    let mut onto_t =
+        merged_tree_from_commits(repo, ontos, tree_merge_mode, TreeKind::AutoResolution)?;
     // Only workspace commits are merged without renames, and nobody resolves conflicts in those.
-    if matches!(base_t, MergeOutcome::Conflict { .. })
-        && tree_merge_mode == TreeMergeMode::WithRenames
-        && let Some(onto_t) = onto_t.object_id()
-        && let Some(tree) = resolved_base_tree(&target, ontos, onto_t)?
-    {
-        base_t = MergeOutcome::Success(tree);
+    if tree_merge_mode == TreeMergeMode::WithRenames && !target.parents.is_empty() {
+        if matches!(onto_t, MergeOutcome::Conflict { .. }) {
+            let (base, onto) = conflicting_base_and_onto(&target, ontos, target_t)?;
+            base_t = MergeOutcome::Success(base);
+            onto_t = MergeOutcome::Success(onto);
+        } else if matches!(base_t, MergeOutcome::Conflict { .. })
+            && let Some(onto_t) = onto_t.object_id()
+        {
+            let tree = match resolved_base_tree(&target, ontos, onto_t)? {
+                Some(tree) => tree,
+                None => merged_tree(repo, &target.parents, options_with_markers(repo)?)?.detach(),
+            };
+            base_t = MergeOutcome::Success(tree);
+        }
     }
 
     match (&base_t, &onto_t) {
@@ -410,18 +423,95 @@ fn resolved_base_tree(
     };
 
     let tree = |id| peel_to_tree_or_empty(repo, id);
-    let merge_in_favor_of_ours = |base, ours, theirs| -> Result<_> {
-        let labels = repo.default_merge_labels();
-        let options = repo.merge_options_force_ours()?;
-        let mut outcome = repo.merge_trees(base, ours, theirs, labels, options)?;
-        Ok(but_core::write_edited_tree(&mut outcome.tree)?.attach(repo))
-    };
     let resolved = target.tree.attach(repo);
     let (kept, replaced, new) = (tree(Some(kept))?, tree(Some(replaced))?, tree(Some(new))?);
     let base = merge_in_favor_of_ours(tree(merge_base(repo, a, b)?)?, kept, replaced)?;
     let picked = merge_in_favor_of_ours(base, onto_tree.attach(repo), resolved)?;
     let merged = merge_in_favor_of_ours(kept, new, resolved)?;
     Ok((picked == merged).then_some(base.detach()))
+}
+
+/// Return the base and ours for merging `target`, whose tree is `theirs`, onto `ontos` which conflict.
+/// The merge conflicts where they do, except where the parents of `target` have the same conflict.
+fn conflicting_base_and_onto(
+    target: &but_core::Commit,
+    ontos: &[gix::ObjectId],
+    theirs: gix::Id,
+) -> Result<(gix::ObjectId, gix::ObjectId)> {
+    let repo = target.id.repo();
+    let mut base = match target.conflicted_tree_ids()? {
+        Some((base, ..)) => base,
+        None => merged_tree(repo, &target.parents, options_with_markers(repo)?)?,
+    };
+    let new = merged_tree(repo, ontos, options_with_markers(repo)?)?;
+    // Where the conflict is the same, this has the resolution of `target`. Any other one has markers.
+    let resolved = merge_in_favor_of_ours(base, new, theirs)?;
+
+    // Replace these markers with a side of the conflict, as they are only meant for the base. Take the side
+    // that `target` doesn't have, or the merge wouldn't conflict.
+    let reversed: Vec<_> = ontos.iter().rev().copied().collect();
+    let first = merged_tree(repo, ontos, repo.merge_options_force_ours()?)?;
+    let last = merged_tree(repo, &reversed, repo.merge_options_force_ours()?)?;
+    let side = merge_in_favor_of_ours(theirs, first, last)?;
+    let ours = merge_in_favor_of_ours(new, resolved, side)?;
+
+    // Keep the base if the merge conflicts everywhere with it. It has the conflict that `target` resolves,
+    // which brings the resolution back once the parents have that conflict again. Otherwise, add the
+    // conflicts of `ontos` to it. Their sides are reversed, or `target` would seem to resolve them.
+    let unresolved = merged_tree(repo, &reversed, options_with_markers(repo)?)?;
+    let unresolved = merge_trees(first, unresolved, base, options_with_markers(repo)?)?;
+    let picks = |base| -> Result<_> {
+        Ok([
+            merge_in_favor_of_ours(base, ours, theirs)?,
+            merge_in_favor_of_ours(base, theirs, ours)?,
+        ])
+    };
+    if picks(base)? != picks(unresolved)? {
+        base = unresolved;
+    }
+    Ok((base.detach(), ours.detach()))
+}
+
+/// Options for leaving conflict markers in the tree. They are 255 characters long, which is the maximum,
+/// so that no line of a file looks like one.
+fn options_with_markers(repo: &gix::Repository) -> Result<gix::merge::tree::Options> {
+    let mut options = gix::merge::plumbing::tree::Options::from(repo.tree_merge_options()?);
+    options.marker_size_multiplier = u8::MAX;
+    Ok(options.into())
+}
+
+/// Merge `commits` with `options`, whether they conflict or not.
+fn merged_tree<'repo>(
+    repo: &'repo gix::Repository,
+    commits: &[gix::ObjectId],
+    options: gix::merge::tree::Options,
+) -> Result<gix::Id<'repo>> {
+    let merge_tree = MergeTree::new(repo, commits)?.context("BUG: need commits to merge")?;
+    let preference = TreeKind::AutoResolution;
+    merged_tree_along(repo, commits, &merge_tree, preference, &options, None)?
+        .object_id()
+        .map(|tree| tree.attach(repo))
+        .context("BUG: conflicts are in the tree")
+}
+
+fn merge_in_favor_of_ours<'repo>(
+    base: gix::Id<'repo>,
+    ours: gix::Id<'repo>,
+    theirs: gix::Id<'repo>,
+) -> Result<gix::Id<'repo>> {
+    merge_trees(base, ours, theirs, base.repo().merge_options_force_ours()?)
+}
+
+fn merge_trees<'repo>(
+    base: gix::Id<'repo>,
+    ours: gix::Id<'repo>,
+    theirs: gix::Id<'repo>,
+    options: gix::merge::tree::Options,
+) -> Result<gix::Id<'repo>> {
+    let repo = base.repo();
+    let mut outcome = repo.merge_trees(base, ours, theirs, repo.default_merge_labels(), options)?;
+    write_conflicts(repo, &mut outcome)?;
+    Ok(but_core::write_edited_tree(&mut outcome.tree)?.attach(repo))
 }
 
 /// Merge together many commits, making use of the preferred tree.
@@ -440,6 +530,7 @@ fn merged_tree_from_commits(
         TreeMergeMode::WithRenames => repo.merge_options_fail_fast()?,
         TreeMergeMode::WithoutRenames => repo.merge_options_no_rewrites_fail_fast()?,
     };
+    let conflicts = Some(conflicts);
     merged_tree_along(repo, commits, &merge_tree, preference, &options, conflicts)
 }
 
@@ -449,7 +540,7 @@ fn merged_tree_along(
     merge_tree: &MergeTree,
     preference: TreeKind,
     options: &gix::merge::tree::Options,
-    conflicts: gix::merge::tree::TreatAsUnresolved,
+    conflicts: Option<gix::merge::tree::TreatAsUnresolved>,
 ) -> Result<MergeOutcome> {
     let (base, branches) = match merge_tree {
         MergeTree::Commit(id) => {
@@ -477,7 +568,9 @@ fn merged_tree_along(
             repo.default_merge_labels(),
             options.clone(),
         )?;
-        if output.has_unresolved_conflicts(conflicts) {
+        if let Some(conflicts) = conflicts
+            && output.has_unresolved_conflicts(conflicts)
+        {
             return Ok(MergeOutcome::Conflict {
                 commits: commits.into(),
                 paths: output
@@ -488,9 +581,80 @@ fn merged_tree_along(
                     .collect(),
             });
         }
+        write_conflicts(repo, &mut output)?;
         sum = Some(but_core::write_edited_tree(&mut output.tree)?);
     }
     Ok(sum.map_or(MergeOutcome::NoCommit, MergeOutcome::Success))
+}
+
+/// Write each unresolved conflict of `outcome` to its tree, so that merging this tree with another one
+/// either keeps or replaces the whole conflict. If it's about text, it becomes a single line.
+/// Otherwise, a symlink replaces the file.
+fn write_conflicts(
+    repo: &gix::Repository,
+    outcome: &mut gix::merge::tree::Outcome<'_>,
+) -> Result<()> {
+    for conflict in &outcome.conflicts {
+        if !conflict.is_unresolved(gix::merge::tree::TreatAsUnresolved::git()) {
+            continue;
+        }
+        let sides = [&conflict.ours, &conflict.theirs];
+        let text = match conflict.content_merge() {
+            Some(merge) if conflict.resolution.is_ok() => {
+                conflicts_on_one_line(&repo.find_blob(merge.merged_blob_id)?.data)
+            }
+            _ => None,
+        };
+        let is_text = text.is_some();
+        let blob = repo.write_blob(text.unwrap_or_else(|| {
+            let [ours, theirs] = sides.map(|side| {
+                let (mode, id) = side.entry_mode_and_id();
+                format!("{:o} {id}", mode.value())
+            });
+            format!("conflict: {ours} {theirs}").into_bytes()
+        }))?;
+        for side in sides {
+            // Don't bring back a path that the merge removed, or replace a directory.
+            let entry = outcome.tree.get(side.location());
+            let Some(entry) = entry.filter(|entry| !entry.mode().is_tree()) else {
+                continue;
+            };
+            // A merge never changes the content or mode of a symlink, it can only pick one.
+            let kind = if is_text {
+                entry.mode().kind()
+            } else {
+                EntryKind::Link
+            };
+            outcome.tree.upsert(side.location(), kind, blob)?;
+        }
+    }
+    Ok(())
+}
+
+/// Join the lines of each conflict in `text`, which has the markers of [`options_with_markers()`].
+/// Backslashes are escaped as well, so that different conflicts never become the same line.
+///
+/// `None` if there are no markers, like in binary files.
+fn conflicts_on_one_line(text: &[u8]) -> Option<Vec<u8>> {
+    let [start, middle, end] = b"<=>".map(|marker| [marker; u8::MAX as usize]);
+    let mut out = Vec::new();
+    let mut in_conflict = false;
+    for line in text.lines_with_terminator() {
+        if line.starts_with(&start) {
+            in_conflict = true;
+            out.extend(b"conflict: ");
+        } else if line.starts_with(&end) {
+            in_conflict = false;
+            out.push(b'\n');
+        } else if !in_conflict {
+            out.extend(line);
+        } else if line.starts_with(&middle) {
+            out.extend(br"\=\n");
+        } else {
+            out.extend(line.replace(r"\", r"\\").replace("\n", r"\n"));
+        }
+    }
+    text.contains_str(start).then_some(out)
 }
 
 fn merge_base(
