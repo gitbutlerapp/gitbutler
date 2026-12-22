@@ -487,48 +487,36 @@ pub(super) fn app_settings() -> Result<AppSettingsWithDiskSync> {
     AppSettingsWithDiskSync::new_with_customization(config_dir, None)
 }
 
-/// Watch the directory so an editor can replace settings.json without losing coverage.
+/// Follow settings.json through creation and atomic saves.
 pub(crate) struct AppSettingsWatch {
     watcher: Watcher,
-    dir: PathBuf,
     path: PathBuf,
 }
 
 impl AppSettingsWatch {
     pub(crate) async fn new(dir: PathBuf) -> Result<Self> {
-        let dir = super::run(move || Ok(dir.canonicalize()?)).await?;
-        let mut watcher = Watcher::new(Default::default())?;
+        let path = AppSettings::default_settings_path(&std::path::absolute(dir)?);
+        let mut watcher = Watcher::new_for_files(Default::default())?;
         watcher
             .replace([Watch {
-                path: dir.clone(),
+                path: path.clone(),
                 recursive: false,
             }])?
             .await?;
-        let path = AppSettings::default_settings_path(&dir);
-        Ok(Self { watcher, dir, path })
+        Ok(Self { watcher, path })
     }
 
     /// The initial registration also signals a change, closing the gap after startup reads.
     pub(crate) async fn changed(&mut self) -> Result<()> {
-        loop {
-            self.watcher.ready().await;
-            let batch = self.watcher.drain(Default::default());
-            if let Some(error) = batch.error {
-                return Err(error.into());
-            }
-            if matches!(batch.loss, Some(Loss::BackendError | Loss::BackendStopped)) {
-                anyhow::bail!("lost filesystem coverage for settings.json");
-            }
-            if batch.loss.is_some()
-                || batch
-                    .events
-                    .iter()
-                    .flat_map(|event| &event.paths)
-                    .any(|path| path == &self.path || path == &self.dir)
-            {
-                return Ok(());
-            }
+        self.watcher.ready().await;
+        let batch = self.watcher.drain(Default::default());
+        if let Some(error) = batch.error {
+            return Err(error.into());
         }
+        if matches!(batch.loss, Some(Loss::BackendError | Loss::BackendStopped)) {
+            anyhow::bail!("lost filesystem coverage for settings.json");
+        }
+        Ok(())
     }
 
     pub(crate) async fn read(&self) -> Result<(bool, bool)> {
@@ -551,44 +539,52 @@ mod tests {
     #[test]
     fn app_settings_watch_reads_edits_and_atomic_replacements() {
         super::super::runtime().block_on(async {
-            tokio::time::timeout(Duration::from_secs(10), async {
-                let dir = tempfile::tempdir().unwrap();
-                let path = dir.path().join("settings.json");
-                let mut watch = AppSettingsWatch::new(dir.path().to_owned()).await.unwrap();
-
+            tokio::time::timeout(Duration::from_secs(1), async {
+                let temp = tempfile::tempdir().unwrap();
+                let config = temp.path().join("config");
+                let mut watch = AppSettingsWatch::new(config.clone()).await.unwrap();
+                let path = config.join("settings.json");
                 watch.changed().await.unwrap();
                 assert!(
                     watch.read().await.is_err() && !path.exists(),
                     "a reload must leave missing settings absent until the writer saves"
                 );
-                drop(watch);
 
+                fs::create_dir(&config).unwrap();
                 fs::write(&path, "{}").unwrap();
-                let mut watch = AppSettingsWatch::new(dir.path().to_owned()).await.unwrap();
                 watch.changed().await.unwrap();
+                assert_eq!(watch.read().await.unwrap(), (false, false), "file creation");
+
                 fs::write(&path, r#"{"featureFlags":{"gpuiSingleFileDiff":true}}"#).unwrap();
                 watch.changed().await.unwrap();
-                assert_eq!(
-                    watch.read().await.unwrap(),
-                    (true, false),
-                    "a direct write updates Single File Diff"
-                );
-                drop(watch);
+                assert_eq!(watch.read().await.unwrap(), (true, false), "direct edit");
 
-                let replacement = dir.path().join("settings.tmp");
+                let replacement = temp.path().join("settings.tmp");
                 fs::write(&replacement, r#"{"featureFlags":{"gpuiBriefs":true}}"#).unwrap();
-                let mut watch = AppSettingsWatch::new(dir.path().to_owned()).await.unwrap();
-                watch.changed().await.unwrap();
-                fs::rename(replacement, &path).unwrap();
+                // Exercise an editor saving with different casing on case-insensitive filesystems.
+                let alias = config.join("Settings.json");
+                fs::rename(replacement, if alias.exists() { &alias } else { &path }).unwrap();
                 watch.changed().await.unwrap();
                 assert_eq!(
                     watch.read().await.unwrap(),
                     (false, true),
-                    "an atomic replacement updates both flags"
+                    "atomic replacement"
+                );
+
+                fs::write(
+                    &path,
+                    r#"{"featureFlags":{"gpuiSingleFileDiff":true,"gpuiBriefs":true}}"#,
+                )
+                .unwrap();
+                watch.changed().await.unwrap();
+                assert_eq!(
+                    watch.read().await.unwrap(),
+                    (true, true),
+                    "edit after replacement"
                 );
             })
             .await
-            .expect("the settings changes are delivered by the native watcher");
+            .expect("settings changes reload within one second");
         });
     }
 
