@@ -32,6 +32,7 @@ fn remove_deprecated_settings(customizations: &mut serde_json::Value) -> bool {
             "cv3",
             "singleBranch",
             "worktreeManipulation",
+            "watchMode",
         ] {
             if feature_flags.remove(deprecated).is_some() {
                 removed = true;
@@ -228,7 +229,8 @@ mod tests {
                     "cv3": true,
                     "unapplyV3Pgm": true,
                     "singleBranch": true,
-                    "worktreeManipulation": true
+                    "worktreeManipulation": true,
+                    "watchMode": "legacy"
                 }
             }"#,
         )
@@ -255,6 +257,11 @@ mod tests {
             saved["featureFlags"].get("worktreeManipulation"),
             None,
             "saving should prune the removed worktree flag"
+        );
+        assert_eq!(
+            saved["featureFlags"].get("watchMode"),
+            None,
+            "saving should prune the retired watch mode"
         );
     }
 
