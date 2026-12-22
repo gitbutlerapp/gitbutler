@@ -163,7 +163,9 @@ pub(super) fn merge_or_fast_forward(
 
 #[cfg(test)]
 mod tests {
-    use but_testsupport::{CommandExt as _, git_at_dir, open_repo};
+    use but_testsupport::{
+        CommandExt as _, git_at_dir, invoke_bash_at_dir, open_repo, partial_clone_without,
+    };
 
     use super::{LandOutcome, merge_or_fast_forward};
 
@@ -230,6 +232,45 @@ mod tests {
             matches!(outcome, LandOutcome::FastForward { feature_oid, .. } if feature_oid == tip),
             "at the tip that was shown, feature is ahead of the target and fast-forwards it"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_merge_keeps_unchanged_files_missing_from_a_partial_clone() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        invoke_bash_at_dir(
+            r#"
+            git init -q
+            git config user.name GitButler
+            git config user.email gitbutler@example.com
+            echo unchanged >unchanged && git add . && git commit -qm base
+            git checkout -qb feature
+            echo feature >feature && git add . && git commit -qm feature
+            git checkout -q --detach HEAD~
+            echo target >target && git add . && git commit -qm target
+            git update-ref refs/remotes/origin/main HEAD
+            "#,
+            tmp.path(),
+        );
+        let repo = partial_clone_without(&open_repo(tmp.path())?, "feature:unchanged")?;
+
+        let target_ref: gix::refs::FullName = "refs/remotes/origin/main".try_into()?;
+        let outcome =
+            merge_or_fast_forward(&repo, "feature", target_ref.as_ref(), false, false, None)?;
+
+        let LandOutcome::Merge { oid, .. } = outcome else {
+            panic!("the branches have diverged");
+        };
+        for (path, side) in [
+            ("unchanged", "feature"),
+            ("feature", "feature"),
+            ("target", "origin/main"),
+        ] {
+            assert_eq!(
+                repo.rev_parse_single(format!("{oid}:{path}").as_str())?,
+                repo.rev_parse_single(format!("{side}:{path}").as_str())?,
+            );
+        }
         Ok(())
     }
 }

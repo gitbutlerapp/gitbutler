@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use but_graph::Graph;
 use but_rebase::graph_rebase::{Editor, Step};
 use but_testsupport::{
-    CommandExt as _, StackState, git_status, graph_tree, visualize_commit_graph_all,
+    StackState, git_status, graph_tree, partial_clone_without, visualize_commit_graph_all,
     visualize_disk_tree_skip_dot_git,
 };
 use snapbox::IntoData;
@@ -862,12 +862,7 @@ fn no_worktree_is_checked_out_if_a_partial_clone_lacks_files_for_one() -> Result
     let (repo, _tmpdir, mut meta, mut db) = worktree_fixture("worktree-checkout-heads")?;
     let base = repo.rev_parse_single("middle~1")?.detach();
     let tip = repo.rev_parse_single("HEAD")?.detach();
-    let missing = repo.rev_parse_single("HEAD:b")?.to_string();
-    let blob = repo.objects.store_ref().path().join(&missing[..2]);
-    std::fs::remove_file(blob.join(&missing[2..]))?;
-    but_testsupport::git(&repo)
-        .args(["config", "remote.origin.promisor", "true"])
-        .run();
+    let repo = partial_clone_without(&repo, "HEAD:b")?;
 
     let graph = graph_with_worktrees(&repo, &*meta, &mut db)?.validated()?;
     let mut ws = graph.into_workspace()?;

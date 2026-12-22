@@ -2,6 +2,7 @@ use anyhow::Result;
 use but_api::resolve::{
     HunkResolution, ResolutionSpec, commit_conflicts, resolve_commit_conflict_hunks,
 };
+use but_testsupport::partial_clone_without;
 use gitbutler_oplog::OplogExt as _;
 use gix::prelude::ObjectIdExt as _;
 
@@ -243,6 +244,31 @@ fn taking_one_side_for_all_hunks_resolves_the_commit() -> Result<()> {
     assert_eq!(
         blob.data.as_slice(),
         b"line one\nline two changed by the new base\nline three\nline four\nline five\nline six changed by the new base\nline seven\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_partial_clone_can_resolve_without_an_unrelated_file() -> Result<()> {
+    let (ctx, conflicted_commit, _tmp) = conflicted_context()?;
+    let repo = partial_clone_without(&*ctx.repo.get()?, "HEAD:file")?;
+    let missing = repo.rev_parse_single("HEAD:file")?.detach();
+    let mut ctx = but_ctx::Context::from_repo_for_testing(repo)?.with_memory_app_cache();
+
+    let result = resolve_commit_conflict_hunks(
+        &mut ctx,
+        conflicted_commit,
+        vec![
+            spec("conflict", 1, HunkResolution::Theirs),
+            spec("conflict", 2, HunkResolution::Theirs),
+        ],
+    )?;
+
+    assert!(result.remaining.is_empty());
+    let repo = ctx.repo.get()?;
+    assert_eq!(
+        repo.rev_parse_single(format!("{}:file", result.new_commit).as_str())?,
+        missing
     );
     Ok(())
 }

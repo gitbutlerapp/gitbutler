@@ -1,7 +1,7 @@
 use anyhow::Result;
 use but_core::DiffSpec;
 use but_rebase::graph_rebase::Editor;
-use but_testsupport::visualize_commit_graph_all;
+use but_testsupport::{partial_clone_without, visualize_commit_graph_all};
 use but_workspace::commit::move_changes_between_commits;
 use gix::prelude::ObjectIdExt;
 use snapbox::prelude::*;
@@ -170,6 +170,35 @@ e0495e9
         .raw()
     );
 
+    Ok(())
+}
+
+#[test]
+fn a_partial_clone_can_move_changes_without_an_unrelated_file() -> Result<()> {
+    let (_tmp, graph, repo, mut meta, _description, mut db) =
+        writable_scenario("reword-three-commits", |_| {})?;
+    let repo = partial_clone_without(&repo, "three:.gitignore")?;
+    let missing = repo.rev_parse_single("three:.gitignore")?.detach();
+    let source = repo.rev_parse_single("three")?.detach();
+    let destination = repo.rev_parse_single("two")?.detach();
+
+    let mut ws = graph.into_workspace()?;
+    let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    move_changes_between_commits(
+        editor,
+        source,
+        destination,
+        [diff_spec_for_file("three.txt")],
+        0,
+    )?
+    .rebase
+    .materialize(Default::default())?;
+
+    repo.rev_parse_single("two:three.txt")?;
+    for commit in ["two", "three"] {
+        let unrelated = repo.rev_parse_single(format!("{commit}:.gitignore").as_str())?;
+        assert_eq!(unrelated, missing, "{commit}");
+    }
     Ok(())
 }
 

@@ -2,7 +2,7 @@ use but_api::{
     commit::json::RelativeTo,
     workspace::json::{BottomUpdate, BottomUpdateKind},
 };
-use but_testsupport::{CommandExt, git_at_dir, open_repo};
+use but_testsupport::{CommandExt, git_at_dir, open_repo, partial_clone_without};
 
 use crate::support::{repo_with_feature_branch, write_file};
 
@@ -196,14 +196,8 @@ fn the_update_leaves_unchanged_files_missing_from_a_partial_clone_alone() -> any
     write_file(root, "dirty.txt", "uncommitted\n")?;
     write_file(root, "staged.txt", "staged\n")?;
     git_at_dir(root).args(["add", "staged.txt"]).run();
-    let hex = missing.to_string();
-    let (dir, file) = hex.split_at(2);
-    std::fs::remove_file(root.join(".git/objects").join(dir).join(file))?;
-    git_at_dir(root)
-        .args(["config", "remote.origin.promisor", "true"])
-        .run();
-    let mut ctx =
-        but_ctx::Context::from_repo_for_testing(open_repo(root)?)?.with_memory_app_cache();
+    let repo = partial_clone_without(&repo, "feature:unchanged.txt")?;
+    let mut ctx = but_ctx::Context::from_repo_for_testing(repo)?.with_memory_app_cache();
     but_api::workspace::workspace_integrate_upstream(
         &mut ctx,
         vec![BottomUpdate {
