@@ -1084,6 +1084,25 @@ fn beneath_padding(id: gix::ObjectId, repo: &gix::Repository) -> anyhow::Result<
     })
 }
 
+/// The commit that `id` pads and that stands in for it in the rebase editor, or `id` if there's none.
+///
+/// There's none either if the padding commit has changes of its own, as they would get lost.
+pub(crate) fn beneath_unchanged_padding(
+    id: gix::ObjectId,
+    repo: &gix::Repository,
+) -> anyhow::Result<gix::ObjectId> {
+    let beneath = beneath_padding(id, repo)?;
+    // It's missing at the end of a shallow clone.
+    if !repo.has_object(beneath) {
+        return Ok(id);
+    }
+    let tree = |id: gix::ObjectId| -> anyhow::Result<_> {
+        but_core::Commit::from_id(id.attach(repo))?.tree_id_or_auto_resolution()
+    };
+    let is_unchanged = tree(beneath)? == tree(id)?;
+    Ok(if is_unchanged { beneath } else { id })
+}
+
 impl LocalCommit {
     // Note that commit-relationships here don't see remotes.
     fn try_from_stack_commit(c: &StackCommit, repo: &gix::Repository) -> anyhow::Result<Self> {

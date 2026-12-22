@@ -8,6 +8,7 @@ use std::{
 };
 
 use crate::graph_manipulation::traverse_nodes;
+use crate::ref_info::beneath_unchanged_padding;
 
 /// Commit ancestry information for a branch and its configured upstream.
 #[derive(Debug)]
@@ -172,14 +173,15 @@ fn tip_for_ref<M: RefMetadata>(
     repo: &gix::Repository,
 ) -> Result<Selector> {
     let reference_selector = ref_name.to_selector(editor)?;
-    let head_id = repo.head_id()?.detach();
+    // The editor leaves out padding commits.
+    let head_id = beneath_unchanged_padding(repo.head_id()?.detach(), repo)?;
     if let Some(child_on_head_path) =
         child_on_head_first_parent_path(editor, reference_selector, head_id)?
     {
         return Ok(child_on_head_path);
     }
     first_pick_parent(editor, reference_selector).or_else(|_| {
-        let tip = repo.find_reference(ref_name)?.id().detach();
+        let tip = beneath_unchanged_padding(repo.find_reference(ref_name)?.id().detach(), repo)?;
         editor.select_commit(tip)
     })
 }

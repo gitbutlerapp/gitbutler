@@ -2018,6 +2018,84 @@ fn branch_that_merged_the_local_target_is_rebased_while_a_worktree_builds_on_it(
 }
 
 #[test]
+fn checkouts_on_a_padding_commit_are_rebased() -> Result<()> {
+    let (tmp, repo, mut meta, mut db, _) = checked_out_local_target_workspace()?;
+    let old_target = repo.rev_parse_single("main")?.detach();
+    let worktree = tmp.path().join("wt");
+    git(&repo)
+        .args(["worktree", "add", "--detach"])
+        .arg(&worktree)
+        .run();
+    let worktree = open_repo(&worktree)?;
+    git(&repo).args(["checkout", "-b", "topic"]).run();
+    for (repo, name) in [(&repo, "topic"), (&worktree, "detached")] {
+        commit_file(repo, name);
+        git(repo)
+            .args(["commit", "--allow-empty", "-m"])
+            .arg(but_core::commit::padding::TITLE)
+            .run();
+    }
+
+    let detached = format!("{}^", worktree.head_id()?);
+    let bottoms = ["topic^", &detached];
+    let graph = rebase_with_worktrees(&repo, &mut meta, &mut db, old_target, bottoms)?;
+    // Both commits sit on the target, without padding commits, as neither is conflicted.
+    snapbox::assert_data_eq!(
+        graph,
+        snapbox::str![[r#"
+* bd404c9 (HEAD -> topic) topic
+| * 33beb9f detached
+|/  
+* 7f27508 (origin/main) add two
+* b0898fa (main) add one
+
+"#]]
+        .raw()
+    );
+    Ok(())
+}
+
+#[test]
+fn changes_amended_into_a_padding_commit_stop_the_update() -> Result<()> {
+    for amend_in_worktree in [false, true] {
+        let (tmp, repo, mut meta, mut db, _) = checked_out_local_target_workspace()?;
+        let old_target = repo.rev_parse_single("main")?.detach();
+        let worktree = tmp.path().join("wt");
+        git(&repo)
+            .args(["worktree", "add", "--detach"])
+            .arg(&worktree)
+            .run();
+        let worktree = open_repo(&worktree)?;
+        git(&repo).args(["checkout", "-b", "topic"]).run();
+        commit_file(&repo, "topic");
+        commit_file(&worktree, "detached");
+        let bottoms = [repo.head_id()?.to_string(), worktree.head_id()?.to_string()];
+
+        let checkout = if amend_in_worktree { &worktree } else { &repo };
+        commit_file(checkout, "amended");
+        git(checkout)
+            .args(["commit", "--amend", "-m"])
+            .arg(but_core::commit::padding::TITLE)
+            .run();
+        let head = checkout.head_id()?.detach();
+
+        let bottoms = bottoms.each_ref().map(String::as_str);
+        let err = rebase_with_worktrees(&repo, &mut meta, &mut db, old_target, bottoms)
+            .expect_err("the rebase editor leaves out the commit and would drop its changes");
+        assert!(
+            err.to_string().contains("in rebase editor"),
+            "the amended commit is what stops the update: {err}"
+        );
+        assert_eq!(
+            checkout.head_id()?,
+            head,
+            "the amended commit stays checked out, so its changes are kept"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn worktree_that_merged_a_landed_branch_is_rebased_while_another_builds_on_that_branch()
 -> Result<()> {
     let (tmp, repo, mut meta, mut db, _) = checked_out_local_target_workspace()?;
