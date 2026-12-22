@@ -149,7 +149,7 @@ pub(super) fn changed_paths_affect_uncommitted_details<'a>(
     current_uncommitted_paths: impl IntoIterator<Item = &'a BStr>,
 ) -> bool {
     if changed_paths.is_empty() {
-        // An empty path list means the index changed, so there is no path-level signal to use.
+        // An empty list means the watcher could not narrow the change to specific paths.
         return true;
     }
 
@@ -1291,14 +1291,11 @@ impl App {
                     match selection {
                         CliId::UncommittedHunkOrFile(hunk) => {
                             let details_selection_changed =
-                                changed_paths.iter().any(|changed_path| {
-                                    hunk.hunks
-                                        .head
-                                        .hunk
-                                        .path
-                                        .to_path()
-                                        .is_ok_and(|path| path == changed_path)
-                                });
+                                changed_paths_affect_uncommitted_details(
+                                    &changed_paths,
+                                    [hunk.hunks.head.hunk.path.as_ref()],
+                                    [],
+                                );
                             messages.push(Message::Reload(
                                 None,
                                 ReloadCause::Watcher {
