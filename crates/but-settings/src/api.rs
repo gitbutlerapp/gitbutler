@@ -154,7 +154,7 @@ mod tests {
     #[test]
     fn update_feature_flags_updates_gpui_and_persists() {
         let (dir, settings) = create_test_settings();
-        let original_watch_mode = settings.get().unwrap().feature_flags.watch_mode.clone();
+        let original_tui_file_browser = settings.get().unwrap().feature_flags.tui_file_browser;
         let enabled = !settings.get().unwrap().feature_flags.gpui;
 
         settings
@@ -166,7 +166,7 @@ mod tests {
 
         let s = settings.get().unwrap();
         assert_eq!(
-            s.feature_flags.watch_mode, original_watch_mode,
+            s.feature_flags.tui_file_browser, original_tui_file_browser,
             "partial updates should leave unrelated feature flags untouched"
         );
         drop(s);
