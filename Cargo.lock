@@ -1580,6 +1580,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "but-filemonitor"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "but-ctx",
+ "but-db",
+ "but-project-handle",
+ "but-testsupport",
+ "gix",
+ "gix-testtools",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "but-forge"
 version = "0.0.0"
 dependencies = [

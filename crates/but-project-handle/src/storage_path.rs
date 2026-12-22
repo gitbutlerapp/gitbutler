@@ -111,10 +111,10 @@ fn validate_in_git_storage_path(
 /// Name of the default GitButler storage directory inside the git dir.
 pub const DEFAULT_STORAGE_DIR_NAME: &str = "gitbutler";
 
-/// Git-dir-relative path of the refresh sentinel, `gitbutler/REFRESH`.
-///
-/// Single source of truth shared by the writer (`write_refresh_sentinel`) and
-/// the watcher (`gitbutler_filemonitor`).
+/// Name of the refresh sentinel in the project storage directory.
+pub const REFRESH_SENTINEL_FILE: &str = "REFRESH";
+
+/// Git-dir-relative refresh sentinel path used by the legacy file monitor.
 pub const REFRESH_SENTINEL_PATH: &str = "gitbutler/REFRESH";
 
 /// Identity written into the refresh sentinel so a process can skip the write
@@ -134,10 +134,7 @@ pub fn process_sentinel_token() -> String {
 /// [`process_sentinel_token`] so it can skip its own write. Errors are logged and
 /// swallowed, never failing the mutation.
 pub fn write_refresh_sentinel(storage_dir: &Path) {
-    let Some(filename) = Path::new(REFRESH_SENTINEL_PATH).file_name() else {
-        return;
-    };
-    let sentinel = storage_dir.join(filename);
+    let sentinel = storage_dir.join(REFRESH_SENTINEL_FILE);
     if let Err(err) = std::fs::write(&sentinel, process_sentinel_token()) {
         tracing::warn!(?sentinel, %err, "failed to touch refresh sentinel");
     }
