@@ -198,7 +198,6 @@ deny = [
     # crate from a list when it stops depending on that legacy crate.
     { crate = "gitbutler-branch-actions", wrappers = ["but", "but-api"] },
     { crate = "gitbutler-edit-mode", wrappers = ["but", "but-api"] },
-    { crate = "gitbutler-filemonitor", wrappers = ["but-gpui", "gitbutler-watcher"] },
     { crate = "gitbutler-git", wrappers = ["but", "but-api", "but-workspace"] },
     { crate = "gitbutler-operating-modes", wrappers = ["but", "but-api", "but-gpui", "gitbutler-branch-actions", "gitbutler-edit-mode", "gitbutler-watcher"] },
     { crate = "gitbutler-oplog", wrappers = ["but", "but-api", "but-oplog", "gitbutler-branch-actions", "gitbutler-edit-mode"] },

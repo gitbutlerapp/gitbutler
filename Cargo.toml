@@ -131,6 +131,8 @@ members = [
     # Crates that are from the first version of GitButler, using old data structures.
     # To be removed and ported.
     "crates/gitbutler-*",
+    # The external test-debouncer lane still runs from this directory.
+    "crates/gitbutler-filemonitor/vendor/debouncer",
 ]
 resolver = "2"
 
