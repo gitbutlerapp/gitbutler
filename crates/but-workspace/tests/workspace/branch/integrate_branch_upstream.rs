@@ -358,6 +358,39 @@ fn unrelated_tracking_history_is_an_actionable_precondition_failure() -> Result<
 }
 
 #[test]
+fn checked_out_branch_with_a_padding_commit_can_be_integrated() -> Result<()> {
+    let tmp = but_testsupport::gix_testtools::scripted_fixture_writable(
+        "scenario/with-remotes-no-workspace.sh",
+    )
+    .map_err(anyhow::Error::from_boxed)?;
+    let mut repo = but_testsupport::open_repo(&tmp.path().join("remote-diverged"))?;
+    configure_tracking_for_branch_a(&mut repo)?;
+    let local_tip = repo.rev_parse_single("A")?.detach();
+    let upstream_tip = repo.rev_parse_single("origin/A")?.detach();
+    git(&repo)
+        .args(["commit", "--allow-empty", "-m"])
+        .arg(but_core::commit::padding::TITLE)
+        .run();
+
+    for shares_its_commit in [false, true] {
+        if shares_its_commit {
+            git(&repo).args(["branch", "other"]).run();
+        }
+        let initial = initial_integration_for_branch(
+            r("refs/heads/A"),
+            &repo,
+            Some(r("refs/remotes/origin/main")),
+        )?;
+        assert_eq!(
+            pick_step_ids(&initial.integration.steps),
+            [upstream_tip, local_tip],
+            "the padding commit isn't one of the branch's commits, shares_its_commit={shares_its_commit}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn partitions_diverged_branch_into_application_order() -> Result<()> {
     let mut repo =
         read_only_in_memory_scenario_named("with-remotes-no-workspace", "remote-diverged")?;

@@ -20,6 +20,7 @@ use but_rebase::{
 
 use crate::editor_workspace::leave_unnecessary_workspace;
 use crate::graph_manipulation::traverse_nodes;
+use crate::ref_info::beneath_unchanged_padding;
 use crate::resolve_tracking_branch_ref_name;
 use but_core::changeset::{compute_upstream_commits_lut, identify_matching_content, squash_in_lut};
 
@@ -110,7 +111,7 @@ struct Stack {
 ///
 /// A is a graph of commits. A stack may have multiple head commits (commits
 /// with no children in the workspace), and multiple bottom commits (commits
-/// with no parents in the workspace).
+/// whose first parent isn't in the workspace).
 ///
 /// Updates are performed by specifying a particular update operation for a
 /// particular bottom commit.
@@ -225,7 +226,8 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
     let head_is_integrated = head_commit
         .flags
         .contains(but_graph::CommitFlags::Integrated);
-    let head_commit = repo.find_commit(head_commit.id)?;
+    // The editor leaves out padding commits.
+    let head_commit = repo.find_commit(beneath_unchanged_padding(head_commit.id, repo)?)?;
     let head_commit_id = head_commit.id;
     let head_is_workspace_commit = is_managed_workspace_by_message(head_commit.message_raw()?);
     let workspace_ref_name = workspace.ref_name().map(ToOwned::to_owned);
@@ -326,7 +328,7 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
         .iter()
         .map(|tip| match &tip.ref_name {
             Some(ref_name) => ref_name.to_selector(&editor),
-            None => editor.select_commit(tip.id),
+            None => editor.select_commit(beneath_unchanged_padding(tip.id, repo)?),
         })
         .collect::<Result<Vec<_>>>()?;
 
@@ -823,10 +825,10 @@ fn collect_stacks<'ws, 'meta, M: RefMetadata>(
         let Stack { nodes, bottoms, .. } = stack;
 
         for node in nodes.keys() {
-            if editor
-                .direct_parents(*node)?
-                .iter()
-                .all(|(p, _)| !nodes.contains_key(p) || Some(*p) == local_target_step)
+            // A merge can have its other parents in the stack, but a lane follows only first parents.
+            if parents_in_order(editor, *node)?
+                .first()
+                .is_none_or(|p| !nodes.contains_key(p) || Some(*p) == local_target_step)
             {
                 bottoms.insert(*node);
             }
