@@ -46,9 +46,12 @@
 
 	.icon,
 	.toggle,
-	.empty,
-	.place {
+	.empty {
 		color: var(--but-inverse-muted-foreground);
+	}
+
+	.place {
+		color: var(--but-inverse-subtle-foreground);
 	}
 
 	.toggle:hover::before {
@@ -638,7 +641,7 @@ button.toggle {
 /* Where a terminal is open reads under its name and gives way before it does. */
 .place {
 	flex-shrink: 100;
-	color: var(--but-muted-foreground);
+	color: var(--but-subtle-foreground);
 }
 
 /* "Stack" keeps its width, a step above the muted tip after it, which gives way. */
@@ -877,7 +880,7 @@ button.nav {
 	margin: 0;
 	padding-inline: calc(var(--but-space-lg) - 1px) var(--but-space-lg);
 	overflow: hidden;
-	color: var(--but-muted-foreground);
+	color: var(--but-subtle-foreground);
 	line-height: var(--but-size-control);
 	text-overflow: ellipsis;
 	white-space: nowrap;
