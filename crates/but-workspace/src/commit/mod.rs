@@ -465,7 +465,7 @@ pub mod merge {
                                 compute_merge_base(graph, repo, base_sidx, hero_sidx)?.0;
                             let merge = repo.merge_trees(
                                 base_tree_id,
-                                merge.tree.write()?,
+                                but_core::write_edited_tree(&mut merge.tree)?,
                                 hero_tree_id,
                                 labels_uninteresting_as_no_conflict_allowed,
                                 merge_options.clone(),
@@ -483,7 +483,7 @@ pub mod merge {
                             }
                         }
                         prev_base_sidx = Some(base_sidx);
-                        merge_tree_id = merge.tree.write()?.detach().into();
+                        merge_tree_id = but_core::write_edited_tree(&mut merge.tree)?.into();
                     }
                     previous_tip = Some((this_tree_id, sidx));
                 }

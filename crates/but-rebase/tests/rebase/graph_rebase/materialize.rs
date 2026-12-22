@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use but_graph::Graph;
 use but_rebase::graph_rebase::{Editor, Step};
 use but_testsupport::{
-    StackState, git_status, graph_tree, visualize_commit_graph_all,
+    StackState, git_status, graph_tree, partial_clone_without, visualize_commit_graph_all,
     visualize_disk_tree_skip_dot_git,
 };
 use snapbox::IntoData;
@@ -854,6 +854,31 @@ fn a_worktree_checks_out_what_its_checkout_is_set_to() -> Result<()> {
             "the branch the worktree left stays where it was"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn no_worktree_is_checked_out_if_a_partial_clone_lacks_files_for_one() -> Result<()> {
+    let (repo, _tmpdir, mut meta, mut db) = worktree_fixture("worktree-checkout-heads")?;
+    let base = repo.rev_parse_single("middle~1")?.detach();
+    let tip = repo.rev_parse_single("HEAD")?.detach();
+    let repo = partial_clone_without(&repo, "HEAD:b")?;
+
+    let graph = graph_with_worktrees(&repo, &*meta, &mut db)?.validated()?;
+    let mut ws = graph.into_workspace()?;
+    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+    editor.set_worktree_checkout(gix::bstr::BStr::new("wt"), base)?;
+    editor.set_worktree_checkout(gix::bstr::BStr::new("wt-detached"), tip)?;
+    let err = editor
+        .rebase()?
+        .materialize(Default::default())
+        .expect_err("'wt-detached' needs the missing file");
+
+    assert!(format!("{err:#}").contains(r#""b""#), "{err:#}");
+    assert!(
+        repo.workdir().unwrap().join("wt/a").exists(),
+        "the other worktree is left alone"
+    );
     Ok(())
 }
 

@@ -156,7 +156,7 @@ pub fn build_request(
         marker_size: 7.try_into().expect("non-zero constant"),
     };
     let mut outcome = repo.merge_trees(base, ours, theirs, merge_labels(), options.into())?;
-    let merged_tree_id = outcome.tree.write()?.detach();
+    let merged_tree_id = but_core::write_edited_tree(&mut outcome.tree)?;
 
     let conflict_kind = gix::merge::tree::TreatAsUnresolved::git();
     if !outcome.index.has_unmerged_entries(conflict_kind) {

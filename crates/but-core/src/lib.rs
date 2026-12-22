@@ -110,7 +110,9 @@ mod ext;
 pub use ext::ObjectStorageExt;
 
 mod repo_ext;
-pub use repo_ext::{RepositoryExt, update_head_reference};
+pub use repo_ext::{
+    RepositoryExt, ensure_files_available, update_head_reference, write_edited_tree,
+};
 
 /// The legacy single-workspace reference used by GitButler.
 pub const WORKSPACE_REF_NAME: &str = "refs/heads/gitbutler/workspace";

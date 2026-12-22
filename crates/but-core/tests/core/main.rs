@@ -15,3 +15,4 @@ mod sync;
 mod tree;
 mod unified_diff;
 mod worktree;
+mod write_edited_tree;

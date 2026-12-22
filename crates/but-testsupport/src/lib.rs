@@ -103,6 +103,21 @@ pub fn open_repo(path: &Path) -> anyhow::Result<gix::Repository> {
     Ok(repo)
 }
 
+/// Reopen `repo` as a partial clone that hasn't downloaded the content of the file at `revspec`,
+/// which must be a loose object.
+pub fn partial_clone_without(
+    repo: &gix::Repository,
+    revspec: &str,
+) -> anyhow::Result<gix::Repository> {
+    let blob = repo.rev_parse_single(revspec)?.to_string();
+    let (dir, file) = blob.split_at(2);
+    std::fs::remove_file(repo.objects.store_ref().path().join(dir).join(file))?;
+    git(repo)
+        .args(["config", "remote.origin.promisor", "true"])
+        .run();
+    open_repo(repo.workdir().unwrap_or(repo.git_dir()))
+}
+
 /// An empty in-memory database standing in for the repository's own project database.
 ///
 /// Only for repositories from *shared read-only* fixtures: writing a real database

@@ -736,9 +736,7 @@ pub fn write_conflicted_tree(
         EntryKind::Blob,
         conflicted_files_blob,
     )?;
-    tree.write()
-        .context("failed to write conflicted tree")
-        .map(|tree_id| tree_id.detach())
+    crate::write_edited_tree(&mut tree).context("failed to write conflicted tree")
 }
 
 #[derive(Debug, Clone)]

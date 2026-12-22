@@ -120,7 +120,7 @@ pub fn move_changes_between_commits<'ws, 'meta, M: RefMetadata>(
             );
         }
 
-        merge_result.tree.write()?.detach()
+        but_core::write_edited_tree(&mut merge_result.tree)?
     };
 
     let new_destination_commit_id = {

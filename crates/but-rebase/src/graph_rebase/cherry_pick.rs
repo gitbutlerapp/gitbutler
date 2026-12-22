@@ -224,7 +224,7 @@ pub fn cherry_pick(
                 repo.default_merge_labels(),
                 repo.merge_options_force_ours()?,
             )?;
-            let tree_id = outcome.tree.write()?;
+            let tree_id = but_core::write_edited_tree(&mut outcome.tree)?.attach(repo);
 
             let conflict_kind = gix::merge::tree::TreatAsUnresolved::forced_resolution();
             if outcome.has_unresolved_conflicts(conflict_kind) {
@@ -314,7 +314,7 @@ fn maybe_materialize_conflicted_onto_merge(
         repo.default_merge_labels(),
         repo.merge_options_force_ours()?,
     )?;
-    let tree_id = outcome.tree.write()?;
+    let tree_id = but_core::write_edited_tree(&mut outcome.tree)?.attach(repo);
     let conflict_kind = gix::merge::tree::TreatAsUnresolved::forced_resolution();
     if !outcome.has_unresolved_conflicts(conflict_kind) {
         let (id, change_id) =
@@ -414,7 +414,7 @@ fn resolved_base_tree(
         let labels = repo.default_merge_labels();
         let options = repo.merge_options_force_ours()?;
         let mut outcome = repo.merge_trees(base, ours, theirs, labels, options)?;
-        Ok(outcome.tree.write()?)
+        Ok(but_core::write_edited_tree(&mut outcome.tree)?.attach(repo))
     };
     let resolved = target.tree.attach(repo);
     let (kept, replaced, new) = (tree(Some(kept))?, tree(Some(replaced))?, tree(Some(new))?);
@@ -488,7 +488,7 @@ fn merged_tree_along(
                     .collect(),
             });
         }
-        sum = Some(output.tree.write()?.detach());
+        sum = Some(but_core::write_edited_tree(&mut output.tree)?);
     }
     Ok(sum.map_or(MergeOutcome::NoCommit, MergeOutcome::Success))
 }
@@ -610,7 +610,7 @@ fn commit_from_conflicted_tree<'repo>(
         .headers()
         .unwrap_or_else(|| Headers::from_change_id(to_rebase.change_id()));
     headers.conflicted = None;
-    to_rebase.tree = tree.write().context("failed to write tree")?.detach();
+    to_rebase.tree = but_core::write_edited_tree(&mut tree).context("failed to write tree")?;
     to_rebase.parents = parents.into();
 
     to_rebase.inner.message =

@@ -297,7 +297,7 @@ pub fn apply_worktree_changes<'repo>(
         }
     }
 
-    let altered_base_tree_id = base_tree_editor.write()?;
+    let altered_base_tree_id = crate::write_edited_tree(&mut base_tree_editor)?.attach(repo);
     Ok((altered_base_tree_id, actual_base_tree))
 }
 

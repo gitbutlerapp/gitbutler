@@ -321,8 +321,8 @@ pub(crate) fn apply(
         }
     }
     let base_tree_id = request.base_tree_id;
-    let ours_tree_id = ours_edit.write()?.detach();
-    let theirs_tree_id = theirs_edit.write()?.detach();
+    let ours_tree_id = but_core::write_edited_tree(&mut ours_edit)?;
+    let theirs_tree_id = but_core::write_edited_tree(&mut theirs_edit)?;
 
     // Auto-resolve like the rebase engine does when it writes conflicted
     // commits: favor *ours* so the merged tree is clean content, never marker
@@ -335,7 +335,7 @@ pub(crate) fn apply(
         repo.default_merge_labels(),
         repo.merge_options_force_ours()?,
     )?;
-    let merged_tree_id = outcome.tree.write()?.detach();
+    let merged_tree_id = but_core::write_edited_tree(&mut outcome.tree)?;
     let treat_as_unresolved = gix::merge::tree::TreatAsUnresolved::forced_resolution();
     let unresolved = outcome.has_unresolved_conflicts(treat_as_unresolved);
 
