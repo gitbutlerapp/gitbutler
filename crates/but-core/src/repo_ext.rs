@@ -371,7 +371,7 @@ impl RepositoryExt for gix::Repository {
             added_worktree_file(rela_path.as_ref(), &mut head_tree_editor)?;
         }
 
-        Ok(head_tree_editor.write()?.detach())
+        write_edited_tree(&mut head_tree_editor)
     }
 
     fn for_commit_shortening(mut self) -> Self {
@@ -421,6 +421,85 @@ impl RepositoryExt for gix::Repository {
         let (options, conflict_kind) = self.merge_options_fail_fast()?;
         Ok((options.with_rewrites(None), conflict_kind))
     }
+}
+
+/// Write the trees changed in `editor` like [`write()`](gix::object::tree::Editor::write()) does, but
+/// in a partial clone, allow entries whose objects are missing locally.
+///
+/// Git fetches these on first use, which `gix` can't. The trees only need their ids. `gix` can't skip
+/// just the check for missing objects, hence the detour.
+pub fn write_edited_tree(
+    editor: &mut gix::object::tree::Editor<'_>,
+) -> anyhow::Result<gix::ObjectId> {
+    let repo = editor.repo();
+    if !has_promisor_remote(repo) {
+        return Ok(editor.write()?.detach());
+    }
+
+    // The detached editor skips all validation, so filenames are validated here.
+    let validate = repo
+        .checkout_options(gix::worktree::stack::state::attributes::Source::IdMapping)?
+        .validate;
+    editor.clone().detach().write(|tree| {
+        for entry in &tree.entries {
+            let mode = entry
+                .mode
+                .is_link()
+                .then_some(gix::validate::path::component::Mode::Symlink);
+            gix::validate::path::component(entry.filename.as_ref(), mode, validate)
+                .with_context(|| format!("Invalid filename in tree: {:?}", entry.filename))?;
+        }
+        Ok(repo.write_object(tree)?.detach())
+    })
+}
+
+/// In a partial clone, fail if files that differ between the trees of `from` and `to` lack their
+/// content in `to`.
+///
+/// Call it before the first of several steps if a later one checks out `to` where `from` was, and
+/// failing there would leave the work half done.
+pub fn ensure_files_available(
+    repo: &gix::Repository,
+    from: gix::ObjectId,
+    to: gix::ObjectId,
+) -> anyhow::Result<()> {
+    if !has_promisor_remote(repo) {
+        return Ok(());
+    }
+    let from = repo.find_object(from)?.peel_to_tree()?;
+    let to = repo.find_object(to)?.peel_to_tree()?;
+    // Detecting renames would read the files.
+    let mut options = gix::diff::Options::default();
+    options.track_path().track_rewrites(None);
+    let changes = repo.diff_tree_to_tree(&from, &to, options)?;
+    let missing = changes.iter().find(|change| {
+        let (mode, id) = change.entry_mode_and_id();
+        !matches!(
+            change,
+            gix::diff::tree_with_rewrites::Change::Deletion { .. }
+        ) && mode.is_blob_or_symlink()
+            && !repo.has_object(id)
+    });
+    if let Some(missing) = missing {
+        but_error::bail_precondition!(
+            "This partial clone hasn't downloaded all files this needs, like {:?}. Run `git diff --stat {} {}` to download them, then try again.",
+            missing.location(),
+            from.id,
+            to.id
+        );
+    }
+    Ok(())
+}
+
+fn has_promisor_remote(repo: &gix::Repository) -> bool {
+    let config = repo.config_snapshot();
+    config.string("extensions.partialClone").is_some()
+        || repo.remote_names().iter().any(|name| {
+            config.boolean(&format!("remote.{name}.promisor")) == Some(true)
+                || config
+                    .string(&format!("remote.{name}.partialclonefilter"))
+                    .is_some()
+        })
 }
 
 const GITBUTLER_COMMIT_AUTHOR_NAME: &str = "GitButler";

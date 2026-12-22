@@ -214,8 +214,8 @@ pub fn create_tree_without_diff(
         }
     }
 
-    let final_tree = builder.write()?;
-    Ok((final_tree.detach(), dropped))
+    let final_tree = but_core::write_edited_tree(&mut builder)?;
+    Ok((final_tree, dropped))
 }
 
 fn new_hunks_after_removals(

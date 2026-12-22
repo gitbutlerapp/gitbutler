@@ -135,7 +135,7 @@ fn write_merged_worktree(
         repo.default_merge_labels(),
         repo.tree_merge_options()?.with_rewrites(None),
     )?;
-    let checkout_target_id = outcome.tree.write()?.detach();
+    let checkout_target_id = crate::write_edited_tree(&mut outcome.tree)?;
 
     let unresolved = TreatAsUnresolved::git();
     if outcome.has_unresolved_conflicts(unresolved) {

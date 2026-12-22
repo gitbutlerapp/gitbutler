@@ -187,7 +187,7 @@ impl TreeExpression {
                 repo.default_merge_labels(),
                 merge_options.clone(),
             )?;
-            let merged_tree_id = merge.tree.write()?.detach();
+            let merged_tree_id = crate::write_edited_tree(&mut merge.tree)?;
 
             if merge.has_unresolved_conflicts(conflict_kind) {
                 // Push back the things that conflict when merged. Note that

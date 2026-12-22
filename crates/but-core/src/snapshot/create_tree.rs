@@ -238,8 +238,8 @@ pub(super) mod function {
             }
         }
 
-        let index = base_tree_edit.write()?;
-        let index = (index != base_tree.id).then_some(index.detach());
+        let index = crate::write_edited_tree(&mut base_tree_edit)?;
+        let index = (index != base_tree.id).then_some(index);
         if let Some(index) = index {
             snapshot_tree.upsert("index", EntryKind::Tree, index)?;
         }

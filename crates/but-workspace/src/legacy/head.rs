@@ -88,7 +88,7 @@ pub fn remerged_workspace_tree_v2(
             )?;
 
             if !merge.has_unresolved_conflicts(conflict_kind) {
-                workspace_tree_id = merge.tree.write()?.detach();
+                workspace_tree_id = but_core::write_edited_tree(&mut merge.tree)?;
             } else {
                 bail!(
                     "BUG: Merge conflict between projected workspace stacks: This branch should have already been unapplied during the 'update' command but for some reason that failed"

@@ -5,6 +5,7 @@ use bstr::{BString, ByteSlice};
 use but_core::{
     Commit, RepositoryExt, TreeChange,
     commit::{Headers, SignCommit},
+    ensure_files_available,
     ref_metadata::StackId,
     update_head_reference,
 };
@@ -142,9 +143,10 @@ fn create_base_commit(
     Ok(repo.write_object(&commit)?.detach())
 }
 
-fn commit_uncommitted_changes(repo: &gix::Repository) -> Result<()> {
-    #[expect(deprecated)]
-    let uncommitted_changes = repo.create_wd_tree(0)?;
+fn commit_uncommitted_changes(
+    repo: &gix::Repository,
+    uncommitted_changes: gix::ObjectId,
+) -> Result<()> {
     repo.reference(
         UNCOMMITTED_CHANGES_REF,
         uncommitted_changes,
@@ -256,7 +258,7 @@ pub(crate) fn enter_edit_mode(
     ctx: &Context,
     commit_oid: gix::ObjectId,
     stack_id: StackId,
-    _perm: &mut RepoExclusive,
+    perm: &mut RepoExclusive,
 ) -> Result<EditModeMetadata> {
     let repo = &*ctx.repo.get()?;
     let edit_mode_metadata = EditModeMetadata {
@@ -281,9 +283,29 @@ pub(crate) fn enter_edit_mode(
         .context("Repository index is locked by another process")?,
     );
 
-    commit_uncommitted_changes(repo)?;
+    // Leaving needs files that entering removes, so make sure they can be brought back.
+    let edited = Commit::from_id(commit_oid.attach(repo))?
+        .tree_id_or_auto_resolution()?
+        .detach();
+    #[expect(deprecated)]
+    let uncommitted = repo.create_wd_tree(0)?;
+    let workspace = repo.head_tree_id()?.detach();
+    for (from, to) in [
+        (uncommitted, edited),
+        (edited, uncommitted),
+        (edited, workspace),
+    ] {
+        ensure_files_available(repo, from, to)?;
+    }
+
+    commit_uncommitted_changes(repo, uncommitted)?;
     write_edit_mode_metadata(ctx, &edit_mode_metadata).context("Failed to persist metadata")?;
-    checkout_edit_branch(ctx, commit_oid).context("Failed to checkout edit branch")?;
+    if let Err(err) = checkout_edit_branch(ctx, commit_oid) {
+        if let Err(err) = abort_and_return_to_workspace(ctx, true, perm) {
+            tracing::error!(?err, "Failed to return to the workspace");
+        }
+        return Err(err.context("Failed to checkout edit branch"));
+    }
 
     Ok(edit_mode_metadata)
 }
@@ -319,16 +341,23 @@ pub(crate) fn abort_and_return_to_workspace(
     #[expect(deprecated, reason = "checkout/materialization boundary")]
     let repo = &*ctx.git2_repo.get()?;
 
+    // Move `HEAD` first: with `HEAD` at the edited commit, the checkout wouldn't bring back a file
+    // where that commit has a directory that is gone from disk, or the other way around.
     repo.set_head(WORKSPACE_BRANCH_REF)
         .context("Failed to set head reference")?;
 
     let uncommited_changes = get_uncommitted_changes(&*ctx.repo.get()?)?;
     let uncommited_changes = repo.find_tree(uncommited_changes.to_git2())?;
 
-    repo.checkout_tree(
+    if let Err(err) = repo.checkout_tree(
         uncommited_changes.as_object(),
         Some(CheckoutBuilder::new().force().remove_untracked(true)),
-    )?;
+    ) {
+        // Stay in edit mode, so one can try again.
+        repo.set_head(EDIT_BRANCH_REF)
+            .context("Failed to set head reference")?;
+        return Err(err.into());
+    }
 
     cleanup_edit_mode(ctx, &*ctx.repo.get()?)?;
 

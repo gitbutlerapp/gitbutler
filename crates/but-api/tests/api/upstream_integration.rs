@@ -159,3 +159,67 @@ fn the_update_rebases_a_linked_worktree_onto_the_target() -> anyhow::Result<()> 
     );
     Ok(())
 }
+
+/// Git can leave blobs out of a partial clone and fetch them on first use, which gix can't.
+#[test]
+fn the_update_leaves_unchanged_files_missing_from_a_partial_clone_alone() -> anyhow::Result<()> {
+    let (repo, tmp) = repo_with_feature_branch()?;
+    let root = tmp.path();
+    git_at_dir(root).args(["switch", "feature"]).run();
+    for name in ["unchanged.txt", "dirty.txt", "staged.txt"] {
+        write_file(root, name, name)?;
+    }
+    git_at_dir(root).args(["add", "."]).run();
+    git_at_dir(root).args(["commit", "-m", "feature"]).run();
+    git_at_dir(root)
+        .args(["switch", "-c", "gitbutler/workspace"])
+        .run();
+    git_at_dir(root)
+        .args([
+            "commit",
+            "--allow-empty",
+            "-m",
+            "GitButler Workspace Commit",
+        ])
+        .run();
+    let feature_commit = repo.rev_parse_single("feature")?.detach();
+    let missing = repo.rev_parse_single("feature:unchanged.txt")?.detach();
+
+    let target_ref = gix::refs::FullName::try_from("refs/heads/main")?;
+    let mut ctx =
+        but_ctx::Context::from_repo_for_testing(open_repo(root)?)?.with_memory_app_cache();
+    but_api::workspace::set_target_ref_and_init_project(&mut ctx, target_ref.as_ref(), None)?;
+    git_at_dir(root)
+        .args(["update-ref", "refs/remotes/origin/main", "main"])
+        .run();
+
+    write_file(root, "dirty.txt", "uncommitted\n")?;
+    write_file(root, "staged.txt", "staged\n")?;
+    git_at_dir(root).args(["add", "staged.txt"]).run();
+    let hex = missing.to_string();
+    let (dir, file) = hex.split_at(2);
+    std::fs::remove_file(root.join(".git/objects").join(dir).join(file))?;
+    git_at_dir(root)
+        .args(["config", "remote.origin.promisor", "true"])
+        .run();
+    let mut ctx =
+        but_ctx::Context::from_repo_for_testing(open_repo(root)?)?.with_memory_app_cache();
+    but_api::workspace::workspace_integrate_upstream(
+        &mut ctx,
+        vec![BottomUpdate {
+            kind: BottomUpdateKind::Rebase,
+            selector: RelativeTo::Commit(feature_commit),
+        }],
+        but_core::DryRun::No,
+    )?;
+
+    let repo = open_repo(root)?;
+    assert_eq!(
+        repo.rev_parse_single("feature~")?,
+        repo.rev_parse_single("main")?,
+        "the branch rests on the new target"
+    );
+    assert_eq!(repo.rev_parse_single("feature:unchanged.txt")?, missing);
+    assert_eq!(std::fs::read_to_string(root.join("file.txt"))?, "two\n");
+    Ok(())
+}

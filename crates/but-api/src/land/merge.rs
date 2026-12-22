@@ -140,7 +140,7 @@ pub(super) fn merge_or_fast_forward(
              re-run `but merge {branch_name}`."
         );
     }
-    let merged_tree = merge.tree.write()?.detach();
+    let merged_tree = but_core::write_edited_tree(&mut merge.tree)?;
 
     // Build the 2-parent merge commit. Parent order is `[target, feature]` so `--first-parent`
     // mainline walks stay correct. `commit_signatures()` honors `gitbutler.gitbutlerCommitter`.

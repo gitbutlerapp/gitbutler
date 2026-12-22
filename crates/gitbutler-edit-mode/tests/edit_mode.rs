@@ -8,7 +8,7 @@ use but_core::{
 };
 use but_ctx::Context;
 use but_meta::VirtualBranchesMetadata;
-use but_testsupport::{gix_testtools, open_repo, visualize_commit_graph};
+use but_testsupport::{CommandExt as _, gix_testtools, open_repo, visualize_commit_graph};
 use gitbutler_edit_mode::commands::{
     abort_and_return_to_workspace, enter_edit_mode, save_and_return_to_workspace,
 };
@@ -823,4 +823,99 @@ fn status_with_ignored(repo: &gix::Repository) -> Result<String> {
         .output()?;
     anyhow::ensure!(out.status.success(), "git status failed");
     Ok(String::from_utf8(out.stdout)?)
+}
+
+/// Open the fixture `name` as a partial clone without the blob at `revspec`, and with an uncommitted
+/// change to the file `text`.
+fn partial_clone_missing(
+    name: &str,
+    revspec: &str,
+) -> Result<(Context, TempDir, std::path::PathBuf)> {
+    let (ctx, tmp) = command_ctx(name)?;
+    let repo = ctx.repo.get()?;
+    let missing = repo.rev_parse_single(revspec)?;
+    let hex = missing.to_string();
+    let blob = repo
+        .objects
+        .store_ref()
+        .path()
+        .join(&hex[..2])
+        .join(&hex[2..]);
+    std::fs::rename(&blob, tmp.path().join("missing-blob"))?;
+    but_testsupport::git(&repo)
+        .args(["config", "remote.origin.promisor", "true"])
+        .run();
+    let dir = repo.workdir().expect("non-bare").to_owned();
+    std::fs::write(dir.join("text"), "uncommitted\n")?;
+    let ctx = Context::from_repo_for_testing(open_repo(&dir)?)?;
+    Ok((ctx, tmp, blob))
+}
+
+#[test]
+fn edit_mode_is_refused_if_a_partial_clone_lacks_files_to_return_to() -> Result<()> {
+    let (mut ctx, _tmp, _blob) =
+        partial_clone_missing("finish_merge", "gitbutler/workspace:shared")?;
+    let commit = ctx.repo.get()?.rev_parse_single("branchy^")?.detach();
+    let mut guard = ctx.exclusive_worktree_access();
+    let stack = StackId::from_number_for_testing(1);
+
+    let err = enter_edit_mode(&mut ctx, commit, stack, guard.write_permission()).unwrap_err();
+    assert!(format!("{err:#}").contains(r#""shared""#), "{err:#}");
+
+    let repo = ctx.repo.get()?;
+    assert_eq!(
+        repo.head_name()?.expect("on a branch").as_bstr(),
+        "refs/heads/gitbutler/workspace"
+    );
+    let text = std::fs::read_to_string(repo.workdir().expect("non-bare").join("text"))?;
+    assert_eq!(text, "uncommitted\n");
+    Ok(())
+}
+
+#[test]
+fn a_failure_to_enter_edit_mode_returns_to_the_workspace() -> Result<()> {
+    let (mut ctx, _tmp, _blob) = partial_clone_missing(
+        "enter_edit_mode_with_conflicted_commit",
+        "conflicted-target:.conflict-base-0/conflict",
+    )?;
+    let dir = ctx.repo.get()?.workdir().expect("non-bare").to_owned();
+    let commit = ctx
+        .repo
+        .get()?
+        .rev_parse_single("conflicted-target")?
+        .detach();
+    let mut guard = ctx.exclusive_worktree_access();
+    let stack = StackId::from_number_for_testing(1);
+
+    enter_edit_mode(&mut ctx, commit, stack, guard.write_permission())
+        .expect_err("showing the conflict needs its missing base");
+
+    assert_edit_mode_cleaned_up(&ctx)?;
+    assert_eq!(
+        ctx.repo.get()?.head_name()?.expect("on a branch").as_bstr(),
+        "refs/heads/gitbutler/workspace"
+    );
+    assert_eq!(std::fs::read_to_string(dir.join("text"))?, "uncommitted\n");
+    Ok(())
+}
+
+#[test]
+fn a_failed_abort_stays_in_edit_mode_so_it_can_be_retried() -> Result<()> {
+    let (mut ctx, tmp, blob) = partial_clone_missing("finish_merge", "gitbutler/workspace:file")?;
+    let dir = ctx.repo.get()?.workdir().expect("non-bare").to_owned();
+    let commit = ctx.repo.get()?.rev_parse_single("branchy^")?.detach();
+    let mut guard = ctx.exclusive_worktree_access();
+    let stack = StackId::from_number_for_testing(1);
+    enter_edit_mode(&mut ctx, commit, stack, guard.write_permission())?;
+    std::fs::write(dir.join("file"), "edited\n")?;
+
+    abort_and_return_to_workspace(&mut ctx, true, guard.write_permission())
+        .expect_err("the original content of 'file' is missing");
+    std::fs::rename(tmp.path().join("missing-blob"), blob)?;
+    abort_and_return_to_workspace(&mut ctx, true, guard.write_permission())?;
+
+    assert_edit_mode_cleaned_up(&ctx)?;
+    assert_eq!(std::fs::read_to_string(dir.join("text"))?, "uncommitted\n");
+    assert_eq!(std::fs::read_to_string(dir.join("file"))?, "a\n");
+    Ok(())
 }

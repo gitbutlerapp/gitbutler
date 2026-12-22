@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use but_core::{
-    ObjectStorageExt as _, RefMetadata,
+    ObjectStorageExt as _, RefMetadata, ensure_files_available,
     worktree::{checkout::Options, safe_checkout_from_head},
 };
 use gix::{
@@ -356,6 +356,21 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
         let mut conflicted_checkouts = Vec::new();
         if !materialize_options.without_checkout {
             let linked_repos = open_linked_checkout_repos(&repo, specs)?;
+            // A checkout that succeeded isn't undone if a later one fails.
+            let planned = linked_repos
+                .iter()
+                .map(|linked| (&linked.repo, linked.merge_base_override, linked.target))
+                .chain(
+                    head.iter()
+                        .map(|head| (&repo, head.merge_base_override, head.target)),
+                );
+            for (repo, from, to) in planned {
+                let from = match from {
+                    Some(id) => id,
+                    None => repo.head_tree_id_or_empty()?.detach(),
+                };
+                ensure_files_available(repo, from, to)?;
+            }
             for linked_repo in linked_repos {
                 let outcome = safe_checkout_from_head(
                     linked_repo.target,
