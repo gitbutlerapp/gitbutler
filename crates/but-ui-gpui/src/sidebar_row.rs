@@ -1176,7 +1176,7 @@ pub fn uncommitted_item(
         _ => MetaCountType::Uncommitted,
     };
     sidebar_row(id)
-        .icon(Icon::FileCopy, theme)
+        .icon(Icon::FileDiff, theme)
         .name("Uncommitted changes")
         .count(kind, Some(count.to_string().into()), tip)
 }

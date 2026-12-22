@@ -264,7 +264,7 @@ export const CommitConflicted = meta.story({
 /** A clean worktree: the title alone. */
 export const Uncommitted = meta.story({
 	args: {
-		icon: "file-copy",
+		icon: "file-diff",
 		title: "Uncommitted",
 	},
 });
