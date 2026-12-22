@@ -138,17 +138,17 @@ impl SkillFormat {
         }
     }
 
-    fn get_install_path(&self, base_dir: &std::path::Path) -> PathBuf {
-        join_relative_path(base_dir, self.path_components)
+    fn get_install_path(&self, base_dir: &std::path::Path, global: bool) -> PathBuf {
+        join_agent_path(base_dir, global, self.path_components)
     }
 
     /// The skills directory that holds this format's installation folder.
-    fn skills_parent_dir(&self, base_dir: &std::path::Path) -> PathBuf {
+    fn skills_parent_dir(&self, base_dir: &std::path::Path, global: bool) -> PathBuf {
         let (_, parent) = self
             .path_components
             .split_last()
             .expect("skill format path components are never empty");
-        join_relative_path(base_dir, parent)
+        join_agent_path(base_dir, global, parent)
     }
 
     fn is_available_for(&self, global: bool) -> bool {
@@ -183,6 +183,28 @@ pub(crate) fn join_relative_path(base_dir: &std::path::Path, components: &[&str]
         .fold(base_dir.to_path_buf(), |path, component| {
             path.join(component)
         })
+}
+
+/// Join the path components of an agent's file or directory to `base_dir`: the
+/// home directory if `global`, a repository root otherwise. When
+/// `CLAUDE_CONFIG_DIR` is set, Claude Code uses it in place of `~/.claude`.
+pub(crate) fn join_agent_path(
+    base_dir: &std::path::Path,
+    global: bool,
+    components: &[&str],
+) -> PathBuf {
+    if global
+        && let [".claude", rest @ ..] = components
+        && let Some(config_dir) = claude_config_dir()
+    {
+        return join_relative_path(&config_dir, rest);
+    }
+    join_relative_path(base_dir, components)
+}
+
+/// `CLAUDE_CONFIG_DIR` as an absolute path, `None` if it is unset or empty.
+fn claude_config_dir() -> Option<PathBuf> {
+    std::path::absolute(std::env::var_os("CLAUDE_CONFIG_DIR")?).ok()
 }
 
 const SKILL_FORMATS: &[SkillFormat] = &[
@@ -725,13 +747,18 @@ fn parse_yaml_value(value: &str) -> String {
     value.trim().to_string()
 }
 
-/// Find GitButler skill installations for one format under `base_dir`.
+/// Find GitButler skill installations for one format under `base_dir`, the home
+/// directory if `global`.
 ///
 /// Scans the format's skills directory and accepts any folder name, so custom
 /// installs like `.claude/skills/but` are found too - identity comes from the
 /// SKILL.md contents, not the folder name.
-fn find_format_installations(format: &SkillFormat, base_dir: &std::path::Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(format.skills_parent_dir(base_dir)) else {
+fn find_format_installations(
+    format: &SkillFormat,
+    base_dir: &std::path::Path,
+    global: bool,
+) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(format.skills_parent_dir(base_dir, global)) else {
         return Vec::new();
     };
     let mut found: Vec<PathBuf> = entries
@@ -755,7 +782,7 @@ pub(crate) fn find_installations(
         .iter()
         .filter(|format| format.is_available_for(global))
         .flat_map(|format| {
-            find_format_installations(format, base_dir)
+            find_format_installations(format, base_dir, global)
                 .into_iter()
                 .map(move |path| (path, format.name))
         })
@@ -1171,7 +1198,7 @@ fn prompt_for_install_path(
     let options = available_formats
         .into_iter()
         .map(|format| {
-            let full_path = format.get_install_path(&base_dir);
+            let full_path = format.get_install_path(&base_dir, scope.is_global());
             (
                 format!(
                     "{} - {} ({})",
@@ -1190,7 +1217,7 @@ fn prompt_for_install_path(
         .prompt_select("Which format would you like to use?", &options)?
         .ok_or(UserCancelled)?;
 
-    Ok(selected_format.get_install_path(&base_dir))
+    Ok(selected_format.get_install_path(&base_dir, scope.is_global()))
 }
 
 /// Write the bundled skill files into `install_path`, creating the directory
@@ -1661,7 +1688,7 @@ mod tests {
         };
 
         let base = PathBuf::from("home").join("user");
-        let result = format.get_install_path(&base);
+        let result = format.get_install_path(&base, false);
 
         assert_eq!(result, base.join(".test").join("skills").join("foo"));
     }
@@ -2024,14 +2051,14 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            find_format_installations(format, temp_dir.path()),
+            find_format_installations(format, temp_dir.path(), false),
             vec![skills_dir.join("but"), skills_dir.join("gitbutler")],
             "every GitButler skill is found by SKILL.md contents, not folder name, in sorted order"
         );
 
         let format_without_dir = SKILL_FORMATS.iter().find(|f| f.name == "Cursor").unwrap();
         assert!(
-            find_format_installations(format_without_dir, temp_dir.path()).is_empty(),
+            find_format_installations(format_without_dir, temp_dir.path(), false).is_empty(),
             "a missing skills directory yields no installations"
         );
     }

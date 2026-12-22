@@ -116,16 +116,16 @@ fn agent_skill_installations(
 ) -> Option<Vec<PathBuf>> {
     let global = skill_format_for_agent(agent, true)?;
     let mut installations = home_dir()
-        .map(|home| find_format_installations(global, &home))
+        .map(|home| find_format_installations(global, &home, true))
         .unwrap_or_default();
     if let Some(workdir) = workdir {
         if let Some(format) = skill_format_for_agent(agent, false) {
-            installations.extend(find_format_installations(format, workdir));
+            installations.extend(find_format_installations(format, workdir, false));
         }
         if agent_loads_shared_project_skills(agent)
             && let Some(format) = skill_format_for_name("Agent Skills", false)
         {
-            installations.extend(find_format_installations(format, workdir));
+            installations.extend(find_format_installations(format, workdir, false));
         }
     }
     Some(installations)
@@ -158,7 +158,7 @@ fn agent_skill_outdated_notice() -> String {
 /// global skill directory, the same location the freshness check considers
 /// loadable. The caller decides whether this is an agent-driven invocation.
 pub(super) fn agent_default_install_path(agent: Agent) -> Option<PathBuf> {
-    Some(skill_format_for_agent(agent, true)?.get_install_path(&home_dir()?))
+    Some(skill_format_for_agent(agent, true)?.get_install_path(&home_dir()?, true))
 }
 
 fn agent_skill_updated_message(version: &str) -> String {
@@ -252,7 +252,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let local = skill_format_for_name("Agent Skills", false)
             .unwrap()
-            .get_install_path(dir.path());
+            .get_install_path(dir.path(), false);
         write_skill_files(&local, SkillLayout::Full).unwrap();
 
         assert!(
@@ -274,7 +274,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let local = skill_format_for_agent(Agent::Codex, false)
             .unwrap()
-            .get_install_path(dir.path());
+            .get_install_path(dir.path(), false);
         write_skill_files(&local, SkillLayout::Full).unwrap();
 
         assert!(
