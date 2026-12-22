@@ -72,6 +72,7 @@ members = [
     # 👉No documentation; some tests. Uses one legacy crate.
     "crates/but-gerrit", # 📄Interaction with Gerrit
     # 👉Might be exemplary if it was fully documented.
+    "crates/but-filemonitor", # 📄Live Git repository notifications for the UI clients.
     "crates/but-secret", # 📄Retrieve and store secrets in the platform keychain.
     # 👉Might be exemplary if it was fully documented.
     "crates/but-settings", # 📄Store and retrieve layered application settings, react to changes in realtime.
@@ -141,6 +142,7 @@ rust-version = "1.95"
 
 [workspace.dependencies]
 but = { path = "crates/but" }
+but-filemonitor = { path = "crates/but-filemonitor" }
 but-testsupport = { path = "crates/but-testsupport" }
 but-rebase = { path = "crates/but-rebase" }
 but-core = { path = "crates/but-core" }
