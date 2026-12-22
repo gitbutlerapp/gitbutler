@@ -5165,7 +5165,7 @@ pub(crate) fn tile_label(store: &Store, row: &RowKey) -> (Icon, SharedString) {
             (Icon::Repo, name.unwrap_or_default().into())
         }
         Selection::Checkout(_, checkout) => (Icon::FolderCopy, worktree(checkout)),
-        Selection::Uncommitted(..) => (Icon::FolderCopy, "Uncommitted changes".into()),
+        Selection::Uncommitted(..) => (Icon::FileCopy, "Uncommitted changes".into()),
         Selection::Section(..) | Selection::Mesh(..) => (Icon::FolderCopy, "Worktrees".into()),
     }
 }
