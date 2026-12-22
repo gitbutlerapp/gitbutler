@@ -1,3 +1,4 @@
+# The external taste-tester filter requires this package name, even when excluding it.
 [package]
 name = "gitbutler-filemonitor"
 version = "0.0.0"
@@ -5,23 +6,5 @@ edition.workspace = true
 publish = false
 rust-version.workspace = true
 
-[lib]
-doctest = false
-
-[dependencies]
-anyhow.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
-tracing.workspace = true
-gix = { workspace = true, features = ["excludes"] }
-but-project-handle = { workspace = true, features = ["legacy"] }
-
-backoff.workspace = true
-notify.workspace = true
-gitbutler-notify-debouncer.path = "vendor/debouncer"
-
-[lints]
-workspace = true
-
 [dev-dependencies]
-but-testsupport.workspace = true
-snapbox.workspace = true
+but-filemonitor.workspace = true

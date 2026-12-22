@@ -114,9 +114,6 @@ pub const DEFAULT_STORAGE_DIR_NAME: &str = "gitbutler";
 /// Name of the refresh sentinel in the project storage directory.
 pub const REFRESH_SENTINEL_FILE: &str = "REFRESH";
 
-/// Git-dir-relative refresh sentinel path used by the legacy file monitor.
-pub const REFRESH_SENTINEL_PATH: &str = "gitbutler/REFRESH";
-
 /// Identity written into the refresh sentinel so a process can skip the write
 /// it caused (its own writes are already handled in-process) while still
 /// reacting to others — the `but` CLI, or a second GUI window.
