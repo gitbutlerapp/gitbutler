@@ -656,7 +656,7 @@ export const UncommittedItem: FC<
 	<Row
 		{...props}
 		name="Uncommitted changes"
-		icon={<Icon name="file-diff" />}
+		icon={<Icon name="diff-copy" />}
 		label={
 			<Name tooltip={tooltip} className={classes("text-14", styles.name)}>
 				{marked("Uncommitted changes", found)}

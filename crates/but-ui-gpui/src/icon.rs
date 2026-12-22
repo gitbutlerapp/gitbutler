@@ -78,6 +78,7 @@ icons! {
     Danger => "danger",
     Dash => "dash",
     Diff => "diff",
+    DiffCopy => "diff-copy",
     Discord => "discord",
     Docs => "docs",
     DragVertical => "drag-vertical",
