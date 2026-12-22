@@ -2223,6 +2223,34 @@ fn integrated_merge_brings_in_the_target_if_its_first_parent_is_not_rebased() ->
 }
 
 #[test]
+fn branch_starting_with_a_merge_is_rebased() -> Result<()> {
+    let graph = graph_of_partially_integrated_topic(
+        |repo, commit| {
+            merge_side(repo, commit, "main", &["side"]);
+            commit("last");
+        },
+        &[],
+        ":/merge side",
+    )?;
+    // The update names the merge, so it moves onto the target and `last` follows. `side` isn't named.
+    snapbox::assert_data_eq!(
+        graph,
+        snapbox::str![[r#"
+* afccd93 (HEAD -> topic) last
+*   dbad582 merge side
+|\  
+| * 04218d0 side
+* | 7f27508 (origin/main) add two
+|/  
+* b0898fa (main) add one
+
+"#]]
+        .raw()
+    );
+    Ok(())
+}
+
+#[test]
 fn merge_with_integrated_side_keeps_distinct_parents() -> Result<()> {
     let graph = graph_of_partially_integrated_topic(
         |repo, commit| {

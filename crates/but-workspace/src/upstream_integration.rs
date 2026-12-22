@@ -110,7 +110,7 @@ struct Stack {
 ///
 /// A is a graph of commits. A stack may have multiple head commits (commits
 /// with no children in the workspace), and multiple bottom commits (commits
-/// with no parents in the workspace).
+/// whose first parent isn't in the workspace).
 ///
 /// Updates are performed by specifying a particular update operation for a
 /// particular bottom commit.
@@ -823,10 +823,10 @@ fn collect_stacks<'ws, 'meta, M: RefMetadata>(
         let Stack { nodes, bottoms, .. } = stack;
 
         for node in nodes.keys() {
-            if editor
-                .direct_parents(*node)?
-                .iter()
-                .all(|(p, _)| !nodes.contains_key(p) || Some(*p) == local_target_step)
+            // A merge can have its other parents in the stack, but a lane follows only first parents.
+            if parents_in_order(editor, *node)?
+                .first()
+                .is_none_or(|p| !nodes.contains_key(p) || Some(*p) == local_target_step)
             {
                 bottoms.insert(*node);
             }
