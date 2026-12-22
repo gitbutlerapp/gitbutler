@@ -651,10 +651,8 @@ impl AppView {
                 if window.is_window_active() {
                     #[cfg(target_os = "macos")]
                     show_cursor_again(window);
-                    this.store.update(cx, |store, cx| {
-                        store.load_projects(cx);
-                        store.recheck_folders(cx);
-                    });
+                    this.store
+                        .update(cx, |store, cx| store.refresh_projects_on_activation(cx));
                     crate::keymap::reload(cx);
                 } else {
                     this.keep_view(cx);
@@ -5756,6 +5754,12 @@ impl Render for AppView {
             .is_some_and(|e| e.update_feed.is_some());
         // The navigator out over the detail, over the status bar too.
         let peeking = self.peek.open || self.peek.slide.closing(now);
+        // An unmounted navigator can't report that its drawer left the screen.
+        if tabs_share <= 0. && !peeking && !self.navigator_open && !navigator_sliding {
+            self.store.update(cx, |store, cx| {
+                store.set_drawer_rows(window.window_handle().window_id(), Default::default(), cx)
+            });
+        }
         let root = div()
             .id("root")
             .role(Role::Application)

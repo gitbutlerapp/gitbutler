@@ -645,7 +645,16 @@ impl Detail {
         cx: &mut Context<Self>,
     ) -> Self {
         let shows = match &pinned {
-            Some((_, row)) => store.read(cx).selection_of(row),
+            Some((_, row)) => {
+                // A pinned commit can't resolve to a selection before its workspace is read.
+                let selection = store.read(cx).selection_of(row);
+                let project = row.project().clone();
+                let store = store.clone();
+                cx.defer(move |cx| {
+                    store.update(cx, |store, cx| store.read_unwatched(&project, false, cx));
+                });
+                selection
+            }
             None => store.read(cx).selection.clone(),
         };
         let message =

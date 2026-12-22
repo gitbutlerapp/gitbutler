@@ -174,7 +174,14 @@ impl Store {
     }
 
     pub fn set_prefs(&mut self, update: impl FnOnce(&mut Prefs), cx: &mut Context<Self>) {
+        let active_only = self.prefs.active_projects_only;
+        let by_activity = self.prefs.projects_by_activity;
         update(&mut self.prefs);
+        if (!active_only && self.prefs.active_projects_only)
+            || (!by_activity && self.prefs.projects_by_activity)
+        {
+            self.read_drawer_activity(cx);
+        }
         self.save_soon(cx);
         cx.notify();
     }

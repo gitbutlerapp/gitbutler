@@ -139,6 +139,50 @@ fn last_written(git_dir: &Path, files: &[&str]) -> Option<i64> {
         .map(|since| since.as_secs() as i64)
 }
 
+/// The activity cutoff shared by the drawer and its background checks.
+pub fn active_lately(at: i64) -> bool {
+    crate::ui::now() - at <= 7 * 24 * 60 * 60
+}
+
+/// Find the latest edit that didn't touch the Git index or reflog. Sorting needs even
+/// old edits, but not the workspace graph or the number of changed lines.
+pub fn last_file_activity(path: &Path) -> Result<Option<i64>> {
+    let ctx = open(path)?;
+    let repo = ctx.repo.get()?;
+    let roots = LinkedRoots::new();
+    let now = crate::ui::now();
+    let edited = |repo: &gix::Repository| -> Result<Option<i64>> {
+        let changes = own_changes(repo, &roots)?;
+        let conflicts = changes
+            .ignored_changes
+            .into_iter()
+            .filter(|change| change.status == IgnoredWorktreeTreeChangeStatus::Conflict)
+            .map(|change| change.path);
+        Ok(changes
+            .changes
+            .into_iter()
+            .map(|change| change.path)
+            .chain(conflicts)
+            .filter_map(|path| stamp(repo, path.as_ref()).0)
+            .map(|ms| ms / 1000)
+            .filter(|&at| at <= now)
+            .max())
+    };
+    let mut latest = edited(&repo)?;
+    let worktrees = {
+        let guard = ctx.shared_worktree_access();
+        but_api::worktrees::worktrees_list_with_perm(&ctx, guard.read_permission())
+    };
+    if let Ok(worktrees) = worktrees {
+        for worktree in worktrees.active {
+            if let Ok(repo) = checkout(&ctx, Some(worktree.name.as_ref())) {
+                latest = latest.max(edited(&repo).unwrap_or_default());
+            }
+        }
+    }
+    Ok(latest)
+}
+
 /// A folder that isn't in a Git repository, with the repositories right inside it, sorted, as
 /// a folder of projects picked instead of one of them has. Without any, `git init` makes it one
 /// to add.
@@ -1384,6 +1428,51 @@ mod message_tests {
             "FAIL fix flaky test",
             "a terminal's colour codes and control characters don't show"
         );
+    }
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use crate::backend::ops::tests::repo_with;
+
+    #[test]
+    fn recent_unstaged_edit_counts_without_an_index_or_reflog_write() {
+        but_testsupport::isolated_app_data_dir(|| {
+            let dir = repo_with("old content\n");
+            let path = dir.path();
+            let git_dir = path.join(".git");
+            let before = super::last_written(&git_dir, &["logs/HEAD", "index"]);
+            assert_eq!(
+                super::last_file_activity(path).unwrap(),
+                None,
+                "clean checkout"
+            );
+            let file = path.join("file");
+            std::fs::write(&file, "new content in the worktree\n").unwrap();
+            assert!(
+                super::last_file_activity(path)
+                    .unwrap()
+                    .is_some_and(super::active_lately),
+                "the active-only filter includes the edit"
+            );
+            let old = crate::ui::now() - 10 * 24 * 60 * 60;
+            std::fs::File::options()
+                .write(true)
+                .open(file)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(old as u64))
+                .unwrap();
+            assert_eq!(
+                super::last_file_activity(path).unwrap(),
+                Some(old),
+                "sorting still needs edits outside the filter's seven days"
+            );
+            assert_eq!(
+                super::last_written(&git_dir, &["logs/HEAD", "index"]),
+                before,
+                "unstaged edits leave Git's activity stamps alone"
+            );
+        });
     }
 }
 

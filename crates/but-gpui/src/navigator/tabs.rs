@@ -30,8 +30,8 @@ use super::keys::List;
 use super::order::moving_worktree;
 use super::rows::{CARD_PADDING, Rows, listed_with};
 use super::{
-    MAIN_WORKTREE, Navigator, Row, RowStyle, TerminalOverview, drawer_title, project_glyph,
-    status_mark, worktree_icon, worktrees_listed,
+    MAIN_WORKTREE, Navigator, Row, RowStyle, TerminalOverview, VisibleProjects, drawer_title,
+    project_glyph, status_mark, worktree_icon, worktrees_listed,
 };
 use crate::app::{AppHandle, AppView, Cancel};
 use crate::backend::Checkout;
@@ -386,6 +386,7 @@ struct DrawnCard {
     left: f32,
     width: f32,
     fade: f32,
+    visible_projects: VisibleProjects,
 }
 
 /// The card under a tab, and the tab reaching down into it.
@@ -1601,6 +1602,7 @@ impl NavigatorTabs {
         let rows_top = navigator.read(cx).card_top();
         let sliding = navigator.read(cx).reorder.any();
         let rows_at = theme.scaled(CARD_PADDING) + card.pane.scroll.offset().y;
+        let visible_projects = VisibleProjects::default();
         let panes = shown
             .into_iter()
             .map(|(key, x, live, measured, scroll, left_with)| {
@@ -1617,7 +1619,11 @@ impl NavigatorTabs {
                     TabKey::Project(_) | TabKey::Checkout(..) | TabKey::More => {
                         let rows = (navigator).update(cx, |navigator, cx| {
                             navigator.scoped_selection = left_with;
-                            let rows = navigator.scoped_rows(&key, cx);
+                            let rows = navigator.scoped_rows(
+                                &key,
+                                (live && !closing).then_some(&visible_projects),
+                                cx,
+                            );
                             navigator.scoped_selection = None;
                             rows
                         });
@@ -1767,6 +1773,7 @@ impl NavigatorTabs {
             left,
             width,
             fade,
+            visible_projects,
         })
     }
 
@@ -2178,6 +2185,21 @@ impl Render for NavigatorTabs {
         let top_left = crate::menu_bar::top_left_room(window, &self.store.read(cx).prefs, &theme);
         let strip_left = top_left.map_or(CARD_MARGIN, |room| f32::from(room) / theme.scale);
         let card = self.draw_card(&rest, rest_offset, strip_left, now, window, cx);
+        // A closed More projects card reports an empty viewport.
+        let store = self.store.clone();
+        let window_id = window.window_handle().window_id();
+        let visible = card.as_ref().map(|card| card.visible_projects.clone());
+        cx.defer(move |cx| {
+            store.update(cx, |store, cx| {
+                if store.prefs.navigator_place == NavigatorPlace::Top {
+                    store.set_drawer_rows(
+                        window_id,
+                        visible.map(|visible| visible.take()).unwrap_or_default(),
+                        cx,
+                    );
+                }
+            });
+        });
 
         // The ground behind the tab the selection's in.
         // With the keys going along the tabs, the card hanging from that tab is on its way there
@@ -2654,6 +2676,7 @@ impl Navigator {
     pub(super) fn scoped_rows(
         &mut self,
         scope: &TabKey,
+        visible: Option<&VisibleProjects>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         self.in_scope(scope, cx, |this, cx| {
@@ -2665,7 +2688,8 @@ impl Navigator {
             let theme = Theme::get(cx).clone();
             let alone = this.watched(this.store.read(cx)).is_empty();
             let bar = this.drawer_bar(alone, &theme, cx).into_any_element();
-            let rows = (0..this.built.drawer.rows.len()).map(|ix| this.render_drawer_row(ix, cx));
+            let rows =
+                (0..this.built.drawer.rows.len()).map(|ix| this.render_drawer_row(ix, visible, cx));
             std::iter::once(bar).chain(rows).collect()
         })
     }

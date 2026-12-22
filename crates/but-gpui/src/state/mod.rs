@@ -34,7 +34,8 @@ mod terminals;
 mod tiling;
 
 pub use activity::{Activity, QUARTER, SeenCommit};
-use load::{Change, Reload};
+pub use load::DrawerViewport;
+use load::{ActivityCheck, Change, DrawerReads, Loading, Reload};
 pub use mesh::{MeshBranch, MeshPick, MeshPickKind, MeshState};
 use mutation::Running;
 pub use mutation::{
@@ -380,6 +381,9 @@ pub struct ProjectEntry {
     pub expanded: bool,
     /// Shared, so the navigator can still draw a row this no longer has while it closes up.
     pub workspace: Option<Rc<Workspace>>,
+    /// Latest worktree edit found without loading the workspace.
+    pub last_file_activity: Option<i64>,
+    activity_check: ActivityCheck,
     pub error: Option<SharedString>,
     /// Its folder, or the repository in it, was gone when it last failed to read, which is
     /// what `error` says then.
@@ -390,7 +394,7 @@ pub struct ProjectEntry {
     /// The commits made on top of its workspace commit, when they're why it can't be read: its
     /// page offers to uncommit them.
     pub commits_above: Option<crate::backend::CommitsAboveWorkspaceCommit>,
-    loading: bool,
+    loading: Option<Loading>,
     /// What to read again once the running load lands, if anything was asked for meanwhile.
     queued: Option<Reload>,
     watcher: Option<Watcher>,
@@ -398,7 +402,7 @@ pub struct ProjectEntry {
 
 impl ProjectEntry {
     pub fn is_loading(&self) -> bool {
-        self.loading && self.workspace.is_none()
+        self.loading.is_some() && self.workspace.is_none()
     }
 
     /// Keep why it couldn't be read, `err` or its folder being gone, and what to choose when
@@ -434,7 +438,9 @@ type Spans = HashMap<ProjectId, Vec<(i64, i64)>>;
 pub struct Store {
     pub projects: Vec<ProjectEntry>,
     pub projects_loaded: bool,
+    drawer: DrawerReads,
     pub selection: Option<Selection>,
+    selection_read: Option<Task<()>>,
     /// The row selected last in each project the selection has left, to go back to.
     pub left_on: HashMap<ProjectId, Selection>,
     /// The row selected last in each checkout the selection has left, likewise.
@@ -657,11 +663,12 @@ pub fn snack(store: &Entity<Store>, message: impl Into<SharedString>, cx: &mut A
 
 impl Store {
     /// Projects listed and nothing loading or mutating, for the dev script's timings.
-    /// Queued loads wait on a load in flight, but hidden projects waiting to be read at launch
-    /// don't count.
+    /// A drawer row waiting for the viewport to settle doesn't count.
     #[cfg(feature = "dev-script")]
     pub fn is_settled(&self) -> bool {
-        self.projects_loaded && self.running.is_empty() && self.projects.iter().all(|p| !p.loading)
+        self.projects_loaded
+            && self.running.is_empty()
+            && self.projects.iter().all(|p| p.loading.is_none())
     }
 
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -672,7 +679,9 @@ impl Store {
         let mut store = Self {
             projects: Vec::new(),
             projects_loaded: false,
+            drawer: DrawerReads::default(),
             selection: None,
+            selection_read: None,
             left_on: HashMap::new(),
             left_in: HashMap::new(),
             picked: Picks::default(),
@@ -1208,26 +1217,6 @@ impl Store {
         {
             self.mark_read(selection.project(), [id], true, cx);
         }
-        // An unwatched project's page reads it once, unwatched, so it can say whether the
-        // target moved on and update it.
-        if let Some(Selection::Project(project)) = &selection
-            && self.project(project).is_some_and(|entry| !entry.expanded)
-        {
-            // A moment later, so arrowing past unwatched projects doesn't read each one.
-            let project = project.clone();
-            cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(150))
-                    .await;
-                this.update(cx, |store, cx| {
-                    if store.selection == Some(Selection::Project(project.clone())) {
-                        store.load(&project, Reload::full(), cx)
-                    }
-                })
-                .ok();
-            })
-            .detach();
-        }
         if let Some(left) = &self.selection
             && selection
                 .as_ref()
@@ -1250,6 +1239,7 @@ impl Store {
             self.history.left(left);
         }
         self.selection = selection;
+        self.read_selected_unwatched(cx);
         self.number_tiles();
         self.show_terminals(cx);
         self.save_soon(cx);

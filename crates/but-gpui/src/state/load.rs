@@ -10,7 +10,7 @@ use futures::{StreamExt as _, channel::mpsc};
 use gpui::{Context, SharedString, Task, WindowId};
 
 use super::saved::{self, SavedPlace};
-use super::{CodePlace, LinkFrom, ProjectEntry, ProjectId, Selection, Store, StoreEvent};
+use super::{CodePlace, LinkFrom, Prefs, ProjectEntry, ProjectId, Selection, Store, StoreEvent};
 use crate::backend::watch::Watcher;
 use crate::backend::{
     self, Checkout, CommitId, Destination, FileChange, FullName, Project, Selected, Workspace,
@@ -21,6 +21,103 @@ use crate::transfer::{Changes, Move, Moving, Stop, Target};
 /// A watcher's event: the project, whether its git directory changed, the checkout whose
 /// files changed, and which of its files.
 pub(super) type Change = (ProjectId, bool, Checkout, Vec<Arc<str>>);
+
+/// A drawer read can become a foreground read while in flight. Only the latter needs locks.
+pub(super) enum Loading {
+    Drawer,
+    Foreground,
+}
+
+/// A check is good until focus returns. Resetting an in-flight check discards its result.
+#[derive(PartialEq)]
+pub(super) enum ActivityCheck {
+    Needed,
+    Checking,
+    Done,
+}
+
+#[derive(Default, PartialEq)]
+pub struct DrawerViewport {
+    /// The ordinary listing is in view, even if the active-only filter left no headings.
+    pub listing: bool,
+    pub projects: Vec<ProjectId>,
+}
+
+#[derive(Default)]
+pub(super) struct DrawerReads {
+    window: Option<WindowId>,
+    viewport: DrawerViewport,
+    activity_read: Option<Task<()>>,
+    delay: Option<Task<()>>,
+    reading: bool,
+}
+
+impl DrawerReads {
+    fn next(
+        &self,
+        shown: &HashSet<WindowId>,
+        unread: impl Fn(&ProjectId) -> bool,
+    ) -> Option<ProjectId> {
+        if self.reading || self.delay.is_some() || !shown.contains(&self.window?) {
+            return None;
+        }
+        self.viewport.projects.iter().find(|id| unread(id)).cloned()
+    }
+
+    fn invalidate_activity(projects: &mut [ProjectEntry]) {
+        for entry in projects {
+            entry.activity_check = ActivityCheck::Needed;
+        }
+    }
+
+    /// Sorting needs every drawer project's timestamp, filtering only the ones that
+    /// Git's own timestamps don't already include. Neither depends on which headings show.
+    fn next_activity<'a>(
+        &self,
+        shown: &HashSet<WindowId>,
+        prefs: &Prefs,
+        projects: &'a mut [ProjectEntry],
+    ) -> Option<&'a mut ProjectEntry> {
+        if self.activity_read.is_some()
+            || self.delay.is_some()
+            || !self.viewport.listing
+            || !shown.contains(&self.window?)
+            || !(prefs.projects_by_activity || prefs.active_projects_only)
+        {
+            return None;
+        }
+        projects.iter_mut().find(|entry| {
+            !entry.expanded
+                && entry.loading.is_none()
+                && entry.activity_check == ActivityCheck::Needed
+                && (prefs.projects_by_activity
+                    || !entry
+                        .project
+                        .last_active
+                        .is_some_and(backend::active_lately))
+        })
+    }
+}
+
+impl ProjectEntry {
+    fn new(id: ProjectId, project: Project, expanded: bool) -> Self {
+        Self {
+            id,
+            project,
+            expanded,
+            workspace: None,
+            last_file_activity: None,
+            activity_check: ActivityCheck::Needed,
+            error: None,
+            gone: false,
+            target_choice: None,
+            commits_above: None,
+            loading: None,
+            queued: None,
+            watcher: None,
+        }
+    }
+}
 
 /// What a reload reads again: everything, the commits and branches, or just the uncommitted
 /// files of the checkouts that changed.
@@ -159,6 +256,10 @@ impl Store {
         let shown = self.hidden && !hidden;
         self.hidden = hidden;
         self.show_terminals(cx);
+        if visible && self.drawer.window == Some(window) {
+            self.read_next_row(cx);
+            self.read_drawer_activity(cx);
+        }
         if self.hidden {
             // Drawn once more, for what moves on screen to stop.
             cx.notify();
@@ -174,6 +275,14 @@ impl Store {
         if shown {
             self.mesh_read_now();
         }
+    }
+
+    pub fn refresh_projects_on_activation(&mut self, cx: &mut Context<Self>) {
+        // Edits made in another app needn't touch the index or reflog. The next drawer
+        // scan must see them, even if the last one is still running when focus returns.
+        DrawerReads::invalidate_activity(&mut self.projects);
+        self.load_projects(cx);
+        self.recheck_folders(cx);
     }
 
     pub fn load_projects(&mut self, cx: &mut Context<Self>) {
@@ -228,25 +337,17 @@ impl Store {
                         entry.read();
                         entry.watcher = None;
                         entry.workspace = None;
-                        open.push(id);
+                        entry.last_file_activity = None;
+                        entry.activity_check = ActivityCheck::Needed;
+                        self.locks.remove(&id);
+                        open.push((id, true));
                     }
                     entry.project = project;
                     return entry;
                 }
-                open.push(id.clone());
-                ProjectEntry {
-                    expanded: restored.expanded.iter().any(|saved| saved == id.as_ref()),
-                    id,
-                    project,
-                    workspace: None,
-                    error: None,
-                    gone: false,
-                    target_choice: None,
-                    commits_above: None,
-                    loading: false,
-                    queued: None,
-                    watcher: None,
-                }
+                open.push((id.clone(), false));
+                let expanded = restored.expanded.iter().any(|saved| saved == id.as_ref());
+                ProjectEntry::new(id, project, expanded)
             })
             .collect();
         self.order_projects(&order);
@@ -270,12 +371,14 @@ impl Store {
             && !only.expanded
         {
             only.expanded = true;
-            if !open.contains(&only.id) {
-                open.push(only.id.clone());
+            if !open.iter().any(|(id, _)| *id == only.id) {
+                open.push((only.id.clone(), false));
             }
         }
         self.projects_loaded = true;
         if changed {
+            // A moved folder can need a fresh read under the same visible id.
+            self.drawer.viewport = DrawerViewport::default();
             self.save_soon(cx);
         }
         // A selected project that went, as when removed, leaves the first open one selected.
@@ -285,14 +388,21 @@ impl Store {
             self.select(first.map(|entry| Selection::Project(entry.id.clone())), cx);
         }
 
-        // The watched open, with a watcher; the hidden are read once, so their rows say what's
-        // in them as a watched project's do.
-        let (watched, hidden): (Vec<_>, Vec<_>) =
-            (open.into_iter()).partition(|id| self.project(id).is_some_and(|entry| entry.expanded));
-        for id in &watched {
-            self.open_project(id, cx);
+        let pinned = self.pinned();
+        // A page already showing a moved project needs its new workspace even with no drawer.
+        for (id, moved) in open {
+            if self.project(&id).is_some_and(|entry| entry.expanded) {
+                self.open_project(&id, cx);
+            } else if moved {
+                let selected = self.selection.as_ref().is_some_and(|s| *s.project() == id);
+                if selected {
+                    self.selection_read = None;
+                }
+                if selected || pinned.iter().any(|row| *row.project() == id) {
+                    self.reload(&id, cx);
+                }
+            }
         }
-        self.read_hidden(hidden, cx);
         if first_load {
             let place = saved::place_to_restore(&restored, |id| {
                 self.project(id).is_some_and(|entry| entry.expanded)
@@ -319,7 +429,39 @@ impl Store {
                 }
             }
         }
+        self.read_drawer_activity(cx);
         cx.notify();
+    }
+
+    pub(super) fn read_drawer_activity(&mut self, cx: &mut Context<Self>) {
+        let Some(entry) =
+            self.drawer
+                .next_activity(&self.shown_windows, &self.prefs, &mut self.projects)
+        else {
+            return;
+        };
+        entry.activity_check = ActivityCheck::Checking;
+        let id = entry.id.clone();
+        let path = entry.project.path.clone();
+        self.drawer.activity_read = Some(cx.spawn(async move |this, cx| {
+            let result = backend::run(move || backend::last_file_activity(&path)).await;
+            this.update(cx, |store, cx| {
+                store.drawer.activity_read = None;
+                if let Some(entry) = store.project_mut(&id)
+                    && entry.activity_check == ActivityCheck::Checking
+                {
+                    entry.activity_check = ActivityCheck::Done;
+                    if let Ok(at) = result
+                        && entry.last_file_activity != at
+                    {
+                        entry.last_file_activity = at;
+                        cx.notify();
+                    }
+                }
+                store.read_drawer_activity(cx);
+            })
+            .ok();
+        }));
     }
 
     pub fn add_project(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -641,7 +783,7 @@ impl Store {
         let project = entry.project.clone();
         // Hold off reloads until the project is ready, unless a load runs already, as one an
         // unwatched project's page started: that one holds them off, and lands as usual.
-        let held = !std::mem::replace(&mut entry.loading, true);
+        let held = entry.loading.replace(Loading::Foreground).is_none();
         let changes = self.changes.clone();
         let id = id.clone();
         cx.spawn(async move |this, cx| {
@@ -668,7 +810,7 @@ impl Store {
                 };
                 // The full reload below reads whatever was asked for meanwhile.
                 if held {
-                    entry.loading = false;
+                    entry.loading = None;
                     entry.queued = None;
                 }
                 match watcher {
@@ -714,7 +856,7 @@ impl Store {
     /// loaded, and those that failed to load: a watcher doesn't see its own folder move, and
     /// what failed may have been fixed in a terminal. One that couldn't be opened, so isn't
     /// watched, opens.
-    pub fn recheck_folders(&mut self, cx: &mut Context<Self>) {
+    fn recheck_folders(&mut self, cx: &mut Context<Self>) {
         let selected = self.selection.as_ref().map(Selection::project);
         let checked: Vec<(ProjectId, PathBuf)> = (self.projects.iter())
             .filter(|entry| entry.expanded || selected == Some(&entry.id))
@@ -737,39 +879,114 @@ impl Store {
         .detach();
     }
 
-    /// Read the projects `ids` that nothing has read yet, a few at a time. All at once, a long
-    /// list opens more files than the 256 macOS allows an app by default. One at a time, a slow
-    /// project would hold up the rest.
-    fn read_hidden(&self, ids: Vec<ProjectId>, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            futures::stream::iter(ids)
-                .for_each_concurrent(4, |id| {
-                    let read = this.update(cx, |store, cx| {
-                        let unread = (store.project(&id)).is_some_and(|entry| {
-                            entry.workspace.is_none() && entry.error.is_none()
-                        });
-                        unread.then(|| store.load_task(&id, Reload::full(), cx))
-                    });
-                    async move {
-                        if let Ok(Some(read)) = read {
-                            read.await;
-                        }
-                    }
+    /// Replace the drawer's demand, even while a read runs. Only the delay can be cancelled.
+    pub fn set_drawer_rows(
+        &mut self,
+        window: WindowId,
+        viewport: DrawerViewport,
+        cx: &mut Context<Self>,
+    ) {
+        if self.drawer.window == Some(window) && self.drawer.viewport == viewport {
+            return;
+        }
+        self.drawer.window = Some(window);
+        self.drawer.viewport = viewport;
+        self.drawer.delay = None;
+        if self.drawer.viewport.listing || !self.drawer.viewport.projects.is_empty() {
+            self.drawer.delay = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(150))
+                    .await;
+                this.update(cx, |store, cx| {
+                    store.drawer.delay = None;
+                    store.read_next_row(cx);
+                    store.read_drawer_activity(cx);
                 })
-                .await;
+                .ok();
+            }));
+        }
+    }
+
+    fn read_next_row(&mut self, cx: &mut Context<Self>) {
+        let unread = |id: &ProjectId| {
+            self.project(id).is_some_and(|entry| {
+                !entry.expanded
+                    && entry.workspace.is_none()
+                    && entry.error.is_none()
+                    && entry.loading.is_none()
+                    && !self.busy_in(id)
+            })
+        };
+        let Some(id) = self.drawer.next(&self.shown_windows, unread) else {
+            return;
+        };
+        self.drawer.reading = true;
+        let read = self.load_task(&id, Reload::full(), Loading::Drawer, cx);
+        cx.spawn(async move |this, cx| {
+            read.await;
+            this.update(cx, |store, cx| {
+                store.drawer.reading = false;
+                store.read_next_row(cx);
+            })
+            .ok();
         })
         .detach();
+    }
+
+    pub(super) fn read_selected_unwatched(&mut self, cx: &mut Context<Self>) {
+        self.selection_read = None;
+        let Some(item) = &self.selection else {
+            return;
+        };
+        let id = item.project().clone();
+        // The project page refreshes even a cached workspace to see if the target moved.
+        let refresh = matches!(item, Selection::Project(_));
+        let Some(entry) = self.project_mut(&id).filter(|entry| !entry.expanded) else {
+            return;
+        };
+        if entry.loading.is_some() {
+            entry.loading = Some(Loading::Foreground);
+            return;
+        }
+        // Holding an arrow key should not start a blocking read for each row it passes.
+        self.selection_read = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(150))
+                .await;
+            this.update(cx, |store, cx| store.read_unwatched(&id, refresh, cx))
+                .ok();
+        }));
+    }
+
+    /// Selecting or unfolding a project needs its locks too, even if the drawer started the read.
+    pub fn read_unwatched(&mut self, id: &ProjectId, refresh: bool, cx: &mut Context<Self>) {
+        let Some(entry) = self.project_mut(id).filter(|entry| !entry.expanded) else {
+            return;
+        };
+        if entry.loading.is_some() {
+            entry.loading = Some(Loading::Foreground);
+        } else if refresh || entry.workspace.is_none() {
+            self.reload(id, cx);
+        } else if !self.locks.contains_key(id) && !self.locks_reading.contains_key(id) {
+            self.read_locks(id, cx);
+        }
     }
 
     /// Load `id` again: all of it; or its commits and branches, keeping the files shown but
     /// for those `reload` names; or just those files, on top of the commits shown.
     pub(super) fn load(&mut self, id: &ProjectId, reload: Reload, cx: &mut Context<Self>) {
-        self.load_task(id, reload, cx).detach();
+        self.load_task(id, reload, Loading::Foreground, cx).detach();
     }
 
     /// [`Store::load`], as a task that ends once what it read has landed, or at once when that's
     /// left to a load or an operation under way.
-    fn load_task(&mut self, id: &ProjectId, reload: Reload, cx: &mut Context<Self>) -> Task<()> {
+    fn load_task(
+        &mut self,
+        id: &ProjectId,
+        reload: Reload,
+        loading: Loading,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
         // While an operation changes `id`, the reload after it reads this too, and loading
         // now would only queue in front of that one.
         if let Some(running) = self.loads_wait_on(id) {
@@ -781,11 +998,16 @@ impl Store {
             self.settled(id, cx);
             return Task::ready(());
         };
-        if entry.loading {
+        if entry.loading.is_some() {
             entry.queued.get_or_insert_default().merge(reload);
             return Task::ready(());
         }
-        entry.loading = true;
+        entry.loading = Some(loading);
+        // A full load reads file stamps too. Claim the check now, so focus returning
+        // during the load can invalidate it just like a standalone check.
+        if reload.full {
+            entry.activity_check = ActivityCheck::Done;
+        }
         // Only a project with nothing loaded yet shows that it's loading, so other loads start
         // without a redraw.
         if entry.workspace.is_none() {
@@ -812,11 +1034,12 @@ impl Store {
                 None => backend::load_workspace(&path, kept),
             })
             .await;
-            let failure = backend::load_failure(folder, result.as_ref().err()).await;
+            let failure = backend::load_failure(folder.clone(), result.as_ref().err()).await;
             this.update(cx, |store, cx| {
                 // One that started before the project's operation finished, landing in front
                 // of the reload after it, doesn't show what the operation did yet.
                 let fresh = settles || !store.awaits_reload(&id);
+
                 if settles {
                     store.run_done(&id, cx);
                 }
@@ -824,13 +1047,33 @@ impl Store {
                     store.settled(&id, cx);
                     return;
                 };
-                entry.loading = false;
+                let loading = entry.loading.take();
                 let queued = entry.queued.take();
+                if entry.project.path != folder {
+                    if settles {
+                        store.settled(&id, cx);
+                    }
+                    if let Some(queued) = queued {
+                        store.load(&id, queued, cx);
+                    }
+                    cx.notify();
+                    return;
+                }
                 let first_read = entry.workspace.is_none();
+                if reload.full && result.is_err() {
+                    entry.activity_check = ActivityCheck::Needed;
+                }
+                let recheck_activity =
+                    !entry.expanded && entry.activity_check == ActivityCheck::Needed;
                 match result {
                     Ok(workspace) => {
+                        if reload.full {
+                            entry.last_file_activity = None;
+                        }
                         store.workspace_loaded(&id, workspace, fresh, cx);
-                        store.read_locks(&id, cx);
+                        if matches!(loading, Some(Loading::Foreground)) {
+                            store.read_locks(&id, cx);
+                        }
                     }
                     Err(err) => entry.failed(&err, failure),
                 }
@@ -858,6 +1101,10 @@ impl Store {
                 if let Some(queued) = queued {
                     store.load(&id, queued, cx);
                 }
+                if recheck_activity {
+                    // The scan on activation skips projects still loading.
+                    store.read_drawer_activity(cx);
+                }
             })
             .ok();
         })
@@ -877,18 +1124,24 @@ impl Store {
         self.locks_reading.insert(id.clone(), false);
         let id = id.clone();
         cx.spawn(async move |this, cx| {
+            let folder = path.clone();
             let read = backend::run(move || backend::locks::read_locks(&path, input)).await;
             this.update(cx, |store, cx| {
                 let again = store.locks_reading.remove(&id).unwrap_or(false);
-                let locks = read.unwrap_or_else(|err| {
-                    tracing::debug!("couldn't read what {id}'s changes build on: {err:#}");
-                    Default::default()
-                });
-                if store.locks.get(&id) != Some(&locks) {
-                    store.locks.insert(id.clone(), locks);
-                    // Its lock may have gone from under the pointer, which then never leaves it.
-                    store.lock_hovered.take_if(|(project, _)| *project == id);
-                    cx.notify();
+                if store
+                    .project(&id)
+                    .is_some_and(|entry| entry.project.path == folder)
+                {
+                    let locks = read.unwrap_or_else(|err| {
+                        tracing::debug!("couldn't read what {id}'s changes build on: {err:#}");
+                        Default::default()
+                    });
+                    if store.locks.get(&id) != Some(&locks) {
+                        store.locks.insert(id.clone(), locks);
+                        // Its lock may have gone from under the pointer, which then never leaves it.
+                        store.lock_hovered.take_if(|(project, _)| *project == id);
+                        cx.notify();
+                    }
                 }
                 if again {
                     store.read_locks(&id, cx);
@@ -1354,6 +1607,137 @@ mod tests {
     use crate::backend::model::build::{branch, full, workspace, worktree};
     use crate::backend::{CommitId, Workspace, short_ref};
     use crate::state::Selection;
+
+    #[test]
+    fn drawer_reads_follow_the_current_viewport_one_at_a_time() {
+        let window = gpui::WindowId::from(1);
+        let shown = std::collections::HashSet::from([window]);
+        let mut drawer = super::DrawerReads {
+            window: Some(window),
+            viewport: super::DrawerViewport {
+                listing: true,
+                projects: vec!["slow".into(), "passed".into()],
+            },
+            delay: Some(gpui::Task::ready(())),
+            ..Default::default()
+        };
+        let next = |drawer: &super::DrawerReads| drawer.next(&shown, |id| id != "loaded");
+        assert_eq!(next(&drawer), None, "scrolling hasn't settled");
+        drawer.delay = None;
+        assert_eq!(next(&drawer).as_deref(), Some("slow"), "top row first");
+        drawer.reading = true;
+        drawer.viewport.projects = vec!["loaded".into(), "new".into()];
+        assert_eq!(next(&drawer), None, "the old read can finish");
+        drawer.reading = false;
+        assert_eq!(
+            drawer.next(&Default::default(), |_| true),
+            None,
+            "the navigator window is hidden"
+        );
+        assert_eq!(
+            next(&drawer).as_deref(),
+            Some("new"),
+            "skip cached and scrolled-away rows"
+        );
+        drawer.viewport.projects.clear();
+        assert_eq!(next(&drawer), None, "closing the drawer leaves no backlog");
+    }
+
+    #[test]
+    fn activity_sort_checks_offscreen_projects_again_when_focus_returns() {
+        use super::{ActivityCheck, DrawerReads, DrawerViewport, Prefs, Project, ProjectEntry};
+
+        let window = gpui::WindowId::from(1);
+        let shown = std::collections::HashSet::from([window]);
+        let mut drawer = DrawerReads {
+            window: Some(window),
+            viewport: DrawerViewport {
+                listing: true,
+                projects: vec!["visible".into()],
+            },
+            ..Default::default()
+        };
+        let project = |name: &str, expanded| {
+            let project = Project {
+                name: name.into(),
+                id: name.into(),
+                path: name.into(),
+                last_active: Some(crate::ui::now()),
+                last_fetch: None,
+            };
+            ProjectEntry::new(project.id.clone().into(), project, expanded)
+        };
+        let mut projects = [
+            project("watched", true),
+            project("offscreen", false),
+            project("visible", false),
+        ];
+        let mut prefs = Prefs::default();
+        let next = |drawer: &DrawerReads, prefs: &Prefs, projects: &mut [ProjectEntry]| {
+            drawer
+                .next_activity(&shown, prefs, projects)
+                .map(|entry| entry.id.clone())
+        };
+        assert_eq!(
+            next(&drawer, &prefs, &mut projects),
+            None,
+            "by name needs no scan"
+        );
+        prefs.active_projects_only = true;
+        assert_eq!(
+            next(&drawer, &prefs, &mut projects),
+            None,
+            "Git already says both are active"
+        );
+        prefs.projects_by_activity = true;
+        for active_only in [false, true] {
+            prefs.active_projects_only = active_only;
+            assert_eq!(
+                next(&drawer, &prefs, &mut projects).as_deref(),
+                Some("offscreen"),
+                "sorting needs edits even for projects Git already calls active"
+            );
+        }
+        projects[1].activity_check = ActivityCheck::Done;
+        projects[2].activity_check = ActivityCheck::Checking;
+        assert_eq!(
+            next(&drawer, &prefs, &mut projects),
+            None,
+            "reopening the drawer doesn't repeat completed or pending checks"
+        );
+        DrawerReads::invalidate_activity(&mut projects);
+        assert_eq!(
+            next(&drawer, &prefs, &mut projects).as_deref(),
+            Some("offscreen"),
+            "focus invalidates completed checks"
+        );
+        projects[1].activity_check = ActivityCheck::Done;
+        assert_eq!(
+            next(&drawer, &prefs, &mut projects).as_deref(),
+            Some("visible"),
+            "a check pending when focus returned must run again too"
+        );
+        assert!(
+            drawer
+                .next_activity(&Default::default(), &prefs, &mut projects)
+                .is_none(),
+            "the navigator window is hidden"
+        );
+        drawer.viewport = DrawerViewport::default();
+        assert_eq!(
+            next(&drawer, &prefs, &mut projects),
+            None,
+            "a closed drawer doesn't scan"
+        );
+        drawer.viewport.listing = true;
+        prefs.projects_by_activity = false;
+        projects[2].project.last_active = None;
+        assert_eq!(
+            next(&drawer, &prefs, &mut projects).as_deref(),
+            Some("visible"),
+            "even an empty active-only listing can discover edits"
+        );
+    }
 
     #[test]
     fn worktrees_keep_their_order_with_new_ones_last() {
