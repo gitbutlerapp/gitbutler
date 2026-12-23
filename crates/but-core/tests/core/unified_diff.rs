@@ -61,6 +61,51 @@ fn line_ending_changes_are_selectable_and_preserve_each_side() -> anyhow::Result
     Ok(())
 }
 
+/// With `text=auto`, Git keeps CRLF in files which have it in the index already.
+#[test]
+fn a_worktree_edit_to_a_crlf_blob_is_only_that_edit() -> anyhow::Result<()> {
+    let (repo, _tmp) =
+        but_testsupport::writable_scenario_slow("legacy-crlf-blob-with-gitattributes");
+    let workdir = repo.workdir().expect("non-bare");
+    std::fs::write(workdir.join(".gitattributes"), "* text=auto\n")?;
+    let diff_of = |path: &str| -> anyhow::Result<_> {
+        let hunks = but_core::worktree_hunks(&repo, 0)?;
+        let hunk = hunks.into_iter().find(|hunk| hunk.path == path);
+        Ok(hunk.and_then(|hunk| hunk.diff).map(|diff| diff.to_string()))
+    };
+    let git = |args: &[&str]| -> anyhow::Result<()> {
+        let status = but_testsupport::git(&repo).args(args).status()?;
+        anyhow::ensure!(status.success(), "git {args:?} failed");
+        Ok(())
+    };
+    let edited = "1\r\ntwo\r\nunchanged\r\n3\r\n";
+    let only_the_edit = Some("@@ -2,1 +2,1 @@\n-2\r\n+two\r\n");
+
+    std::fs::write(workdir.join("ImportOrdersJob.cs"), edited)?;
+    assert_eq!(
+        diff_of("ImportOrdersJob.cs")?.as_deref(),
+        only_the_edit,
+        "the file has CRLF in the index"
+    );
+
+    git(&["checkout", "-f", "ImportOrdersJob.cs"])?;
+    git(&["mv", "ImportOrdersJob.cs", "Renamed.cs"])?;
+    std::fs::write(workdir.join("Renamed.cs"), edited)?;
+    assert_eq!(
+        diff_of("Renamed.cs")?.as_deref(),
+        only_the_edit,
+        "so does the renamed file"
+    );
+
+    git(&["add", "--renormalize", "Renamed.cs"])?;
+    assert_eq!(
+        diff_of("Renamed.cs")?.as_deref(),
+        Some("@@ -1,4 +1,4 @@\n-1\r\n-2\r\n-unchanged\r\n-3\r\n+1\n+two\n+unchanged\n+3\n"),
+        "Git converts the file once it has LF in the index"
+    );
+    Ok(())
+}
+
 #[test]
 fn file_added_in_worktree() -> anyhow::Result<()> {
     let repo = crate::diff::worktree_changes::repo("added-modified-in-worktree")?;

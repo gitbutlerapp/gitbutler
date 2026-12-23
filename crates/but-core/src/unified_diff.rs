@@ -121,8 +121,18 @@ impl UnifiedPatch {
         use gix::diff::blob;
         let current_state = current_state.into();
         let previous_state = previous_state.into();
+        // A worktree file has no ID. Give the one in the index instead, as Git leaves CRLF alone
+        // if the version there has it already.
+        let current_id = match current_state {
+            Some(state) if state.id.is_null() => repo
+                .index_or_empty()?
+                .entry_by_path(path)
+                .map(|entry| entry.id)
+                .or(Some(state.id)),
+            _ => current_state.map(|state| state.id),
+        };
         match diff_filter.set_resource(
-            current_state.map(|state| state.id),
+            current_id,
             current_state.map_or_else(
                 || {
                     previous_state
