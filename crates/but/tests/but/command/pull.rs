@@ -3223,3 +3223,142 @@ fn pull_leaves_a_branch_with_a_history_of_its_own_alone() {
     env.but("pull").assert().success();
     assert_eq!(env.invoke_git("log --format=%s"), "pages");
 }
+
+/// Merging a PR with `gh pr merge --delete-branch` deletes the local branch as well, so `but pull`
+/// finds the merged commits in a lane without a name.
+fn merged_and_deleted_branch_scenario() -> Sandbox {
+    let env = Sandbox::init_scenario_with_target_and_default_settings(
+        "pull-one-of-two-stacks-integrated",
+    );
+    env.setup_metadata_at_target(&["A", "B"], "origin/main");
+    env
+}
+
+#[test]
+fn pull_drops_a_merged_stack_whose_branch_was_deleted() {
+    let env = merged_and_deleted_branch_scenario();
+    commit_file(&env, "C");
+    env.invoke_git("branch -D A");
+
+    env.but("pull").assert().success();
+
+    assert_eq!(
+        rev_parse_all(&env, "gitbutler/workspace^@"),
+        rev_parse_all(&env, "C B"),
+        "only the remaining stacks are in the workspace"
+    );
+    env.but("status").assert().success().stdout_eq(str![[r#"
+╭┄ @ [uncommitted] (no changes)
+┊
+┊╭┄ g0 [C]
+┊◐   tyk add C
+├╯
+┊
+┊╭┄ h0 [B]
+┊◐   lrm add B
+├╯
+┊
+┴ 26ecc90 (common base, main, origin/main) 2000-01-02 add upstream
+
+Hint: run `but help` for all commands
+
+"#]]);
+}
+
+#[test]
+fn pull_drops_a_squash_merged_stack_whose_branch_was_deleted() {
+    let env = merged_and_deleted_branch_scenario();
+    commit_file(&env, "C");
+    env.invoke_git("checkout -q main");
+    env.invoke_git("reset -q --hard B^");
+    env.invoke_git("merge -q --squash A");
+    env.invoke_git("commit -q -m 'squash A'");
+    env.invoke_git("update-ref refs/remotes/origin/main main");
+    env.invoke_git("checkout -q gitbutler/workspace");
+    env.invoke_git("branch -D A");
+
+    env.but("pull").assert().success();
+
+    assert_eq!(
+        rev_parse_all(&env, "gitbutler/workspace^@"),
+        rev_parse_all(&env, "C B"),
+        "only the remaining stacks are in the workspace"
+    );
+}
+
+#[test]
+fn pull_update_worktrees_keeps_a_merged_stack_whose_branch_was_deleted_for_later() {
+    let env = merged_and_deleted_branch_scenario();
+    commit_file(&env, "C");
+    add_worktree_with_commit(&env, "wt-feature", "B^");
+    env.invoke_git("branch -D A");
+    let parents_before = rev_parse_all(&env, "gitbutler/workspace^@");
+
+    env.but("pull --update worktrees").assert().success();
+
+    assert_eq!(
+        rev_parse_all(&env, "gitbutler/workspace^@"),
+        parents_before,
+        "no stack has the target yet, so dropping the lane would remove its files"
+    );
+    assert!(env.projects_root().join("A").exists());
+}
+
+#[test]
+fn pull_checks_out_the_only_stack_left_after_a_merged_branch_was_deleted() {
+    let env = merged_and_deleted_branch_scenario();
+    env.invoke_git("branch -D A");
+
+    env.but("pull").assert().success();
+
+    assert_eq!(env.invoke_git("symbolic-ref --short HEAD"), "B");
+    assert_eq!(
+        rev_parse(&env, "B^"),
+        rev_parse(&env, "origin/main"),
+        "the stack is rebased onto the target"
+    );
+}
+
+/// Point `gitbutler/workspace` to a workspace commit with the tree of `tree` and the given `parents`.
+fn recreate_workspace_commit(env: &Sandbox, tree: &str, parents: &str) {
+    let message = env.invoke_git("log -1 --format=%B gitbutler/workspace");
+    let commit = env.invoke_git(&format!(
+        "commit-tree {tree}^{{tree}} {parents} -m '{message}'"
+    ));
+    env.invoke_git(&format!("reset --hard {commit}"));
+}
+
+#[test]
+fn pull_drops_a_workspace_parent_the_target_already_has() {
+    let env = merged_and_deleted_branch_scenario();
+    commit_file(&env, "C");
+    let old_target = rev_parse(&env, "B^");
+    env.invoke_git("branch -D A");
+    recreate_workspace_commit(&env, "HEAD", &format!("-p {old_target} -p B -p C"));
+
+    env.but("pull").assert().success();
+
+    assert_eq!(
+        rev_parse_all(&env, "gitbutler/workspace^@"),
+        rev_parse_all(&env, "C B"),
+        "the old target is no stack, so it doesn't stay in the workspace"
+    );
+}
+
+#[test]
+fn pull_moves_a_workspace_with_nothing_but_a_deleted_merged_branch_to_the_target() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings(
+        "pull-one-of-two-stacks-integrated",
+    );
+    env.setup_metadata_at_target(&["A"], "origin/main");
+    recreate_workspace_commit(&env, "A", "-p A");
+    env.invoke_git("branch -D A B");
+
+    env.but("pull").assert().success();
+
+    assert_eq!(
+        rev_parse_all(&env, "HEAD^@"),
+        rev_parse_all(&env, "origin/main"),
+        "the workspace rests on the updated target"
+    );
+}
