@@ -541,6 +541,23 @@ fn fetch_refspecs(repo: &gix::Repository, remote: &str) -> gix::Result<Vec<Strin
     })
 }
 
+/// The lines of a push's `stderr` that say why the remote turned it down, if it did: what the
+/// remote printed and the ref it rejected.
+fn remote_rejection(stderr: &str) -> Option<String> {
+    const REJECTED: &str = "! [remote rejected]";
+    stderr.contains(REJECTED).then(|| {
+        stderr
+            .lines()
+            .map(str::trim)
+            .filter(|line| {
+                line.starts_with(REJECTED)
+                    || (line.strip_prefix("remote:")).is_some_and(|said| !said.is_empty())
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
+}
+
 /// If `on_prompt` is provided, we override SSH_ASKPASS to point to our custom askpass client to
 /// ferry prompts and responses between the SSH process and this process. This should be used
 /// carefully as it will unceremoniously override any askpass configuration the user might have,
@@ -603,6 +620,16 @@ where
         stderr: stderr.clone(),
     };
 
+    // Gerrit rejects a push that changes nothing, which isn't a failure.
+    if stderr.to_lowercase().contains("(no new changes)") {
+        return Err(crate::Error::GerritNoNewChanges(base_error));
+    }
+
+    // This goes before force push protection, which takes any other refused force push as its own.
+    if let Some(said) = remote_rejection(&stderr) {
+        return Err(crate::Error::RemoteRejected(said));
+    }
+
     if status == 1 && force && force_push_protection {
         return Err(crate::Error::ForcePushProtection(base_error));
     }
@@ -617,10 +644,6 @@ where
 
     if stderr.to_lowercase().contains("permission denied") {
         return Err(crate::Error::AuthorizationFailed(base_error));
-    }
-
-    if stderr.to_lowercase().contains("(no new changes)") {
-        return Err(crate::Error::GerritNoNewChanges(base_error));
     }
 
     // Detected last so the more specific typed cases above always win. A non-fast-forward

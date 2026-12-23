@@ -190,6 +190,25 @@ where
         if let Some(refusal) = error.downcast_ref::<gitbutler_oplog::BranchInOtherWorktree>() {
             return CliError::BadInput(bad_input(refusal.to_string()).hint(REVERSE_OPERATION_HINT));
         }
+        if error.is::<but_workspace::legacy::push::PrePushHookFailed>()
+            && let Some(refusal) = error.downcast_ref::<but_error::Context>()
+        {
+            return CliError::BadInput(
+                bad_input(refusal.to_string())
+                    .code("PrePushHookFailed")
+                    .hint(
+                        "Fix what the hook reports, then retry, or skip the hook with `--no-hooks`",
+                    ),
+            );
+        }
+        if gitbutler_git::is_remote_rejection(&error)
+            && let Some(refusal) = error.downcast_ref::<but_error::Context>()
+        {
+            return CliError::BadInput(bad_input(refusal.to_string()).code("RemoteRejected").hint(
+                "Fix what the remote reports, then retry. After a race with another push or \
+                        a server error, retrying may be enough",
+            ));
+        }
         if let Some(reason) = gitbutler_git::remote_failure_reason(&error) {
             return CliError::BadInput(bad_input(reason).code("RemoteUnavailable").hint(
                 "Check the remote's URL with `git remote -v`, your network connection and your \
