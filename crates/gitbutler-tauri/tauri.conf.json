@@ -20,6 +20,9 @@
 			"icons/dev/icon.icns",
 			"icons/dev/icon.ico"
 		],
+		"macOS": {
+			"entitlements": "Entitlements.plist"
+		},
 		"windows": {
 			"certificateThumbprint": null
 		},
