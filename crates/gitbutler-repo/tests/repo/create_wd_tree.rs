@@ -681,6 +681,63 @@ bbd82c6
     Ok(())
 }
 
+/// `gix` can't compare a file if its filter can't run, so these are the files as they are on disk.
+#[test]
+#[cfg(unix)]
+fn mode_is_kept_if_the_filesystem_cannot_express_it() -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let test = TestingRepository::open_with_initial_commit(&[("file1.txt", "content1")]);
+    let file = test.fixture_dir.path().join("file1.txt");
+    let mut repo = gix_repo(&test)?;
+    std::fs::write(repo.git_dir().join("info/attributes"), "* filter=lfs\n")?;
+    repo.config_snapshot_mut()
+        .set_raw_value("core.fileMode", "false")?;
+    // As on Windows, where no file is executable, but the other way around.
+    std::fs::set_permissions(&file, Permissions::from_mode(0o755))?;
+
+    for content in ["content1", "edited"] {
+        std::fs::write(&file, content)?;
+        let tree = create_wd_tree(&repo, MAX_FILE_SIZE_BYTES)?;
+        let entry = tree
+            .object()?
+            .into_tree()
+            .find_entry("file1.txt")
+            .map(|e| e.mode().kind());
+        assert_eq!(
+            entry,
+            Some(gix::object::tree::EntryKind::Blob),
+            "{content}: `core.fileMode=false` means that the mode on disk is ignored"
+        );
+    }
+    Ok(())
+}
+
+/// A checkout based on the tree would delete what is missing in it.
+#[test]
+#[cfg(unix)]
+fn untracked_files_are_not_left_out_silently() -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let test = TestingRepository::open_with_initial_commit(&[("file1.txt", "content1")]);
+    let worktree_dir = test.fixture_dir.path();
+    std::fs::create_dir_all(worktree_dir.join("dir"))?;
+    std::fs::write(worktree_dir.join("dir/new"), "new")?;
+    let ignore_file = worktree_dir.join(".gitignore");
+    std::fs::write(&ignore_file, "*.ignored")?;
+    std::fs::set_permissions(&ignore_file, Permissions::from_mode(0o000))?;
+    if std::fs::read(&ignore_file).is_ok() {
+        return Ok(()); // Root can read everything.
+    }
+    let repo = gix_repo(&test)?;
+    let actual = create_wd_tree(&repo, 0);
+    assert!(
+        actual.is_err(),
+        "it's unknown which files are ignored, so the tree would be incomplete"
+    );
+    Ok(())
+}
+
 fn gix_repo(test: &TestingRepository) -> anyhow::Result<gix::Repository> {
     open_repo(test.fixture_dir.path())
 }

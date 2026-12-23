@@ -817,6 +817,51 @@ UU conflict
     Ok(())
 }
 
+/// Git takes a file as it is if a filter that isn't `required` can't run, like without `git-lfs`.
+#[test]
+fn edits_survive_edit_mode_if_their_filter_cannot_run() -> Result<()> {
+    let clean = "[filter \"lfs\"]\n\tclean = does-not-exist %f\n";
+    for (name, config, can_enter) in [
+        ("not configured", String::new(), true),
+        ("not installed", clean.to_owned(), true),
+        ("required", format!("{clean}\trequired = true\n"), false),
+    ] {
+        let (ctx, _tempdir) = command_ctx("conficted_entries_get_written_when_leaving_edit_mode")?;
+        let (worktree_dir, git_dir, foobar) = {
+            let repo = ctx.repo.get()?;
+            let foobar = repo.head_commit()?.decode()?.parents().next().unwrap();
+            let worktree_dir = repo.workdir().unwrap().to_owned();
+            (worktree_dir, repo.git_dir().to_owned(), foobar)
+        };
+        std::fs::write(git_dir.join("info/attributes"), "file filter=lfs\n")?;
+        let config = std::fs::read_to_string(git_dir.join("config"))? + &config;
+        std::fs::write(git_dir.join("config"), config)?;
+        let mut ctx = Context::from_repo_for_testing(open_repo(&worktree_dir)?)?;
+        std::fs::write(worktree_dir.join("file"), "changed in the workspace\n")?;
+
+        let mut guard = ctx.exclusive_worktree_access();
+        let stack_id = {
+            let (_repo, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
+            stack_id(&ws)?
+        };
+        let entered = enter_edit_mode(&mut ctx, foobar, stack_id, guard.write_permission());
+        assert_eq!(
+            entered.is_ok(),
+            can_enter,
+            "{name}: only a required filter prevents saving the edit: {entered:?}"
+        );
+        if entered.is_ok() {
+            abort_and_return_to_workspace(&mut ctx, true, guard.write_permission())?;
+        }
+        assert_eq!(
+            std::fs::read_to_string(worktree_dir.join("file"))?,
+            "changed in the workspace\n",
+            "{name}: the edit is still there"
+        );
+    }
+    Ok(())
+}
+
 fn status_with_ignored(repo: &gix::Repository) -> Result<String> {
     let out = but_testsupport::git(repo)
         .args(["status", "--porcelain", "--ignored"])

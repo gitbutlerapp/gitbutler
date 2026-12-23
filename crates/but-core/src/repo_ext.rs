@@ -220,12 +220,18 @@ impl RepositoryExt for gix::Repository {
         use bstr::ByteSlice;
         use gix::{
             bstr::BStr,
+            dir::walk::Operation,
+            object::tree::EntryKind,
             status,
             status::index_worktree,
-            status::plumbing::index_as_worktree::{Change, EntryStatus},
+            status::plumbing::{
+                EntryError,
+                index_as_worktree::{Change, EntryStatus},
+            },
         };
 
         let (mut pipeline, index) = self.filter_pipeline(None)?;
+        let fs = self.filesystem_options()?;
         let mut added_worktree_file = |rela_path: &BStr,
                                        head_tree_editor: &mut gix::object::tree::Editor<'_>|
          -> anyhow::Result<bool> {
@@ -236,6 +242,25 @@ impl RepositoryExt for gix::Repository {
             if untracked_limit_in_bytes != 0 && md.len() > untracked_limit_in_bytes {
                 return Ok(false);
             }
+            // Like Git, keep the mode in the index where the filesystem can't express it.
+            let kind = index
+                .entry_by_path(rela_path)
+                .filter(|_| !md.is_dir())
+                .and_then(|entry| {
+                    entry
+                        .mode
+                        .change_to_match_fs_with_values(
+                            md.is_file(),
+                            md.is_dir(),
+                            md.is_symlink(),
+                            kind == EntryKind::BlobExecutable,
+                            fs.symlink,
+                            fs.executable_bit,
+                        )
+                        .map_or(entry.mode, |change| change.apply(entry.mode))
+                        .to_tree_entry_mode()
+                })
+                .map_or(kind, |mode| mode.kind());
             head_tree_editor.upsert(rela_path, kind, id)?;
             Ok(true)
         };
@@ -259,12 +284,40 @@ impl RepositoryExt for gix::Repository {
                 }
             })
             .into_iter(None)?
-            .filter_map(|change| change.ok())
             .collect::<Vec<_>>();
 
         let mut worktreepaths_changed = HashSet::new();
         let mut untracked_items = Vec::new();
         for change in status_changes {
+            let change = match change {
+                Ok(change) => change,
+                Err(err) => {
+                    let Some(entry) = err.error().downcast_ref::<EntryError>() else {
+                        return Err(err.into());
+                    };
+                    let unreadable_dir = Operation::ReadDirectory {
+                        relative_path: Default::default(),
+                    };
+                    if entry.entry_index.is_none() && entry.operation != unreadable_dir.as_str() {
+                        // It's untracked, and unclear if it's ignored. A checkout could delete it.
+                        return Err(err.into());
+                    }
+                    match &entry.relative_path {
+                        // `gix` can't compare a file if its filter can't run. Git and our pipeline
+                        // take it as it is, unless the filter is required.
+                        Some(rela_path)
+                            if entry.path.symlink_metadata().is_ok_and(|md| !md.is_dir()) =>
+                        {
+                            if added_worktree_file(rela_path.as_ref(), &mut head_tree_editor)? {
+                                worktreepaths_changed.insert(rela_path.clone());
+                            }
+                        }
+                        // A directory that can't be read, or a broken submodule.
+                        _ => tracing::warn!(?err, "keeping the version in HEAD or the index"),
+                    }
+                    continue;
+                }
+            };
             match change {
                 status::Item::TreeIndex(gix::diff::index::Change::Deletion {
                     location, ..
@@ -337,7 +390,7 @@ impl RepositoryExt for gix::Repository {
                     if let Some(possibly_changed_head_commit) = change.checked_out_head_id {
                         head_tree_editor.upsert(
                             rela_path.as_bstr(),
-                            gix::object::tree::EntryKind::Commit,
+                            EntryKind::Commit,
                             possibly_changed_head_commit,
                         )?;
                         worktreepaths_changed.insert(rela_path);
