@@ -335,10 +335,16 @@ impl Terminal {
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
+        // Off macOS ⌃⇧C copies and ⌃⇧V pastes, as in most terminals there, which leaves ⌃C and
+        // ⌃V to the program.
+        let copies_or_pastes = !cfg!(target_os = "macos")
+            && modifiers == Modifiers::control_shift()
+            && matches!(keystroke.key.as_str(), "c" | "v");
         // ⌘ chords stay the app's, but for copying, selecting all and pasting and, as Ghostty
         // sends them on macOS, deleting to the line's start and going to either end.
-        if modifiers.platform {
-            let alone = !(modifiers.shift || modifiers.alt || modifiers.control);
+        if modifiers.platform || copies_or_pastes {
+            let alone =
+                copies_or_pastes || !(modifiers.shift || modifiers.alt || modifiers.control);
             match keystroke.key.as_str() {
                 "c" if alone => {
                     if let Some(text) = self.tty.selected() {
@@ -565,27 +571,26 @@ impl Terminal {
         self.tty.mouse(action, button, at, mods(modifiers));
     }
 
-    /// Paste the clipboard: text as it is, and files as if dropped. A terminal can't be sent an
-    /// image, so one is pasted as ⌃V, which has an agent read it from the clipboard itself.
+    /// Paste the clipboard: files as if dropped, else text as it is, which on Windows an image
+    /// of it can come with. A terminal can't be sent an image, so one alone is pasted as the key
+    /// that has an agent read it from the clipboard itself: ⌃V, or on Windows Alt+V, as Claude
+    /// Code takes it there.
     fn paste_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(item) = clipboard::item(cx) else {
             return;
         };
-        match item.entries().first() {
-            Some(ClipboardEntry::Image(_)) => self.press(
-                &Keystroke {
-                    modifiers: Modifiers::control(),
-                    key: "v".into(),
-                    key_char: None,
-                },
-                cx,
-            ),
-            Some(ClipboardEntry::ExternalPaths(paths)) => self.dropped(paths, window, cx),
-            _ => {
-                if let Some(text) = item.text() {
-                    self.paste(&text, window, cx);
-                }
-            }
+        let files = item.entries().iter().find_map(|entry| match entry {
+            ClipboardEntry::ExternalPaths(paths) => Some(paths),
+            _ => None,
+        });
+        if let Some(files) = files {
+            self.dropped(files, window, cx);
+        } else if let Some(text) = item.text() {
+            self.paste(&text, window, cx);
+        } else if cfg!(windows) {
+            self.tty.input(b"\x1bv");
+        } else {
+            self.tty.input(b"\x16");
         }
     }
 
