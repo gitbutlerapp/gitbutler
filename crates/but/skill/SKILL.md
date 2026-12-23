@@ -88,7 +88,7 @@ The first token on each `but diff` / `but status` line is that line's ID. When a
 - Move commits or committed changes onto a new named branch: `but move <source> --above <branch> -b <new-name>` (`--below` also works); use `but move <source> --unstack -b <new-name>` for an independent branch. Omit `-b` for a generated name. Naming is not supported when stacking or unstacking a branch source.
 - Discard: `but discard <id> [<id>...]` — accepts branches, commits, committed changes, uncommitted changes, or `@` for all uncommitted changes
 - Push: `but push <top-branch>` — pushes the selected branch and its ancestors; to update a stack, select its top branch once and never loop. Bare `but push` pushes all unpushed work when run non-interactively — one push per stack (its topmost unpushed branch, ancestors included), and the output lists every branch it pushed. It exits non-zero if any stack failed; stacks that already pushed stay pushed, and rerunning after fixing the failure is safe (up-to-date stacks are skipped). `but push` and `but pr new` replace the remote branch: if others may have pushed to it, bring their commits in first (see Bring in commits pushed to a branch's own remote).
-- Create PR: `but pr new <branch-name> [-m "Title..."] [-F - | -F <file>] [-t] [--draft]` — auto-pushes first; do not run `but push` before it
+- Create PR: `but pr new <branch-name> ([-m "Title"] [-F - | -F <file>] | -t) [--draft]` — auto-pushes first; do not run `but push` before it
 
 ## Task Recipes
 
@@ -178,7 +178,7 @@ To make one existing branch depend on another: `but move <child-branch-name> --a
 
 ### Create or manage pull requests
 
-`but pr new <branch-name>` pushes the selected branch and its ancestors, then creates the PR in one step — no prior `but push`. Provide `-F -` with a heredoc or `-F <file>` (first line is the title), `-t`, or `-m` with real newlines (zsh/bash: `-m $'Title\n\nBody'`) so no editor opens. Do not write the message to a file inside the repository: the next `but commit` would commit it. If forge auth is missing, ask the user to run `but config forge auth` in a terminal, or to let you log in with a GitHub token: `echo "$GH_TOKEN" | but config forge auth --with-token`.
+`but pr new <branch-name>` pushes the selected branch and its ancestors, then creates the PR in one step — no prior `but push`. Provide `-m "Title"` with the description in `-F -` (a heredoc) or `-F <file>`, `-F` alone (first line is the title), `-m` alone with real newlines (zsh/bash: `-m $'Title\n\nBody'`), or `-t` so no editor opens. Do not write the message to a file inside the repository: the next `but commit` would commit it. If forge auth is missing, ask the user to run `but config forge auth` in a terminal, or to let you log in with a GitHub token: `echo "$GH_TOKEN" | but config forge auth --with-token`.
 
 If you do create a PR for a stacked branch, use `but pr` — not `gh pr create` (only `but pr` sets PR bases and stack metadata; `gh pr create` breaks that). To publish a whole stack: `but pr new <top-branch-name> -t`. Manage with `but pr auto-merge|set-draft|set-ready <selector>`; selectors can be a branch name, current branch/stack CLI ID, or numeric review ID. See `but skill reference` for details.
 
@@ -242,7 +242,7 @@ A wrong resolution is reverted with `but undo`.
 | `git pull` on a branch others pushed to | `but branch update <branch>`, then `but pull` |
 | `git worktree add -b <branch>` | `but worktree new <branch>` |
 | `git worktree remove` | `but worktree remove <name>` |
-| `gh pr create` | `but pr new <branch-name> -m "Title..."` |
+| `gh pr create` | `but pr new <branch-name> -m "Title" -F <body-file>` |
 
 ## Notes
 
