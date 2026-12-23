@@ -1635,10 +1635,11 @@ async fn dispatch_subcommand(
                     json: _,
                 }) => {
                     let draft = top_level_draft || draft;
-                    let message_content = match &file {
-                        Some(file) => Some(file.read(&args.current_dir)?),
-                        None => message.map(|parts| parts.join("\n\n")),
-                    };
+                    let file = file.map(|file| file.read(&args.current_dir)).transpose()?;
+                    let message_content = command::legacy::forge::review::join_review_message(
+                        message.unwrap_or_default(),
+                        file,
+                    );
                     // Parse early to fail fast on invalid content
                     let review_message = match message_content {
                         Some(content) => Some(

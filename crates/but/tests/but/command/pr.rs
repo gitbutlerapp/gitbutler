@@ -130,9 +130,16 @@ Error: No authenticated forge users found.
 fn new_joins_several_messages() {
     let env = sandbox();
     env.invoke_git("remote set-url origin https://github.com/o/r.git");
+    env.file("empty.md", "");
+    env.file("title.md", "title");
 
     // An empty message has no title, so getting as far as the account check means the other counts.
-    for messages in ["-m '' -m title", "-m title -m ''"] {
+    for messages in [
+        "-m '' -m title",
+        "-m title -m ''",
+        "-m title -F empty.md",
+        "-m '' -F title.md",
+    ] {
         env.but(format!("pr new A {messages}"))
             .assert()
             .failure()
