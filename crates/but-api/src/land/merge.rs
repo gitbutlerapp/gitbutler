@@ -309,12 +309,21 @@ mod tests {
         let repo = partial_clone_without(&open_repo(tmp.path())?, "feature:unchanged")?;
 
         let target_ref: gix::refs::FullName = "refs/remotes/origin/main".try_into()?;
-        let outcome =
-            merge_or_fast_forward(&repo, "feature", target_ref.as_ref(), false, false, None)?;
+        let plan = plan_land(
+            &repo,
+            &["feature".to_owned()],
+            &[],
+            target_ref.as_ref(),
+            false,
+            false,
+        )?;
 
-        let LandOutcome::Merge { oid, .. } = outcome else {
-            panic!("the branches have diverged");
-        };
+        let oid = plan.new_target_oid;
+        assert_eq!(
+            repo.find_commit(oid)?.parent_ids().count(),
+            2,
+            "the branches have diverged, so they merge"
+        );
         for (path, side) in [
             ("unchanged", "feature"),
             ("feature", "feature"),
