@@ -6,16 +6,19 @@ use rmcp::{
     ErrorData as McpError, RoleServer, ServerHandler, ServiceExt,
     handler::server::{tool::ToolRouter, wrapper::Parameters},
     model::{
-        Annotated, CallToolResult, Content, ExtensionCapabilities, Implementation,
-        ListResourcesResult, Meta, ProtocolVersion, RawResource, ReadResourceRequestParams,
-        ReadResourceResult, Resource, ResourceContents, Root, ServerCapabilities, ServerInfo,
+        Annotated, CallToolResult, ClientJsonRpcMessage, ClientRequest, Content, ErrorCode,
+        ExtensionCapabilities, Implementation, ListResourcesResult, Meta, ProtocolVersion,
+        RawResource, ReadResourceRequestParams, ReadResourceResult, Resource, ResourceContents,
+        Root, ServerCapabilities, ServerInfo, ServerJsonRpcMessage,
     },
     service::RequestContext,
     tool, tool_handler, tool_router,
+    transport::{Transport, async_rw::AsyncRwTransport},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tokio::io::{AsyncRead, AsyncWrite};
 use url::Url;
 
 const WORKSPACE_RESOURCE_URI: &str = "ui://gitbutler/workspace/v6.html";
@@ -42,10 +45,74 @@ const MCP_APP_NOT_BUILT_HTML: &str = r#"<!doctype html>
 pub(crate) async fn serve() -> Result<()> {
     tracing::info!("Starting GitButler MCP server");
     let service = Mcp::new()
-        .serve((tokio::io::stdin(), tokio::io::stdout()))
+        .serve(HandshakeTransport::new(
+            tokio::io::stdin(),
+            tokio::io::stdout(),
+        ))
         .await?;
     service.waiting().await?;
     Ok(())
+}
+
+/// A transport that keeps the connection open when a client sends an unknown request before `initialize`.
+///
+/// Clients may probe the server with `server/discover` first, and fall back to `initialize` when it isn't
+/// supported. `rmcp` ends the connection on such a request, so it's answered here with "method not found".
+struct HandshakeTransport<R: AsyncRead, W: AsyncWrite> {
+    inner: AsyncRwTransport<RoleServer, R, W>,
+    handshake_started: bool,
+}
+
+impl<R, W> HandshakeTransport<R, W>
+where
+    R: AsyncRead + Send + Unpin,
+    W: AsyncWrite + Send + Unpin + 'static,
+{
+    fn new(read: R, write: W) -> Self {
+        Self {
+            inner: AsyncRwTransport::new_server(read, write),
+            handshake_started: false,
+        }
+    }
+}
+
+impl<R, W> Transport<RoleServer> for HandshakeTransport<R, W>
+where
+    R: AsyncRead + Send + Unpin,
+    W: AsyncWrite + Send + Unpin + 'static,
+{
+    type Error = std::io::Error;
+
+    fn send(
+        &mut self,
+        item: ServerJsonRpcMessage,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send + 'static {
+        self.inner.send(item)
+    }
+
+    async fn receive(&mut self) -> Option<ClientJsonRpcMessage> {
+        loop {
+            let message = self.inner.receive().await?;
+            if !self.handshake_started
+                && let ClientJsonRpcMessage::Request(request) = &message
+                && let ClientRequest::CustomRequest(custom) = &request.request
+            {
+                let error = McpError::new(ErrorCode::METHOD_NOT_FOUND, custom.method.clone(), None);
+                let response = ServerJsonRpcMessage::error(error, request.id.clone());
+                if let Err(err) = self.inner.send(response).await {
+                    tracing::error!(?err, "Failed to reject a request sent before initialize");
+                    return None;
+                }
+                continue;
+            }
+            self.handshake_started = true;
+            return Some(message);
+        }
+    }
+
+    async fn close(&mut self) -> Result<(), Self::Error> {
+        self.inner.close().await
+    }
 }
 
 #[derive(Debug, Clone)]
