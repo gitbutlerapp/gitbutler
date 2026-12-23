@@ -21,6 +21,15 @@ pub async fn list_for_ref(
     storage: &but_forge_storage::Controller,
 ) -> Result<Option<Vec<CheckRun>>> {
     let gh = GitHubClient::from_storage(storage, preferred_account)?;
+    checks_and_statuses(&gh, owner, repo, reference).await
+}
+
+pub(crate) async fn checks_and_statuses(
+    gh: &GitHubClient,
+    owner: &str,
+    repo: &str,
+    reference: &str,
+) -> Result<Option<Vec<CheckRun>>> {
     let mut runs = match gh.list_checks_for_ref(owner, repo, reference).await {
         Ok(runs) => runs,
         Err(err) if is_unresolvable_ref(&err) => return Ok(None),

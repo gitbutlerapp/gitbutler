@@ -2664,6 +2664,65 @@ mod tests {
         );
     }
 
+    /// The name, status and conclusion of each check on a ref that has one green check
+    /// run, when the commit statuses answer with `status` and `body`.
+    async fn checks_beside_a_green_run(
+        status: &'static str,
+        body: &'static str,
+    ) -> Vec<(String, String, Option<String>)> {
+        let (base_url, server) = serve(vec![
+            (
+                "GET /repos/o/r/commits/feature/check-runs?",
+                "200 OK",
+                r#"{"total_count":1,"check_runs":[{"id":1,"name":"build","status":"completed","conclusion":"success"}]}"#,
+            ),
+            ("GET /repos/o/r/commits/feature/status?", status, body),
+        ]);
+        let client = GitHubClient {
+            client: reqwest::Client::new(),
+            base_url,
+        };
+        let checks = crate::checks::checks_and_statuses(&client, "o", "r", "feature")
+            .await
+            .expect("the checks are listed")
+            .expect("the ref resolves");
+        server.join().unwrap();
+        checks
+            .into_iter()
+            .map(|check| (check.name, check.status, check.conclusion))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_pending_status_shows_beside_a_green_check_run() {
+        let checks = checks_beside_a_green_run(
+            "200 OK",
+            r#"{"sha":"abc","total_count":1,"statuses":[{"id":2,"state":"pending","context":"jenkins"}]}"#,
+        )
+        .await;
+        assert_eq!(
+            checks,
+            [
+                ("build".into(), "completed".into(), Some("success".into())),
+                ("jenkins".into(), "in_progress".into(), None),
+            ],
+            "the green run alone would hide that Jenkins is still running"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_token_that_may_not_read_statuses_still_gets_the_check_runs() {
+        let checks = checks_beside_a_green_run(
+            "403 Forbidden",
+            r#"{"message":"Resource not accessible by personal access token"}"#,
+        )
+        .await;
+        assert_eq!(
+            checks,
+            [("build".into(), "completed".into(), Some("success".into()))]
+        );
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_stacked_pull_request_merges_through_the_asynchronous_endpoint() {
         // What GitHub answers the synchronous merge of a pull request in a stack.
