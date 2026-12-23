@@ -133,6 +133,49 @@ fn skill_install_bare_defaults_to_detected_agents_global_dir() {
 }
 
 #[test]
+fn claude_code_global_skill_lives_in_claude_config_dir() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("zero-stacks");
+    env.setup_metadata(&[]);
+    let config_dir = env.app_data_dir().join("claude-config");
+    let but = |args: &str| {
+        env.but(args)
+            .env("AI_AGENT", "claude-code")
+            .env("CLAUDE_CONFIG_DIR", &config_dir)
+    };
+
+    // With the variable set, Claude Code doesn't load skills from `~/.claude`,
+    // so a copy there doesn't count.
+    env.but("skill install")
+        .env("AI_AGENT", "claude-code")
+        .assert()
+        .success();
+    but("alias list").assert().success().stdout_eq(str![[r#"
+⚠ AGENT ACTION REQUIRED: The GitButler skill is not installed for this agent.
+...
+"#]]);
+
+    but("skill install").assert().success();
+    but("alias list").assert().success().stdout_eq(str![[r#"
+Default aliases (overridable):
+...
+"#]]);
+    but("skill check --global")
+        .assert()
+        .success()
+        .stdout_eq(str![[r#"
+
+CLI version: [..]
+
+Found 1 skill installation(s):
+
+  ✓ Claude Code (global) - [..]/claude-config/skills/gitbutler [..]
+
+✓ All skills are up to date!
+
+"#]]);
+}
+
+#[test]
 fn agent_skill_notice_gating() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("zero-stacks");
     env.setup_metadata(&[]);

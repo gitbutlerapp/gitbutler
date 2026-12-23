@@ -5,7 +5,10 @@ use std::{
 
 use anyhow::{Context as _, Result};
 
-use crate::{command::skill::join_relative_path, utils::detect_agent};
+use crate::{
+    command::skill::{join_agent_path, join_relative_path},
+    utils::detect_agent,
+};
 
 use super::{RepoInfo, Scope};
 
@@ -120,14 +123,18 @@ impl AgentTarget {
         // or a GitButler skill already installed for it — the last makes a re-run
         // of the wizard re-select agents it (or `but skill`) previously set up.
         if let Some(home) = home
-            && (marker_exists(home, self.home_config_marker())
-                || marker_exists(home, self.skill_path_components(Scope::Global)))
+            && (marker_exists(home, true, self.home_config_marker())
+                || marker_exists(home, true, self.skill_path_components(Scope::Global)))
         {
             return true;
         }
         if let Some(repo) = repo
-            && (marker_exists(&repo.root, self.repo_config_marker())
-                || marker_exists(&repo.root, self.skill_path_components(Scope::Repository)))
+            && (marker_exists(&repo.root, false, self.repo_config_marker())
+                || marker_exists(
+                    &repo.root,
+                    false,
+                    self.skill_path_components(Scope::Repository),
+                ))
         {
             return true;
         }
@@ -291,7 +298,7 @@ pub(super) fn collect_skill_installs(
             if let Some(components) = agent.skill_path_components(*location) {
                 installs.push(SkillInstallPlan {
                     agent: *agent,
-                    path: join_relative_path(base_dir, components),
+                    path: join_agent_path(base_dir, matches!(location, Scope::Global), components),
                 });
             }
         }
@@ -326,7 +333,7 @@ pub(super) fn collect_instruction_writes(
         if let Some(home) = &home {
             if let Some(components) = agent.global_instruction_components() {
                 by_path
-                    .entry(join_relative_path(home, components))
+                    .entry(join_agent_path(home, true, components))
                     .or_default()
                     .push(*agent);
             } else {
@@ -347,8 +354,9 @@ pub(super) fn collect_instruction_writes(
     ))
 }
 
-/// Whether `base` joined with `marker`'s components exists on disk. `None` marker
-/// (the agent has no such location) is never present.
-fn marker_exists(base: &Path, marker: Option<&'static [&'static str]>) -> bool {
-    marker.is_some_and(|components| join_relative_path(base, components).exists())
+/// Whether `base`, the home directory if `global`, joined with `marker`'s
+/// components exists on disk. `None` marker (the agent has no such location) is
+/// never present.
+fn marker_exists(base: &Path, global: bool, marker: Option<&'static [&'static str]>) -> bool {
+    marker.is_some_and(|components| join_agent_path(base, global, components).exists())
 }
