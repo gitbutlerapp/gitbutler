@@ -36,6 +36,42 @@ fn set_storage_path_config(
     Ok(repo)
 }
 
+#[test]
+fn concurrent_changes_are_all_kept() -> Result<()> {
+    let data_dir = support::data_dir();
+    let add = |repo: &support::TestProject| {
+        gitbutler_project::add_at_app_data_dir(data_dir.path(), repo.path()).unwrap()
+    };
+    let repos: Vec<_> = (0..8).map(|_| support::TestProject::default()).collect();
+    let (removed, added) = repos.split_at(4);
+    let removed: Vec<_> = removed.iter().map(|r| add(r).unwrap_project().id).collect();
+
+    std::thread::scope(|scope| {
+        for id in removed {
+            scope.spawn(|| gitbutler_project::delete_with_path(data_dir.path(), id).unwrap());
+        }
+        // Each twice, as by two commands run at once in a new repository.
+        for repo in added.iter().chain(added) {
+            scope.spawn(|| add(repo));
+        }
+    });
+
+    let projects = std::fs::read(data_dir.path().join("projects.json"))?;
+    let projects: Vec<gitbutler_project::Project> = serde_json::from_slice(&projects)?;
+    let mut stored = projects
+        .iter()
+        .map(|p| Ok(p.git_dir().canonicalize()?))
+        .collect::<Result<Vec<_>>>()?;
+    stored.sort();
+    let mut expected = added
+        .iter()
+        .map(|r| repo_git_dir(r.path()))
+        .collect::<Result<Vec<_>>>()?;
+    expected.sort();
+    assert_eq!(stored, expected, "no change overwrites another");
+    Ok(())
+}
+
 mod add {
     use super::*;
 
@@ -51,6 +87,29 @@ mod add {
             project.title,
             path.iter().next_back().unwrap().to_str().unwrap()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn at_the_old_path_of_a_relocated_project() -> anyhow::Result<()> {
+        let data_dir = support::data_dir();
+        let add = |path: &Path| gitbutler_project::add_at_app_data_dir(data_dir.path(), path);
+        let (repo, elsewhere) = (support::TestProject::default(), tempfile::tempdir()?);
+        add(repo.path())?.unwrap_project();
+
+        // Relocating keeps the ID, which was made from the old path.
+        let moved = elsewhere.path().canonicalize()?.join("moved");
+        std::fs::rename(repo.path(), &moved)?;
+        let projects = data_dir.path().join("projects.json");
+        let mut all: serde_json::Value = serde_json::from_slice(&std::fs::read(&projects)?)?;
+        all[0]["path"] = moved.to_str().unwrap().into();
+        all[0]["git_dir"] = moved.join(".git").to_str().unwrap().into();
+        std::fs::write(&projects, serde_json::to_vec(&all)?)?;
+
+        gix::init(repo.path())?;
+        add(repo.path())?.unwrap_project();
+        let all: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(&projects)?)?;
+        assert_eq!(all.len(), 2, "the new repository is a project of its own");
         Ok(())
     }
 

@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result};
+use but_core::sync::LockFile;
 use serde::Deserialize;
 
 use crate::{ApiProject, FetchResult, Project, ProjectHandleOrLegacyProjectId};
@@ -10,6 +11,7 @@ const PROJECTS_FILE: &str = "projects.json";
 #[derive(Debug, Clone)]
 pub(crate) struct Storage {
     inner: but_utils::Storage,
+    data_dir: PathBuf,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -111,9 +113,34 @@ fn default_false() -> bool {
 
 impl Storage {
     pub fn from_path(path: impl Into<PathBuf>) -> Self {
+        let data_dir = path.into();
         Storage {
-            inner: but_utils::Storage::new(path),
+            inner: but_utils::Storage::new(&data_dir),
+            data_dir,
         }
+    }
+
+    /// Keep others, in this process or another, from changing the projects until the lock is
+    /// dropped. Take it before reading what will be changed, and only once, as a second one
+    /// waits for the first forever.
+    ///
+    /// Changes go ahead without it if the filesystem can't provide it.
+    fn lock(&self) -> Option<LockFile> {
+        let lock = || -> Result<LockFile> {
+            std::fs::create_dir_all(&self.data_dir)?;
+            let mut lock = LockFile::open(self.data_dir.join("projects.lock"))?;
+            lock.lock()?;
+            Ok(lock)
+        };
+        lock()
+            .inspect_err(|err| tracing::warn!(?err, "Changing projects without a lock"))
+            .ok()
+    }
+
+    fn write(&self, projects: &[Project]) -> Result<()> {
+        self.inner
+            .write(PROJECTS_FILE, &serde_json::to_string_pretty(projects)?)?;
+        Ok(())
     }
 
     pub fn list(&self) -> Result<Vec<Project>> {
@@ -173,6 +200,7 @@ impl Storage {
             preferred_forge_user,
         }: UpdateRequest,
     ) -> Result<Project> {
+        let _lock = self.lock();
         let mut projects = self.list()?;
         let project = projects
             .iter_mut()
@@ -243,27 +271,30 @@ impl Storage {
             project.snapshot_lines_threshold = Some(snapshot_lines_threshold);
         }
 
-        self.inner
-            .write(PROJECTS_FILE, &serde_json::to_string_pretty(&projects)?)?;
+        self.write(&projects)?;
 
         Ok(projects.iter().find(|p| p.id == id).unwrap().clone())
     }
 
-    pub fn purge(&self, id: ProjectHandleOrLegacyProjectId) -> Result<()> {
-        let mut projects = self.list()?;
-        if let Some(index) = projects.iter().position(|p| p.id == id) {
-            projects.remove(index);
-            self.inner
-                .write(PROJECTS_FILE, &serde_json::to_string_pretty(&projects)?)?;
+    /// Remove the projects that `keep` returns `false` for, without writing if there are none.
+    pub fn retain(&self, keep: impl Fn(&Project) -> bool) -> Result<()> {
+        if self.list()?.iter().all(&keep) {
+            return Ok(());
         }
-        Ok(())
+        let _lock = self.lock();
+        let mut projects = self.list()?;
+        projects.retain(keep);
+        self.write(&projects)
     }
 
+    /// Add `project`, unless someone else did since the caller looked for it.
     pub fn add(&self, project: &Project) -> Result<()> {
+        let _lock = self.lock();
         let mut projects = self.list()?;
+        if projects.iter().any(|p| p.git_dir == project.git_dir) {
+            return Ok(());
+        }
         projects.push(project.clone());
-        let projects = serde_json::to_string_pretty(&projects)?;
-        self.inner.write(PROJECTS_FILE, &projects)?;
-        Ok(())
+        self.write(&projects)
     }
 }
