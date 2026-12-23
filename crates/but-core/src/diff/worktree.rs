@@ -3,13 +3,19 @@ use std::{collections::BTreeMap, path::PathBuf};
 use anyhow::{Context as _, bail};
 use bstr::{BStr, BString, ByteSlice, ByteVec};
 use gix::{
-    dir::{entry, walk::EmissionMode},
+    dir::{
+        entry,
+        walk::{EmissionMode, Operation},
+    },
     object::tree::EntryKind,
     status,
     status::{
         index_worktree,
         index_worktree::RewriteSource,
-        plumbing::index_as_worktree::{self, EntryStatus},
+        plumbing::{
+            EntryError,
+            index_as_worktree::{self, EntryStatus},
+        },
         tree_index::TrackRenames,
     },
 };
@@ -95,13 +101,30 @@ fn worktree_changes_inner(
         .into_iter(None)?;
 
     let work_dir = repo.workdir().context("need non-bare repository")?;
+    let (mut filter, index) = repo.filter_pipeline(None)?;
+    let mut path_check = gix::status::plumbing::SymlinkCheck::new(
+        work_dir.to_owned(),
+        gix::fs::symlink::Junctions::Reject,
+    );
     let mut tree_index_changes = Vec::new();
     let mut index_worktree_changes = Vec::new();
     let mut ignored_changes = Vec::new();
     let mut index_conflicts = Vec::new();
     let mut index_changes = Vec::new();
     for change in status_changes {
-        let change = change?;
+        let change = match change {
+            Ok(change) => change,
+            Err(err) => {
+                index_worktree_changes.extend(change_of_unchecked_file(
+                    err,
+                    repo,
+                    &mut filter,
+                    &index,
+                    &mut path_check,
+                )?);
+                continue;
+            }
+        };
         let change = match change {
             status::Item::TreeIndex(gix::diff::index::Change::Deletion {
                 location,
@@ -522,11 +545,6 @@ fn worktree_changes_inner(
 
     let mut changes =
         Vec::<TreeChange>::with_capacity(tree_index_by_path.len() + index_worktree_changes.len());
-    let (mut filter, index) = repo.filter_pipeline(None)?;
-    let mut path_check = gix::status::plumbing::SymlinkCheck::new(
-        repo.workdir().map(ToOwned::to_owned).context("non-bare")?,
-        gix::fs::symlink::Junctions::Reject,
-    );
     for index_wt_change in index_worktree_changes {
         // Claim the tree/index change this one continues: the entry at its index-side path,
         // or for an untracked file, the rename that left its path behind. A claim removes
@@ -609,6 +627,104 @@ fn worktree_changes_inner(
         index_changes,
         index_conflicts,
     })
+}
+
+/// Return the change of the file that `gix` failed to check with `err`, or `None` if it has none.
+///
+/// This happens if the file can't be read, or if its filter can't run. Git and our `filter` take the
+/// file as it is in the latter case, unless the filter is required.
+fn change_of_unchecked_file(
+    err: gix::Error,
+    repo: &gix::Repository,
+    filter: &mut gix::filter::Pipeline<'_>,
+    index: &gix::index::State,
+    path_check: &mut gix::status::plumbing::SymlinkCheck,
+) -> anyhow::Result<Option<TreeChange>> {
+    let Some(EntryError {
+        path,
+        relative_path: Some(rela_path),
+        entry_index,
+        operation,
+    }) = err.error().downcast_ref()
+    else {
+        return Err(err.into());
+    };
+    let unreadable_dir = Operation::ReadDirectory {
+        relative_path: rela_path.as_bstr(),
+    };
+    let unclassified = Operation::ClassifyEntry {
+        relative_path: Some(rela_path.as_bstr()),
+    };
+    if *operation == unreadable_dir.as_str() {
+        // Git skips it as well.
+        tracing::warn!(?err, "skipping untracked files");
+        return Ok(None);
+    } else if *operation == unclassified.as_str() {
+        // It's untracked, and unclear if it's ignored.
+        return Err(err.into());
+    }
+    let entry = entry_index.and_then(|_| index.entry_by_path(rela_path.as_bstr()));
+    let previous_state = match entry {
+        Some(entry) => Some(ChangeState {
+            id: entry.id,
+            kind: into_tree_entry_kind(entry.mode)?,
+        }),
+        None => None,
+    };
+    let status = match (
+        gix::index::fs::Metadata::from_path_no_follow(path),
+        previous_state,
+    ) {
+        (Ok(md), previous_state) if md.is_file() || md.is_symlink() => {
+            let fs = repo.filesystem_options()?;
+            let mode = entry.map_or(gix::index::entry::Mode::FILE, |entry| entry.mode);
+            let mode = mode
+                .change_to_match_fs(&md, fs.symlink, fs.executable_bit)
+                .map_or(mode, |change| change.apply(mode));
+            let state = ChangeState {
+                id: repo.object_hash().null(),
+                kind: into_tree_entry_kind(mode)?,
+            };
+            match previous_state {
+                None => TreeStatus::Addition {
+                    state,
+                    is_untracked: true,
+                },
+                Some(previous_state) => {
+                    let rela_path = rela_path.as_bstr();
+                    if state.kind == previous_state.kind
+                        && id_or_hash_from_worktree(
+                            Some(state),
+                            rela_path,
+                            filter,
+                            index,
+                            path_check,
+                        )
+                        .is_ok_and(|id| id == previous_state.id)
+                    {
+                        return Ok(None);
+                    }
+                    TreeStatus::Modification {
+                        previous_state,
+                        state,
+                        flags: ModeFlags::calculate(&previous_state, &state),
+                    }
+                }
+            }
+        }
+        (Err(err), Some(previous_state))
+            if gix::fs::io_err::is_not_found(err.kind(), err.raw_os_error()) =>
+        {
+            TreeStatus::Deletion { previous_state }
+        }
+        (_, Some(_)) => return Err(err.into()),
+        // It was deleted or replaced since it was found.
+        (_, None) => return Ok(None),
+    };
+    Ok(Some(TreeChange {
+        path: rela_path.clone(),
+        status,
+    }))
 }
 
 /// Merge the pair into a single tree/worktree change, returned for the caller to place, or

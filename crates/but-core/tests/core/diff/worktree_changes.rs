@@ -2685,6 +2685,100 @@ WorktreeChanges {
     Ok(())
 }
 
+/// Git takes a file as it is if a filter that isn't `required` can't run, like without `git-lfs`.
+#[test]
+#[cfg(unix)]
+fn files_with_a_filter_that_cannot_run() -> Result<()> {
+    let (repo, _tmp) = but_testsupport::writable_scenario("files-with-filter-that-cannot-run");
+    // All changes are listed, and `unchanged.bin` isn't one.
+    snapbox::assert_data_eq!(
+        paths_and_states(&repo)?,
+        snapbox::str![[r#"
+Deletion deleted.bin None
+Modification edited.bin Some(Blob)
+Modification executable.bin Some(BlobExecutable)
+Addition new.bin Some(Blob)
+Modification plain Some(Blob)
+Addition renamed-to.bin Some(Blob)
+Deletion renamed.bin None
+
+"#]]
+    );
+    Ok(())
+}
+
+/// What can't be read can't be compared, but that doesn't keep other changes from being listed.
+#[test]
+#[cfg(unix)]
+fn files_that_cannot_be_read() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let (repo, _tmp) = but_testsupport::writable_scenario("files-with-filter-that-cannot-run");
+    let worktree_dir = repo.workdir().expect("non-bare");
+    std::fs::create_dir(worktree_dir.join("new-dir"))?;
+    std::fs::write(worktree_dir.join("new-dir/file"), "new")?;
+    let unreadable = ["plain", "new.bin", "new-dir"].map(|name| worktree_dir.join(name));
+    let set_mode = |mode| {
+        unreadable.iter().try_for_each(|path| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+        })
+    };
+    set_mode(0o000)?;
+    let is_root = std::fs::read(&unreadable[0]).is_ok();
+    let actual = paths_and_states(&repo);
+    set_mode(0o755)?;
+    if is_root {
+        return Ok(()); // Root can read everything.
+    }
+    // The files are listed like the others. Like in Git, the directory isn't.
+    snapbox::assert_data_eq!(
+        actual?,
+        snapbox::str![[r#"
+Deletion deleted.bin None
+Modification edited.bin Some(Blob)
+Modification executable.bin Some(BlobExecutable)
+Addition new.bin Some(Blob)
+Modification plain Some(Blob)
+Addition renamed-to.bin Some(Blob)
+Deletion renamed.bin None
+
+"#]]
+    );
+    Ok(())
+}
+
+/// Otherwise an ignored file would be listed as new, and could be committed.
+#[test]
+#[cfg(unix)]
+fn untracked_files_with_unknown_ignore_status_are_not_listed() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let (repo, _tmp) = but_testsupport::writable_scenario("files-with-filter-that-cannot-run");
+    let ignore_file = repo.workdir().expect("non-bare").join(".gitignore");
+    std::fs::write(&ignore_file, "new.bin\n")?;
+    std::fs::set_permissions(&ignore_file, std::fs::Permissions::from_mode(0o000))?;
+    if std::fs::read(&ignore_file).is_ok() {
+        return Ok(()); // Root can read everything.
+    }
+    assert!(
+        paths_and_states(&repo).is_err(),
+        "without `.gitignore`, it's unknown which files are new"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+fn paths_and_states(repo: &gix::Repository) -> Result<String> {
+    Ok(diff::worktree_changes(repo)?
+        .changes
+        .iter()
+        .map(|change| {
+            let kind = change.status.state().map(|state| state.kind);
+            format!("{:?} {} {kind:?}\n", change.status.kind(), change.path)
+        })
+        .collect())
+}
+
 fn unified_patches(
     worktree: WorktreeChanges,
     repo: &gix::Repository,
