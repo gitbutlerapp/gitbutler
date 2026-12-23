@@ -283,6 +283,37 @@ impl CustomCliArgumentSupplier {
     }
 }
 
+/// VS Code or one of its forks.
+///
+/// Linux and Windows run `command` from PATH, where Windows installers put it as a `.cmd` file.
+/// macOS finds the app by `bundle_identifier` and runs the `bundled_command` inside it.
+#[expect(unused_variables, reason = "each platform needs only some of them")]
+fn vscode_like(
+    id: &str,
+    name: &str,
+    command: &str,
+    bundle_identifier: &str,
+    bundled_command: &str,
+) -> ProgramSpec {
+    ProgramSpec {
+        id: id.into(),
+        name: name.into(),
+        cli_arg_supplier: CliArgumentSupplier::VSCodeLike,
+        #[cfg(not(target_os = "macos"))]
+        executable: ExecutableProgram::PathExecutable(PathExecutable {
+            name_or_path: command.into(),
+            requires_tty: false,
+        }),
+        #[cfg(target_os = "macos")]
+        executable: ExecutableProgram::MacosApplication(MacosApplication {
+            bundle_identifier: bundle_identifier.into(),
+            cli_wrapper_path: Some(format!("Contents/Resources/app/bin/{bundled_command}")),
+        }),
+        category: ProgramCategory::Editor,
+        extensions: None,
+    }
+}
+
 /// The built-in supported programs.
 ///
 /// IMPORTANT: Platform-specific programs are not allowed in tests, as it makes any tests that
@@ -301,28 +332,29 @@ pub(crate) static PROGRAMS: LazyLock<Vec<ProgramSpec>> = LazyLock::new(|| {
             category: ProgramCategory::Editor,
             extensions: None,
         },
-        ProgramSpec {
-            id: "cursor".into(),
-            name: "Cursor".into(),
-            cli_arg_supplier: CliArgumentSupplier::VSCodeLike,
-            #[cfg(not(target_os = "macos"))]
-            executable: ExecutableProgram::PathExecutable(PathExecutable {
-                #[cfg(target_os = "linux")]
-                name_or_path: "cursor".into(),
-                // Found as `cursor.cmd`, which its installer puts on PATH.
-                #[cfg(target_os = "windows")]
-                name_or_path: "cursor".into(),
-                requires_tty: false,
-            }),
-            #[cfg(target_os = "macos")]
-            executable: ExecutableProgram::MacosApplication(MacosApplication {
-                // This looks insane but it's actually the correct bundle ID, see https://forum.cursor.com/t/cursor-bundle-identifier/779
-                bundle_identifier: "com.todesktop.230313mzl4w4u92".into(),
-                cli_wrapper_path: Some("Contents/Resources/app/bin/cursor".into()),
-            }),
-            category: ProgramCategory::Editor,
-            extensions: None,
-        },
+        vscode_like(
+            "antigravity-ide",
+            "Antigravity IDE",
+            "antigravity-ide",
+            "com.google.antigravity-ide",
+            "antigravity-ide",
+        ),
+        // This looks insane but it's actually the correct bundle ID, see https://forum.cursor.com/t/cursor-bundle-identifier/779
+        vscode_like(
+            "cursor",
+            "Cursor",
+            "cursor",
+            "com.todesktop.230313mzl4w4u92",
+            "cursor",
+        ),
+        // Windsurf's new name, which kept its bundle ID.
+        vscode_like(
+            "devin-desktop",
+            "Devin Desktop",
+            "devin-desktop",
+            "com.exafunction.windsurf",
+            "devin-desktop",
+        ),
         ProgramSpec {
             id: "sublime".into(),
             name: "Sublime Text".into(),
@@ -343,27 +375,16 @@ pub(crate) static PROGRAMS: LazyLock<Vec<ProgramSpec>> = LazyLock::new(|| {
             category: ProgramCategory::Editor,
             extensions: None,
         },
-        ProgramSpec {
-            id: "vscode".into(),
-            name: "VS Code".into(),
-            cli_arg_supplier: CliArgumentSupplier::VSCodeLike,
-            #[cfg(not(target_os = "macos"))]
-            executable: ExecutableProgram::PathExecutable(PathExecutable {
-                #[cfg(target_os = "linux")]
-                name_or_path: "code".into(),
-                // Found as `code.cmd`, which its installer puts on PATH.
-                #[cfg(target_os = "windows")]
-                name_or_path: "code".into(),
-                requires_tty: false,
-            }),
-            #[cfg(target_os = "macos")]
-            executable: ExecutableProgram::MacosApplication(MacosApplication {
-                bundle_identifier: "com.microsoft.VSCode".into(),
-                cli_wrapper_path: Some("Contents/Resources/app/bin/code".into()),
-            }),
-            category: ProgramCategory::Editor,
-            extensions: None,
-        },
+        vscode_like("trae", "Trae", "trae", "com.trae.app", "trae"),
+        vscode_like("vscode", "VS Code", "code", "com.microsoft.VSCode", "code"),
+        vscode_like(
+            "vscode-insiders",
+            "VS Code Insiders",
+            "code-insiders",
+            "com.microsoft.VSCodeInsiders",
+            "code",
+        ),
+        vscode_like("vscodium", "VSCodium", "codium", "com.vscodium", "codium"),
         #[cfg(all(target_os = "macos", not(debug_assertions)))]
         ProgramSpec {
             id: "xcode".into(),
@@ -532,7 +553,9 @@ impl MacosApplication {
         let cli_wrapper_path = self.cli_wrapper_path.as_deref().ok_or_else(|| {
             anyhow::anyhow!("No CLI wrapper configured for {}", self.bundle_identifier)
         })?;
-        Ok(app_dir_path.join(cli_wrapper_path))
+        let cli_abspath = app_dir_path.join(cli_wrapper_path);
+        anyhow::ensure!(cli_abspath.exists(), "{cli_abspath:?} doesn't exist");
+        Ok(cli_abspath)
     }
 
     #[cfg(target_os = "macos")]
