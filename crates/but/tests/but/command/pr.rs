@@ -90,6 +90,22 @@ fn new_without_forge_account_is_bad_input() {
         .stderr_eq(snapbox::str![[r#"
 Error: No authenticated forge users found.
 
+Hint: Run `but config forge auth` in a terminal to authenticate with GitHub, then retry. It prompts for input, so an agent has to ask the user to run it. If the user allows it, an agent can log in with a GitHub token instead: `echo "$GH_TOKEN" | but config forge auth --with-token`
+
+"#]]);
+}
+
+#[test]
+fn new_without_enterprise_account_does_not_offer_the_token_login() {
+    let env = sandbox();
+    env.invoke_git("remote set-url origin https://github.example.com/o/r.git");
+
+    env.but("pr new A -m title")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: No authenticated forge users found.
+
 Hint: Run `but config forge auth` in a terminal to authenticate with GitHub, then retry. It prompts for input, so an agent has to ask the user to run it
 
 "#]]);
