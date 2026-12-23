@@ -8,7 +8,9 @@ use but_core::{
 };
 use but_ctx::Context;
 use but_meta::VirtualBranchesMetadata;
-use but_testsupport::{gix_testtools, open_repo, partial_clone_without, visualize_commit_graph};
+use but_testsupport::{
+    CommandExt as _, git, gix_testtools, open_repo, partial_clone_without, visualize_commit_graph,
+};
 use gitbutler_edit_mode::commands::{
     abort_and_return_to_workspace, enter_edit_mode, save_and_return_to_workspace,
 };
@@ -857,6 +859,44 @@ fn edits_survive_edit_mode_if_their_filter_cannot_run() -> Result<()> {
             std::fs::read_to_string(worktree_dir.join("file"))?,
             "changed in the workspace\n",
             "{name}: the edit is still there"
+        );
+    }
+    Ok(())
+}
+
+/// Entering and leaving edit mode deletes untracked files, so they have to be saved first.
+#[test]
+fn untracked_files_survive_edit_mode_if_git_status_hides_them() -> Result<()> {
+    let (ctx, _tempdir) = command_ctx("conficted_entries_get_written_when_leaving_edit_mode")?;
+    let (worktree_dir, foobar) = {
+        let repo = ctx.repo.get()?;
+        git(&repo)
+            .args(["config", "status.showUntrackedFiles", "no"])
+            .run();
+        let foobar = repo.head_commit()?.decode()?.parents().next().unwrap();
+        (repo.workdir().unwrap().to_owned(), foobar)
+    };
+    let mut ctx = Context::from_repo_for_testing(open_repo(&worktree_dir)?)?;
+    std::fs::write(worktree_dir.join("before"), "before\n")?;
+
+    let mut guard = ctx.exclusive_worktree_access();
+    let stack_id = {
+        let (_repo, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
+        stack_id(&ws)?
+    };
+    enter_edit_mode(&mut ctx, foobar, stack_id, guard.write_permission())?;
+    std::fs::write(worktree_dir.join("during"), "during\n")?;
+    assert!(
+        abort_and_return_to_workspace(&mut ctx, false, guard.write_permission()).is_err(),
+        "leaving would discard the new file"
+    );
+    save_and_return_to_workspace(&mut ctx, guard.write_permission())?;
+
+    for name in ["before", "during"] {
+        assert_eq!(
+            std::fs::read_to_string(worktree_dir.join(name)).ok(),
+            Some(format!("{name}\n")),
+            "a file from {name} edit mode is still there"
         );
     }
     Ok(())

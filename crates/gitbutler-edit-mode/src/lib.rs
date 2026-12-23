@@ -143,6 +143,18 @@ fn create_base_commit(
     Ok(repo.write_object(&commit)?.detach())
 }
 
+/// Write the tree of the worktree, uncommitted changes included.
+///
+/// The checkouts of edit mode delete untracked files, so it has them even if
+/// `status.showUntrackedFiles` hides them.
+fn worktree_tree(repo: &gix::Repository) -> Result<gix::ObjectId> {
+    let mut repo = repo.clone();
+    repo.config_snapshot_mut()
+        .set_value(&gix::config::tree::Status::SHOW_UNTRACKED_FILES, "all")?;
+    #[expect(deprecated)]
+    repo.create_wd_tree(0)
+}
+
 fn commit_uncommitted_changes(
     repo: &gix::Repository,
     uncommitted_changes: gix::ObjectId,
@@ -287,8 +299,7 @@ pub(crate) fn enter_edit_mode(
     let edited = Commit::from_id(commit_oid.attach(repo))?
         .tree_id_or_auto_resolution()?
         .detach();
-    #[expect(deprecated)]
-    let uncommitted = repo.create_wd_tree(0)?;
+    let uncommitted = worktree_tree(repo)?;
     let workspace = repo.head_tree_id()?.detach();
     for (from, to) in [
         (uncommitted, edited),
@@ -373,8 +384,7 @@ pub(crate) fn save_and_return_to_workspace(ctx: &Context, _perm: &mut RepoExclus
     let head_commit = repo.head_commit()?;
     let decoded_head_commit = head_commit.decode()?;
     // Write out all the changes, including unstaged changes to a tree for re-committing
-    #[expect(deprecated)]
-    let tree_id = repo.create_wd_tree(0)?;
+    let tree_id = worktree_tree(repo)?;
     let new_commit_oid = if decoded_head_commit.tree() == tree_id {
         head_commit.id
     } else {
@@ -539,8 +549,7 @@ pub(crate) fn changes_from_initial(ctx: &Context, perm: &RepoShared) -> Result<V
     let repo = &*ctx.repo.get()?;
     let commit = repo.find_commit(metadata.commit_oid)?;
     let base = but_core::Commit::try_from(commit)?.tree_id_or_auto_resolution()?;
-    #[expect(deprecated)]
-    let head = repo.create_wd_tree(0)?;
+    let head = worktree_tree(repo)?;
 
     let repo = ctx.repo.get()?;
     let tree_changes = but_core::diff::tree_changes(&repo, Some(base.into()), head)?;
