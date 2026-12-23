@@ -865,9 +865,23 @@ fn link_at(rows: &[Arc<Row>], grid: Grid, position: Point<Pixels>) -> Option<Arc
 /// `words` side by side, each quoted for the shell where it needs to be.
 pub(crate) fn shell_quoted(words: impl IntoIterator<Item = impl AsRef<str>>) -> String {
     let quoted: Vec<_> = (words.into_iter())
-        .map(|word| shell_words::quote(word.as_ref()).into_owned())
+        .map(|word| match cfg!(windows) {
+            true => windows_quoted(word.as_ref()),
+            false => shell_words::quote(word.as_ref()).into_owned(),
+        })
         .collect();
     quoted.join(" ")
+}
+
+/// `word` in double quotes where it needs them, for cmd.exe, which terminals start on Windows and
+/// which takes a single quote for part of the name. PowerShell run in one expands a `$` between
+/// them, but nothing quotes a `$` for both.
+fn windows_quoted(word: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || r"\/:._-~".contains(c);
+    if word.chars().all(plain) {
+        return word.to_owned();
+    }
+    format!("\"{}\"", word.replace('"', "\"\""))
 }
 
 /// Whether ⌘ alone is held, ⌃ alone off macOS, for a click to open the link under the
@@ -1569,6 +1583,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn dropped_paths_are_quoted_for_the_shell() {
         let paths = [
             "/Users/me/notes.txt",
@@ -1580,6 +1595,21 @@ mod tests {
             r#"/Users/me/notes.txt '/Users/me/My Files/it'\''s here.md' '/tmp/$HOME;rm'"#,
             "a plain path as it is, one with blanks, quotes or what the shell expands quoted"
         );
+    }
+
+    #[test]
+    fn windows_paths_are_quoted_as_its_shells_read_them() {
+        for (path, quoted) in [
+            (r"C:\Users\me\notes.txt", r"C:\Users\me\notes.txt"),
+            (
+                r"C:\Users\me\it's my shot.png",
+                r#""C:\Users\me\it's my shot.png""#,
+            ),
+            (r"C:\R&D\a.txt", r#""C:\R&D\a.txt""#),
+            (r#"a" & b"#, r#""a"" & b""#),
+        ] {
+            assert_eq!(windows_quoted(path), quoted, "{path} is one argument");
+        }
     }
 
     #[test]
