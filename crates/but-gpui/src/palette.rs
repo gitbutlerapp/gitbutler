@@ -922,7 +922,7 @@ fn uncommitted_choice(
         ),
         false => (
             "Uncommitted changes",
-            Icon::FileDiff,
+            Icon::DiffCopy,
             format!("No uncommitted changes in {worktree} anymore"),
         ),
     };
