@@ -33,7 +33,15 @@ use crate::transfer::ProjectDrag;
 use crate::ui::Text;
 use crate::ui::{dp, fixed};
 
-actions!(terminal, [NewTerminal, NewTerminalWith]);
+actions!(
+    terminal,
+    [
+        NewTerminal,
+        NewTerminalWith,
+        CopyFromTerminal,
+        PasteIntoTerminal
+    ]
+);
 
 /// A terminal, numbered in the order the session opened them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -340,11 +348,7 @@ impl Terminal {
         if modifiers.platform {
             let alone = !(modifiers.shift || modifiers.alt || modifiers.control);
             match keystroke.key.as_str() {
-                "c" if alone => {
-                    if let Some(text) = self.tty.selected() {
-                        clipboard::copy_silently(text, cx);
-                    }
-                }
+                "c" if alone => self.copy_selected(cx),
                 "a" if alone => self.tty.select_all(),
                 "v" => self.paste_clipboard(window, cx),
                 "backspace" if alone => self.tty.input(b"\x15"),
@@ -565,27 +569,30 @@ impl Terminal {
         self.tty.mouse(action, button, at, mods(modifiers));
     }
 
-    /// Paste the clipboard: text as it is, and files as if dropped. A terminal can't be sent an
-    /// image, so one is pasted as ⌃V, which has an agent read it from the clipboard itself.
+    fn copy_selected(&self, cx: &mut Context<Self>) {
+        if let Some(text) = self.tty.selected() {
+            clipboard::copy_silently(text, cx);
+        }
+    }
+
+    /// Paste the clipboard: files as if dropped, else text as it is, which on Windows an image
+    /// of it can come with. A terminal can't be sent an image, so one alone is pasted as the key
+    /// that has an agent read it from the clipboard itself: ⌃V, or on Windows Alt+V.
     fn paste_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(item) = clipboard::item(cx) else {
             return;
         };
-        match item.entries().first() {
-            Some(ClipboardEntry::Image(_)) => self.press(
-                &Keystroke {
-                    modifiers: Modifiers::control(),
-                    key: "v".into(),
-                    key_char: None,
-                },
-                cx,
-            ),
-            Some(ClipboardEntry::ExternalPaths(paths)) => self.dropped(paths, window, cx),
-            _ => {
-                if let Some(text) = item.text() {
-                    self.paste(&text, window, cx);
-                }
-            }
+        let files = item.entries().iter().find_map(|entry| match entry {
+            ClipboardEntry::ExternalPaths(paths) => Some(paths),
+            _ => None,
+        });
+        if let Some(files) = files {
+            self.dropped(files, window, cx);
+        } else if let Some(text) = item.text() {
+            self.paste(&text, window, cx);
+        } else if (item.entries().iter()).any(|entry| matches!(entry, ClipboardEntry::Image(_))) {
+            let key: &[u8] = if cfg!(windows) { b"\x1bv" } else { b"\x16" };
+            self.tty.input(key);
         }
     }
 
@@ -769,6 +776,14 @@ impl Render for Terminal {
             .id("terminal")
             .key_context("Terminal TextInput")
             .track_focus(&self.focus)
+            .on_action(cx.listener(|terminal, _: &CopyFromTerminal, _, cx| {
+                terminal.copy_selected(cx);
+                terminal.typed(cx);
+            }))
+            .on_action(cx.listener(|terminal, _: &PasteIntoTerminal, window, cx| {
+                terminal.paste_clipboard(window, cx);
+                terminal.typed(cx);
+            }))
             .on_key_down(cx.listener(Self::key_down))
             .on_any_mouse_down(cx.listener(Self::mouse_down))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
