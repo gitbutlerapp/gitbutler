@@ -534,6 +534,8 @@ pub struct Detail {
     page_folds: Folds<PageFold>,
     /// Text selected in the diff, from where the drag started to where it is now.
     text_selection: Option<(TextPoint, TextPoint)>,
+    /// The side it's on, side by side, where a drag stays: 0 the old, 1 the new. Unified, 1.
+    text_side: usize,
     /// The left button went down on a line and hasn't come up yet.
     selecting: bool,
     /// Where a drag that selects text went past the edge of the diff, brought back inside it,
@@ -945,6 +947,7 @@ impl Detail {
             project_header_height: Rc::new(Cell::new(0.)),
             page_folds: Folds::default(),
             text_selection: None,
+            text_side: 1,
             selecting: false,
             follow: None,
             note_selection: None,

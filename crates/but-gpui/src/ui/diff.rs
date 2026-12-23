@@ -1255,6 +1255,45 @@ pub fn excerpt_as(lines: &[DiffLine], wrap: bool, split: bool, theme: &Theme) ->
         .children(rows)
 }
 
+/// Where in `text`, `line`'s, the pointer is, once the text has been laid out.
+fn pointed_at(text: &StyledText, line: &DiffLine) -> impl Fn(Point<Pixels>) -> usize + use<> {
+    let (layout, chars) = (text.layout().clone(), line.text.clone());
+    move |position| text_index(&layout, &chars, position)
+}
+
+/// `el`, a line or its side, with the pointer selecting its text, where `at` says it is in it.
+fn selectable<E: InteractiveElement + ParentElement>(
+    el: E,
+    LineSelect { down, drag, follow }: LineSelect,
+    at: impl Fn(Point<Pixels>) -> usize + 'static,
+) -> E {
+    let at = Rc::new(at);
+    let (at_down, at_drag, on_drag) = (at.clone(), at.clone(), drag.clone());
+    el.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+        down(at_down(event.position), event, window, cx)
+    })
+    .on_mouse_move(move |event, window, cx| {
+        if event.pressed_button == Some(MouseButton::Left) {
+            on_drag(at_drag(event.position), window, cx)
+        }
+    })
+    // Where the text is shows only once it's laid out, and a change while painting is
+    // dropped, so the selection moves as the next frame starts.
+    .children(follow.map(|follow| {
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                if (bounds.top()..bounds.bottom()).contains(&follow.y) {
+                    let (ix, drag) = (at(follow), drag.clone());
+                    window.on_next_frame(move |window, cx| drag(ix, window, cx));
+                }
+            },
+        )
+        .absolute()
+        .size_full()
+    }))
+}
+
 /// A line of the diff inside its file's card, numbered on the old side for a removal and the
 /// new for the rest. `place` is the line's file, hunk and index in the hunk, which tell rows
 /// apart.
@@ -1282,9 +1321,7 @@ pub fn line_row(
         LineKind::Added | LineKind::Context => line.new,
     };
     let text = line_text(line, look.emph, found, selected, theme);
-    // Where in the text the pointer is, once the text has been laid out.
-    let (text_layout, chars) = (text.layout().clone(), line.text.clone());
-    let at = move |position: Point<Pixels>| text_index(&text_layout, &chars, position);
+    let at = pointed_at(&text, line);
     line_card(("diff-line", id).into(), last, layout, theme)
         .role(Role::Label)
         .aria_label(SharedString::from(line.text.clone()))
@@ -1315,40 +1352,14 @@ pub fn line_row(
             el.relative().child(outline_box(edges, theme))
         })
         .when_some(select, |el, select| {
-            let (at_down, at_follow, drag) = (at.clone(), at.clone(), select.drag.clone());
-            el.cursor(CursorStyle::IBeam)
-                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                    (select.down)(at_down(event.position), event, window, cx)
-                })
-                .on_mouse_move(move |event, window, cx| {
-                    if event.pressed_button == Some(MouseButton::Left) {
-                        (select.drag)(at(event.position), window, cx)
-                    }
-                })
-                // Where the text is shows only once it's laid out, and a change while
-                // painting is dropped, so the selection moves as the next frame starts.
-                .when_some(select.follow, |el, follow| {
-                    el.child(
-                        canvas(
-                            |_, _, _| {},
-                            move |bounds, _, window, _| {
-                                if (bounds.top()..bounds.bottom()).contains(&follow.y) {
-                                    let (ix, drag) = (at_follow(follow), drag.clone());
-                                    window.on_next_frame(move |window, cx| drag(ix, window, cx));
-                                }
-                            },
-                        )
-                        .absolute()
-                        .size_full(),
-                    )
-                })
+            selectable(el.cursor(CursorStyle::IBeam), select, at)
         })
         .when(excluded, |el| el.opacity(0.45))
         .into_any_element()
 }
 
 /// An unchanged line of a file shown whole, from the file's new side, at `new`; split, on
-/// both sides, at `old` and `new`, where its text can't be selected.
+/// both sides, at `old` and `new`, each with its half of what the owner adds.
 pub fn context_row(
     line: &DiffLine,
     file: usize,
@@ -1356,26 +1367,21 @@ pub fn context_row(
     last: bool,
     theme: &Theme,
     layout: &Layout,
-    decor: LineDecor,
+    halves: [LineDecor; 2],
 ) -> AnyElement {
     // Apart from the hunks' lines, which number their hunk below 2^20.
     let place = (file, 0xfffff, new as usize);
     if layout.split {
         let sides = [Some((line, Some(old))), Some((line, Some(new)))];
-        // What Find matched shows on both sides, as the line is on both.
-        let half = |found| LineDecor {
-            found,
-            ..Default::default()
-        };
-        let halves = [half(decor.found.clone()), half(decor.found)];
         return pair_row(sides, halves, place, last, theme, layout);
     }
+    let [_, decor] = halves;
     line_row(line, place, last, theme, layout, decor)
 }
 
 /// A side-by-side row: a line from the old side on the left and one from the new on the
-/// right, each with its number on that side, and what the owner adds to it, though a side
-/// isn't selectable. `place` tells rows apart, as for [`line_row`].
+/// right, each with its number on that side, and what the owner adds to it. `place` tells rows
+/// apart, as for [`line_row`].
 pub fn pair_row(
     [left, right]: [Option<(&DiffLine, Option<u32>)>; 2],
     [left_half, right_half]: [LineDecor; 2],
@@ -1395,14 +1401,14 @@ pub fn pair_row(
             // Nothing on this side: a hatched gap the other side's lines line up against.
             // It stretches rather than taking `h_full`: a wrapped row sets only a minimum
             // height, so a share of its height comes to nothing.
-            return (div().flex_1().min_w_0().self_stretch()).bg(pattern_slash(
-                theme.border_subtle,
-                1.,
-                6.,
-            ));
+            // A selection passes over it, and a press on it starts one.
+            return (div().flex_1().min_w_0().self_stretch())
+                .bg(pattern_slash(theme.border_subtle, 1., 6.))
+                .when_some(half.select, |el, select| selectable(el, select, |_| 0));
         };
         let look = look(line.kind, layout.plain, theme);
-        let text = line_text(line, look.emph, half.found, None, theme);
+        let text = line_text(line, look.emph, half.found, half.selected, theme);
+        let at = pointed_at(&text, line);
         let outline = half.gutter.as_ref().and_then(|gutter| gutter.outline);
         h_flex()
             .group(LINE_GROUP)
@@ -1421,6 +1427,9 @@ pub fn pair_row(
                 theme,
             ))
             .child(text_cell((name, id).into(), text, wrap, sideways, theme))
+            .when_some(half.select, |el, select| {
+                selectable(el.cursor(CursorStyle::IBeam), select, at)
+            })
             .when(half.excluded, |el| el.opacity(0.45))
             .when_some(outline, |el, edges| el.child(outline_box(edges, theme)))
     };
