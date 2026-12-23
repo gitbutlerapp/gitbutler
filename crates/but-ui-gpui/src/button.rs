@@ -412,7 +412,7 @@ impl RenderOnce for Button {
         // stays, quieted with the rest.
         let quiet = busy && !pictured;
         let marked = quiet && !matches!(self.half, Some(Half::Menu));
-        let spinning = (marked && !self.waiting).then(|| Looping::now(SPINNER_STEPS));
+        let spinning = (marked && !self.waiting).then(|| Looping::every(STEP / 3, SPINNER_STEPS));
         let icon = match (marked, self.waiting) {
             (true, true) => Some(Icon::Clock),
             (true, false) => Some(Icon::Spinner),
@@ -579,8 +579,9 @@ const DROPDOWN_GROUP: &str = "dropdown-button";
 /// How strong a busy button's label, icons and spinner stay, as React's quieted `busy`.
 const QUIET: f32 = 0.45;
 
-/// The steps of a busy button's spinner's turn: one in 0.8s, as React's.
-const SPINNER_STEPS: usize = 8;
+/// The steps of a busy button's spinner's turn: one in 0.8s, as React's, at 30 steps a second,
+/// since a ring that turns 45° at a time looks like it's dropping frames.
+const SPINNER_STEPS: usize = 24;
 
 /// `action` joined to a chevron that opens its menu, at the regular size, the only one it has.
 /// The chevron, named `menu_label`, is disabled or busy with the action.

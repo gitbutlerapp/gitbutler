@@ -12,8 +12,8 @@ use gpui::{canvas, prelude::*};
 /// purpose, and the window sleeps between steps.
 pub const STEP: Duration = Duration::from_millis(100);
 
-/// Where a motion that goes round every `steps` [`STEP`]s has got to now. Every one counts from
-/// the same moment, so two on screen keep in step and their timers wake the window together.
+/// Where a motion that goes round every so many steps has got to now. Every one counts from the
+/// same moment, so two on screen keep in step and their timers wake the window together.
 #[derive(Debug, Clone, Copy)]
 pub struct Looping {
     /// The step it's at, from 0 to `steps - 1`.
@@ -24,15 +24,22 @@ pub struct Looping {
 }
 
 impl Looping {
+    /// A motion of `steps` [`STEP`]s.
     pub fn now(steps: usize) -> Looping {
+        Looping::every(STEP, steps)
+    }
+
+    /// A motion of `steps` that each show for `step`: shorter than [`STEP`] for one that should
+    /// look smooth, which draws its view that much more often.
+    pub fn every(step: Duration, steps: usize) -> Looping {
         static START: LazyLock<Instant> = LazyLock::new(crate::clock::now);
         let since = crate::clock::now().saturating_duration_since(*START);
-        let taken = since.as_nanos() / STEP.as_nanos();
-        let into = since.as_nanos() % STEP.as_nanos();
+        let taken = since.as_nanos() / step.as_nanos();
+        let into = since.as_nanos() % step.as_nanos();
         Looping {
             step: (taken.checked_rem(steps as u128).unwrap_or(0)) as usize,
             steps,
-            due: STEP.saturating_sub(Duration::from_nanos(into as u64)),
+            due: step.saturating_sub(Duration::from_nanos(into as u64)),
         }
     }
 
