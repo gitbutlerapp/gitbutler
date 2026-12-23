@@ -17,10 +17,10 @@ use but_tty::{
 };
 use futures::StreamExt;
 use gpui::{
-    App, AvailableSpace, Bounds, Context, CursorStyle, DispatchPhase, Entity, EventEmitter,
-    ExternalPaths, FocusHandle, Focusable, Font, FontWeight, HitboxBehavior, Hsla, KeyDownEvent,
-    Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, RenderImage, Rgba, ScrollWheelEvent, SharedString,
+    App, AvailableSpace, Bounds, ClipboardEntry, Context, CursorStyle, DispatchPhase, Entity,
+    EventEmitter, ExternalPaths, FocusHandle, Focusable, Font, FontWeight, HitboxBehavior, Hsla,
+    KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Rgba, ScrollWheelEvent, SharedString,
     StrikethroughStyle, Task, TextAlign, TextRun, UnderlineStyle, WeakEntity, Window, actions,
     canvas, div, prelude::*,
 };
@@ -332,7 +332,7 @@ impl Terminal {
         self.grid.get().surface(position, self.tty.size())
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         // ⌘ chords stay the app's, but for copying, selecting all and pasting and, as Ghostty
@@ -346,11 +346,7 @@ impl Terminal {
                     }
                 }
                 "a" if alone => self.tty.select_all(),
-                "v" => {
-                    if let Some(text) = clipboard::text(cx) {
-                        self.tty.paste(&text);
-                    }
-                }
+                "v" => self.paste_clipboard(window, cx),
                 "backspace" if alone => self.tty.input(b"\x15"),
                 "left" if alone => self.tty.input(b"\x01"),
                 "right" if alone => self.tty.input(b"\x05"),
@@ -567,6 +563,30 @@ impl Terminal {
     ) {
         let at = self.surface(position);
         self.tty.mouse(action, button, at, mods(modifiers));
+    }
+
+    /// Paste the clipboard: text as it is, and files as if dropped. A terminal can't be sent an
+    /// image, so one is pasted as ⌃V, which has an agent read it from the clipboard itself.
+    fn paste_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = clipboard::item(cx) else {
+            return;
+        };
+        match item.entries().first() {
+            Some(ClipboardEntry::Image(_)) => self.press(
+                &Keystroke {
+                    modifiers: Modifiers::control(),
+                    key: "v".into(),
+                    key_char: None,
+                },
+                cx,
+            ),
+            Some(ClipboardEntry::ExternalPaths(paths)) => self.dropped(paths, window, cx),
+            _ => {
+                if let Some(text) = item.text() {
+                    self.paste(&text, window, cx);
+                }
+            }
+        }
     }
 
     /// Files dropped on the terminal are pasted as their paths, quoted for the shell, as in
