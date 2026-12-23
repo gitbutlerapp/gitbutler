@@ -3,7 +3,8 @@ mod oplog;
 pub use oplog::OplogExt;
 pub use oplog::RestoreKind;
 pub use oplog::{
-    BranchInOtherWorktree, add_snapshot_refs, peel_restore_snapshot, restore_checkpoint,
+    BranchInOtherWorktree, OtherWorktreeSwitched, add_snapshot_refs, peel_restore_snapshot,
+    restore_checkpoint,
 };
 mod reflog;
 mod snapshot;
