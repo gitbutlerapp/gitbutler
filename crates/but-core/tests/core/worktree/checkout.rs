@@ -1144,25 +1144,10 @@ fn index_matches_the_checked_out_tree() -> anyhow::Result<()> {
 #[test]
 #[cfg(unix)]
 fn checkout_refuses_to_overwrite_an_edit_made_after_the_snapshot() -> anyhow::Result<()> {
-    let (repo, _tmp) = writable_scenario("worktree-deletion-the-target-also-makes");
+    let (repo, _tmp) = repo_with_meddling_filter("one\n", "printf 'edit\\n' >> a")?;
     let workdir = repo.workdir().expect("non-bare");
-    commit_in_worktree(&repo, &[("a", "one\n"), ("z.f", "z\n")])?;
     // Without a racy entry, only the stat comparison can notice the edit.
     record_index_stat_with_mtime(&repo, "a", long_ago())?;
-    // Cleaning `z.f` edits `a`. The snapshot reads `a` before `z.f`, so it misses the edit,
-    // like an editor saving `a` while checkout runs.
-    std::fs::write(
-        repo.git_dir().join("info/attributes"),
-        "*.f filter=meddle\n",
-    )?;
-    git(&repo)
-        .args([
-            "config",
-            "filter.meddle.clean",
-            r#"sh -c 'printf "edit\n" >> "$GIT_DIR/../a"; cat'"#,
-        ])
-        .run();
-    std::fs::write(workdir.join("z.f"), "z changed\n")?;
     let head = repo.head_id()?.detach();
     let new_commit = commit_files(&repo, "change a", &[("a", Some("two\n"))])?;
 
@@ -1230,10 +1215,13 @@ fn checkout_refuses_to_overwrite_an_edit_hidden_from_the_stat_of_a_racy_entry() 
 #[test]
 #[cfg(unix)]
 fn checkout_refuses_to_overwrite_a_revert_made_after_the_snapshot() -> anyhow::Result<()> {
-    let (repo, _tmp) = writable_scenario("worktree-deletion-the-target-also-makes");
-    let workdir = repo.workdir().expect("non-bare");
     let indexed = "one\ntwo\nthree\nfour\nfive\n";
-    commit_in_worktree(&repo, &[("a", indexed), ("z.f", "z\n")])?;
+    // Revert `a` in place and restore its mtime, so it matches the index again.
+    let (repo, _tmp) = repo_with_meddling_filter(
+        indexed,
+        r#"cat "$GIT_DIR/a-original" > a; touch -r "$GIT_DIR/a-original" a"#,
+    )?;
+    let workdir = repo.workdir().expect("non-bare");
     git(&repo)
         .args(["config", "core.trustctime", "false"])
         .run();
@@ -1246,20 +1234,6 @@ fn checkout_refuses_to_overwrite_a_revert_made_after_the_snapshot() -> anyhow::R
         .open(&original)?
         .set_modified(long_ago())?;
     std::fs::write(workdir.join("a"), "one, edited\ntwo\nthree\nfour\nfive\n")?;
-    // Cleaning `z.f` reverts `a` in place after the snapshot read the edit, and restores the
-    // mtime, so `a` matches the index's stat again.
-    std::fs::write(
-        repo.git_dir().join("info/attributes"),
-        "*.f filter=meddle\n",
-    )?;
-    git(&repo)
-        .args([
-            "config",
-            "filter.meddle.clean",
-            r#"sh -c 'cat "$GIT_DIR/a-original" > "$GIT_DIR/../a"; touch -r "$GIT_DIR/a-original" "$GIT_DIR/../a"; cat'"#,
-        ])
-        .run();
-    std::fs::write(workdir.join("z.f"), "z changed\n")?;
     let head = repo.head_id()?.detach();
     let new_commit = commit_files(
         &repo,
@@ -1768,10 +1742,17 @@ fn repo_with_meddling_filter(
         repo.git_dir().join("info/attributes"),
         "*.f filter=meddle\n",
     )?;
-    // The snapshot cleans `z.f` to hash it after it listed the worktree's files.
+    // Status cleans `z.f` once before the snapshot cleans it again to write the blob.
     std::fs::write(
         repo.git_dir().join("meddle.sh"),
-        format!("cd \"$GIT_DIR/..\"\n{meddle}\ncat\n"),
+        format!(
+            "cd \"$GIT_DIR/..\"\n\
+             if test ! -e \"$GIT_DIR/meddle-status\"; then\n\
+                 touch \"$GIT_DIR/meddle-status\"\n\
+             elif test ! -e \"$GIT_DIR/meddle-done\"; then\n\
+                 touch \"$GIT_DIR/meddle-done\"\n{meddle}\n\
+             fi\ncat\n"
+        ),
     )?;
     git(&repo)
         .args([

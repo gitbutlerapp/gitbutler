@@ -218,7 +218,6 @@ gix = { version = "0.91.0", default-features = false, features = [
     "encoding-legacy",
     "encoding-asian",
     "unstable", # Enables the gix::fs re-export and more
-    "zlib-sirocco"
 ] }
 gix-testtools = { version = "0.23.0", features = ["sha1", "sha256"] }
 
@@ -327,6 +326,9 @@ smallvec = "1.15.1"
 sapling-renderdag = "0.1.0"
 
 [patch.crates-io]
+# Keep the Gitoxide crates on one revision until the next release.
+gix = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "ca495a31e0f6bfbe76c3c31666058513c972d248" }
+gix-testtools = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "ca495a31e0f6bfbe76c3c31666058513c972d248" }
 git2 = { git = "https://github.com/gitbutlerapp/git2-rs", rev = "a87a7bb3f6843504339fe7434ee0732a3e968f3e" }
 # GPUI's Linux event loop, as Zed patches it: each turn runs queued tasks for about 10ms, then
 # lets input and frames through, rather than run them all. Only GPUI uses it.

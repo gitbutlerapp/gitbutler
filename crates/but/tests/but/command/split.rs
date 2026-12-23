@@ -147,7 +147,7 @@ seven
 3 ┊ 4 │  three
 
 ──────────────╮
- s:q:8 M file │
+ s:q:e M file │
 ──────────────╯
 
 @@ -5,3 +6,4 @@
@@ -156,6 +156,7 @@ seven
 6 ┊  7 │  six
 7 ┊  8 │  seven
   ┊  9 │ +end
+/ No newline at end of file
 
 "#]]);
 
@@ -212,7 +213,7 @@ Hint: run `but help` for all commands
         .success()
         .stdout_eq(snapbox::str![[r#"
 ──────────────╮
- s:q:8 M file │
+ s:q:e M file │
 ──────────────╯
 
 @@ -5,3 +5,4 @@
@@ -221,6 +222,7 @@ Hint: run `but help` for all commands
 6 ┊ 6 │  six
 7 ┊ 7 │  seven
   ┊ 8 │ +end
+/ No newline at end of file
 
 "#]]);
 }
@@ -262,7 +264,7 @@ seven
 
     // Hunk order.
     env.but("undo").assert().success();
-    env.but("split szk:q:3 szk:q:8").assert().success();
+    env.but("split szk:q:3 szk:q:e").assert().success();
     assert_eq!(
         commit_trees(&env),
         trees_entire_file,
@@ -271,7 +273,7 @@ seven
 
     // Reverse hunk order.
     env.but("undo").assert().success();
-    env.but("split szk:q:8 szk:q:3").assert().success();
+    env.but("split szk:q:e szk:q:3").assert().success();
     assert_eq!(
         commit_trees(&env),
         trees_entire_file,
@@ -280,7 +282,7 @@ seven
 
     // Repeated hunks.
     env.but("undo").assert().success();
-    env.but("split szk:q:8 szk:q:3 szk:q:8").assert().success();
+    env.but("split szk:q:e szk:q:3 szk:q:e").assert().success();
     assert_eq!(
         commit_trees(&env),
         trees_entire_file,
@@ -289,7 +291,7 @@ seven
 
     // Hunk then file.
     env.but("undo").assert().success();
-    env.but("split szk:q:8 szk:q").assert().success();
+    env.but("split szk:q:e szk:q").assert().success();
     assert_eq!(
         commit_trees(&env),
         trees_entire_file,
@@ -298,7 +300,7 @@ seven
 
     // File then hunk.
     env.but("undo").assert().success();
-    env.but("split szk:q szk:q:8").assert().success();
+    env.but("split szk:q szk:q:e").assert().success();
     assert_eq!(
         commit_trees(&env),
         trees_entire_file,

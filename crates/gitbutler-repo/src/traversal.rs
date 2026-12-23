@@ -27,7 +27,7 @@ pub fn first_parent_commit_ids_until(
 ///
 /// This matches the semantics of walking `from` with `stop_before` hidden.
 ///
-/// Reuse `graph` across repeated ancestry queries for better performance.
+/// Reuse `graph` across ancestry queries on the same repository handle and history view.
 pub fn commit_ids_excluding_reachable_from_with_graph(
     repo: &gix::Repository,
     from: gix::ObjectId,

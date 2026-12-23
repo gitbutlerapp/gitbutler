@@ -979,7 +979,7 @@ fn restore_reconstitutes_missing_commit() -> anyhow::Result<()> {
     assert!(loose_object.is_file(), "fixture commit is stored loose");
     fs::remove_file(&loose_object)?;
     assert!(
-        !gix_repo.has_object(second),
+        !gix_repo.has_object(second)?,
         "the commit is absent before restore"
     );
 
@@ -990,7 +990,7 @@ fn restore_reconstitutes_missing_commit() -> anyhow::Result<()> {
     )?;
 
     assert!(
-        gix_repo.has_object(second),
+        gix_repo.has_object(second)?,
         "restore recreates the missing commit"
     );
     assert_eq!(

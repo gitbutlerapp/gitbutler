@@ -803,8 +803,7 @@ impl RefInfo {
             return Ok(behind);
         }
 
-        let cache = repo.commit_graph_if_enabled()?;
-        let mut graph = repo.revision_graph(cache.as_ref());
+        let mut graph = repo.revision_graph()?;
         for worktree in eligible_worktrees {
             if !repo.is_ancestor_with_graph(target_tip, worktree.head, &mut graph)? {
                 behind.push(worktree);
@@ -1093,7 +1092,7 @@ pub(crate) fn beneath_unchanged_padding(
 ) -> anyhow::Result<gix::ObjectId> {
     let beneath = beneath_padding(id, repo)?;
     // It's missing at the end of a shallow clone.
-    if !repo.has_object(beneath) {
+    if !repo.has_object(beneath)? {
         return Ok(id);
     }
     let tree = |id: gix::ObjectId| -> anyhow::Result<_> {

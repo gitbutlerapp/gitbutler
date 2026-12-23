@@ -1239,8 +1239,7 @@ impl Hunk {
         let first = self.lines.iter().position(&takes)?;
         let last = self.lines.iter().rposition(&takes)?;
         // The patch's lines past its header, each without its sign and with the marker of a
-        // missing newline after it, by the sides they're on, in order: an unchanged line's
-        // ending that changed shows as a line on each side, apart.
+        // missing newline after it, by the sides they're on, in order.
         let mut patched: Vec<(char, std::ops::Range<usize>)> = Vec::new();
         let mut at = 0;
         for line in self.patch.split_inclusive('\n') {

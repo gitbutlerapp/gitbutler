@@ -84,10 +84,9 @@
     <text x="586 594" y="150" style="fill:#AA0000;">-0</text>
     <text x="802" y="150" style="fill:#555555;">█</text>
     <text x="410" y="168" style="fill:#555555;">│</text>
-    <text x="802" y="168" style="fill:#555555;">█</text>
     <text x="410 418 426 434 442 450 458 466 474 482 490 498 506 514 522 530 538 546" y="186" style="fill:#555555;">│────────────────╮</text>
     <text x="410" y="204" style="fill:#555555;">│</text>
-    <text x="426 434 442 450 458 466 474" y="204" style="fill:#0000AA;">qxo:q:7</text>
+    <text x="426 434 442 450 458 466 474" y="204" style="fill:#0000AA;">qxo:q:f</text>
     <text x="490" y="204" style="fill:#00AA00;">A</text>
     <text x="506 514 522 530" y="204" style="fill:#CCCCCC;">file</text>
     <text x="546" y="204" style="fill:#555555;">│</text>

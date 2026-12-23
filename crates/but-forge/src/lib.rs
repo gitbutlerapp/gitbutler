@@ -34,7 +34,8 @@ pub use review::{
 };
 
 fn determine_forge_from_host(host: &str) -> Option<ForgeName> {
-    if but_gitbutler_code::is_gitbutler_code_host(host) {
+    let host = host.to_ascii_lowercase();
+    if but_gitbutler_code::is_gitbutler_code_host(&host) {
         Some(ForgeName::GitButler)
     } else if host.contains("github.com") || host.starts_with("github.") {
         Some(ForgeName::GitHub)

@@ -28,7 +28,7 @@
     <text x="74 82 90 98 106 114 122 130 138 146" y="78" style="fill:#00AA00;">c-branch-1</text>
     <text x="154" y="78" style="fill:#CCCCCC;">]</text>
     <text x="410" y="78" style="fill:#555555;">│</text>
-    <text x="426 434 442 450" y="78" style="fill:#0000AA;">tw:7</text>
+    <text x="426 434 442 450" y="78" style="fill:#0000AA;">tw:d</text>
     <text x="466" y="78" style="fill:#00AA00;">A</text>
     <text x="482 490 498 506 514 522 530 538" y="78" style="fill:#CCCCCC;">new-file</text>
     <text x="554" y="78" style="fill:#555555;">│</text>
@@ -62,6 +62,13 @@
     <text x="482" y="168" style="fill:#CCCCCC;">+</text>
     <text x="490 498 506 514 522 530 538" y="168" style="fill:#CDD6F4;">content</text>
     <text x="410" y="186" style="fill:#555555;">│</text>
+    <text x="418" y="186" style="fill:#CCCCCC;opacity:0.75;">/</text>
+    <text x="434 442" y="186" style="fill:#CCCCCC;opacity:0.75;">No</text>
+    <text x="458 466 474 482 490 498 506" y="186" style="fill:#CCCCCC;opacity:0.75;">newline</text>
+    <text x="522 530" y="186" style="fill:#CCCCCC;opacity:0.75;">at</text>
+    <text x="546 554 562" y="186" style="fill:#CCCCCC;opacity:0.75;">end</text>
+    <text x="578 586" y="186" style="fill:#CCCCCC;opacity:0.75;">of</text>
+    <text x="602 610 618 626" y="186" style="fill:#CCCCCC;opacity:0.75;">file</text>
     <text x="410" y="204" style="fill:#555555;">│</text>
     <text x="410" y="222" style="fill:#555555;">│</text>
     <text x="410" y="240" style="fill:#555555;">│</text>

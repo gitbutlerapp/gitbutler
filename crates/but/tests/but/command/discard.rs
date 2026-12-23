@@ -1022,7 +1022,7 @@ Hint: run `but help` for all commands
         .success()
         .stdout_eq(snapbox::str![[r#"
 ───────────────────────────╮
- xl:q:7 R renamed_file.txt │
+ xl:q:9 R renamed_file.txt │
 ───────────────────────────╯
 
 @@ -1,3 +1,5 @@
@@ -1032,10 +1032,11 @@ Hint: run `but help` for all commands
 3 ┊ 3 │  three
   ┊ 4 │ +
   ┊ 5 │ +new
+/ No newline at end of file
 
 "#]]);
 
-    env.but("discard xlx:q:7")
+    env.but("discard xlx:q:9")
         .assert()
         .success()
         .stdout_eq(snapbox::str![[r#"

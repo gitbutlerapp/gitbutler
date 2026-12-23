@@ -16,9 +16,8 @@ struct HistoryCommit {
 
 impl SharedHistory {
     pub(crate) fn walk(repo: &gix::Repository, tips: &[gix::ObjectId]) -> Result<Self> {
-        let cache = repo.commit_graph_if_enabled()?;
         let mut walk = Walk {
-            graph: repo.revision_graph(cache.as_ref()),
+            graph: repo.revision_graph()?,
             shallow: repo.shallow_commits()?,
             index_of: gix::hashtable::HashMap::default(),
             queue: PriorityQueue::new(),
@@ -118,24 +117,22 @@ pub(crate) struct Rank {
     generation: usize,
 }
 
-struct Walk<'repo, 'cache> {
-    graph: gix::revwalk::Graph<'repo, 'cache, graph::Commit<()>>,
+struct Walk<'repo> {
+    graph: gix::revwalk::Graph<'repo, 'static, graph::Commit<()>>,
     shallow: Option<gix::shallow::Commits>,
     index_of: gix::hashtable::HashMap<gix::ObjectId, usize>,
     queue: PriorityQueue<(graph::Generation, gix::date::SecondsSinceUnixEpoch), usize>,
     commits: Vec<HistoryCommit>,
 }
 
-impl Walk<'_, '_> {
+impl Walk<'_> {
     fn visit(&mut self, id: gix::ObjectId) -> Result<usize> {
         if let Some(index) = self.index_of.get(&id) {
             return Ok(*index);
         }
         let commit = self.lookup(id)?;
         let key = (
-            commit
-                .generation
-                .unwrap_or(gix::commitgraph::GENERATION_NUMBER_INFINITY),
+            commit.generation.unwrap_or(graph::Generation::INFINITY),
             commit.commit_time,
         );
         let index = self.commits.len();

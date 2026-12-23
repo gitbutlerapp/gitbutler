@@ -1,9 +1,12 @@
+use std::path::PathBuf;
+
 use but_testsupport::Sandbox;
 use crossterm::event::{KeyCode, KeyModifiers};
 use snapbox::{file, str};
 use temp_env::with_var;
 
 use crate::{
+    CliId,
     command::legacy::status::{
         TuiRunOptions,
         tui::{
@@ -90,6 +93,45 @@ fn manual_reload_does_not_highlight_details_when_status_is_focused() {
         .assert_rendered_term_svg_eq(file![
             "snapshots/manual_reload_does_not_highlight_details_when_status_is_focused_001.svg"
         ]);
+}
+
+#[test]
+fn watcher_refreshes_the_selected_file_diff_on_broad_changes() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+    env.file("dir/file.txt", "initial-content\n");
+
+    let mut tui = test_status_tui(env);
+    tui.input('d');
+    let rendered = tui.input(KeyCode::Down);
+    assert!(matches!(
+        rendered.app().details.selection(),
+        Some(CliId::UncommittedHunkOrFile(file)) if file.hunks.head.hunk.path == "dir/file.txt"
+    ));
+    rendered.assert_rendered_contains("initial-content");
+
+    for (changed_paths, content) in [
+        (vec![PathBuf::from("dir")], "after-directory-change"),
+        (Vec::new(), "after-full-invalidation"),
+    ] {
+        tui.env().file("dir/file.txt", format!("{content}\n"));
+        let ctx = tui.env().context();
+        let project_id = ctx.legacy_project.id.clone();
+        let changes = but_core::diff::worktree_changes(&ctx.repo.get().unwrap()).unwrap();
+        drop(ctx);
+
+        tui.render_with_messages(
+            None,
+            vec![Message::WatcherEvent(
+                gitbutler_watcher::Change::WorktreeChanges {
+                    project_id,
+                    changes: changes.into(),
+                    changed_paths: changed_paths.into(),
+                },
+            )],
+        )
+        .assert_rendered_contains(content);
+    }
 }
 
 #[test]
@@ -831,7 +873,7 @@ fn discard_hunk_from_detail_view_via_uncommitted() {
         ]);
 
     tui.input('x')
-        .assert_rendered_contains("Discard hunk twop:b two?")
+        .assert_rendered_contains("Discard hunk twop:a two?")
         .assert_rendered_term_svg_eq(file![
             "snapshots/discard_hunk_from_detail_view_via_uncommitted_002.svg"
         ]);
@@ -840,7 +882,7 @@ fn discard_hunk_from_detail_view_via_uncommitted() {
     ]);
 
     tui.input('x')
-        .assert_rendered_contains("Discard hunk or:f three?")
+        .assert_rendered_contains("Discard hunk or:4 three?")
         .assert_rendered_term_svg_eq(file![
             "snapshots/discard_hunk_from_detail_view_via_uncommitted_004.svg"
         ]);
@@ -849,7 +891,7 @@ fn discard_hunk_from_detail_view_via_uncommitted() {
     ]);
 
     tui.input('x')
-        .assert_rendered_contains("Discard hunk kl:f one?")
+        .assert_rendered_contains("Discard hunk kl:a one?")
         .assert_rendered_term_svg_eq(file![
             "snapshots/discard_hunk_from_detail_view_via_uncommitted_006.svg"
         ]);
@@ -906,7 +948,7 @@ fn discard_hunk_from_detail_view_via_file() {
 
     tui.input((KeyModifiers::SHIFT, 'G'));
     tui.input('x')
-        .assert_rendered_contains("Discard hunk px:0 x-file?");
+        .assert_rendered_contains("Discard hunk px:d x-file?");
     tui.input('y').assert_rendered_term_svg_eq(file![
         "snapshots/discard_hunk_from_detail_view_via_file_003.svg"
     ]);

@@ -1,5 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="380" viewBox="0 0 820 380">
   <rect x="0" y="0" width="820" height="380" fill="#000000" />
+  <rect x="418" y="28" width="392" height="18" fill="#353747" />
   <rect x="418" y="46" width="392" height="18" fill="#353747" />
   <rect x="10" y="64" width="40" height="18" fill="#45475A" />
   <rect x="50" y="64" width="176" height="18" fill="#00AAAA" />
@@ -8,9 +9,8 @@
   <rect x="10" y="82" width="8" height="18" fill="#45475A" />
   <rect x="18" y="82" width="16" height="18" fill="#0000AA" />
   <rect x="34" y="82" width="376" height="18" fill="#45475A" />
-  <rect x="418" y="82" width="392" height="18" fill="#353747" />
-  <rect x="418" y="100" width="392" height="18" fill="#6B2D2E" />
-  <rect x="418" y="118" width="392" height="18" fill="#2D5B2D" />
+  <rect x="418" y="82" width="392" height="18" fill="#6B2D2E" />
+  <rect x="418" y="100" width="392" height="18" fill="#2D5B2D" />
   <rect x="426" y="172" width="16" height="18" fill="#0000AA" />
   <rect x="418" y="262" width="392" height="18" fill="#6B2D2E" />
   <rect x="418" y="280" width="392" height="18" fill="#2D5B2D" />
@@ -26,22 +26,23 @@
     <text x="146" y="24" style="fill:#CCCCCC;opacity:0.75;">]</text>
     <text x="162 170 178" y="24" style="fill:#CCCCCC;opacity:0.75;">(no</text>
     <text x="194 202 210 218 226 234 242 250" y="24" style="fill:#CCCCCC;opacity:0.75;">changes)</text>
-    <text x="410" y="24" style="fill:#555555;">│</text>
-    <text x="418 426" y="24" style="fill:#CCCCCC;opacity:0.75;">@@</text>
-    <text x="442 450 458 466" y="24" style="fill:#CCCCCC;opacity:0.75;">-7,4</text>
-    <text x="482 490 498 506" y="24" style="fill:#CCCCCC;opacity:0.75;">+8,4</text>
-    <text x="522 530" y="24" style="fill:#CCCCCC;opacity:0.75;">@@</text>
+    <text x="410 418 426 434 442 450 458 466 474 482 490 498 506 514 522 530" y="24" style="fill:#555555;">│───────────────</text>
     <text x="10" y="42" style="fill:#CCCCCC;">┊</text>
-    <text x="410 418 426 434 442 450 458 466 474 482 490 498 506 514 522 530" y="42" style="fill:#555555;">│───────────────</text>
+    <text x="410" y="42" style="fill:#555555;">│</text>
+    <text x="426" y="42" style="fill:#CCCCCC;opacity:0.75;">7</text>
+    <text x="442" y="42" style="fill:#555555;">┊</text>
+    <text x="466" y="42" style="fill:#CCCCCC;opacity:0.75;">8</text>
+    <text x="482" y="42" style="fill:#555555;">│</text>
+    <text x="506 514 522 530" y="42" style="fill:#CDD6F4;">line</text>
     <text x="10 18 26" y="60" style="fill:#CCCCCC;">┊╭┄</text>
     <text x="42 50" y="60" style="fill:#0000AA;font-weight:bold;">br</text>
     <text x="66" y="60" style="fill:#CCCCCC;">[</text>
     <text x="74 82 90 98 106 114 122 130 138 146" y="60" style="fill:#00AA00;">c-branch-1</text>
     <text x="154" y="60" style="fill:#CCCCCC;">]</text>
     <text x="410" y="60" style="fill:#555555;">│</text>
-    <text x="426" y="60" style="fill:#CCCCCC;opacity:0.75;">7</text>
+    <text x="426" y="60" style="fill:#CCCCCC;opacity:0.75;">8</text>
     <text x="442" y="60" style="fill:#555555;">┊</text>
-    <text x="466" y="60" style="fill:#CCCCCC;opacity:0.75;">8</text>
+    <text x="466" y="60" style="fill:#CCCCCC;opacity:0.75;">9</text>
     <text x="482" y="60" style="fill:#555555;">│</text>
     <text x="506 514 522 530" y="60" style="fill:#CDD6F4;">line</text>
     <text x="10 18" y="78" style="fill:#FFFFFF;font-weight:bold;">┊│</text>
@@ -51,9 +52,9 @@
     <text x="162 170 178 186 194" y="78" style="fill:#000000;font-weight:bold;">above</text>
     <text x="210 218" y="78" style="fill:#000000;font-weight:bold;">&gt;&gt;</text>
     <text x="410" y="78" style="fill:#555555;">│</text>
-    <text x="426" y="78" style="fill:#CCCCCC;opacity:0.75;">8</text>
+    <text x="426" y="78" style="fill:#CCCCCC;opacity:0.75;">9</text>
     <text x="442" y="78" style="fill:#555555;">┊</text>
-    <text x="466" y="78" style="fill:#CCCCCC;opacity:0.75;">9</text>
+    <text x="458 466" y="78" style="fill:#CCCCCC;opacity:0.75;">10</text>
     <text x="482" y="78" style="fill:#555555;">│</text>
     <text x="506 514 522 530" y="78" style="fill:#CDD6F4;">line</text>
     <text x="10" y="96" style="fill:#FFFFFF;font-weight:bold;">┊</text>
@@ -63,10 +64,10 @@
     <text x="114 122 130 138 146 154" y="96" style="fill:#FFFFFF;font-weight:bold;opacity:0.75;">commit</text>
     <text x="170 178 186 194 202 210 218 226" y="96" style="fill:#FFFFFF;font-weight:bold;opacity:0.75;">message)</text>
     <text x="410" y="96" style="fill:#555555;">│</text>
-    <text x="426" y="96" style="fill:#CCCCCC;opacity:0.75;">9</text>
+    <text x="418 426" y="96" style="fill:#AA0000;">10</text>
     <text x="442" y="96" style="fill:#555555;">┊</text>
-    <text x="458 466" y="96" style="fill:#CCCCCC;opacity:0.75;">10</text>
     <text x="482" y="96" style="fill:#555555;">│</text>
+    <text x="498" y="96" style="fill:#CCCCCC;">-</text>
     <text x="506 514 522 530" y="96" style="fill:#CDD6F4;">line</text>
     <text x="10 18" y="114" style="fill:#CCCCCC;">┊●</text>
     <text x="50 58 66" y="114" style="fill:#AA00AA;">qxo</text>
@@ -74,18 +75,20 @@
     <text x="114 122 130 138 146 154" y="114" style="fill:#CCCCCC;opacity:0.75;">commit</text>
     <text x="170 178 186 194 202 210 218 226" y="114" style="fill:#CCCCCC;opacity:0.75;">message)</text>
     <text x="410" y="114" style="fill:#555555;">│</text>
-    <text x="418 426" y="114" style="fill:#AA0000;">10</text>
     <text x="442" y="114" style="fill:#555555;">┊</text>
+    <text x="458 466" y="114" style="fill:#00AA00;">11</text>
     <text x="482" y="114" style="fill:#555555;">│</text>
-    <text x="498" y="114" style="fill:#CCCCCC;">-</text>
-    <text x="506 514 522 530" y="114" style="fill:#CDD6F4;">line</text>
+    <text x="498" y="114" style="fill:#CCCCCC;">+</text>
+    <text x="506 514 522 530 538 546" y="114" style="fill:#CDD6F4;">bottom</text>
     <text x="10 18" y="132" style="fill:#CCCCCC;">├╯</text>
     <text x="410" y="132" style="fill:#555555;">│</text>
-    <text x="442" y="132" style="fill:#555555;">┊</text>
-    <text x="458 466" y="132" style="fill:#00AA00;">11</text>
-    <text x="482" y="132" style="fill:#555555;">│</text>
-    <text x="498" y="132" style="fill:#CCCCCC;">+</text>
-    <text x="506 514 522 530 538 546" y="132" style="fill:#CDD6F4;">bottom</text>
+    <text x="418" y="132" style="fill:#CCCCCC;opacity:0.75;">/</text>
+    <text x="434 442" y="132" style="fill:#CCCCCC;opacity:0.75;">No</text>
+    <text x="458 466 474 482 490 498 506" y="132" style="fill:#CCCCCC;opacity:0.75;">newline</text>
+    <text x="522 530" y="132" style="fill:#CCCCCC;opacity:0.75;">at</text>
+    <text x="546 554 562" y="132" style="fill:#CCCCCC;opacity:0.75;">end</text>
+    <text x="578 586" y="132" style="fill:#CCCCCC;opacity:0.75;">of</text>
+    <text x="602 610 618 626" y="132" style="fill:#CCCCCC;opacity:0.75;">file</text>
     <text x="10" y="150" style="fill:#CCCCCC;">┊</text>
     <text x="410" y="150" style="fill:#555555;">│</text>
     <text x="10" y="168" style="fill:#CCCCCC;">┴</text>

@@ -539,9 +539,8 @@ impl Intent for Restore {
             let repo = ctx.repo.get()?;
             super::ops::refuse_unfinished(&repo, false)?;
             if !kept.is_empty()
-                && let Ok(cache) = repo.commit_graph_if_enabled()
+                && let Ok(mut graph) = repo.revision_graph()
             {
-                let mut graph = repo.revision_graph(cache.as_ref());
                 // Each snapshot is made on the one before, so one taken since `snapshot` has it as
                 // its base.
                 if kept.iter().any(|later| {

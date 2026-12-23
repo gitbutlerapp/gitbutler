@@ -136,8 +136,7 @@ pub fn list(
 
     let branches_to_show: Vec<_> = if let Some(target_oid) = target_oid_for_filter {
         let repo = ctx.repo.get()?;
-        let cache = repo.commit_graph_if_enabled()?;
-        let mut graph = repo.revision_graph(cache.as_ref());
+        let mut graph = repo.revision_graph()?;
 
         // Filter out branches with no commits ahead of target unless --empty is requested.
         // A branch has 0 commits ahead when its tip equals the target, or when it is an
@@ -413,8 +412,7 @@ fn check_branches_merge_cleanly(
 
     let repo = ctx.clone_repo_for_merging_non_persisting()?;
     let target_tree_id = repo.find_commit(target_commit_id)?.tree_id()?.detach();
-    let cache = repo.commit_graph_if_enabled()?;
-    let mut graph = repo.revision_graph(cache.as_ref());
+    let mut graph = repo.revision_graph()?;
 
     let mut result = HashMap::new();
 
@@ -492,8 +490,7 @@ fn calculate_commits_ahead(
     let repo = ctx.repo.get()?;
 
     let mut result = HashMap::new();
-    let cache = repo.commit_graph_if_enabled()?;
-    let mut graph = repo.revision_graph(cache.as_ref());
+    let mut graph = repo.revision_graph()?;
 
     for branch in branches {
         let branch_oid = branch.head;

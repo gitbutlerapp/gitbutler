@@ -130,7 +130,7 @@ mod util {
             expected
                 .remotes
                 .into_iter()
-                .map(|name| gix::remote::Name::Symbol(name.into()))
+                .map(|name| gix::remote::Name::symbol(name).expect("valid remote name"))
                 .collect::<Vec<_>>(),
             "remotes: {msg}"
         );

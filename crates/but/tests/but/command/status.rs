@@ -2332,12 +2332,13 @@ Hint: run `but commit` to create the initial commit
         .success()
         .stdout_eq(snapbox::str![[r#"
 ─────────────╮
- qs:2 A file │
+ qs:1 A file │
 ─────────────╯
 
 @@ -1,0 +1,1 @@
 ───────────────
   ┊ 1 │ +...
+/ No newline at end of file
 
 "#]]);
 
@@ -2346,12 +2347,13 @@ Hint: run `but commit` to create the initial commit
         .success()
         .stdout_eq(snapbox::str![[r#"
 ─────────────╮
- qs:2 A file │
+ qs:1 A file │
 ─────────────╯
 
 @@ -1,0 +1,1 @@
 ───────────────
   ┊ 1 │ +...
+/ No newline at end of file
 
 "#]]);
 }

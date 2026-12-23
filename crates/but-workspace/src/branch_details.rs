@@ -56,8 +56,7 @@ pub fn branch_details(
     let meta = meta.branch(name)?;
     let meta: &but_core::ref_metadata::Branch = &meta;
 
-    let cache = repo.commit_graph_if_enabled()?;
-    let mut graph = repo.revision_graph(cache.as_ref());
+    let mut graph = repo.revision_graph()?;
     let base_commit = {
         let merge_bases = repo.merge_bases_many_with_graph(
             branch_id,
@@ -76,7 +75,13 @@ pub fn branch_details(
 
     let mut authors = HashSet::new();
     let (mut commits, upstream_commits) = {
-        let commits = local_commits_gix(branch_id, integration_branch_id.detach(), &mut authors)?;
+        let mut walk_cache = repo.rev_walk_cache();
+        let commits = local_commits_gix(
+            branch_id,
+            integration_branch_id.detach(),
+            &mut authors,
+            Some(&mut walk_cache),
+        )?;
 
         let upstream_commits = if let Some(remote_tracking_branch) = remote_tracking_branch.as_mut()
         {
@@ -86,6 +91,7 @@ pub fn branch_details(
                 integration_branch_id.detach(),
                 branch_id.detach(),
                 &mut authors,
+                &mut walk_cache,
             )?
         } else {
             Vec::new()
@@ -164,15 +170,17 @@ fn compute_is_conflicted<'a>(
 /// Traverse all commits that are reachable from the first parent of `upstream_id`, but not in `integration_branch_id` nor in `branch_id`.
 /// While at it, collect the committer and author of each commit into `authors`.
 /// TODO: can we use the Graph for this?
-fn upstream_commits_gix(
-    upstream_id: gix::Id<'_>,
+fn upstream_commits_gix<'repo>(
+    upstream_id: gix::Id<'repo>,
     integration_branch_id: gix::ObjectId,
     branch_id: gix::ObjectId,
     authors: &mut HashSet<ui::Author>,
+    walk_cache: &mut gix::revision::walk::Cache<'repo>,
 ) -> anyhow::Result<Vec<UpstreamCommit>> {
     let traversal = upstream_id
         .ancestors()
         .with_hidden([branch_id, integration_branch_id])
+        .with_cache(walk_cache)
         .first_parent_only()
         .all()?;
 
@@ -202,14 +210,16 @@ fn upstream_commits_gix(
 
 /// Traverse all commits that are reachable from the first parent of `branch_id`, but not in `integration_branch`, and store all
 /// commit authors and committers in `authors` while at it.
-fn local_commits_gix(
-    branch_id: gix::Id<'_>,
+fn local_commits_gix<'repo>(
+    branch_id: gix::Id<'repo>,
     integration_branch_id: gix::ObjectId,
     authors: &mut HashSet<ui::Author>,
+    walk_cache: Option<&mut gix::revision::walk::Cache<'repo>>,
 ) -> anyhow::Result<Vec<ui::Commit>> {
     let traversal = branch_id
         .ancestors()
         .with_hidden(Some(integration_branch_id))
+        .with_cache(walk_cache)
         .first_parent_only()
         .all()?;
 
@@ -247,5 +257,5 @@ pub fn local_commits_for_branch(
     integration_branch_id: gix::ObjectId,
 ) -> anyhow::Result<Vec<ui::Commit>> {
     let mut authors = HashSet::new();
-    local_commits_gix(branch_id, integration_branch_id, &mut authors)
+    local_commits_gix(branch_id, integration_branch_id, &mut authors, None)
 }

@@ -4,7 +4,7 @@ use gix::diff::blob::{
     platform::prepare_diff::Operation,
     unified_diff::{ConsumeBinaryHunk, ContextSize, HunkHeader},
 };
-use gix_encoding::{Detection, Encoding};
+use gix::filter::plumbing::encoding::{self, Detection, Encoding};
 use serde::{Deserialize, Serialize};
 
 use super::{ChangeState, UnifiedPatch};
@@ -121,8 +121,18 @@ impl UnifiedPatch {
         use gix::diff::blob;
         let current_state = current_state.into();
         let previous_state = previous_state.into();
+        // A worktree file has no ID. Give the one in the index instead, as Git leaves CRLF alone
+        // if the version there has it already.
+        let current_id = match current_state {
+            Some(state) if state.id.is_null() => repo
+                .index_or_empty()?
+                .entry_by_path(path)
+                .map(|entry| entry.id)
+                .or(Some(state.id)),
+            _ => current_state.map(|state| state.id),
+        };
         match diff_filter.set_resource(
-            current_state.map(|state| state.id),
+            current_id,
             current_state.map_or_else(
                 || {
                     previous_state
@@ -220,7 +230,7 @@ impl UnifiedPatch {
                 let hunks = gix::diff::blob::UnifiedDiff::new(
                     &diff,
                     &input,
-                    ConsumeBinaryHunk::new(ProduceDiffHunk::default(), "\n"),
+                    ConsumeBinaryHunk::with_line_terminators(ProduceDiffHunk::default()),
                     ContextSize::symmetrical(context_lines),
                 )
                 .consume()?
@@ -270,14 +280,14 @@ fn detect_and_convert_to_utf8(content: BString) -> BString {
     if content.find_byte(0).is_some() {
         return content;
     }
-    let Detection::Detected { encoding, .. } = gix_encoding::detect(&content) else {
+    let Detection::Detected { encoding, .. } = encoding::detect(&content) else {
         return content;
     };
     if matches!(encoding, Encoding::Ascii | Encoding::Utf8) {
         return content;
     }
 
-    gix_encoding::convert(&content, encoding, Encoding::Utf8).map_or(content, Into::into)
+    encoding::convert(&content, encoding, Encoding::Utf8).map_or(content, Into::into)
 }
 
 fn compute_line_changes(diff: &gix::diff::blob::Diff) -> (u32, u32) {
