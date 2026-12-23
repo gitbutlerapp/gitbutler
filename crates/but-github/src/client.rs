@@ -445,10 +445,31 @@ impl GitHubClient {
         };
 
         let response = self.client.post(&url).json(&body).send().await?;
-        let response = ensure_success(response).await?;
-
-        let pr: GitHubPullRequest = response.json().await?;
-        Ok(pr.into())
+        use reqwest::StatusCode;
+        let status = response.status();
+        let code = match status {
+            StatusCode::UNPROCESSABLE_ENTITY => but_error::Code::PreconditionFailed,
+            StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
+                but_error::Code::GitHubInsufficientPermissions
+            }
+            _ => {
+                let pr: GitHubPullRequest = ensure_success(response).await?.json().await?;
+                return Ok(pr.into());
+            }
+        };
+        let mut refused = format!(
+            "GitHub refused to create the pull request: {}",
+            refusal_message(response.text().await.unwrap_or_default())
+        );
+        // GitHub hides what the credentials can't use, so its answer names no reason.
+        if status == StatusCode::NOT_FOUND {
+            refused.push_str(&format!(
+                ". Either {}/{} doesn't exist, or your GitHub account can't open pull requests in it.",
+                params.owner, params.repo
+            ));
+        }
+        Err(anyhow::Error::from(HttpStatusError { status })
+            .context(but_error::Context::new(refused).with_code(code)))
     }
 
     /// PR's base-repo URL. `None` if GitHub omits it (deleted forks).
@@ -2422,12 +2443,31 @@ pub(crate) async fn response_error(response: reqwest::Response) -> String {
 }
 
 /// GitHub's reason for refusing a request. Only its `message` reads well in a toast; the raw
-/// envelope drags a documentation URL along.
+/// envelope drags a documentation URL along. When the message is only "Validation Failed", the
+/// reasons are in `errors`, so they come after it.
 fn refusal_message(body: String) -> String {
-    serde_json::from_str::<serde_json::Value>(&body)
-        .ok()
-        .and_then(|value| value.get("message")?.as_str().map(String::from))
-        .unwrap_or(body)
+    #[derive(Deserialize)]
+    struct Refusal {
+        message: String,
+        #[serde(default)]
+        errors: Vec<serde_json::Value>,
+    }
+    let Ok(refusal) = serde_json::from_str::<Refusal>(&body) else {
+        return body;
+    };
+    let reasons: Vec<String> = (refusal.errors.iter())
+        .filter_map(|error| {
+            let text = |key: &str| error.get(key)?.as_str();
+            match text("message").or(error.as_str()) {
+                Some(message) => Some(message.to_owned()),
+                None => Some(format!("{} {}", text("field")?, text("code")?)),
+            }
+        })
+        .collect();
+    match reasons.is_empty() {
+        true => refusal.message,
+        false => format!("{} ({})", refusal.message, reasons.join("; ")),
+    }
 }
 
 #[cfg(test)]

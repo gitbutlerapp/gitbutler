@@ -121,7 +121,7 @@ pub(crate) fn classify_forge_error(err: anyhow::Error) -> anyhow::Error {
             } else if contains("Resource not accessible by personal access token") {
                 Some(but_error::Context::new_static(
                     but_error::Code::GitHubInsufficientPermissions,
-                    "Your GitHub token doesn't have permission to read this. Grant the token the missing repository read permission (such as Checks), or reconnect GitHub with different credentials.",
+                    "Your GitHub token doesn't have permission for this. Grant the token the missing repository permission (such as reading checks or writing pull requests), or reconnect GitHub with different credentials.",
                 ))
             } else {
                 None
@@ -139,11 +139,11 @@ pub async fn create(
     params: crate::client::CreatePullRequestParams<'_>,
     storage: &but_forge_storage::Controller,
 ) -> Result<crate::client::PullRequest> {
-    let pr = GitHubClient::from_storage(storage, preferred_account)?
+    GitHubClient::from_storage(storage, preferred_account)?
         .create_pull_request(&params)
         .await
-        .context("Failed to create pull request")?;
-    Ok(pr)
+        .map_err(classify_forge_error)
+        .context("Failed to create pull request")
 }
 
 pub async fn get(

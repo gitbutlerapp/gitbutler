@@ -237,14 +237,15 @@ where
             };
             return CliError::BadInput(bad_input(message).hint(hint));
         }
-        // A GitHub organization's policy turned these credentials down. Its message says what to
-        // change on GitHub, and the hint how to connect other credentials here.
+        // GitHub turned these credentials down, by an organization's policy or for lack of access.
+        // The message says why, and the hint how to connect other credentials here.
         if let Some(refusal) = error.downcast_ref::<but_error::Context>()
             && matches!(
                 refusal.code,
                 but_error::Code::GitHubOrgOAuthRestricted
                     | but_error::Code::GitHubOrgSamlRestricted
                     | but_error::Code::GitHubTokenLifetimeRestricted
+                    | but_error::Code::GitHubInsufficientPermissions
             )
         {
             return CliError::BadInput(

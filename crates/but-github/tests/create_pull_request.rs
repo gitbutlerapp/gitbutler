@@ -93,17 +93,77 @@ async fn validation_failure_surfaces_githubs_safe_reason() {
     );
 
     let error = client.create_pull_request(&params()).await.unwrap_err();
-    let error = format!("{error:#}");
-
-    assert!(
-        error.contains("No commits between main and topic"),
-        "GitHub's actionable validation reason reaches the caller: {error}"
+    let refusal = error.downcast_ref::<but_error::Context>().unwrap();
+    assert_eq!(
+        (refusal.code, refusal.to_string().as_str()),
+        (
+            but_error::Code::PreconditionFailed,
+            "GitHub refused to create the pull request: \
+             Validation Failed (No commits between main and topic)"
+        ),
+        "GitHub's actionable validation reason reaches the caller"
     );
+    let error = format!("{error:#}");
     assert!(
         !error.contains(TOKEN) && !error.contains(PR_BODY),
         "credentials and submitted content stay out of the error: {error}"
     );
     server.join().unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn refusals_keep_githubs_reason() {
+    use but_error::Code;
+    use reqwest::StatusCode;
+    for (status, body, code, said) in [
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "message": "Validation Failed",
+                "errors": [{ "resource": "PullRequest", "field": "base", "code": "invalid" }]
+            }),
+            Code::PreconditionFailed,
+            "Validation Failed (base invalid)",
+        ),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({ "message": "Draft pull requests are not supported in this repository." }),
+            Code::PreconditionFailed,
+            "Draft pull requests are not supported in this repository.",
+        ),
+        (
+            StatusCode::FORBIDDEN,
+            json!({ "message": "Must have push access" }),
+            Code::GitHubInsufficientPermissions,
+            "Must have push access",
+        ),
+        (
+            StatusCode::NOT_FOUND,
+            json!({ "message": "Not Found" }),
+            Code::GitHubInsufficientPermissions,
+            "Not Found. Either o/r doesn't exist, or your GitHub account can't open pull requests in it.",
+        ),
+    ] {
+        let (client, server) = fixture(status, body);
+        let error = client.create_pull_request(&params()).await.unwrap_err();
+        server.join().unwrap();
+        let refusal = error.downcast_ref::<but_error::Context>().unwrap();
+        assert_eq!(
+            (refusal.code, refusal.to_string()),
+            (
+                code,
+                format!("GitHub refused to create the pull request: {said}")
+            ),
+            "clients tell a refusal from a fault, and show why"
+        );
+        assert_eq!(
+            error
+                .downcast_ref::<but_github::HttpStatusError>()
+                .map(|error| error.status),
+            Some(status),
+            "the status stays, as naming a policy or rate limit behind the refusal needs it"
+        );
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]
