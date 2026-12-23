@@ -9,11 +9,14 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
+    groups:
+      actions-updates:
+        update-types: [minor, patch]
 
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     cooldown:
       default-days: 7
     ignore:
@@ -24,6 +27,10 @@ updates:
         update-types: ["version-update:semver-minor"]
     groups:
       npm-updates:
+        update-types: [minor, patch]
+      # A group leaves out security updates unless it applies to them.
+      npm-security:
+        applies-to: security-updates
         update-types: [minor, patch]
 
   - package-ecosystem: "cargo"
@@ -38,4 +45,7 @@ updates:
       - dependency-name: "libsqlite3-sys"
     groups:
       rust-updates:
+        update-types: [minor, patch]
+      rust-security:
+        applies-to: security-updates
         update-types: [minor, patch]
