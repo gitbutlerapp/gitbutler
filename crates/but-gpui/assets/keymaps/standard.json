@@ -163,6 +163,16 @@
       "cmd-ctrl-i": "tiling::NewTerminalWithBelow"
     }
   },
+  // Ctrl+C and Ctrl+V are a terminal's program's, so these copy and paste there, as in most
+  // terminals. On macOS ⌘C and ⌘V do.
+  {
+    "os": ["windows", "linux"],
+    "context": "Terminal",
+    "bindings": {
+      "ctrl-shift-c": "terminal::CopyFromTerminal",
+      "ctrl-shift-v": "terminal::PasteIntoTerminal"
+    }
+  },
   // ⇧⌘H, ⇧⌘J, ⇧⌘K and ⇧⌘L go straight to the tile on that side, past the panes and rows of the
   // one with the keys, with the navigator a tile left of the rest, and in it ⇧⌘J and ⇧⌘K go to the
   // project on that side. From a terminal or a text field too, which take the letters. Ctrl+Shift

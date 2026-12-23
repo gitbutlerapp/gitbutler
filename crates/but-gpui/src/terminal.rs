@@ -17,10 +17,10 @@ use but_tty::{
 };
 use futures::StreamExt;
 use gpui::{
-    App, AvailableSpace, Bounds, Context, CursorStyle, DispatchPhase, Entity, EventEmitter,
-    ExternalPaths, FocusHandle, Focusable, Font, FontWeight, HitboxBehavior, Hsla, KeyDownEvent,
-    Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, RenderImage, Rgba, ScrollWheelEvent, SharedString,
+    App, AvailableSpace, Bounds, ClipboardEntry, Context, CursorStyle, DispatchPhase, Entity,
+    EventEmitter, ExternalPaths, FocusHandle, Focusable, Font, FontWeight, HitboxBehavior, Hsla,
+    KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Rgba, ScrollWheelEvent, SharedString,
     StrikethroughStyle, Task, TextAlign, TextRun, UnderlineStyle, WeakEntity, Window, actions,
     canvas, div, prelude::*,
 };
@@ -33,7 +33,15 @@ use crate::transfer::ProjectDrag;
 use crate::ui::Text;
 use crate::ui::{dp, fixed};
 
-actions!(terminal, [NewTerminal, NewTerminalWith]);
+actions!(
+    terminal,
+    [
+        NewTerminal,
+        NewTerminalWith,
+        CopyFromTerminal,
+        PasteIntoTerminal
+    ]
+);
 
 /// A terminal, numbered in the order the session opened them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -332,7 +340,7 @@ impl Terminal {
         self.grid.get().surface(position, self.tty.size())
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         // ⌘ chords stay the app's, but for copying, selecting all and pasting and, as Ghostty
@@ -340,17 +348,9 @@ impl Terminal {
         if modifiers.platform {
             let alone = !(modifiers.shift || modifiers.alt || modifiers.control);
             match keystroke.key.as_str() {
-                "c" if alone => {
-                    if let Some(text) = self.tty.selected() {
-                        clipboard::copy_silently(text, cx);
-                    }
-                }
+                "c" if alone => self.copy_selected(cx),
                 "a" if alone => self.tty.select_all(),
-                "v" => {
-                    if let Some(text) = clipboard::text(cx) {
-                        self.tty.paste(&text);
-                    }
-                }
+                "v" => self.paste_clipboard(window, cx),
                 "backspace" if alone => self.tty.input(b"\x15"),
                 "left" if alone => self.tty.input(b"\x01"),
                 "right" if alone => self.tty.input(b"\x05"),
@@ -569,6 +569,33 @@ impl Terminal {
         self.tty.mouse(action, button, at, mods(modifiers));
     }
 
+    fn copy_selected(&self, cx: &mut Context<Self>) {
+        if let Some(text) = self.tty.selected() {
+            clipboard::copy_silently(text, cx);
+        }
+    }
+
+    /// Paste the clipboard: files as if dropped, else text as it is, which on Windows an image
+    /// of it can come with. A terminal can't be sent an image, so one alone is pasted as the key
+    /// that has an agent read it from the clipboard itself: ⌃V, or on Windows Alt+V.
+    fn paste_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = clipboard::item(cx) else {
+            return;
+        };
+        let files = item.entries().iter().find_map(|entry| match entry {
+            ClipboardEntry::ExternalPaths(paths) => Some(paths),
+            _ => None,
+        });
+        if let Some(files) = files {
+            self.dropped(files, window, cx);
+        } else if let Some(text) = item.text() {
+            self.paste(&text, window, cx);
+        } else if (item.entries().iter()).any(|entry| matches!(entry, ClipboardEntry::Image(_))) {
+            let key: &[u8] = if cfg!(windows) { b"\x1bv" } else { b"\x16" };
+            self.tty.input(key);
+        }
+    }
+
     /// Files dropped on the terminal are pasted as their paths, quoted for the shell, as in
     /// Ghostty.
     fn dropped(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
@@ -749,6 +776,14 @@ impl Render for Terminal {
             .id("terminal")
             .key_context("Terminal TextInput")
             .track_focus(&self.focus)
+            .on_action(cx.listener(|terminal, _: &CopyFromTerminal, _, cx| {
+                terminal.copy_selected(cx);
+                terminal.typed(cx);
+            }))
+            .on_action(cx.listener(|terminal, _: &PasteIntoTerminal, window, cx| {
+                terminal.paste_clipboard(window, cx);
+                terminal.typed(cx);
+            }))
             .on_key_down(cx.listener(Self::key_down))
             .on_any_mouse_down(cx.listener(Self::mouse_down))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
@@ -830,9 +865,23 @@ fn link_at(rows: &[Arc<Row>], grid: Grid, position: Point<Pixels>) -> Option<Arc
 /// `words` side by side, each quoted for the shell where it needs to be.
 pub(crate) fn shell_quoted(words: impl IntoIterator<Item = impl AsRef<str>>) -> String {
     let quoted: Vec<_> = (words.into_iter())
-        .map(|word| shell_words::quote(word.as_ref()).into_owned())
+        .map(|word| match cfg!(windows) {
+            true => windows_quoted(word.as_ref()),
+            false => shell_words::quote(word.as_ref()).into_owned(),
+        })
         .collect();
     quoted.join(" ")
+}
+
+/// `word` in double quotes where it needs them, for cmd.exe, which terminals start on Windows and
+/// which takes a single quote for part of the name. PowerShell run in one expands a `$` between
+/// them, but nothing quotes a `$` for both.
+fn windows_quoted(word: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || r"\/:._-~".contains(c);
+    if word.chars().all(plain) {
+        return word.to_owned();
+    }
+    format!("\"{}\"", word.replace('"', "\"\""))
 }
 
 /// Whether ⌘ alone is held, ⌃ alone off macOS, for a click to open the link under the
@@ -1534,6 +1583,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn dropped_paths_are_quoted_for_the_shell() {
         let paths = [
             "/Users/me/notes.txt",
@@ -1545,6 +1595,21 @@ mod tests {
             r#"/Users/me/notes.txt '/Users/me/My Files/it'\''s here.md' '/tmp/$HOME;rm'"#,
             "a plain path as it is, one with blanks, quotes or what the shell expands quoted"
         );
+    }
+
+    #[test]
+    fn windows_paths_are_quoted_as_its_shells_read_them() {
+        for (path, quoted) in [
+            (r"C:\Users\me\notes.txt", r"C:\Users\me\notes.txt"),
+            (
+                r"C:\Users\me\it's my shot.png",
+                r#""C:\Users\me\it's my shot.png""#,
+            ),
+            (r"C:\R&D\a.txt", r#""C:\R&D\a.txt""#),
+            (r#"a" & b"#, r#""a"" & b""#),
+        ] {
+            assert_eq!(windows_quoted(path), quoted, "{path} is one argument");
+        }
     }
 
     #[test]

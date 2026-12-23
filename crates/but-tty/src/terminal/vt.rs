@@ -709,7 +709,8 @@ impl Vt {
 
     pub(crate) fn paste(&self, text: &str) -> Vec<u8> {
         let bracketed = self.term.mode(Mode::BRACKETED_PASTE).unwrap_or(false);
-        let mut data = text.as_bytes().to_vec();
+        // Text copied on Windows ends its lines in CRLF, which would encode as two returns.
+        let mut data = text.replace("\r\n", "\n").into_bytes();
         let mut bytes = vec![0; data.len() + 12];
         let written = paste::encode(&mut data, bracketed, &mut bytes).unwrap_or(0);
         bytes.truncate(written);
@@ -1515,6 +1516,22 @@ mod tests {
             (vt.take_replies(), vt.copied()),
             (Vec::new(), None),
             "what the user copied stays theirs"
+        );
+    }
+
+    #[test]
+    fn a_line_break_copied_on_windows_pastes_as_one() {
+        let mut vt = Vt::new(SIZE).unwrap();
+        assert_eq!(
+            vt.paste("one\r\ntwo"),
+            b"one\rtwo",
+            "a shell runs a line once, with no empty one after it"
+        );
+        vt.write(b"\x1b[?2004h");
+        assert_eq!(
+            vt.paste("one\r\ntwo"),
+            b"\x1b[200~one\ntwo\x1b[201~",
+            "a program that asked for bracketed pastes gets a plain line break"
         );
     }
 
