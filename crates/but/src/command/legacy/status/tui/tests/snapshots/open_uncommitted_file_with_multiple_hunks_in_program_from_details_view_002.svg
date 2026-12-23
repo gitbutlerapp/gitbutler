@@ -20,7 +20,7 @@
     <text x="18 26 34 42 50 58 66 74 82 90 98 106 114 122 130" y="60" style="fill:#555555;">───────────────</text>
     <text x="154" y="60" style="fill:#555555;">│</text>
     <text x="162 170 178 186 194" y="60" style="fill:#FFFFFF;font-weight:bold;">touch</text>
-    <text x="234 242 250 258 266" y="60" style="fill:#00AAAA;font-weight:bold;text-decoration:underline;">touch</text>
+    <text x="298 306 314 322 330" y="60" style="fill:#00AAAA;font-weight:bold;text-decoration:underline;">touch</text>
     <text x="666" y="60" style="fill:#555555;">│</text>
     <text x="34" y="78" style="fill:#555555;">┊</text>
     <text x="50" y="78" style="fill:#00AA00;">1</text>
