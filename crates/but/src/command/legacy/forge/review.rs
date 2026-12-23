@@ -499,11 +499,21 @@ async fn ensure_forge_authentication(ctx: &mut Context) -> CliResult<()> {
         but_forge::ForgeAccountValidity::NoCredentials => "No authenticated forge users found.",
         but_forge::ForgeAccountValidity::Valid => return Ok(()),
     };
-    Err(bad_input(refusal)
-        .hint(format!(
-            "Run `but config forge auth` in a terminal to authenticate with {forge_display_name}, then retry. It prompts for input, so an agent has to ask the user to run it"
-        ))
-        .into())
+    let mut hint = format!(
+        "Run `but config forge auth` in a terminal to authenticate with {forge_display_name}, then retry. It prompts for input, so an agent has to ask the user to run it"
+    );
+    // The token login only adds github.com accounts, and an account stored earlier is used first.
+    if matches!(
+        account_validity,
+        but_forge::ForgeAccountValidity::NoCredentials
+    ) && forge_repo_info.forge == but_forge::ForgeName::GitHub
+        && forge_repo_info.is_public_host()
+    {
+        hint.push_str(
+            ". If the user allows it, an agent can log in with a GitHub token instead: `echo \"$GH_TOKEN\" | but config forge auth --with-token`",
+        );
+    }
+    Err(bad_input(refusal).hint(hint).into())
 }
 
 fn get_branches_without_prs(

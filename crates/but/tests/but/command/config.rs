@@ -668,7 +668,7 @@ fn forge_auth_without_terminal_is_bad_input() {
         .stderr_eq(str![[r#"
 Error: Human input required - run this in a terminal
 
-Hint: For GitHub, pipe a token in: `echo "$GH_TOKEN" | but config forge auth --with-token`. Otherwise ask the user to run `but config forge auth` in a terminal
+Hint: Ask the user to run `but config forge auth` in a terminal. If they allow it, log in with a GitHub token instead: `echo "$GH_TOKEN" | but config forge auth --with-token`
 
 "#]]);
 }

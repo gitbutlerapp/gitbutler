@@ -1189,7 +1189,7 @@ async fn forge_auth(out: &mut OutputChannel) -> CliResult<()> {
     let selected_option = {
         let mut input = out.prepare_for_terminal_input().ok_or_else(|| {
             bad_input("Human input required - run this in a terminal").hint(
-                "For GitHub, pipe a token in: `echo \"$GH_TOKEN\" | but config forge auth --with-token`. Otherwise ask the user to run `but config forge auth` in a terminal",
+                "Ask the user to run `but config forge auth` in a terminal. If they allow it, log in with a GitHub token instead: `echo \"$GH_TOKEN\" | but config forge auth --with-token`",
             )
         })?;
         input
