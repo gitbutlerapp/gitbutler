@@ -1121,7 +1121,7 @@ impl Navigator {
     /// mode does: the keys step through where it can go until Return commits it there, its
     /// message written first, or Escape lets go. The composer shows what goes in, and the
     /// message. So c and Return commit on top of the branch below the changes. The keys come
-    /// here to place it. Whether it started.
+    /// here to place it, till the caller gives them to the message. Whether it started.
     pub(crate) fn start_committing(
         &mut self,
         project: ProjectId,
