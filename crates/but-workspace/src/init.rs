@@ -22,7 +22,8 @@ const FALLBACK_TARGET_BRANCHES: &[&str] = &["main", "master"];
 /// tracking its symbolic `HEAD`, followed by those tracking its `main` and `master` branches.
 /// Skip remote candidates without a unique local counterpart, then try local `main` and `master`.
 /// A repository without remotes and with a single branch, whatever its name, targets that branch.
-/// Candidates must resolve to a commit. Returns `None` if no suitable local branch is found.
+/// Candidates must resolve to a commit, and can't be the workspace branch, which a clone of a
+/// repository in workspace mode starts on. Returns `None` if no suitable local branch is found.
 pub fn infer_default_target_ref(repo: &gix::Repository) -> Result<Option<LocalRefName>> {
     if let Some(remote_name) = repo.remote_default_name(gix::remote::Direction::Fetch) {
         let remote_name = remote_name
@@ -98,6 +99,9 @@ fn infer_local_tracking_target(
             return Ok(None);
         }
     };
+    if but_core::is_workspace_ref_name(candidate.as_local_full_name_ref()) {
+        return Ok(None);
+    }
     Ok(repo
         .try_find_reference(candidate.as_local_full_name_ref())?
         .is_some_and(|mut reference| reference.peel_to_commit().is_ok())
