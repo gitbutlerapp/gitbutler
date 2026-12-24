@@ -10,6 +10,7 @@ use anyhow::{Context as _, Result};
 use bstr::{BStr, BString, ByteSlice, ByteVec};
 use but_core::extract_remote_name_and_short_name;
 use but_db::DbHandle;
+pub use gitbutler_git::is_remote_rejection;
 use gitbutler_git::{PushResult, push_with_askpass};
 use gitbutler_reference::RemoteRefname;
 use gitbutler_repo::hooks;

@@ -541,21 +541,19 @@ fn fetch_refspecs(repo: &gix::Repository, remote: &str) -> gix::Result<Vec<Strin
     })
 }
 
-/// The lines of a push's `stderr` that say why the remote turned it down, if it did: what the
-/// remote printed and the ref it rejected.
-fn remote_rejection(stderr: &str) -> Option<String> {
-    const REJECTED: &str = "! [remote rejected]";
-    stderr.contains(REJECTED).then(|| {
-        stderr
-            .lines()
-            .map(str::trim)
-            .filter(|line| {
-                line.starts_with(REJECTED)
-                    || (line.strip_prefix("remote:")).is_some_and(|said| !said.is_empty())
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    })
+/// `stderr` of a refused push without the lines that give no reason, as the remote's URL.
+fn said_by_git(stderr: &str) -> String {
+    stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            !(line.is_empty()
+                || *line == "remote:"
+                || line.starts_with("To ")
+                || line.starts_with("error: failed to push some refs"))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// If `on_prompt` is provided, we override SSH_ASKPASS to point to our custom askpass client to
@@ -625,13 +623,14 @@ where
         return Err(crate::Error::GerritNoNewChanges(base_error));
     }
 
-    // This goes before force push protection, which takes any other refused force push as its own.
-    if let Some(said) = remote_rejection(&stderr) {
-        return Err(crate::Error::RemoteRejected(said));
-    }
-
-    if status == 1 && force && force_push_protection {
+    // Git itself refuses to replace commits on the remote that aren't known here, before it sends
+    // anything. The remote has its own refusals, and pushing past the protection doesn't help there.
+    let refused_by_git = stderr.contains("! [rejected]");
+    if refused_by_git && force && force_push_protection {
         return Err(crate::Error::ForcePushProtection(base_error));
+    }
+    if !refused_by_git && stderr.contains("! [remote rejected]") {
+        return Err(crate::Error::RemoteRejected(said_by_git(&stderr)));
     }
 
     if let Some(refname) = stderr
@@ -723,6 +722,20 @@ where
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_refusal_keeps_every_line_with_a_reason() {
+        let full_disk = "error: remote unpack failed: unable to create temporary object directory\n\
+             To ../remote.git\n \
+             ! [remote rejected] HEAD -> main (unpacker error)\n\
+             error: failed to push some refs to '../remote.git'\n";
+        assert_eq!(
+            super::said_by_git(full_disk),
+            "error: remote unpack failed: unable to create temporary object directory\n\
+             ! [remote rejected] HEAD -> main (unpacker error)",
+            "only the first line says what is wrong"
+        );
+    }
+
     #[tokio::test]
     async fn fetch_distinguishes_missing_remotes_from_invalid_configuration() -> anyhow::Result<()>
     {

@@ -873,11 +873,15 @@ pub(super) fn push(
             ),
         )
         .map_err(|err| {
-            use but_workspace::legacy::push::PrePushHookFailed;
+            use but_workspace::legacy::push::{PrePushHookFailed, is_remote_rejection};
             if let Some(PrePushHookFailed(output)) = err.downcast_ref() {
                 let output = super::ops::hook_output(output);
                 return anyhow::anyhow!("The pre-push hook refused the push:\n{output}")
                     .context(but_error::Code::PreconditionFailed);
+            }
+            // The code goes on top, for what names an error without quoting the remote.
+            if is_remote_rejection(&err) {
+                return err.context(but_error::Code::PreconditionFailed);
             }
             if err.downcast_ref::<but_error::Code>() != Some(&but_error::Code::GitNonFastForward) {
                 return remote_failure(err);
