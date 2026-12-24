@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{Context as _, bail};
+use anyhow::Context as _;
 use bstr::{BString, ByteSlice as _};
 use but_api::{
     WorkspaceState,
@@ -641,18 +641,25 @@ pub fn run(
                 }
             }
             ExecutableDiscardOperation::Uncommitted { paths, changes } => {
-                let refused = but_workspace::discard_workspace_changes(
+                but_workspace::discard_workspace_changes(
                     source_repo.repo(tx.repo()),
                     changes,
                     tx.context_lines(),
+                )
+                .and_then(|refused| {
+                    let refused_paths = refused.iter().map(|change| &change.path).join(", ");
+                    anyhow::ensure!(
+                        refused.is_empty(),
+                        "Could not discard all selected changes: {refused_paths}"
+                    );
+                    Ok(())
+                })
+                .context(
+                    "The discard failed, and some changes may already be gone. It wasn't \
+                     recorded, so `but undo` would undo the operation before it. Run `but status` \
+                     to see what's left, then retry with `but discard <id>...`, leaving out a file \
+                     that keeps failing. `but discard` alone discards everything",
                 )?;
-                if !refused.is_empty() {
-                    let refused_paths = refused
-                        .iter()
-                        .map(|change| change.path.as_bstr())
-                        .join(", ");
-                    bail!("Could not discard all selected changes: {refused_paths}");
-                }
                 DiscardOutcome::Uncommitted { paths }
             }
         };

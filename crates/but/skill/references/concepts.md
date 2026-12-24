@@ -265,6 +265,8 @@ commands are not.
 - Squash/amend/move/uncommit/discard operations (an amend is listed as `[SQUASH]`)
 - Pull (listed as `[OTHER] Merged upstream`)
 
+A discard that fails isn't recorded, even when some changes are already gone.
+
 ### Using Oplog
 
 ```bash
