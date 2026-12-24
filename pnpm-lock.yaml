@@ -333,7 +333,7 @@ importers:
         specifier: ^15.15.0
         version: 15.15.0
       node:
-        specifier: runtime:^24.0.0
+        specifier: runtime:^24.22.1
         version: runtime:24.22.2
       oxfmt:
         specifier: ^0.56.0
