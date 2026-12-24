@@ -604,7 +604,7 @@ stderr:
                 zip::CompressionMethod::Stored | zip::CompressionMethod::Deflated
             ),
             "{} should use a widely supported zip compression method",
-            entry.name()
+            entry.name()?
         );
     }
     let install_entry = archive.by_name(&format!("{archive_root}/install.sh"))?;
@@ -970,10 +970,10 @@ fn archive_tree(path: &Path) -> anyhow::Result<termtree::Tree<String>> {
     let mut root = Node::default();
     for index in 0..archive.len() {
         let file = archive.by_index(index)?;
-        let name = file.name();
+        let name = file.name()?;
         let mode = file.unix_mode();
-        match classify_entry(name, file.is_dir()) {
-            EntryDisplay::Shown => root.insert(name, mode),
+        match classify_entry(&name, file.is_dir()) {
+            EntryDisplay::Shown => root.insert(&name, mode),
             EntryDisplay::Hidden { parent, entry_kind } => root.insert_hidden(&parent, entry_kind),
         }
     }
