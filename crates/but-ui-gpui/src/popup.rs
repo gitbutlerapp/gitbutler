@@ -16,6 +16,21 @@ pub fn popover(theme: &Theme) -> Div {
         .shadow_lg()
 }
 
+/// The row a popup's list is searched from, at its top, as React's `PopupSearch`: `input` after a
+/// magnifier, a hairline under them.
+pub fn popup_search(input: impl IntoElement, theme: &Theme) -> Div {
+    h_flex()
+        .flex_none()
+        .h(dp(theme.sizes.bar))
+        .px(dp(12. + theme.sizes.padding))
+        .gap(dp(8.))
+        .border_b_1()
+        .border_color(theme.border_subtle)
+        .text_13()
+        .child(icon(Icon::Search).text_color(theme.subtle_foreground))
+        .child(div().flex_1().min_w_0().child(input))
+}
+
 /// A popup's group of rows, under its `label` when it has one, as React's `PopupSection`: the
 /// label small and quiet, the rows inset by the menu's padding.
 pub fn popup_section(

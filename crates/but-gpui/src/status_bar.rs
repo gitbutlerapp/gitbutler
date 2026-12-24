@@ -17,6 +17,7 @@ use crate::pr::{CreatePullRequest, create_offer};
 use crate::state::{Part, ProjectId, ProjectTab, SLOW, Selection};
 use crate::theme::Theme;
 use crate::transfer::{Op, Transfer};
+use crate::ui::text_input::Submit;
 use crate::ui::{
     Icon, STATUS_BAR_HEIGHT, StatusNote, StatusOperation, StatusTone, Tooltip, ago, dp, duration,
     keys_text, plural, shortcut, shortcut_here, status_alert, status_bar, status_hint, status_note,
@@ -156,19 +157,21 @@ impl AppView {
                 (_, true, true) => "edit the message",
                 (_, _, _) => moving.verb(store),
             };
-            // In the message of what's amended the keys write it, and those that confirm amend.
-            let writing = moving.amending() && detail.message_focused(window, cx);
+            // In the message the keys write it, and only the box's own key lands it.
+            let writing = (moving.op == Op::Commit || moving.amending())
+                && detail.message_focused(window, cx);
+            let land = match writing {
+                true => (shortcut(&Submit, cx)).map(|keys| (keys, moving.landing_verb(store))),
+                false => shortcut(&MoveHere, cx).map(|keys| (keys, verb)),
+            };
             // What a drag holds goes by the pointer, which only Escape stops.
             let dragged = moving.dragged(store);
             let keys = (!unseen && !writing && !dragged)
                 .then(|| ("↑↓".into(), "choose where"))
                 .into_iter()
-                .chain(
-                    (shortcut(&MoveHere, cx).filter(|_| lands && !writing && !dragged))
-                        .map(|keys| (keys, verb)),
-                )
+                .chain(land.filter(|_| lands && !dragged))
                 .chain(messages.filter(|_| !dragged))
-                .chain(instead.filter(|_| !writing && !dragged))
+                .chain(instead.filter(|_| !(writing && moving.amending()) && !dragged))
                 .chain([(
                     "Esc".into(),
                     match writing {
@@ -225,12 +228,8 @@ impl AppView {
             (self.render_notes(&theme, cx), Vec::new(), true)
         };
         // How fresh the selected project's view of its remote is, which a click fetches again.
-        // A target with no upstream stands where it is whatever a fetch brings. Not on the
-        // project's page, whose header says it, with its own Fetch.
+        // A target with no upstream stands where it is whatever a fetch brings.
         let fetched = (store.selection.as_ref()).and_then(|selection| {
-            if let Selection::Project(_) = selection {
-                return None;
-            }
             let id = selection.project();
             store.workspace(id)?.target.as_ref().filter(|t| !t.local)?;
             match store.fetch_failed_at(id) {
@@ -251,11 +250,17 @@ impl AppView {
             // What's selected isn't what the keys do while a drag holds the pointer.
             Vec::new()
         } else if composing {
-            // The other's key shows as what to do instead while one's being placed.
+            // The other's key shows as what to do instead while one's being placed, and in the
+            // message its own shows there too.
             let moving = store.moving.as_ref();
-            let commit = (&StartCommit as &dyn Action, "commit");
+            let writing = detail.message_focused(window, cx);
+            let commit: (&dyn Action, _) = match writing {
+                true => (&Submit, "commit"),
+                false => (&StartCommit, "commit"),
+            };
             let amend = (&StartAmend as &dyn Action, "amend");
             match moving.map(|moving| (moving.op, moving.amending())) {
+                Some((Op::Commit, _)) | Some((Op::Squash(_), true)) if writing => Vec::new(),
                 Some((Op::Commit, _)) => Vec::from([commit]),
                 Some((Op::Squash(_), true)) => Vec::from([amend]),
                 Some((Op::Move | Op::Squash(_) | Op::CherryPick, _)) | None => {
@@ -312,10 +317,8 @@ impl AppView {
                     let behind = (store.workspace(project))
                         .and_then(|ws| ws.target.as_ref())
                         .is_some_and(|target| target.needs_update());
-                    [(&Fetch as &dyn Action, "fetch")]
-                        .into_iter()
-                        .chain(behind.then_some((&UpdateFromTarget as &dyn Action, "update")))
-                        .collect()
+                    let update = (&UpdateFromTarget as &dyn Action, "update");
+                    behind.then_some(update).into_iter().collect()
                 }
                 Some(selection @ Selection::Branch(project, ref_name)) => {
                     let workspace = store.workspace(project);

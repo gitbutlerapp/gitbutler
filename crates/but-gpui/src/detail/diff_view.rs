@@ -9,12 +9,13 @@ use std::time::Instant;
 
 use gpui::{
     Action, AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, DispatchPhase, Div, Entity,
-    HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollDelta,
-    ScrollHandle, ScrollWheelEvent, SharedString, Stateful, Subscription, WeakEntity, Window,
-    anchored, canvas, deferred, div, list, point, prelude::*,
+    HitboxBehavior, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
+    ScrollDelta, ScrollHandle, ScrollWheelEvent, SharedString, Stateful, Subscription, WeakEntity,
+    Window, anchored, canvas, deferred, div, list, point, prelude::*, relative,
 };
 
 use super::blame::Blamed;
+use super::composer::LinePress;
 use super::file_list::At;
 use super::find::Spot;
 use super::lines::Pick;
@@ -284,16 +285,37 @@ impl Detail {
 
     /// Which blink row `ix`, showing `row`, is in while what y copied blinks: the selected
     /// text's rows, or while the diff has the keys, the changes of the hunk the cursor is on.
-    fn blinks_at(&self, ix: usize, row: DiffRow, solid: bool) -> Option<usize> {
+    /// With the side that blinks, where `split` shows two and the text is on one.
+    fn blinks_at(
+        &self,
+        ix: usize,
+        row: DiffRow,
+        solid: bool,
+        split: bool,
+    ) -> Option<(usize, Option<usize>)> {
         let text = self
             .selected_in_row(ix)
             .and_then(|_| self.blink(Copied::Text));
         let hunk = || (solid && self.marks(row)).then(|| self.blink(Copied::Cursor));
-        text.or_else(|| hunk().flatten())
+        text.map(|n| (n, split.then_some(self.text_side)))
+            .or_else(|| Some((hunk().flatten()?, None)))
     }
 
+    /// The line at `row`, side by side the one on the side text is selected on.
     fn line_at(&self, row: usize) -> Option<&DiffLine> {
-        self.line_of(*self.diff.as_ref()?.rows.get(row)?)
+        self.line_of(match *self.diff.as_ref()?.rows.get(row)? {
+            DiffRow::Pair {
+                file,
+                hunk,
+                left,
+                right,
+            } => DiffRow::Line {
+                file,
+                hunk,
+                line: (*[left, right].get(self.text_side)?)?,
+            },
+            row => row,
+        })
     }
 
     pub(super) fn line_of(&self, row: DiffRow) -> Option<&DiffLine> {
@@ -387,6 +409,15 @@ impl Detail {
         selected_part(&self.line_at(row)?.text, row, self.text_range()?)
     }
 
+    /// What selecting text adds to the line at row `ix` on `side`.
+    fn text_decor(&self, ix: usize, side: usize, entity: WeakEntity<Self>) -> LineDecor {
+        LineDecor {
+            select: Some(line_select(ix, side, entity, self.follow)),
+            selected: self.selected_in_row(ix).filter(|_| self.text_side == side),
+            ..Default::default()
+        }
+    }
+
     /// The selected text, one line per diff line, without the `+` and `-` signs.
     pub fn selected_text(&self) -> Option<String> {
         let (start, end) = self.text_range()?;
@@ -399,23 +430,28 @@ impl Detail {
         Some(lines.join("\n"))
     }
 
-    /// The pointer went down on a line: start selecting there, take the word on a double
-    /// click and the line on a triple, or reach to it with shift held.
+    /// The pointer went down on a line, on `side`: start selecting there, take the word on a
+    /// double click and the line on a triple, or reach to it with shift held.
     fn start_text_selection(
         &mut self,
         at: TextPoint,
+        side: usize,
         clicks: usize,
         extend: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let row = at.0;
+        let old = self.text_selection.filter(|_| self.text_side == side);
+        self.text_side = side;
         let text = self.line_at(row).map_or("", |line| line.text.as_ref());
-        self.text_selection = Some(pressed(self.text_selection, at, text, clicks, extend));
+        self.text_selection = Some(pressed(old, at, text, clicks, extend));
         self.selecting = true;
         // The keys then act on what was pressed: its hunk, or an unchanged line's file.
         let cursor = match (self.diff.as_ref()).and_then(|diff| diff.rows.get(row)) {
-            Some(&DiffRow::Line { file, hunk, .. }) => Some(Cursor::on_hunk(file, hunk)),
+            Some(&(DiffRow::Line { file, hunk, .. } | DiffRow::Pair { file, hunk, .. })) => {
+                Some(Cursor::on_hunk(file, hunk))
+            }
             Some(&DiffRow::Context { file, .. }) => Some(Cursor::on_file(file)),
             _ => None,
         };
@@ -426,8 +462,9 @@ impl Detail {
         cx.notify();
     }
 
-    fn drag_text_selection(&mut self, at: TextPoint, cx: &mut Context<Self>) {
+    fn drag_text_selection(&mut self, at: TextPoint, side: usize, cx: &mut Context<Self>) {
         if let (true, Some((_, head))) = (self.selecting, &mut self.text_selection)
+            && self.text_side == side
             && *head != at
         {
             *head = at;
@@ -436,15 +473,21 @@ impl Detail {
     }
 
     /// Where a drag selects text without scrolling: the diff's height, and the width the
-    /// lines of the selection end's file show their text in, with the scroll that moves that
-    /// text sideways unless it wraps.
+    /// lines of the selection end's file show their text in, on its side, with the scroll that
+    /// moves that text sideways unless it wraps.
     fn drag_area(&self, cx: &App) -> Option<(Bounds<Pixels>, Option<ScrollHandle>)> {
         let (_, (row, _)) = self.text_selection?;
         let diff = self.diff.as_ref()?;
         let path = &diff.files.get(diff.rows.get(row)?.file()?)?.file.path;
+        let prefs = &self.store.read(cx).prefs;
         let mut area = self.list.viewport_bounds();
-        let sideways = (self.sideways.get(path).map(|[_, new]| new.clone()))
-            .filter(|_| !self.store.read(cx).prefs.wrap);
+        if prefs.split {
+            area.size.width /= 2.;
+            area.origin.x += area.size.width * self.text_side as f32;
+        }
+        let sideways = (self.sideways.get(path))
+            .and_then(|sides| sides.get(self.text_side).cloned())
+            .filter(|_| !prefs.wrap);
         if let Some(text) = sideways.as_ref().map(ScrollHandle::bounds) {
             (area.origin.x, area.size.width) = (text.left(), text.size.width);
         }
@@ -686,7 +729,10 @@ impl Detail {
                     .map_while(|(ix, row)| Some((row, self.list.bounds_for_item(ix)?)))
                     .take_while(|(_, bounds)| bounds.top() < area.bottom())
                     .filter(|(row, _)| {
-                        matches!(row, DiffRow::Line { .. } | DiffRow::Context { .. })
+                        matches!(
+                            row,
+                            DiffRow::Line { .. } | DiffRow::Pair { .. } | DiffRow::Context { .. }
+                        )
                     })
                     .map(|(_, bounds)| bounds)
                     .min_by_key(|bounds| off(*bounds))?;
@@ -1040,6 +1086,7 @@ impl Detail {
     /// go of its outline too, which hovering it again brings back.
     pub(super) fn let_go(&mut self, cx: &mut Context<Self>) {
         self.selecting = false;
+        self.picking_lines = false;
         if std::mem::take(&mut self.grip_held) {
             self.grip_over = None;
             cx.notify();
@@ -1511,13 +1558,12 @@ impl Detail {
                     excluded,
                     toggle,
                     gutter: self.line_gutter(place, &entity, cx),
-                    select: Some(line_select(ix, entity, self.follow)),
-                    selected: self.selected_in_row(ix),
                     found: self.found_on(Spot::Line(place)),
+                    ..self.text_decor(ix, 1, entity)
                 };
                 let layout = self.layout(file_diff, &store.prefs);
                 let element = diff::line_row(text, place, last, theme, &layout, decor);
-                let blink = self.blinks_at(ix, row, solid);
+                let blink = self.blinks_at(ix, row, solid, false);
                 padded
                     .relative()
                     .child(element)
@@ -1540,9 +1586,10 @@ impl Detail {
                 let Some(lines) = file_diff.hunks().get(hunk).map(|h| &h.lines) else {
                     return padded.into_any_element();
                 };
-                let half = |line: Option<usize>| {
+                let half = |line: Option<usize>, side| {
+                    let decor = self.text_decor(ix, side, entity.clone());
                     let Some(line) = line else {
-                        return diff::LineDecor::default();
+                        return decor;
                     };
                     let (excluded, toggle) = self.line_check(diff, (file, hunk, line), &entity);
                     diff::LineDecor {
@@ -1550,7 +1597,7 @@ impl Detail {
                         toggle,
                         found: self.found_on(Spot::Line((file, hunk, line))),
                         gutter: self.line_gutter((file, hunk, line), &entity, cx),
-                        ..Default::default()
+                        ..decor
                     }
                 };
                 let sides = [
@@ -1560,12 +1607,11 @@ impl Detail {
                 // Each line is on one row only, so the right one, or the left where there's
                 // none, tells rows apart.
                 let place = (file, hunk, right.or(left).unwrap_or_default());
-                let halves = [half(left), half(right)];
+                let halves = [half(left, 0), half(right, 1)];
                 let layout = self.layout(file_diff, &store.prefs);
                 let pair = diff::pair_row(sides, halves, place, last, theme, &layout);
-                let menu = line_menu(ix, entity.clone());
-                let cursor = Some(Cursor::on_hunk(file, hunk));
-                let blink = self.blinks_at(ix, row, solid);
+                let menu = line_menu(ix, entity);
+                let blink = self.blinks_at(ix, row, solid, true);
                 padded
                     .relative()
                     .child(pair)
@@ -1574,7 +1620,6 @@ impl Detail {
                     })
                     .children(blink.map(|n| row_blink(n, last, theme)))
                     .on_mouse_down(MouseButton::Right, menu)
-                    .on_mouse_down(MouseButton::Left, press_off(entity, cursor))
                     .into_any_element()
             }
             (DiffRow::Context { file, old, new }, Some(file_diff)) => {
@@ -1582,16 +1627,15 @@ impl Detail {
                     return padded.into_any_element();
                 };
                 let menu = line_menu(ix, entity.clone());
-                let decor = LineDecor {
-                    select: Some(line_select(ix, entity, self.follow)),
-                    selected: self.selected_in_row(ix),
+                // What Find matched shows on both sides, as the line is on both.
+                let halves = [0, 1].map(|side| LineDecor {
                     found: self.found_on(Spot::Unchanged(file, new)),
-                    ..Default::default()
-                };
+                    ..self.text_decor(ix, side, entity.clone())
+                });
                 let layout = self.layout(file_diff, &store.prefs);
                 let element =
-                    diff::context_row(line, file, (old, new), last, theme, &layout, decor);
-                let blink = self.blinks_at(ix, row, solid);
+                    diff::context_row(line, file, (old, new), last, theme, &layout, halves);
+                let blink = self.blinks_at(ix, row, solid, layout.split);
                 padded
                     .relative()
                     .child(element)
@@ -1817,13 +1861,13 @@ impl Detail {
     }
 
     /// Whether a hunk's line is left out of the next commit, and while composing, for a
-    /// changed line, what clicking its numbers does.
+    /// changed line, what pressing its numbers does.
     fn line_check(
         &self,
         diff: &LoadedDiff,
         (file, hunk, line): (usize, usize, usize),
         entity: &WeakEntity<Detail>,
-    ) -> (bool, Option<diff::OnToggle>) {
+    ) -> (bool, Option<diff::OnPick>) {
         let cursor = Cursor::on_hunk(file, hunk);
         let Some(file_diff) = diff.files.get(file) else {
             return (false, None);
@@ -1843,16 +1887,28 @@ impl Detail {
         }
         let excluded = !self.checks.line_checked(&path, key, line);
         let entity = entity.clone();
-        // With the diff's keys, as a press on the line's text: they then act on its hunk,
-        // rather than typing into the message.
-        let toggle = Rc::new(move |window: &mut Window, cx: &mut App| {
-            (entity.update(cx, |detail, cx| {
-                detail.cursor = cursor;
-                window.focus(&detail.focus, cx);
-                detail.toggle_line(&path, key, line, cx)
-            }))
-            .ok();
-        });
+        let toggle = Rc::new(
+            move |modifiers: Modifiers, dragging, window: &mut Window, cx: &mut App| {
+                (entity.update(cx, |detail, cx| {
+                    let press = match dragging {
+                        true if !detail.picking_lines => return,
+                        true => LinePress::Drag,
+                        false if modifiers.shift => LinePress::ShiftClick,
+                        false => LinePress::Click,
+                    };
+                    if !dragging {
+                        // With the diff's keys, as a press on the line's text: they then act
+                        // on its hunk, rather than typing into the message.
+                        detail.picking_lines = true;
+                        window.focus(&detail.focus, cx);
+                    }
+                    if detail.check_line(&path, (key, line), press, cx) {
+                        detail.cursor = cursor;
+                    }
+                }))
+                .ok();
+            },
+        );
         (excluded, Some(toggle))
     }
 
@@ -2050,13 +2106,19 @@ fn card_end(height: Pixels, theme: &Theme) -> [Div; 2] {
     ]
 }
 
-/// The blink `n` over a row of the diff's card, where the hunk's tint lies, but over the
-/// line's own ground: see [`crate::ui::blink_once`].
-fn row_blink(n: usize, last: bool, theme: &Theme) -> impl IntoElement {
+/// The blink `n` over a row of the diff's card, or over one `side` of it, where the hunk's tint
+/// lies, but over the line's own ground: see [`crate::ui::blink_once`].
+fn row_blink((n, side): (usize, Option<usize>), last: bool, theme: &Theme) -> impl IntoElement {
+    let (old, new) = (side != Some(1), side != Some(0));
+    let edge = |shown: bool| match shown {
+        true => dp(tokens::PADDING_PANEL).into(),
+        false => relative(0.5),
+    };
     let shape = (div().absolute().top_0().bottom_0())
-        .left(dp(tokens::PADDING_PANEL))
-        .right(dp(tokens::PADDING_PANEL))
-        .when(last, |el| el.rounded_b(dp(theme.shape.card)));
+        .left(edge(old))
+        .right(edge(new))
+        .when(last && old, |el| el.rounded_bl(dp(theme.shape.card)))
+        .when(last && new, |el| el.rounded_br(dp(theme.shape.card)));
     blink_once(("blink", n), shape, diff::copy_wash(theme))
 }
 
@@ -2221,22 +2283,29 @@ pub(super) fn pressed(
     }
 }
 
-/// What the pointer does to the text of the line at row `ix`: select from where it's
-/// pressed, and extend as it drags, to `follow` too while a drag scrolls past the edge.
-fn line_select(ix: usize, entity: WeakEntity<Detail>, follow: Option<Point<Pixels>>) -> LineSelect {
+/// What the pointer does to the text of the line at row `ix`, on `side`: select from where
+/// it's pressed, and extend as it drags, to `follow` too while a drag scrolls past the edge.
+fn line_select(
+    ix: usize,
+    side: usize,
+    entity: WeakEntity<Detail>,
+    follow: Option<Point<Pixels>>,
+) -> LineSelect {
     let (down, drag) = (entity.clone(), entity);
     LineSelect {
         down: Rc::new(move |at, event, window, cx| {
             let (count, shift) = (event.click_count, event.modifiers.shift);
             down.update(cx, |detail, cx| {
                 detail.press_off_picks(cx);
-                detail.start_text_selection((ix, at), count, shift, window, cx)
+                detail.start_text_selection((ix, at), side, count, shift, window, cx)
             })
             .ok();
         }),
         drag: Rc::new(move |at, _, cx| {
-            drag.update(cx, |detail, cx| detail.drag_text_selection((ix, at), cx))
-                .ok();
+            (drag.update(cx, |detail, cx| {
+                detail.drag_text_selection((ix, at), side, cx)
+            }))
+            .ok();
         }),
         follow,
     }

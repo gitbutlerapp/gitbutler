@@ -3,15 +3,17 @@
 //! typed, the command run last comes first while it still applies, then what right-clicking
 //! the selection offers, worded as there.
 
+use std::cell::Cell;
 use std::ops::Range;
+use std::rc::Rc;
 
 use but_tty::Status;
 use strum::IntoEnumIterator as _;
 
 use gpui::{
-    Action, AnyElement, ClickEvent, Context, Div, Entity, FocusHandle, Focusable as _,
-    ListSizingBehavior, Role, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle,
-    Window, actions, div, prelude::*, relative, uniform_list,
+    Action, AnyElement, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Focusable as _,
+    ListSizingBehavior, Pixels, Role, ScrollStrategy, SharedString, Subscription,
+    UniformListScrollHandle, Window, actions, div, point, prelude::*, relative, uniform_list,
 };
 
 use crate::app::AppView;
@@ -24,7 +26,7 @@ use crate::edits::Discard;
 use crate::navigator::{
     RowStyle, lists_changes, mesh_choices, mesh_heading_choice, status_mark, worktrees_listed,
 };
-use crate::overlays::backdrop;
+use crate::overlays::{backdrop, floating, overlay};
 use crate::state::{
     Axis, Notice, ProjectEntry, ProjectId, ProjectTab, RowKey, Section, SectionKind, Selection,
     SelectionKind, Side, Store, Tile, snack,
@@ -35,8 +37,8 @@ use crate::ui::Text;
 use crate::ui::scrollbar::{Scroll, scrollbar};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{
-    Icon, commit_title, dp, h_flex, icon_at, kbd, list_row, matched, muted, popover, shortcut_here,
-    small_icon, tab_after, tab_stop, v_flex,
+    Icon, commit_title, dp, fixed, h_flex, icon_at, kbd, list_row, matched, muted, popover,
+    popup_search, shortcut_here, tab_after, tab_stop, v_flex,
 };
 
 actions!(
@@ -284,6 +286,56 @@ impl Groups {
     }
 }
 
+/// Where a field that opens a combobox is drawn, which it keeps as it draws, and whether its list
+/// is open.
+#[derive(Default)]
+pub(crate) struct FieldAnchor {
+    bounds: Cell<Bounds<Pixels>>,
+    open: Cell<bool>,
+}
+
+impl FieldAnchor {
+    pub(crate) fn place(&self, bounds: Bounds<Pixels>) {
+        self.bounds.set(bounds);
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
+        self.open.get()
+    }
+}
+
+/// The field a palette is the list of, open until this drops.
+struct OpenField(Rc<FieldAnchor>);
+
+impl OpenField {
+    fn new(field: Rc<FieldAnchor>) -> Self {
+        field.open.set(true);
+        Self(field)
+    }
+}
+
+impl Drop for OpenField {
+    fn drop(&mut self) {
+        self.0.open.set(false);
+    }
+}
+
+/// Where a combobox's list goes for a field at `field` in a window `window` tall: its top, and how
+/// tall it is, up to `full`. Above the field, `gap` away, unless it only fits, or fits better,
+/// below. The top holds as typing shortens the list, so the search never moves.
+fn combobox_place(field: (f32, f32), window: f32, full: f32, gap: f32) -> (f32, f32) {
+    let (top, bottom) = field;
+    let margin = 8.;
+    let above = top - gap - margin;
+    let below = window - bottom - gap - margin;
+    if full <= above || above >= below {
+        let height = full.min(above.max(0.));
+        (top - gap - height, height)
+    } else {
+        (bottom + gap, full.min(below))
+    }
+}
+
 /// The command palette, or another list to pick from the same way.
 pub struct Palette {
     input: Entity<TextInput>,
@@ -311,6 +363,8 @@ pub struct Palette {
     previewed_from: Option<(Option<Selection>, bool)>,
     /// The terminal picker's, which lists its rows by status.
     groups: Option<Groups>,
+    /// A combobox's: the field its list hangs from, rather than the middle of the window.
+    field: Option<OpenField>,
     _subscription: Subscription,
 }
 
@@ -922,7 +976,7 @@ fn uncommitted_choice(
         ),
         false => (
             "Uncommitted changes",
-            Icon::FileDiff,
+            Icon::DiffCopy,
             format!("No uncommitted changes in {worktree} anymore"),
         ),
     };
@@ -1674,6 +1728,7 @@ impl AppView {
             wide: false,
             previewed_from: None,
             groups: None,
+            field: None,
             _subscription: subscription,
         };
         palette.find(self.store.read(cx), cx);
@@ -1681,6 +1736,22 @@ impl AppView {
         self.palette = Some(palette);
         self.outline_choice(window, cx);
         cx.notify();
+    }
+
+    /// Show `choices` as [`Self::open_picker`] does, in a list hanging from `field`, as
+    /// but-ui-react's searchable `Select`.
+    pub(crate) fn open_combobox(
+        &mut self,
+        field: Rc<FieldAnchor>,
+        placeholder: &'static str,
+        choices: Vec<Choice>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_picker(None, placeholder, "Pick", choices, window, cx);
+        if let Some(palette) = &mut self.palette {
+            palette.field = Some(OpenField::new(field));
+        }
     }
 
     pub fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1870,10 +1941,12 @@ impl AppView {
                     true => &[][..],
                     false => &found.label[..],
                 };
+                let in_field = palette.field.is_some();
+                let (gap, glyph) = if in_field { (8., 14.) } else { (12., 12.) };
                 let el = list_row(("command", ix), selected, &theme)
-                    .gap(dp(12.))
+                    .gap(dp(gap))
                     .when_some(choice.icon, |el, icon| {
-                        el.child(small_icon(icon).text_color(theme.muted_foreground))
+                        el.child(icon_at(icon, glyph).text_color(theme.muted_foreground))
                     })
                     .child(
                         div()
@@ -1883,14 +1956,16 @@ impl AppView {
                     )
                     .when_some(choice.detail.clone(), |el, detail| {
                         let detail = muted(matched(detail, found.detail.iter().cloned()), &theme);
-                        el.child(detail.when(palette.wide, |detail| {
+                        el.child(detail.when(palette.wide || in_field, |detail| {
                             detail.min_w_0().max_w(relative(0.4)).truncate()
                         }))
                     })
                     .children(status)
                     .when_some(choice.key.clone(), |el, key| el.child(kbd(&key, &theme)))
                     .when(ticks, |el| {
-                        el.child(div().flex_none().w(dp(14.)).when(choice.in_use, |el| {
+                        // What's named as typed isn't what's set now.
+                        let ticked = choice.in_use && (typed.is_empty() || !choice.names);
+                        el.child(div().flex_none().w(dp(14.)).when(ticked, |el| {
                             el.child(icon_at(Icon::Tick, 14.).text_color(theme.muted_foreground))
                         }))
                     })
@@ -1904,10 +1979,12 @@ impl AppView {
     }
 
     /// As but-ui-react's `PickerDialog`: near the top, a search row, 28px rows, and a footer of hints.
-    pub fn render_palette(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn render_palette(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let palette = self.palette.as_ref()?;
         let theme = Theme::get(cx).clone();
-        let empty = palette.found.is_empty();
+        if let Some(field) = &palette.field {
+            return Some(self.render_combobox(palette, field.0.bounds.get(), &theme, window, cx));
+        }
         let group_tabs = palette.groups.as_ref().map(|groups| {
             let every = (None, "All", groups.total);
             let counted =
@@ -1981,41 +2058,7 @@ impl AppView {
                     .children((palette.place.clone()).map(|place| muted(place, &theme))),
             )
             .children(group_tabs)
-            .child(
-                v_flex()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        // Only the rows in view are drawn, as Go to anything can have hundreds.
-                        uniform_list(
-                            "palette-rows",
-                            palette.found.len(),
-                            cx.processor(Self::palette_rows),
-                        )
-                        .with_sizing_behavior(ListSizingBehavior::Infer)
-                        .flex_1()
-                        .min_h_0()
-                        .py(dp(4.))
-                        .track_scroll(&palette.scroll),
-                    )
-                    .when(empty, |el| {
-                        // Under the empty list, whose padding is above it.
-                        el.child(
-                            div()
-                                .px(dp(12.))
-                                .pt(dp(2.))
-                                .pb(dp(10.))
-                                .text_color(theme.muted_foreground)
-                                .child("Nothing matches"),
-                        )
-                    })
-                    .children(scrollbar(
-                        "palette-scrollbar",
-                        Scroll::Div(palette.scroll.0.borrow().base_handle.clone()),
-                        &theme,
-                    )),
-            )
+            .child(Self::palette_list(palette, &theme, cx))
             .child(
                 h_flex()
                     .flex_none()
@@ -2048,7 +2091,80 @@ impl AppView {
         // fit the window, zoomed in or small, its rows scrolling.
         let backdrop = backdrop("palette-backdrop", card, cx, Self::close_palette);
         let backdrop = backdrop.flex_col().justify_start().items_center();
-        Some(backdrop.pt(dp(72.)).pb(dp(16.)).into_any_element())
+        Some(overlay(backdrop.pt(dp(72.)).pb(dp(16.))))
+    }
+
+    /// The rows found, scrolling, or that there are none.
+    fn palette_list(palette: &Palette, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        v_flex()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(
+                // Only the rows in view are drawn, as Go to anything can have hundreds.
+                uniform_list(
+                    "palette-rows",
+                    palette.found.len(),
+                    cx.processor(Self::palette_rows),
+                )
+                .with_sizing_behavior(ListSizingBehavior::Infer)
+                .flex_1()
+                .min_h_0()
+                .py(dp(4.))
+                .track_scroll(&palette.scroll),
+            )
+            .when(palette.found.is_empty(), |el| {
+                // Under the empty list, whose padding is above it.
+                el.child(
+                    div()
+                        .px(dp(12.))
+                        .pt(dp(2.))
+                        .pb(dp(10.))
+                        .text_color(theme.muted_foreground)
+                        .child("Nothing matches"),
+                )
+            })
+            .children(scrollbar(
+                "palette-scrollbar",
+                Scroll::Div(palette.scroll.0.borrow().base_handle.clone()),
+                theme,
+            ))
+    }
+
+    /// The list of the field at `field`, as wide as it: a search row over the rows.
+    fn render_combobox(
+        &self,
+        palette: &Palette,
+        field: Bounds<Pixels>,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // The rows with their padding, up to 300px as `Select`'s, the search and the edges.
+        let rows = palette.choices.len() as f32 * theme.sizes.control + 8.;
+        let full = theme.scaled(rows.min(300.) + theme.sizes.bar) + fixed(2.);
+        let (top, height) = combobox_place(
+            (f32::from(field.top()), f32::from(field.bottom())),
+            f32::from(window.viewport_size().height),
+            f32::from(full),
+            f32::from(theme.scaled(4.)),
+        );
+        let card = popover(theme)
+            .id("combobox")
+            .key_context("Palette")
+            .on_action(cx.listener(Self::palette_up))
+            .on_action(cx.listener(Self::palette_down))
+            .w(field.size.width)
+            .h(fixed(height))
+            .overflow_hidden()
+            .child(popup_search(palette.input.clone(), theme))
+            .child(Self::palette_list(palette, theme, cx));
+        floating(
+            point(field.left(), fixed(top)),
+            card,
+            cx,
+            Self::close_palette,
+        )
     }
 }
 
@@ -2056,7 +2172,8 @@ impl AppView {
 mod tests {
     use super::{
         Choice, Found, Groups, ProjectTab, RowKey, Selection, StatusGroup, alias_score,
-        detail_score, find_in, id_starts, rank_selected_project, score, shared_start,
+        combobox_place, detail_score, find_in, id_starts, rank_selected_project, score,
+        shared_start,
     };
 
     const ID: &str = "3a79334c0b5e8f1d2a6b7c9e0f1a2b3c4d5e6f70";
@@ -2564,6 +2681,25 @@ mod tests {
         let rows = [Some(StatusGroup::Blocked), Some(StatusGroup::Idle)];
         let (groups, _) = groups_of(&rows, None);
         assert_eq!(groups.step(false), Some(StatusGroup::Idle), "it goes round");
+    }
+
+    #[test]
+    fn a_combobox_opens_above_its_field_where_it_fits() {
+        assert_eq!(
+            combobox_place((560., 588.), 860., 200., 4.),
+            (356., 200.),
+            "above, ending 4px over the field"
+        );
+        assert_eq!(
+            combobox_place((100., 128.), 860., 200., 4.),
+            (132., 200.),
+            "below, with no room above"
+        );
+        assert_eq!(
+            combobox_place((250., 278.), 480., 340., 4.),
+            (8., 238.),
+            "cut to the larger side when it fits neither"
+        );
     }
 
     #[test]

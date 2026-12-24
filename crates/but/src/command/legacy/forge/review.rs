@@ -353,7 +353,7 @@ pub async fn create_review(
         }
     };
 
-    Ok(handle_multiple_branches_in_workspace(
+    handle_multiple_branches_in_workspace(
         ctx,
         current_dir,
         &review_map,
@@ -367,7 +367,7 @@ pub async fn create_review(
         out,
         maybe_branch_names,
     )
-    .await?)
+    .await
 }
 
 #[must_use]
@@ -574,7 +574,7 @@ pub async fn handle_multiple_branches_in_workspace(
     message: Option<&ForgeReviewMessage>,
     out: &mut OutputChannel,
     selected_branches: Option<Vec<String>>,
-) -> anyhow::Result<CreateReviewOutcome> {
+) -> CliResult<CreateReviewOutcome> {
     let mut overall_outcome = PublishReviewsOutcome {
         published: vec![],
         already_existing: vec![],
@@ -594,7 +594,10 @@ pub async fn handle_multiple_branches_in_workspace(
         .iter()
         .find(|name| !lanes.iter().any(|lane| lane.contains_branch(name)))
     {
-        anyhow::bail!("Branch '{outside}' is neither in the workspace nor in a linked worktree");
+        return Err(anyhow::anyhow!(
+            "Branch '{outside}' is neither in the workspace nor in a linked worktree"
+        )
+        .into());
     }
 
     // Lanes resting on other lanes share the branches beneath them, which must be published once.
@@ -730,7 +733,7 @@ async fn publish_reviews_for_branch_and_dependents(
     draft: bool,
     message: Option<&ForgeReviewMessage>,
     out: &mut OutputChannel,
-) -> Result<PublishReviewsOutcome, anyhow::Error> {
+) -> CliResult<PublishReviewsOutcome> {
     let t = theme::get();
     let branch = gix::refs::Category::LocalBranch.to_full_name(branch_name)?;
     let chain = crate::legacy::workspace::review_chain(ctx, branch.as_ref())?
@@ -961,6 +964,24 @@ pub struct ForgeReviewMessage {
     pub body: String,
 }
 
+/// Join the `-m` values and the content of `-F` with blank lines, the file last.
+///
+/// Returns `None` if there are neither.
+pub fn join_review_message(mut message: Vec<String>, file: Option<String>) -> Option<String> {
+    if let Some(file) = file {
+        // A file that starts with the title from `-m` is the whole message already.
+        let mut lines = file.trim_start().lines().map(str::trim);
+        if let [title] = &message[..]
+            && lines.next() == Some(title.trim())
+            && lines.next().unwrap_or_default().is_empty()
+        {
+            message.clear();
+        }
+        message.push(file);
+    }
+    (!message.is_empty()).then(|| message.join("\n\n"))
+}
+
 /// Split `content` into a title, its first line, and a body. Return `None` if the first line is blank,
 /// which is how the review editor's user aborts.
 pub fn parse_review_message(content: &str) -> Option<ForgeReviewMessage> {
@@ -988,7 +1009,7 @@ async fn publish_review_for_branch(
     draft: bool,
     message: Option<&ForgeReviewMessage>,
     out: &mut OutputChannel,
-) -> anyhow::Result<PublishReviewResult> {
+) -> CliResult<PublishReviewResult> {
     let branch_name = branch.name.as_str();
     let existing_reviews = review_map.get(branch_name);
     if let Some(reviews) = existing_reviews
@@ -1034,7 +1055,7 @@ async fn publish_review_for_branch(
         get_pr_title_and_body_from_editor(ctx, commit.as_ref(), branch_name)?
     };
 
-    but_api::legacy::forge::publish_review_only(
+    let review = but_api::legacy::forge::publish_review_only(
         ctx.to_sync(),
         branch.reference.clone(),
         but_forge::CreateForgeReviewParams {
@@ -1046,7 +1067,13 @@ async fn publish_review_for_branch(
         },
     )
     .await
-    .map(|review| PublishReviewResult::Published(Box::new(review)))
+    .map_err(|err| match CliError::from(err) {
+        CliError::BadInput(refusal) if !refusal.has_hint() => refusal
+            .hint("The branch is pushed already. Fix that, then retry")
+            .into(),
+        err => err,
+    })?;
+    Ok(PublishReviewResult::Published(Box::new(review)))
 }
 
 /// Get the default commit for the branch, if it has exactly one commit.
@@ -1602,6 +1629,36 @@ mod tests {
         let msg = parse_review_message("Title\n\n\n\nBody starts here").unwrap();
         assert_eq!(msg.title, "Title");
         assert_eq!(msg.body, "Body starts here");
+    }
+
+    #[test]
+    fn joined_review_message_appends_the_file() {
+        let join = |message: &[&str], file: Option<&str>| {
+            join_review_message(
+                message.iter().map(ToString::to_string).collect(),
+                file.map(Into::into),
+            )
+        };
+        assert_eq!(
+            join(&[], None),
+            None,
+            "there is no message without -m or -F"
+        );
+        assert_eq!(
+            join(&["Title", "One"], Some("Two")).as_deref(),
+            Some("Title\n\nOne\n\nTwo"),
+            "the file comes after every -m"
+        );
+        assert_eq!(
+            join(&["Title"], Some("\nTitle\n\nBody")).as_deref(),
+            Some("\nTitle\n\nBody"),
+            "the file already has the title"
+        );
+        assert_eq!(
+            join(&["Title"], Some("Title\n-----\nBody")).as_deref(),
+            Some("Title\n\nTitle\n-----\nBody"),
+            "a heading that repeats the title belongs to the description"
+        );
     }
 
     #[test]

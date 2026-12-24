@@ -244,6 +244,9 @@ pub struct AppView {
     resizing: Option<Task<()>>,
     /// The navigator out over the detail while it's closed.
     peek: Peek,
+    /// Where the pointer was as the navigator was hidden, until it moves off: the layout
+    /// control's glyph lands under it, which isn't the pointer coming to rest on it.
+    hidden_at: Option<Point<Pixels>>,
     /// Where a commit or an amend being placed was started from, and the changes selected for
     /// it, so Esc goes back there, as it does from a move, which leaves the selection alone.
     placing_from: Option<(Selection, Selection)>,
@@ -292,6 +295,9 @@ const PEEK_SHADOW: f32 = 16.;
 /// How long the pointer can stray past the navigator out over the detail before it goes back,
 /// so overshooting its edge a little leaves it out.
 const PEEK_GRACE: Duration = Duration::from_millis(300);
+/// How far the pointer goes from where it hid the navigator before resting on the layout
+/// control's glyph brings it out: the glyph's button's width.
+const HIDDEN_AT_REACH: f32 = 28.;
 
 /// The closed navigator out over the detail, as the pointer at the window's left edge brings
 /// it, until the pointer strays from it, or as ⌘1 brings it, until the keys leave it.
@@ -726,6 +732,7 @@ impl AppView {
             narrowing: None,
             resizing: None,
             peek: Peek::default(),
+            hidden_at: None,
             placing_from: None,
             palette: None,
             previewed_scheme: None,
@@ -1744,6 +1751,11 @@ impl AppView {
         self.navigator_shown() || self.strip_is_navigator()
     }
 
+    /// Whether the uncommitted changes' composer is on screen, folded or open.
+    fn composer_in_sight(&self, cx: &App) -> bool {
+        self.detail_open && self.detail.read(cx).shows_footer(cx)
+    }
+
     /// Whether the keys are on the navigator's tabs.
     pub(crate) fn strip_has_keys(&self, window: &Window, cx: &App) -> bool {
         self.tabs.read(cx).focus_handle().is_focused(window)
@@ -2053,12 +2065,12 @@ impl AppView {
         self.navigator_open || self.peek.open
     }
 
-    /// Place a commit of the uncommitted changes of the selection's checkout with the keys,
-    /// from the selection: the navigator steps through where it can go, and the composer shows
-    /// what goes in and the message. While one's being placed, as Return does there. With the
-    /// navigator out of sight, only the status bar says where it goes, the composer stays
-    /// closed and what's shown stays as it is: Return, or this again, commits it all there
-    /// without a message.
+    /// Commit the uncommitted changes of the selection's checkout, from the selection: the
+    /// composer opens with the keys in its message, and Escape gives them to the navigator, to
+    /// step through where it can go. While one's being placed, as Return does there. With the
+    /// navigator out of sight, the composer picks the branch itself. From a page without one,
+    /// what's shown stays as it is and the navigator comes out to place it: Return, or this
+    /// again, commits it all there without a message.
     fn start_commit(&mut self, _: &StartCommit, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(moving) = (self.store.read(cx).moving.clone()).filter(|m| m.op == Op::Commit) {
             // From the composer, with its message, written first; without it, as where the
@@ -2066,6 +2078,10 @@ impl AppView {
             // made.
             if self.detail.read(cx).composing() {
                 return (self.detail).update(cx, |detail, cx| detail.commit_here(window, cx));
+            }
+            // With the composer there to open, its message is asked for first.
+            if self.composer_in_sight(cx) {
+                return (self.detail).update(cx, |detail, cx| detail.focus_message(window, cx));
             }
             (self.detail).update(cx, |detail, cx| detail.commit_now(moving, cx));
             if self.peek.committing && self.store.read(cx).moving.is_none() {
@@ -2135,6 +2151,10 @@ impl AppView {
             true => navigator.amend_start(&project, &selection, cx),
             false => navigator.commit_start(&project, &selection, cx),
         });
+        // The composer picks the branch itself, so the hidden navigator stays hidden.
+        if !shown && !amend && selection == checkout && self.composer_in_sight(cx) {
+            return (self.detail).update(cx, |detail, cx| detail.focus_message(window, cx));
+        }
         // The hidden navigator comes out over the detail to place it in, as ⌘1 brings it,
         // what's shown staying as it is, without the composer. An amend starts from the
         // changes' row, as what's squashed is selected.
@@ -2175,6 +2195,11 @@ impl AppView {
         if amend && !placing && opens {
             self.detail
                 .update(cx, |detail, cx| detail.leave_composer(window, cx));
+        }
+        // An amend's message is its commit's, which is chosen first.
+        if !amend {
+            self.detail
+                .update(cx, |detail, cx| detail.focus_message(window, cx));
         }
     }
 
@@ -2540,6 +2565,9 @@ impl AppView {
         } else if navigator_open != self.navigator_open {
             self.navigator_slide.start(navigator_open, cx);
         }
+        if navigator_open != self.navigator_open {
+            self.hidden_at = (!navigator_open).then(|| window.mouse_position());
+        }
         self.navigator_open = navigator_open;
         if !navigator_open && self.column_has_keys(window, cx) {
             self.focus_past_navigator(window, cx);
@@ -2676,6 +2704,9 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<AppView>,
     ) {
+        // Further than the glyph is wide, so it's off it from wherever on it was clicked.
+        let off = Theme::get(cx).scaled(HIDDEN_AT_REACH);
+        (self.hidden_at).take_if(|from| (window.mouse_position() - *from).magnitude() > off.into());
         let now = clock::now();
         if self.navigator_open || self.navigator_slide.closing(now) {
             return;
@@ -2704,11 +2735,11 @@ impl AppView {
 
     /// Bring the closed navigator out over the detail as the pointer rests on the layout
     /// control's glyph in the location bar, as at the window's left edge, unless it's out or
-    /// coming back already.
+    /// coming back already, or the pointer hasn't moved off since hiding it.
     pub(crate) fn peek_from_glyph(&mut self, cx: &mut Context<AppView>) {
         let now = clock::now();
         let showing = self.navigator_open || self.navigator_slide.closing(now) || self.peek.open;
-        if showing || self.navigator_on_top || self.covered() {
+        if showing || self.hidden_at.is_some() || self.navigator_on_top || self.covered() {
             return;
         }
         self.open_peek(cx);
@@ -2896,6 +2927,11 @@ impl AppView {
         // The detail draws the card under it; a terminal's edge is drawn over it here. Alone,
         // it has no card: the page fills the room.
         let flush = self.detail.read(cx).flush(cx);
+        // Alone, an edge follows the pane the page fills, square, rather than a card.
+        let edged = |edge: Div| match flush {
+            true => edge.inset_0().rounded_none(),
+            false => edge,
+        };
         let home = placed(home)
             .when_some(close_home, |el, close| {
                 el.on_action(move |_: &CloseWindow, window, cx| close(window, cx))
@@ -2904,11 +2940,11 @@ impl AppView {
                 true => el.child(div().absolute().inset_0().child(page).children(home_bar)),
                 false => el
                     .child(tile_content().child(page).children(home_bar))
-                    .children(crate::ui::tile_corners(theme))
-                    .children(self.tile_edge(&Tile::Home, window, theme, cx)),
+                    .children(crate::ui::tile_corners(theme)),
             })
+            .children(self.tile_edge(&Tile::Home, window, theme, cx).map(edged))
             .when(self.shown_terminal(cx).is_some(), |el| {
-                el.child(self.paste_outline(theme))
+                el.child(edged(self.paste_outline(theme)))
             });
         // Dragged by its bar or zoomed, over the others, as the detail draws its card and page.
         let home = match lifted == Some(Tile::Home) {
@@ -5165,7 +5201,7 @@ pub(crate) fn tile_label(store: &Store, row: &RowKey) -> (Icon, SharedString) {
             (Icon::Repo, name.unwrap_or_default().into())
         }
         Selection::Checkout(_, checkout) => (Icon::FolderCopy, worktree(checkout)),
-        Selection::Uncommitted(..) => (Icon::FolderCopy, "Uncommitted changes".into()),
+        Selection::Uncommitted(..) => (Icon::DiffCopy, "Uncommitted changes".into()),
         Selection::Section(..) | Selection::Mesh(..) => (Icon::FolderCopy, "Worktrees".into()),
     }
 }
@@ -6183,7 +6219,7 @@ impl Render for AppView {
             .children(self.render_modal(cx).map(overlay))
             // Above a modal: Git can ask for credentials while one is open.
             .children(self.render_prompt(window, cx).map(overlay))
-            .children(self.render_palette(cx).map(overlay))
+            .children(self.render_palette(window, cx))
             // Above what dims the window, so their buttons take clicks rather than close it.
             .child(overlay(self.render_toasts(cx)))
             .children(self.render_menu(window, cx))

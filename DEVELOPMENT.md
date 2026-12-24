@@ -26,6 +26,7 @@ you right. Let's get started.
 - [Design](#design)
 - [Contributing](#contributing)
 - [Some Other Random Notes](#some-other-random-notes)
+  - [Dependency licenses](#dependency-licenses)
   - [Icon generation](#icon-generation)
   - [Release](#release)
   - [Versioning](#versioning)
@@ -418,6 +419,10 @@ Most of this is for internal GitButler use, but maybe everyone else will find
 it interesting too.
 
 ---
+
+### Dependency licenses
+
+To list the licenses of our Rust dependencies, install [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) and run `cargo deny list`.
 
 ### Icon generation
 

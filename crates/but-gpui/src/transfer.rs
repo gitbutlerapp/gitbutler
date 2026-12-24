@@ -852,17 +852,22 @@ impl Move {
 
     /// What Return does where it's at, as the TUI says it while squashing.
     pub fn verb(&self, store: &Store) -> &'static str {
+        // Once there's a message, Return commits; till then it goes to writing one.
+        match self.op == Op::Commit && self.describe(store).is_empty() {
+            true => "write the message",
+            false => self.landing_verb(store),
+        }
+    }
+
+    /// What landing it where it's at does.
+    pub fn landing_verb(&self, store: &Store) -> &'static str {
         match (self.op, self.squashed(store)) {
             (Op::Move, _) => "move here",
             (Op::CherryPick, _) => "cherry-pick here",
-            // Once there's a message, Return commits; till then it goes to writing one.
-            (Op::Commit, _) => match (self.describe(store).is_empty(), self.commit_fit(store)) {
-                (true, _) => "write the message",
-                (false, Some(fit)) if fit.restack.is_some() => "restack and commit",
-                (false, Some(fit)) if fit.conflicts == backend::Conflicts::Keep => {
-                    "commit with conflicts"
-                }
-                (false, _) => "commit",
+            (Op::Commit, _) => match self.commit_fit(store) {
+                Some(fit) if fit.restack.is_some() => "restack and commit",
+                Some(fit) if fit.conflicts == backend::Conflicts::Keep => "commit with conflicts",
+                _ => "commit",
             },
             (Op::Squash(_), Some(Transfer::Amend { fit: Some(fit), .. }))
                 if fit.restack.is_some() =>

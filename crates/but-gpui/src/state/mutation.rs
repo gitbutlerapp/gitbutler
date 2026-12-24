@@ -1083,28 +1083,20 @@ impl Store {
                 // A push can open or move a pull request's checks, and the branches below
                 // may have gone up before the one refused.
                 store.refresh_forge(&pushed);
-                let reason = match outcome {
-                    Err(reason) => reason,
-                    Ok(sync_failed) => {
-                        store.pushed(&pushed);
-                        store.snack(store.card_title(&pushed, format!("Pushed {all}")), cx);
-                        if let Some(message) = sync_failed {
-                            let title = format!(
-                                "Pushed {name}{}, but the stack's pull requests weren't updated",
-                                store.in_project(&pushed)
-                            );
-                            store.error(title, message, cx);
-                        }
-                        return;
+                if let Ok(sync_failed) = outcome {
+                    store.pushed(&pushed);
+                    store.snack(store.card_title(&pushed, format!("Pushed {all}")), cx);
+                    if let Some(message) = sync_failed {
+                        let title = format!(
+                            "Pushed {name}{}, but the stack's pull requests weren't updated",
+                            store.in_project(&pushed)
+                        );
+                        store.error(title, message, cx);
                     }
-                };
-                let title = store.card_title(&pushed, format!("{name} wasn't pushed"));
-                if !reason.is_empty() {
-                    // Forcing past a protected branch or a push rule won't help.
-                    return store.error(title, format!("The remote refused it: {reason}"), cx);
+                    return;
                 }
                 store.error_with_retry(
-                    title,
+                    store.card_title(&pushed, format!("{name} wasn't pushed")),
                     "Someone pushed since the last fetch, and pushing would drop their commits. \
                      Fetch to see them, or push anyway.",
                     "Push anyway",
@@ -1199,12 +1191,11 @@ impl Store {
                     Err(err) => {
                         // The branches may have gone up before the forge said no.
                         store.pushed(&published);
-                        let failed = match backend::upstream::push_refusal(&err).as_deref() {
-                            None => backend::failure_detail(&err),
-                            Some("") => "Someone pushed to the branch since the last fetch, and \
-                                         pushing would drop their commits. Fetch to see them."
+                        let failed = match backend::upstream::remote_moved(&err) {
+                            false => backend::failure_detail(&err),
+                            true => "Someone pushed to the branch since the last fetch, and \
+                                     pushing would drop their commits. Fetch to see them."
                                 .to_owned(),
-                            Some(said) => format!("The remote refused the push: {said}"),
                         };
                         let said = "Couldn't create the pull request".to_owned();
                         let said = store.card_title(&published, said);
@@ -1660,6 +1651,7 @@ impl Store {
         }
         let beside = kind.beside();
         let remote_only = kind.remote_only();
+        let pushes = matches!(kind, OpKind::Push(_));
         let Label {
             name,
             text: label,
@@ -1850,6 +1842,10 @@ impl Store {
                         }
                     }
                     Err(err) => {
+                        // The branches below may have gone up before the one refused.
+                        if pushes {
+                            store.refresh_forge(&project);
+                        }
                         let first_card = store.next_toast;
                         // It made nothing, so a branch's stand-in goes, and the selection
                         // back from it, before the reload says so.

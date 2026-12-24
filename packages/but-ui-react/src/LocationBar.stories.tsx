@@ -46,12 +46,11 @@ const Trail: FC<{ below?: Array<Crumb> }> = ({ below = [] }) => {
 	);
 };
 
-/** Its glyph shows the panes that are open: both, or the preview alone once the sidebar is folded
- * away. */
+/** Its glyph is the sidebar's, the line cut short once it's folded away. */
 const SidebarToggle: FC<{ hidden?: boolean }> = ({ hidden = false }) => (
 	<Tooltip content="Toggle sidebar" kbd=".">
 		<Button variant="ghost" iconOnly aria-label="Toggle sidebar" aria-pressed={!hidden}>
-			<Icon name={hidden ? "preview-pane" : "sidebar-preview-pane"} />
+			<Icon name={hidden ? "sidebar-hidden" : "sidebar"} />
 		</Button>
 	</Tooltip>
 );

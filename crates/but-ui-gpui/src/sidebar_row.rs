@@ -972,12 +972,12 @@ pub fn item_name(text: impl Into<SharedString>) -> Div {
 
 /// A card's one quiet line where its rows would be, as but-ui-react's `EmptyItem`: "Nothing
 /// applied" under a repository's heading. A row's height, its words where a glyph would start,
-/// in 13px body text and the muted ink, and nothing to press.
+/// in 13px body text and the subtle ink, and nothing to press.
 pub fn empty_item(text: impl Into<SharedString>, theme: &Theme) -> Div {
     h_flex()
         .h(dp(theme.sizes.control))
         .pl(dp(7.))
-        .text_color(theme.muted_foreground)
+        .text_color(theme.subtle_foreground)
         .child(div().min_w_0().truncate().text_13().child(text.into()))
 }
 
@@ -1176,7 +1176,7 @@ pub fn uncommitted_item(
         _ => MetaCountType::Uncommitted,
     };
     sidebar_row(id)
-        .icon(Icon::FileCopy, theme)
+        .icon(Icon::DiffCopy, theme)
         .name("Uncommitted changes")
         .count(kind, Some(count.to_string().into()), tip)
 }
@@ -1367,7 +1367,7 @@ pub fn terminal_item(
                 .truncate()
                 .text_13()
                 .child(SharedString::from(format!("/ {place}"))),
-            Ink::Muted,
+            Ink::Subtle,
         ),
         None => row,
     }

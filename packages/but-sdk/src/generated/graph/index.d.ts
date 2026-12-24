@@ -316,11 +316,11 @@ export type BranchIntegrationStrategy = "pullRebase" | "merge" | "pickRemote" | 
 export type BranchLandKind = {
   type: "alreadyIntegrated";
 } | {
+  type: "updated";
   /** The commit the target now points at. */
   newTargetOid: string;
   /** The commit the target pointed at before landing. */
   prevTargetOid: string;
-  type: "updated";
 };
 
 /** JSON transport type returned by [`branch_land`](super::branch_land). */
@@ -1668,9 +1668,9 @@ export type IntegrationDivergenceDisplay = {
 export type IntegrationDivergenceTargetRelation = {
   kind: "notIntegrated";
 } | {
+  kind: "historicallyIntegrated";
   /** The target branch commit that establishes the relation. */
   targetCommitId: HexHashString;
-  kind: "historicallyIntegrated";
 };
 
 /** JSON transport type describing an interactive branch integration plan. */
@@ -1685,19 +1685,19 @@ export type InteractiveIntegration = {
 
 /** JSON transport type for a branch integration step. */
 export type InteractiveIntegrationStep = {
+  kind: "pick";
   /** The local commit to keep in the rewritten branch. */
   commitId: HexHashString;
-  kind: "pick";
 } | {
+  kind: "squash";
   /** The ordered commits to squash together. */
   commits: Array<HexHashString>;
   /** Optional replacement message for the squash commit. */
   message: string | null;
-  kind: "squash";
 } | {
+  kind: "merge";
   /** The commit whose change range should be merged. */
   commitId: HexHashString;
-  kind: "merge";
 };
 
 /** Line statistics obtained from diffing the blobs of one or more [TreeChange](crate::TreeChange). */
@@ -2292,8 +2292,8 @@ export type ReviewSyncOutcome = {
 } | {
   status: "succeeded";
 } | {
-  message: string;
   status: "failed";
+  message: string;
 };
 
 /** Information about the project's review template. */

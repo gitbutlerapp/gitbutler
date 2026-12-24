@@ -873,22 +873,22 @@ pub(super) fn push(
             ),
         )
         .map_err(|err| {
-            let root = err.root_cause().to_string();
-            if let Some(output) = root.strip_prefix("pre-push hook failed: ") {
+            use but_workspace::legacy::push::{PrePushHookFailed, is_remote_rejection};
+            if let Some(PrePushHookFailed(output)) = err.downcast_ref() {
                 let output = super::ops::hook_output(output);
                 return anyhow::anyhow!("The pre-push hook refused the push:\n{output}")
                     .context(but_error::Code::PreconditionFailed);
+            }
+            // The code goes on top, for what names an error without quoting the remote.
+            if is_remote_rejection(&err) {
+                return err.context(but_error::Code::PreconditionFailed);
             }
             if err.downcast_ref::<but_error::Code>() != Some(&but_error::Code::GitNonFastForward) {
                 return remote_failure(err);
             }
             tracing::warn!(?err, "push rejected");
-            anyhow::anyhow!(match force {
-                // Forced, it's the remote that won't rewrite it.
-                true => "The remote refused the force push, as it does for a protected branch.",
-                false => "The remote has commits this branch doesn't. Fetch, then pull them in.",
-            })
-            .context(but_error::Code::PreconditionFailed)
+            anyhow::anyhow!("The remote has commits this branch doesn't. Fetch, then pull them in.")
+                .context(but_error::Code::PreconditionFailed)
         })?;
     let (short, full) = (short_ref(ref_name), ref_name.to_string());
     let remote = (outcome.push.branch_to_remote.into_iter())
@@ -898,7 +898,7 @@ pub(super) fn push(
 }
 
 /// Push `ref_name` as [`push()`] does. Done is why updating the stack's pull requests failed,
-/// if it did, or what [`push_refusal()`] makes of a refused push.
+/// if it did, or that the remote moved, which pushing without `protect` overrides.
 pub struct Push {
     pub ref_name: super::FullName,
     pub protect: bool,
@@ -906,10 +906,14 @@ pub struct Push {
     pub run_hooks: bool,
 }
 
-impl Intent for Push {
-    type Done = Result<Option<String>, String>;
+/// Someone pushed since the last fetch, so force push protection stopped a push that would drop
+/// their commits.
+pub struct RemoteMoved;
 
-    fn apply(self, run: &mut Run) -> Result<Result<Option<String>, String>> {
+impl Intent for Push {
+    type Done = Result<Option<String>, RemoteMoved>;
+
+    fn apply(self, run: &mut Run) -> Result<Result<Option<String>, RemoteMoved>> {
         let Self {
             ref_name,
             protect,
@@ -918,7 +922,8 @@ impl Intent for Push {
         } = self;
         match push(run.path(), &ref_name, protect, drops.as_deref(), run_hooks) {
             Ok((_, sync_failed)) => Ok(Ok(sync_failed)),
-            Err(err) => push_refusal(&err).map(Err).ok_or(err),
+            Err(err) if remote_moved(&err) => Ok(Err(RemoteMoved)),
+            Err(err) => Err(err),
         }
     }
 
@@ -970,19 +975,14 @@ fn pushed_with<'a>(
     but_workspace::legacy::push::branch_and_ancestor_segments(info, branch).into_values()
 }
 
-/// When `err` is force push protection stopping a push, what the remote itself said, if
-/// anything: Git counts any refused force push as that, a protected branch's too.
-pub fn push_refusal(err: &anyhow::Error) -> Option<String> {
-    if err.downcast_ref::<but_error::Code>() != Some(&but_error::Code::GitForcePushProtection) {
-        return None;
+/// Whether `err` is force push protection stopping a push, as [`RemoteMoved`] says.
+pub fn remote_moved(err: &anyhow::Error) -> bool {
+    let moved =
+        err.downcast_ref::<but_error::Code>() == Some(&but_error::Code::GitForcePushProtection);
+    if moved {
+        tracing::warn!(?err, "push refused");
     }
-    tracing::warn!(?err, "push refused");
-    let text = format!("{err:#}");
-    let said: Vec<&str> = (text.lines().map(str::trim))
-        .filter_map(|line| line.strip_prefix("remote:").map(str::trim))
-        .filter(|line| !line.is_empty())
-        .collect();
-    Some(said.join("\n"))
+    moved
 }
 
 /// `err` marked as not a fault here when Git couldn't reach the remote or the remote turned it
@@ -1016,8 +1016,7 @@ pub(super) fn remote_failure(err: anyhow::Error) -> anyhow::Error {
             fix,
         ));
     }
-    let remote = (text.lines().map(str::trim))
-        .any(|line| line.starts_with("remote:") || line.starts_with("! [remote rejected]"))
+    let remote = (text.lines()).any(|line| line.trim().starts_with("remote:"))
         || text.contains("Could not read from remote repository")
         || text.contains("unable to access '")
         || text.contains("RPC failed")
@@ -1441,7 +1440,7 @@ fn marked(checkouts: &[but_rebase::graph_rebase::ConflictedCheckout]) -> Vec<sup
 pub(super) mod tests {
     use super::{
         ACTIVITY_DAYS, DAY, Update, UpdateOutcome, UpdateScope, day_of, day_start, overview,
-        push_refusal, pushed_with, remote_failure,
+        pushed_with, remote_failure,
     };
     use crate::backend::branches::ApplyBranch;
     use crate::backend::model::build::full;
@@ -2288,37 +2287,6 @@ refs/heads/wt
             None,
             "a failure nothing here explains stays one to report"
         );
-    }
-
-    #[test]
-    fn a_refused_push_keeps_only_what_the_remote_said() {
-        use but_error::Code;
-        let refused = |stderr: &str| {
-            anyhow::anyhow!("git command exited with non-zero exit code 1:\n\nSTDERR:\n{stderr}")
-                .context(Code::GitForcePushProtection)
-        };
-        let protected = refused(
-            "remote: error: GH006: Protected branch update failed for refs/heads/main.\n\
-             remote: \n ! [remote rejected] main -> main (protected branch hook declined)",
-        );
-        assert_eq!(
-            push_refusal(&protected).as_deref(),
-            Some("error: GH006: Protected branch update failed for refs/heads/main."),
-            "the remote's own words, blank lines dropped"
-        );
-        assert_eq!(
-            push_refusal(&remote_failure(protected)).as_deref(),
-            Some("error: GH006: Protected branch update failed for refs/heads/main."),
-            "a refusal that says what it is keeps that past the remote's other failures"
-        );
-        let stale = refused(" ! [rejected] main -> main (stale info)");
-        assert_eq!(
-            push_refusal(&stale).as_deref(),
-            Some(""),
-            "nothing from the remote: someone pushed since the last fetch"
-        );
-        let other = anyhow::anyhow!("failed to connect");
-        assert_eq!(push_refusal(&other), None, "not protection at all");
     }
 
     #[test]

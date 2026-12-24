@@ -263,14 +263,15 @@ impl Navigator {
     /// Which row a reveal goes to in the card: where what's moving lands, else the selection.
     fn card_reveal(&self, cx: &App) -> Option<usize> {
         let store = self.store.read(cx);
-        let selection = store.selection.as_ref()?;
+        let selection = store.selected_row()?;
         (self
             .built
             .rows
             .iter()
             .position(|row| shows_where_it_lands(store, row)))
         .or_else(|| {
-            (self.built.rows.iter()).position(|row| matches!(row, Row::Item(it) if it == selection))
+            (self.built.rows.iter())
+                .position(|row| matches!(row, Row::Item(it) if *it == selection))
         })
     }
 
@@ -545,7 +546,7 @@ impl Navigator {
         self.built.moving = moving;
         // The bar goes with the rows that made it a stop, or once something moves.
         if self.off_row == Some(OffRow::DrawerBar)
-            && !(self.drawer_toggles(cx) && self.store.read(cx).moving.is_none())
+            && !(self.drawer_bar_stops(cx) && self.store.read(cx).moving.is_none())
         {
             self.off_row = None;
         }

@@ -108,9 +108,9 @@ const LIST_TOP: f32 = 0.;
 /// from past its bottom, so it's drawn though the rows moved since.
 const ABOVE_LAST_LISTED: usize = 2;
 
-/// How tall the bar of a card at the navigator's foot is, the drawer's level with the commit
-/// footer beside it, and the space under the drawer's rows.
-pub(super) const CARD_BAR_HEIGHT: f32 = crate::detail::FOOTER_HEIGHT;
+/// How tall the bar of a card at the navigator's foot is, and the space under the
+/// drawer's rows.
+pub(super) const CARD_BAR_HEIGHT: f32 = 33.;
 
 /// How far that bar sits in from its card's edges, as a row from a card's.
 pub(super) const CARD_BAR_INSET: f32 = 3.;
@@ -1906,7 +1906,7 @@ impl Navigator {
             return false;
         };
         let store = self.store.read(cx);
-        let shown = (self.scoped_selection.clone()).unwrap_or_else(|| store.selection.clone());
+        let shown = (self.scoped_selection.clone()).unwrap_or_else(|| store.selected_row());
         let lit = shown.as_ref() == Some(item)
             || matches!(item, Selection::Commit(project, id) if store.is_picked(project, *id));
         lit && moving::mark(store, item).is_none()
@@ -2851,20 +2851,36 @@ impl Navigator {
     ) -> Option<Selection> {
         match self.keys.on_head_of(list) {
             true => None,
-            false => self.store.read(cx).selection.clone(),
+            false => self.store.read(cx).selected_row(),
         }
     }
 
-    /// Note the card the selection's in while the navigator has the keys, but in its filter,
-    /// among the cards or in the drawer, for its rows to edge it as the tile with the keys is.
+    /// Whether the list is outlined as what has the keys: not while its filter or the drawer's
+    /// bar has them, which show it themselves.
+    fn outlined(&self, cx: &App) -> bool {
+        self.store.read(cx).prefs.shows(Part::FocusOutline) && self.keys.on_row_of(&self.list())
+    }
+
+    /// Note the card the selection's in while the navigator is [`Self::outlined`], among the
+    /// cards or in the drawer, for its rows to edge it as the tile with the keys is.
     fn find_focused_card(&self, cx: &App) {
-        let store = self.store.read(cx);
-        let keys = store.prefs.shows(Part::FocusOutline) && self.keys.on_row_of(&self.list());
-        let selection = store.selection.as_ref().filter(|_| keys);
+        let selection = (self.store.read(cx).selected_row()).filter(|_| self.outlined(cx));
         *self.built.focused_card.borrow_mut() =
-            selection.and_then(|s| card_of(&self.built.rows, s));
+            (selection.as_ref()).and_then(|s| card_of(&self.built.rows, s));
         *self.built.focused_drawer_card.borrow_mut() =
-            selection.and_then(|s| card_of(&self.built.drawer.rows, s));
+            (selection.as_ref()).and_then(|s| card_of(&self.built.drawer.rows, s));
+    }
+
+    /// The line over the edge of the list while no card in it can be edged for the keys, as
+    /// when the filter hides the selection.
+    fn list_edge(&self, theme: &Theme, cx: &App) -> Option<Div> {
+        let card = self.built.focused_card.borrow().is_some()
+            || self.built.focused_drawer_card.borrow().is_some();
+        (self.outlined(cx) && !card).then(|| {
+            (div().absolute().inset_0().top(dp(HEADER_HEIGHT)))
+                .border_1()
+                .border_color(theme.focus_edge())
+        })
     }
 
     /// How far row `ix` is drawn from where it's laid out in this frame: as far as a reorder
@@ -5000,6 +5016,7 @@ impl Render for Navigator {
         let moving = store.moving.is_some();
         let squashing =
             (store.moving.as_ref()).is_some_and(|moving| matches!(moving.op, Op::Squash(_)));
+        self.find_focused_card(cx);
 
         v_flex()
             .id("navigator")
@@ -5049,7 +5066,6 @@ impl Render for Navigator {
                 if empty {
                     el
                 } else if self.built.rows.is_empty() {
-                    self.find_focused_card(cx);
                     el.child(self.drawer(&theme, cx))
                 } else {
                     let rows = list(
@@ -5059,7 +5075,6 @@ impl Render for Navigator {
                     .size_full()
                     .pt(dp(LIST_TOP));
                     self.fit_footer(window, cx);
-                    self.find_focused_card(cx);
                     let scroll = Scroll::List(self.list.clone());
                     el.child(
                         // Its thumb in the middle of the room beside the cards, there only while
@@ -5077,6 +5092,7 @@ impl Render for Navigator {
                     )
                 }
             })
+            .children(self.list_edge(&theme, cx))
             .children(self.travelling(cx))
         // A card out over the detail goes back once the pointer leaves it, so it's resized
         // only beside the detail, once it's all there.

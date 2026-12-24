@@ -285,6 +285,15 @@ pub fn remote_failure_reason(err: &anyhow::Error) -> Option<&str> {
     }
 }
 
+/// Whether `err` is a push that the remote itself turned down. The [`but_error::Context`] above it
+/// says what the remote reported.
+pub fn is_remote_rejection(err: &anyhow::Error) -> bool {
+    matches!(
+        err.downcast_ref::<GitError>(),
+        Some(crate::Error::RemoteRejected(_))
+    )
+}
+
 /// Pick the message the app shows for a `NeedsAuthorization` failure based on the raw askpass
 /// prompt. Without this, the user sees the prompt Git wanted answered
 /// (e.g. `Username for 'https://github.com': `) with no hint at the actual problem: nothing could
@@ -375,6 +384,11 @@ where
                     Ok(String::new())
                 }
                 crate::Error::NonFastForward(_) => Err(err).context(Code::GitNonFastForward),
+                crate::Error::RemoteRejected(_) => {
+                    let refusal = but_error::Context::new(err.to_string())
+                        .with_code(Code::PreconditionFailed);
+                    Err(err).context(refusal)
+                }
                 _ => Err(map_needs_authorization(err)),
             },
         }

@@ -402,8 +402,9 @@ pub struct HeaderDecor {
 pub struct LineDecor {
     /// Dims a line left out of the next commit.
     pub excluded: bool,
-    /// Clicking the line's numbers puts it in the next commit or takes it out.
-    pub toggle: Option<OnToggle>,
+    /// Pressing the line's numbers, or dragging on over them, puts it in the next commit or
+    /// takes it out.
+    pub toggle: Option<OnPick>,
     /// Lets the pointer select the line's text.
     pub select: Option<LineSelect>,
     pub selected: Option<Range<usize>>,
@@ -418,8 +419,7 @@ pub struct LineDecor {
 pub struct Gutter {
     /// Picked by its number.
     pub picked: bool,
-    /// Pressing the number picks the line as the modifiers say; `true` while the pointer drags
-    /// on over the numbers from an earlier press.
+    /// Pressing the number picks the line as the modifiers say.
     pub pick: OnPick,
     /// A handle left of the number, shown while the pointer's on the line, that drags what it
     /// takes.
@@ -470,6 +470,8 @@ pub struct LineSelect {
 pub type OnLineDown = Rc<dyn Fn(usize, &MouseDownEvent, &mut Window, &mut App)>;
 pub type OnLineDrag = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 pub type OnToggle = Rc<dyn Fn(&mut Window, &mut App)>;
+/// A press on a line's number, with its modifiers; `true` while the pointer drags on over the
+/// numbers from an earlier press.
 pub type OnPick = Rc<dyn Fn(Modifiers, bool, &mut Window, &mut App)>;
 
 /// A line's row by its file, hunk and index in the hunk, as a number unique to each row
@@ -905,7 +907,7 @@ pub fn digit_width(theme: &Theme) -> f32 {
 }
 
 /// A line's number, in a column that fits `digits`, at least three, as on but.dev: with two
-/// digits' room on the left, where the bar goes, and one on the right. With `toggle`, a click
+/// digits' room on the left, where the bar goes, and one on the right. With `toggle`, a press
 /// on it puts the line in the next commit or takes it out. In the `last` row of a card, its
 /// ground and bar round to the curve inside the card's border, as GPUI clips to the card's
 /// bounds, not its rounded corners.
@@ -913,13 +915,14 @@ pub(super) fn number_cell(
     n: Option<u32>,
     digits: usize,
     look: &Look,
-    toggle: Option<OnToggle>,
+    toggle: Option<OnPick>,
     gutter: Option<Gutter>,
     last: bool,
     theme: &Theme,
 ) -> gpui::Div {
     let digit = digit_width(theme);
     let picked = gutter.as_ref().is_some_and(|gutter| gutter.picked);
+    let press = toggle.or_else(|| Some(gutter.as_ref()?.pick.clone()));
     let bar = match picked {
         true => Some(theme.primary_text.into()),
         false => look.bar,
@@ -941,33 +944,35 @@ pub(super) fn number_cell(
         .when(picked, |el| {
             el.bg(theme.highlight(Highlight::Picked)).semibold()
         })
-        .when_some(gutter, |el, Gutter { pick, grip, .. }| {
-            let drag = pick.clone();
+        .when_some(press, |el, press| {
+            let drag = press.clone();
             // The arrow over the line's I-beam, as over any control.
             el.cursor(CursorStyle::Arrow)
                 .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                     cx.stop_propagation();
-                    pick(event.modifiers, false, window, cx)
+                    press(event.modifiers, false, window, cx)
                 })
                 .on_mouse_move(move |event, window, cx| {
                     if event.pressed_button == Some(MouseButton::Left) {
                         drag(event.modifiers, true, window, cx)
                     }
                 })
-                .child(
-                    div()
-                        .absolute()
-                        .left(dp(4.))
-                        .top_0()
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        // Faded rather than hidden, so a press lands on it even before a
-                        // frame has drawn it under the pointer.
-                        .opacity(0.)
-                        .group_hover(LINE_GROUP, |style| style.opacity(1.))
-                        .child(grip),
-                )
+        })
+        .when_some(gutter, |el, Gutter { grip, .. }| {
+            el.child(
+                div()
+                    .absolute()
+                    .left(dp(4.))
+                    .top_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    // Faded rather than hidden, so a press lands on it even before a
+                    // frame has drawn it under the pointer.
+                    .opacity(0.)
+                    .group_hover(LINE_GROUP, |style| style.opacity(1.))
+                    .child(grip),
+            )
         })
         .when_some(bar, |el, bar| {
             // GPUI rounds a corner by at most half the bar's width, short of the card's
@@ -985,13 +990,6 @@ pub(super) fn number_cell(
                         false => shape.right_0().bg(bar),
                     }),
             )
-        })
-        .when_some(toggle, |el, toggle| {
-            el.cursor(CursorStyle::Arrow)
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    cx.stop_propagation();
-                    toggle(window, cx)
-                })
         })
         .child(n.map(|n| n.to_string()).unwrap_or_default())
 }
@@ -1255,6 +1253,45 @@ pub fn excerpt_as(lines: &[DiffLine], wrap: bool, split: bool, theme: &Theme) ->
         .children(rows)
 }
 
+/// Where in `text`, `line`'s, the pointer is, once the text has been laid out.
+fn pointed_at(text: &StyledText, line: &DiffLine) -> impl Fn(Point<Pixels>) -> usize + use<> {
+    let (layout, chars) = (text.layout().clone(), line.text.clone());
+    move |position| text_index(&layout, &chars, position)
+}
+
+/// `el`, a line or its side, with the pointer selecting its text, where `at` says it is in it.
+fn selectable<E: InteractiveElement + ParentElement>(
+    el: E,
+    LineSelect { down, drag, follow }: LineSelect,
+    at: impl Fn(Point<Pixels>) -> usize + 'static,
+) -> E {
+    let at = Rc::new(at);
+    let (at_down, at_drag, on_drag) = (at.clone(), at.clone(), drag.clone());
+    el.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+        down(at_down(event.position), event, window, cx)
+    })
+    .on_mouse_move(move |event, window, cx| {
+        if event.pressed_button == Some(MouseButton::Left) {
+            on_drag(at_drag(event.position), window, cx)
+        }
+    })
+    // Where the text is shows only once it's laid out, and a change while painting is
+    // dropped, so the selection moves as the next frame starts.
+    .children(follow.map(|follow| {
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                if (bounds.top()..bounds.bottom()).contains(&follow.y) {
+                    let (ix, drag) = (at(follow), drag.clone());
+                    window.on_next_frame(move |window, cx| drag(ix, window, cx));
+                }
+            },
+        )
+        .absolute()
+        .size_full()
+    }))
+}
+
 /// A line of the diff inside its file's card, numbered on the old side for a removal and the
 /// new for the rest. `place` is the line's file, hunk and index in the hunk, which tell rows
 /// apart.
@@ -1282,9 +1319,7 @@ pub fn line_row(
         LineKind::Added | LineKind::Context => line.new,
     };
     let text = line_text(line, look.emph, found, selected, theme);
-    // Where in the text the pointer is, once the text has been laid out.
-    let (text_layout, chars) = (text.layout().clone(), line.text.clone());
-    let at = move |position: Point<Pixels>| text_index(&text_layout, &chars, position);
+    let at = pointed_at(&text, line);
     line_card(("diff-line", id).into(), last, layout, theme)
         .role(Role::Label)
         .aria_label(SharedString::from(line.text.clone()))
@@ -1315,40 +1350,14 @@ pub fn line_row(
             el.relative().child(outline_box(edges, theme))
         })
         .when_some(select, |el, select| {
-            let (at_down, at_follow, drag) = (at.clone(), at.clone(), select.drag.clone());
-            el.cursor(CursorStyle::IBeam)
-                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                    (select.down)(at_down(event.position), event, window, cx)
-                })
-                .on_mouse_move(move |event, window, cx| {
-                    if event.pressed_button == Some(MouseButton::Left) {
-                        (select.drag)(at(event.position), window, cx)
-                    }
-                })
-                // Where the text is shows only once it's laid out, and a change while
-                // painting is dropped, so the selection moves as the next frame starts.
-                .when_some(select.follow, |el, follow| {
-                    el.child(
-                        canvas(
-                            |_, _, _| {},
-                            move |bounds, _, window, _| {
-                                if (bounds.top()..bounds.bottom()).contains(&follow.y) {
-                                    let (ix, drag) = (at_follow(follow), drag.clone());
-                                    window.on_next_frame(move |window, cx| drag(ix, window, cx));
-                                }
-                            },
-                        )
-                        .absolute()
-                        .size_full(),
-                    )
-                })
+            selectable(el.cursor(CursorStyle::IBeam), select, at)
         })
         .when(excluded, |el| el.opacity(0.45))
         .into_any_element()
 }
 
 /// An unchanged line of a file shown whole, from the file's new side, at `new`; split, on
-/// both sides, at `old` and `new`, where its text can't be selected.
+/// both sides, at `old` and `new`, each with its half of what the owner adds.
 pub fn context_row(
     line: &DiffLine,
     file: usize,
@@ -1356,26 +1365,21 @@ pub fn context_row(
     last: bool,
     theme: &Theme,
     layout: &Layout,
-    decor: LineDecor,
+    halves: [LineDecor; 2],
 ) -> AnyElement {
     // Apart from the hunks' lines, which number their hunk below 2^20.
     let place = (file, 0xfffff, new as usize);
     if layout.split {
         let sides = [Some((line, Some(old))), Some((line, Some(new)))];
-        // What Find matched shows on both sides, as the line is on both.
-        let half = |found| LineDecor {
-            found,
-            ..Default::default()
-        };
-        let halves = [half(decor.found.clone()), half(decor.found)];
         return pair_row(sides, halves, place, last, theme, layout);
     }
+    let [_, decor] = halves;
     line_row(line, place, last, theme, layout, decor)
 }
 
 /// A side-by-side row: a line from the old side on the left and one from the new on the
-/// right, each with its number on that side, and what the owner adds to it, though a side
-/// isn't selectable. `place` tells rows apart, as for [`line_row`].
+/// right, each with its number on that side, and what the owner adds to it. `place` tells rows
+/// apart, as for [`line_row`].
 pub fn pair_row(
     [left, right]: [Option<(&DiffLine, Option<u32>)>; 2],
     [left_half, right_half]: [LineDecor; 2],
@@ -1395,14 +1399,14 @@ pub fn pair_row(
             // Nothing on this side: a hatched gap the other side's lines line up against.
             // It stretches rather than taking `h_full`: a wrapped row sets only a minimum
             // height, so a share of its height comes to nothing.
-            return (div().flex_1().min_w_0().self_stretch()).bg(pattern_slash(
-                theme.border_subtle,
-                1.,
-                6.,
-            ));
+            // A selection passes over it, and a press on it starts one.
+            return (div().flex_1().min_w_0().self_stretch())
+                .bg(pattern_slash(theme.border_subtle, 1., 6.))
+                .when_some(half.select, |el, select| selectable(el, select, |_| 0));
         };
         let look = look(line.kind, layout.plain, theme);
-        let text = line_text(line, look.emph, half.found, None, theme);
+        let text = line_text(line, look.emph, half.found, half.selected, theme);
+        let at = pointed_at(&text, line);
         let outline = half.gutter.as_ref().and_then(|gutter| gutter.outline);
         h_flex()
             .group(LINE_GROUP)
@@ -1421,6 +1425,9 @@ pub fn pair_row(
                 theme,
             ))
             .child(text_cell((name, id).into(), text, wrap, sideways, theme))
+            .when_some(half.select, |el, select| {
+                selectable(el.cursor(CursorStyle::IBeam), select, at)
+            })
             .when(half.excluded, |el| el.opacity(0.45))
             .when_some(outline, |el, edges| el.child(outline_box(edges, theme)))
     };

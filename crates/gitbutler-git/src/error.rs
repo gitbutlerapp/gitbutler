@@ -34,4 +34,8 @@ pub enum Error<BE: std::error::Error + core::fmt::Debug + Send + Sync + 'static>
     /// contains commits the local side does not. Recoverable by re-fetching and retrying.
     #[error("the push was rejected because the remote branch has moved (non-fast-forward)")]
     NonFastForward(BE),
+    /// The remote itself turned a push down, with what it said. A hook or a branch rule can be
+    /// behind it, but so can a race with another push or a fault on the server.
+    #[error("The remote refused the push:\n{0}")]
+    RemoteRejected(String),
 }

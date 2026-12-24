@@ -136,8 +136,8 @@ origin plus half its pixel offset. `size W H` resizes the window.
 - `fclick` clicks as the click that brings the window in front, which on macOS does only that.
 - Prompts use GPUI's fallback renderer, which ignores Escape and Enter, so click their buttons.
   It clips long detail, which each prompt also prints as `PROMPT message | detail`.
-- Enter in the composer's commit title commits, and Tab goes to its body, where Enter adds a
-  line. A pull request's title goes on to its body on Enter, and ⌘↩ saves.
+- Enter or Tab in a message's title, a commit's or a pull request's, goes on to its body, where
+  Enter adds a line. ⌘↩ commits or saves from either.
 - The window starts shown, though macOS reports it hidden. `hide` and `show` steps set it, as
   covering the window and bringing it back would.
 
