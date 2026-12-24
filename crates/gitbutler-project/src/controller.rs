@@ -73,7 +73,7 @@ fn resolve_project_repo_by_discovery(
     normalize_project_repo(repo)
 }
 
-fn find_existing_project_by_git_dir(
+pub(crate) fn find_existing_project_by_git_dir(
     all_projects: &[Project],
     git_dir: &Path,
 ) -> Result<Option<Project>> {
@@ -254,9 +254,13 @@ impl Controller {
             ..Project::default_with_id(id)
         };
 
-        self.projects_storage
+        if let Some(existing_project) = self
+            .projects_storage
             .add(&project)
-            .context("failed to add project to storage")?;
+            .context("failed to add project to storage")?
+        {
+            return Ok(AddProjectOutcome::AlreadyExists(existing_project));
+        }
 
         // Create the repository-local GitButler storage directory for app data.
         match project.gb_dir() {
@@ -340,13 +344,28 @@ impl Controller {
         self.projects_storage.list()
     }
 
+    pub(crate) fn forget_deleted_temp_projects(&self) -> Result<()> {
+        let temp_dirs: Vec<_> = [std::env::temp_dir(), "/tmp".into()]
+            .iter()
+            // One that's missing may itself be on an unplugged drive.
+            .filter(|dir| dir.is_dir())
+            .filter_map(|dir| gix::path::realpath(dir).ok())
+            .collect();
+        self.projects_storage.forget(|project| {
+            project.git_dir_opt().is_some_and(|git_dir| {
+                temp_dirs.iter().any(|dir| git_dir.starts_with(dir))
+                    && matches!(git_dir.try_exists(), Ok(false))
+            })
+        })
+    }
+
     pub(crate) fn delete(&self, id: ProjectHandleOrLegacyProjectId) -> Result<()> {
         let Some(project) = self.projects_storage.try_get(id.clone())? else {
             return Ok(());
         };
 
         let project_id = project.id.clone();
-        self.projects_storage.purge(project_id.clone())?;
+        self.projects_storage.purge(&project_id)?;
 
         if let Err(error) = std::fs::remove_dir_all(self.project_metadata_dir(project_id))
             && error.kind() != std::io::ErrorKind::NotFound

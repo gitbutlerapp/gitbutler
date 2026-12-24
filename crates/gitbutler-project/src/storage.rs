@@ -1,15 +1,20 @@
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result};
+use but_core::sync::LockFile;
 use serde::Deserialize;
 
-use crate::{ApiProject, FetchResult, Project, ProjectHandleOrLegacyProjectId};
+use crate::{
+    ApiProject, FetchResult, Project, ProjectHandleOrLegacyProjectId,
+    controller::find_existing_project_by_git_dir,
+};
 
 const PROJECTS_FILE: &str = "projects.json";
 
 #[derive(Debug, Clone)]
 pub(crate) struct Storage {
     inner: but_utils::Storage,
+    data_dir: PathBuf,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -111,9 +116,34 @@ fn default_false() -> bool {
 
 impl Storage {
     pub fn from_path(path: impl Into<PathBuf>) -> Self {
+        let data_dir = path.into();
         Storage {
-            inner: but_utils::Storage::new(path),
+            inner: but_utils::Storage::new(&data_dir),
+            data_dir,
         }
+    }
+
+    /// Keep others, in this process or another, from changing the projects until the lock is
+    /// dropped. Take it before reading what will be changed, and only once, as a second one
+    /// waits for the first forever.
+    ///
+    /// Changes go ahead without it if the filesystem can't provide it.
+    fn lock(&self) -> Option<LockFile> {
+        self.open_lock()
+            .and_then(|mut lock| Ok(lock.lock().map(|()| lock)?))
+            .inspect_err(|err| tracing::warn!(?err, "Changing projects without a lock"))
+            .ok()
+    }
+
+    fn open_lock(&self) -> Result<LockFile> {
+        std::fs::create_dir_all(&self.data_dir)?;
+        Ok(LockFile::open(self.data_dir.join("projects.lock"))?)
+    }
+
+    fn write(&self, projects: &[Project]) -> Result<()> {
+        self.inner
+            .write(PROJECTS_FILE, &serde_json::to_string_pretty(projects)?)?;
+        Ok(())
     }
 
     pub fn list(&self) -> Result<Vec<Project>> {
@@ -173,6 +203,15 @@ impl Storage {
             preferred_forge_user,
         }: UpdateRequest,
     ) -> Result<Project> {
+        // Open the repository first, as a slow drive would keep everyone else waiting for the lock.
+        let relocated = path
+            .map(|path| -> Result<_> {
+                let mut project = Project::default_with_id(id.clone());
+                project.set_worktree_dir(path)?;
+                Ok(project)
+            })
+            .transpose()?;
+        let _lock = self.lock();
         let mut projects = self.list()?;
         let project = projects
             .iter_mut()
@@ -191,8 +230,9 @@ impl Storage {
             project.git_dir = path;
         }
 
-        if let Some(repo_path) = path {
-            project.set_worktree_dir(repo_path)?;
+        if let Some(relocated) = relocated {
+            project.worktree_dir = relocated.worktree_dir;
+            project.git_dir = relocated.git_dir;
         }
 
         if let Some(api) = api {
@@ -243,27 +283,48 @@ impl Storage {
             project.snapshot_lines_threshold = Some(snapshot_lines_threshold);
         }
 
-        self.inner
-            .write(PROJECTS_FILE, &serde_json::to_string_pretty(&projects)?)?;
+        self.write(&projects)?;
 
         Ok(projects.iter().find(|p| p.id == id).unwrap().clone())
     }
 
-    pub fn purge(&self, id: ProjectHandleOrLegacyProjectId) -> Result<()> {
+    /// Remove the first project with `id`. Others can have it too: the same one stored twice, or
+    /// a new one at the old path of one that was relocated, which keeps its ID.
+    pub fn purge(&self, id: &ProjectHandleOrLegacyProjectId) -> Result<()> {
+        let _lock = self.lock();
         let mut projects = self.list()?;
-        if let Some(index) = projects.iter().position(|p| p.id == id) {
+        if let Some(index) = projects.iter().position(|p| p.id == *id) {
             projects.remove(index);
-            self.inner
-                .write(PROJECTS_FILE, &serde_json::to_string_pretty(&projects)?)?;
+            self.write(&projects)?;
         }
         Ok(())
     }
 
-    pub fn add(&self, project: &Project) -> Result<()> {
+    /// Remove the projects that are `gone`, unless others are being changed right now, as this
+    /// can wait for the next time.
+    pub fn forget(&self, gone: impl Fn(&Project) -> bool) -> Result<()> {
+        if !self.list()?.iter().any(&gone) {
+            return Ok(());
+        }
+        let mut lock = self.open_lock()?;
+        if !lock.try_lock()? {
+            return Ok(());
+        }
         let mut projects = self.list()?;
-        projects.push(project.clone());
-        let projects = serde_json::to_string_pretty(&projects)?;
-        self.inner.write(PROJECTS_FILE, &projects)?;
-        Ok(())
+        projects.retain(|p| !gone(p));
+        self.write(&projects)
+    }
+
+    /// Add `project`, or return the one of the same repository if someone else added it since
+    /// the caller looked for it.
+    pub fn add(&self, project: &Project) -> Result<Option<Project>> {
+        let _lock = self.lock();
+        let mut projects = self.list()?;
+        let existing = find_existing_project_by_git_dir(&projects, &project.git_dir)?;
+        if existing.is_none() {
+            projects.push(project.clone());
+            self.write(&projects)?;
+        }
+        Ok(existing)
     }
 }
