@@ -225,12 +225,8 @@ impl AppView {
             (self.render_notes(&theme, cx), Vec::new(), true)
         };
         // How fresh the selected project's view of its remote is, which a click fetches again.
-        // A target with no upstream stands where it is whatever a fetch brings. Not on the
-        // project's page, whose header says it, with its own Fetch.
+        // A target with no upstream stands where it is whatever a fetch brings.
         let fetched = (store.selection.as_ref()).and_then(|selection| {
-            if let Selection::Project(_) = selection {
-                return None;
-            }
             let id = selection.project();
             store.workspace(id)?.target.as_ref().filter(|t| !t.local)?;
             match store.fetch_failed_at(id) {
@@ -312,10 +308,8 @@ impl AppView {
                     let behind = (store.workspace(project))
                         .and_then(|ws| ws.target.as_ref())
                         .is_some_and(|target| target.needs_update());
-                    [(&Fetch as &dyn Action, "fetch")]
-                        .into_iter()
-                        .chain(behind.then_some((&UpdateFromTarget as &dyn Action, "update")))
-                        .collect()
+                    let update = (&UpdateFromTarget as &dyn Action, "update");
+                    behind.then_some(update).into_iter().collect()
                 }
                 Some(selection @ Selection::Branch(project, ref_name)) => {
                     let workspace = store.workspace(project);

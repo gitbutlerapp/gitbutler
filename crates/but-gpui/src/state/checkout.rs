@@ -66,6 +66,18 @@ impl Store {
             })
     }
 
+    /// The navigator row the selection shows on: its own, or its project's, which stands in for
+    /// a main checkout without a heading.
+    pub fn selected_row(&self) -> Option<Selection> {
+        let selection = self.selection.clone()?;
+        Some(match selection {
+            Selection::Checkout(project, Checkout::Main) if !self.main_headed(&project) => {
+                Selection::Project(project)
+            }
+            selection => selection,
+        })
+    }
+
     /// The checkouts rewriting commits `ids` of `project` moves.
     pub fn moved_by(&self, project: &ProjectId, ids: &[CommitId]) -> HashSet<Checkout> {
         (self.workspace(project).into_iter())

@@ -1906,7 +1906,7 @@ impl Navigator {
             return false;
         };
         let store = self.store.read(cx);
-        let shown = (self.scoped_selection.clone()).unwrap_or_else(|| store.selection.clone());
+        let shown = (self.scoped_selection.clone()).unwrap_or_else(|| store.selected_row());
         let lit = shown.as_ref() == Some(item)
             || matches!(item, Selection::Commit(project, id) if store.is_picked(project, *id));
         lit && moving::mark(store, item).is_none()
@@ -2851,7 +2851,7 @@ impl Navigator {
     ) -> Option<Selection> {
         match self.keys.on_head_of(list) {
             true => None,
-            false => self.store.read(cx).selection.clone(),
+            false => self.store.read(cx).selected_row(),
         }
     }
 
@@ -2864,11 +2864,11 @@ impl Navigator {
     /// Note the card the selection's in while the navigator is [`Self::outlined`], among the
     /// cards or in the drawer, for its rows to edge it as the tile with the keys is.
     fn find_focused_card(&self, cx: &App) {
-        let selection = (self.store.read(cx).selection.as_ref()).filter(|_| self.outlined(cx));
+        let selection = (self.store.read(cx).selected_row()).filter(|_| self.outlined(cx));
         *self.built.focused_card.borrow_mut() =
-            selection.and_then(|s| card_of(&self.built.rows, s));
+            (selection.as_ref()).and_then(|s| card_of(&self.built.rows, s));
         *self.built.focused_drawer_card.borrow_mut() =
-            selection.and_then(|s| card_of(&self.built.drawer.rows, s));
+            (selection.as_ref()).and_then(|s| card_of(&self.built.drawer.rows, s));
     }
 
     /// The line over the edge of the list while no card in it can be edged for the keys, as
