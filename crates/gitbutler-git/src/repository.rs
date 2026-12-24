@@ -420,9 +420,14 @@ where
             .config_snapshot()
             .trusted_program(gix::config::tree::Core::SSH_COMMAND)?
             .and_then(|program| program.to_str().map(String::from))),
-        HarnessEnv::Global(_) => Ok(gix::config::File::from_globals()?
-            .string(gix::config::tree::Core::SSH_COMMAND)
-            .and_then(|program| program.to_str().ok().map(String::from))),
+        HarnessEnv::Global(_) => {
+            if let Ok(command) = std::env::var("GIT_SSH_COMMAND") {
+                return Ok(Some(command));
+            }
+            Ok(gix::config::File::from_globals()?
+                .string(gix::config::tree::Core::SSH_COMMAND)
+                .and_then(|program| program.to_str().ok().map(String::from)))
+        }
     }
 }
 
