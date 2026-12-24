@@ -174,7 +174,7 @@ impl Navigator {
         if items.is_empty() {
             return;
         }
-        let current = self.store.read(cx).selection.clone();
+        let current = self.store.read(cx).selected_row();
         // On the tab, the keys are off the list, above it.
         let at = (current.as_ref())
             .filter(|_| !self.stepped_up())
@@ -383,7 +383,7 @@ impl Navigator {
             return self.set_drawer_folded(false, cx);
         }
         let store = self.store.read(cx);
-        match store.selection.clone() {
+        match store.selected_row() {
             // A folded card opens; an unwatched project is watched.
             Some(Selection::Project(id)) => self.store.update(cx, |store, cx| {
                 let folded = store.project(&id).is_some_and(|p| p.expanded)
@@ -548,7 +548,7 @@ impl Navigator {
         if self.off_row == Some(OffRow::DrawerBar) {
             return self.toggle_drawer(cx);
         }
-        let Some(selection) = self.store.read(cx).selection.clone() else {
+        let Some(selection) = self.store.read(cx).selected_row() else {
             return;
         };
         if let Selection::Terminal(..) = selection {
