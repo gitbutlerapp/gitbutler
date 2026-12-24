@@ -58,6 +58,7 @@ pub use worktrees::reload_uncommitted;
 
 /// Process-wide setup, before any other call.
 pub fn init() {
+    but_api::fd_limit::raise_soft_limit();
     // Forge tokens live in the keychain under the app's identifier.
     but_api::platform::init_application_namespace(None).ok();
 }

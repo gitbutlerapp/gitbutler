@@ -1,33 +1,23 @@
-//! Integration test for the public `but_api::fd_limit` API.
-//!
-//! Unix-only: the helper is a no-op elsewhere and `rlimit` is a Unix-only dev
-//! dependency, so the whole file compiles away on other platforms.
+//! A test binary of its own, as the limit is the whole process's.
 #![cfg(unix)]
 
-use rlimit::Resource;
+use nix::sys::resource::{Resource::RLIMIT_NOFILE, getrlimit, rlim_t, setrlimit};
 
-/// `raise_soft_limit` is best-effort. We assert only its safety contract - it
-/// must not panic and must never *lower* the open-file soft limit - not that a
-/// specific target is reached: the OS-permitted maximum is platform-specific
-/// (on macOS `kern.maxfilesperproc`, well below `RLIM_INFINITY`), so the
-/// achieved limit can legitimately fall short of the target.
+/// The soft limit after raising it from `soft`.
+fn raised_from(soft: rlim_t) -> nix::Result<rlim_t> {
+    let (_, hard) = getrlimit(RLIMIT_NOFILE)?;
+    setrlimit(RLIMIT_NOFILE, soft, hard)?;
+    but_api::fd_limit::raise_soft_limit();
+    Ok(getrlimit(RLIMIT_NOFILE)?.0)
+}
+
 #[test]
-fn raise_soft_limit_never_lowers_and_is_repeatable() {
-    let (soft_before, _hard) = Resource::NOFILE.get().expect("read NOFILE limit");
+fn raises_a_low_limit_and_keeps_a_high_one() -> nix::Result<()> {
+    let (_, hard) = getrlimit(RLIMIT_NOFILE)?;
+    let raised = hard.min(10_240);
+    assert_eq!(raised_from(256)?, raised, "macOS starts apps with 256");
 
-    but_api::fd_limit::raise_soft_limit();
-    let (soft_after, _hard) = Resource::NOFILE.get().expect("read NOFILE limit");
-    assert!(
-        soft_after >= soft_before,
-        "raise_soft_limit must never lower the limit: {soft_after} < {soft_before}"
-    );
-
-    // Called once at startup in production, but it must stay safe to call again:
-    // a second invocation must likewise never lower the limit.
-    but_api::fd_limit::raise_soft_limit();
-    let (soft_again, _hard) = Resource::NOFILE.get().expect("read NOFILE limit");
-    assert!(
-        soft_again >= soft_after,
-        "a repeated raise_soft_limit call must not lower the limit: {soft_again} < {soft_after}"
-    );
+    let higher = hard.min(20_000);
+    assert_eq!(raised_from(higher)?, higher, "it never lowers the limit");
+    Ok(())
 }

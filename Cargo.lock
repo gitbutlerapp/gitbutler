@@ -1309,11 +1309,11 @@ dependencies = [
  "gitbutler-user",
  "gix",
  "itertools",
+ "nix 0.30.1",
  "nonempty",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "open",
- "rlimit",
  "schemars 1.2.3",
  "serde",
  "serde-error",
@@ -10954,15 +10954,6 @@ dependencies = [
  "libc",
  "untrusted 0.9.0",
  "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "rlimit"
-version = "0.10.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7043b63bd0cd1aaa628e476b80e6d4023a3b50eb32789f2728908107bd0c793a"
-dependencies = [
- "libc",
 ]
 
 [[package]]

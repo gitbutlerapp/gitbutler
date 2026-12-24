@@ -1,30 +1,22 @@
-//! Raise the process's open-file-descriptor soft limit at startup.
-//!
-//! macOS ships a default `RLIMIT_NOFILE` soft limit of 256, which a large
-//! rebase across many stacks can exhaust with `EMFILE` ("too many open
-//! files"): each `gix`/`git2` repository memory-maps a potentially large
-//! number of pack files on first object access, and several repositories can
-//! be open at once. Hitting that limit mid-rebase can leave the workspace in
-//! an inconsistent state, so raise the soft limit toward the hard limit up
-//! front to avoid the crash entirely (#14260).
+//! How many files this process may have open at once.
 
-/// The soft `RLIMIT_NOFILE` we try to raise to. Capped rather than unbounded so
-/// we don't request an enormous descriptor table on hosts with a very high
-/// hard limit; this matches the `ulimit -n 65536` workaround that resolves the
-/// issue in practice.
-#[cfg(unix)]
-const TARGET_NOFILE: u64 = 65536;
-
-/// Raise the open-file soft limit toward the hard limit (up to `TARGET_NOFILE`).
+/// Let this process open more files than the system starts it with, which on macOS is 256.
 ///
-/// Best-effort and safe to call once at startup: it never *lowers* the limit,
-/// treats any failure as non-fatal (the process simply keeps the OS default),
-/// and is a no-op on non-Unix platforms (Windows has no comparably low
-/// default).
+/// Every request being served has a few files open, so a few dozen of them at once can go past
+/// that. Git then fails, or says that objects are missing. Call it at startup in a process that
+/// serves many requests.
+///
+/// It never lowers the limit, and a failure is only logged. It does nothing on Windows.
 pub fn raise_soft_limit() {
     #[cfg(unix)]
-    match rlimit::increase_nofile_limit(TARGET_NOFILE) {
-        Ok(limit) => tracing::debug!("raised open-file soft limit to {limit}"),
-        Err(err) => tracing::warn!("could not raise the open-file soft limit: {err}"),
+    {
+        use nix::sys::resource::{Resource::RLIMIT_NOFILE, getrlimit, setrlimit};
+
+        // As many as Apple says to ask for at most, OPEN_MAX in its headers.
+        let raised = getrlimit(RLIMIT_NOFILE)
+            .and_then(|(soft, hard)| setrlimit(RLIMIT_NOFILE, soft.max(hard.min(10_240)), hard));
+        if let Err(err) = raised {
+            tracing::warn!("couldn't raise how many files this process can open: {err}");
+        }
     }
 }
