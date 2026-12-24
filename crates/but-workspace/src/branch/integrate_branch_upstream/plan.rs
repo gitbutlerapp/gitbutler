@@ -351,6 +351,50 @@ pub(crate) fn integration_steps_into_segment_nodes<M: RefMetadata>(
     })
 }
 
+/// Build a private first-parent chain. Original picks remain in place for the
+/// branches that share them. In particular a squash consumes no existing edges.
+pub(super) fn build_target_chain<M: RefMetadata>(
+    editor: &mut Editor<'_, '_, M>,
+    mut parent: Selector,
+    steps: Vec<PreparedIntegrationStep>,
+) -> Result<Selector> {
+    for step in steps {
+        let (id, sides) = match step {
+            PreparedIntegrationStep::Pick { commit_id } => {
+                let commit = editor.find_commit(commit_id)?;
+                (
+                    commit_id,
+                    commit.inner.parents.into_iter().skip(1).collect::<Vec<_>>(),
+                )
+            }
+            PreparedIntegrationStep::Merge { commit_id } => {
+                (new_merge_commit(editor, commit_id)?, vec![commit_id])
+            }
+        };
+        // These are copies, not replacements of commits in the existing graph.
+        let pick = editor.add_step(Step::new_untracked_pick(id))?;
+        editor.add_edge(pick, parent, 0)?;
+        for (index, side) in sides.into_iter().enumerate() {
+            // A merge may reach beyond the graph's traversal boundary.
+            let mut anchor = but_rebase::graph_rebase::Pick::new_untracked_pick(side);
+            anchor.mutable = false;
+            let side = editor.add_step(Step::Pick(anchor))?;
+            editor.add_edge(pick, side, index + 1)?;
+        }
+        parent = pick;
+    }
+    Ok(parent)
+}
+
+fn new_merge_commit<M: RefMetadata>(
+    editor: &Editor<'_, '_, M>,
+    commit_id: gix::ObjectId,
+) -> Result<gix::ObjectId> {
+    let mut merge = editor.empty_commit()?;
+    merge.message = format!("Merge {commit_id} into previous commit").into();
+    editor.new_commit(merge, DateMode::CommitterKeepAuthorKeep)
+}
+
 /// Convert user-provided integration steps into graph steps in insertion order.
 ///
 /// `editor` is the mutable graph editor used to reuse existing picks, create
@@ -371,12 +415,7 @@ fn integration_steps_to_segment_steps_for_editor<M: RefMetadata>(
                 out.push(*commit_id);
             }
             PreparedIntegrationStep::Merge { commit_id } => {
-                let mut merge_commit = editor.empty_commit()?;
-                merge_commit.message = format!("Merge {commit_id} into previous commit").into();
-                let merge_commit = editor.new_commit(
-                    merge_commit,
-                    but_rebase::commit::DateMode::CommitterKeepAuthorKeep,
-                )?;
+                let merge_commit = new_merge_commit(editor, *commit_id)?;
                 let preserved_parents = editor
                     .find_commit(*commit_id)?
                     .inner

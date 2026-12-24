@@ -1055,6 +1055,8 @@ fn integrate_branch_with_steps_empty_errors_early() -> Result<()> {
     let merge_base = repo.rev_parse_single("main")?.detach();
     let integration = InteractiveIntegration {
         merge_base,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: None,
         steps: vec![],
     };
@@ -1092,6 +1094,8 @@ fn integrate_branch_with_steps_rejects_duplicate_prepared_commit() -> Result<()>
     let merge_base = repo.rev_parse_single("A~2")?.detach();
     let integration = InteractiveIntegration {
         merge_base,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: None,
         steps: vec![
             InteractiveIntegrationStep::Pick {
@@ -1143,6 +1147,8 @@ fn integrate_branch_with_steps_classifies_a_stale_first_local_commit() -> Result
     let stale_commit = repo.write_object(stale_commit)?.detach();
     let integration = InteractiveIntegration {
         merge_base,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(stale_commit),
         steps: vec![InteractiveIntegrationStep::Pick {
             commit_id: remote_commit,
@@ -1199,6 +1205,8 @@ fn integrate_branch_with_steps_accepts_a_duplicate_merge_base_pick_off_path() ->
 
     let integration = InteractiveIntegration {
         merge_base,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(local_commit),
         steps: vec![InteractiveIntegrationStep::Pick {
             commit_id: remote_commit,
@@ -1230,6 +1238,8 @@ fn integrate_branch_with_steps_rejects_a_boundary_from_another_branch() -> Resul
     let boundary_on_b = repo.rev_parse_single("B")?.detach();
     let integration = InteractiveIntegration {
         merge_base: repo.rev_parse_single("main")?.detach(),
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(boundary_on_b),
         steps: vec![InteractiveIntegrationStep::Pick {
             commit_id: repo.rev_parse_single("C")?.detach(),
@@ -1292,6 +1302,8 @@ fn integrate_branch_with_merge_step_does_not_require_preceding_commit() -> Resul
     let remote_tip_before = repo.rev_parse_single("origin/A")?.detach();
     let integration = InteractiveIntegration {
         merge_base: local_and_remote,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(local_commit_1),
         steps: vec![InteractiveIntegrationStep::Merge {
             commit_id: remote_commit_1,
@@ -1379,6 +1391,8 @@ fn integrate_upstream_commits_into_local() -> Result<()> {
 
     let integration = InteractiveIntegration {
         merge_base: local_and_remote,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(local_commit_1),
         steps,
     };
@@ -1445,6 +1459,8 @@ fn integrate_upstream_commits_into_local_with_merge_step() -> Result<()> {
     let local_and_remote = repo.rev_parse_single("A~2")?.detach();
     let integration = InteractiveIntegration {
         merge_base: local_and_remote,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(local_commit_1),
         steps: vec![
             InteractiveIntegrationStep::Pick {
@@ -1547,6 +1563,8 @@ fn integrate_upstream_commits_into_local_with_all_locals_then_merge_second_remot
     let local_and_remote = repo.rev_parse_single("A~2")?.detach();
     let integration = InteractiveIntegration {
         merge_base: local_and_remote,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(local_commit_1),
         steps: vec![
             InteractiveIntegrationStep::Pick {
@@ -1624,6 +1642,8 @@ fn integrate_upstream_commits_into_local_with_two_merges_in_sequence() -> Result
     let local_and_remote = repo.rev_parse_single("A~2")?.detach();
     let integration = InteractiveIntegration {
         merge_base: local_and_remote,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(local_commit_1),
         steps: vec![
             InteractiveIntegrationStep::Pick {
@@ -1750,6 +1770,8 @@ fn integrate_upstream_commits_into_local_with_remote_on_top() -> Result<()> {
 
     let integration = InteractiveIntegration {
         merge_base: local_and_remote,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(local_commit_1),
         steps,
     };
@@ -1832,6 +1854,8 @@ fn integrate_upstream_commits_into_local_with_remote_interlaced() -> Result<()> 
 
     let integration = InteractiveIntegration {
         merge_base: local_and_remote,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(local_commit_1),
         steps,
     };
@@ -1905,6 +1929,8 @@ fn integrate_upstream_commits_into_local_with_remote_one_local_one_remote() -> R
 
     let integration = InteractiveIntegration {
         merge_base: local_and_remote,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(local_commit_1),
         steps,
     };
@@ -1980,6 +2006,8 @@ fn integrate_upstream_commits_into_local_with_remote_one_local_one_remote_and_ex
 
     let integration = InteractiveIntegration {
         merge_base: local_and_remote,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(local_commit_1),
         steps,
     };
@@ -2055,6 +2083,8 @@ fn integrate_upstream_commits_into_local_with_only_remote_commits() -> Result<()
 
     let integration = InteractiveIntegration {
         merge_base: local_and_remote,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(local_commit_1),
         steps,
     };
@@ -2289,17 +2319,142 @@ fn integrate_branch_a(
 
 #[test]
 fn fast_forward_lagging_target_across_upstream_merge() -> Result<()> {
-    update_lagging_target(TargetCheckout::None)
+    update_lagging_target("merge", TargetCheckout::None, TargetPlan::FastForward)
 }
 
 #[test]
 fn fast_forward_lagging_target_in_visible_worktree() -> Result<()> {
-    update_lagging_target(TargetCheckout::Visible)
+    update_lagging_target("merge", TargetCheckout::Visible, TargetPlan::FastForward)
 }
 
 #[test]
 fn reject_lagging_target_in_archived_worktree() -> Result<()> {
-    update_lagging_target(TargetCheckout::Archived)
+    update_lagging_target("merge", TargetCheckout::Archived, TargetPlan::FastForward)
+}
+
+#[test]
+fn lagging_target_on_second_parent_keeps_upstream_topology() -> Result<()> {
+    update_lagging_target(
+        "second-parent",
+        TargetCheckout::None,
+        TargetPlan::FastForward,
+    )
+}
+
+#[test]
+fn lagging_target_beyond_workspace_cutoff_moves_on_disk() -> Result<()> {
+    update_lagging_target("ahead", TargetCheckout::None, TargetPlan::FastForward)
+}
+
+#[test]
+fn lagging_target_preserves_stacks_when_dropping_a_shared_pick() -> Result<()> {
+    update_lagging_target("linear", TargetCheckout::None, TargetPlan::DropFirst)
+}
+
+#[test]
+fn lagging_target_preserves_stacks_when_squashing_shared_picks() -> Result<()> {
+    update_lagging_target("merge", TargetCheckout::None, TargetPlan::Squash)
+}
+
+#[test]
+fn lagging_target_rebases_only_the_diverged_target() -> Result<()> {
+    update_lagging_target("diverged", TargetCheckout::None, TargetPlan::Rebase)
+}
+
+#[test]
+fn lagging_target_explicit_merge_keeps_both_parents() -> Result<()> {
+    update_lagging_target("merge", TargetCheckout::None, TargetPlan::Merge)
+}
+
+#[test]
+fn lagging_target_rebases_on_exact_merge_through_second_parent() -> Result<()> {
+    update_lagging_target(
+        "second-parent-diverged",
+        TargetCheckout::None,
+        TargetPlan::Rebase,
+    )
+}
+
+#[test]
+fn lagging_target_pick_remote_keeps_exact_merge() -> Result<()> {
+    update_lagging_target(
+        "second-parent-diverged",
+        TargetCheckout::None,
+        TargetPlan::PickRemote,
+    )
+}
+
+#[test]
+fn lagging_target_smart_squash_keeps_exact_merge() -> Result<()> {
+    update_lagging_target(
+        "second-parent",
+        TargetCheckout::None,
+        TargetPlan::SmartSquash,
+    )
+}
+
+#[test]
+fn lagging_target_rejects_plan_after_local_tip_advances() -> Result<()> {
+    update_lagging_target("diverged", TargetCheckout::None, TargetPlan::Stale)
+}
+
+#[test]
+fn lagging_target_rebase_avoids_duplicate_upstream_parent() -> Result<()> {
+    update_lagging_target("merged-upstream", TargetCheckout::None, TargetPlan::Merged)
+}
+
+#[test]
+fn lagging_target_edited_merge_avoids_duplicate_base_parent() -> Result<()> {
+    update_lagging_target(
+        "second-parent",
+        TargetCheckout::None,
+        TargetPlan::DropFirstParent,
+    )
+}
+
+#[test]
+fn lagging_target_checks_the_live_ref_even_with_a_cached_graph() -> Result<()> {
+    update_lagging_target("diverged", TargetCheckout::None, TargetPlan::CachedStale)
+}
+
+#[test]
+fn lagging_target_accepts_visible_worktree_padding() -> Result<()> {
+    update_lagging_target("diverged", TargetCheckout::Visible, TargetPlan::Padded)
+}
+
+#[test]
+fn lagging_target_rejects_plan_after_upstream_advances() -> Result<()> {
+    update_lagging_target(
+        "second-parent",
+        TargetCheckout::None,
+        TargetPlan::UpstreamAdvanced,
+    )
+}
+
+#[test]
+fn lagging_target_checks_the_live_upstream_even_with_a_cached_graph() -> Result<()> {
+    update_lagging_target(
+        "second-parent",
+        TargetCheckout::None,
+        TargetPlan::CachedUpstreamAdvanced,
+    )
+}
+
+enum TargetPlan {
+    CachedUpstreamAdvanced,
+    UpstreamAdvanced,
+    Padded,
+    CachedStale,
+    Stale,
+    Merged,
+    DropFirstParent,
+    FastForward,
+    PickRemote,
+    SmartSquash,
+    DropFirst,
+    Squash,
+    Rebase,
+    Merge,
 }
 
 #[derive(PartialEq, Eq)]
@@ -2309,10 +2464,11 @@ enum TargetCheckout {
     Archived,
 }
 
-fn update_lagging_target(checkout: TargetCheckout) -> Result<()> {
+fn update_lagging_target(mode: &str, checkout: TargetCheckout, plan: TargetPlan) -> Result<()> {
     use crate::ref_info::with_workspace_commit::utils::project_meta;
 
-    let (repo, _tmp) = but_testsupport::writable_scenario("lagging-target-with-upstream-merge");
+    let (repo, _tmp) =
+        but_testsupport::writable_scenario_with_args("lagging-target-with-upstream-merge", [mode]);
     let mut meta = but_meta::VirtualBranchesMetadata::from_path(repo.path())?;
     for (id, name) in (1..).zip(["empty-1", "A", "empty-2", "B"]) {
         add_stack_with_segments(&mut meta, id, name, StackState::InWorkspace, &[]);
@@ -2324,13 +2480,19 @@ fn update_lagging_target(checkout: TargetCheckout) -> Result<()> {
             db.worktree_meta_mut().mark_adopted()?;
         }
         git(&repo).args(["worktree", "add", "wt", "main"]).run();
+        if matches!(plan, TargetPlan::Padded) {
+            git(&repo)
+                .args(["-C", "wt", "commit", "--allow-empty", "-m"])
+                .arg(but_core::commit::padding::TITLE)
+                .run();
+        }
     }
     let mut project = project_meta(&repo)?;
-    project.target_commit_id = Some(repo.rev_parse_single("origin/main~")?.detach());
+    project.target_commit_id = Some(repo.rev_parse_single("A~")?.detach());
     let mut ws = but_testsupport::graph_from_head(
         &repo,
         &meta,
-        project,
+        project.clone(),
         &mut db,
         Options {
             worktrees: true,
@@ -2344,15 +2506,82 @@ fn update_lagging_target(checkout: TargetCheckout) -> Result<()> {
     let feature = repo.rev_parse_single("A")?.detach();
     let sibling = repo.rev_parse_single("B")?.detach();
     let head = repo.head_id()?.detach();
-    let initial = get_initial_integration_steps_for_branch(
+    let mut initial = get_initial_integration_steps_for_branch(
         main,
-        BranchIntegrationStrategy::PullRebase,
+        match plan {
+            TargetPlan::Merge => BranchIntegrationStrategy::Merge,
+            TargetPlan::SmartSquash => BranchIntegrationStrategy::SmartSquash,
+            TargetPlan::PickRemote => BranchIntegrationStrategy::PickRemote,
+            _ => BranchIntegrationStrategy::PullRebase,
+        },
         &mut ws,
         &mut meta,
         &repo,
         &mut db,
     )?;
-    let base = initial.integration.merge_base;
+    let steps = &mut initial.integration.steps;
+    match plan {
+        TargetPlan::CachedUpstreamAdvanced
+        | TargetPlan::UpstreamAdvanced
+        | TargetPlan::Stale
+        | TargetPlan::CachedStale => {
+            if matches!(
+                plan,
+                TargetPlan::UpstreamAdvanced | TargetPlan::CachedUpstreamAdvanced
+            ) {
+                repo.commit(
+                    "refs/remotes/origin/main",
+                    "advance upstream",
+                    repo.find_commit(remote)?.tree_id()?,
+                    [remote],
+                )?;
+            } else {
+                repo.reference(
+                    "refs/heads/main",
+                    sibling,
+                    gix::refs::transaction::PreviousValue::Any,
+                    "advance main",
+                )?;
+            }
+            if !matches!(
+                plan,
+                TargetPlan::CachedStale | TargetPlan::CachedUpstreamAdvanced
+            ) {
+                ws = but_testsupport::graph_from_head(
+                    &repo,
+                    &meta,
+                    project,
+                    &mut db,
+                    Options {
+                        worktrees: true,
+                        ..Options::limited()
+                    },
+                )?
+                .into_workspace()?;
+            }
+        }
+        TargetPlan::DropFirst | TargetPlan::DropFirstParent => {
+            steps.remove(0);
+        }
+        TargetPlan::Squash => {
+            let commits = steps
+                .drain(..2)
+                .map(|step| match step {
+                    InteractiveIntegrationStep::Pick { commit_id } => commit_id,
+                    _ => panic!("expected two upstream picks"),
+                })
+                .collect();
+            steps.insert(
+                0,
+                InteractiveIntegrationStep::Squash {
+                    commits,
+                    message: None,
+                },
+            );
+        }
+        _ => {}
+    }
+    let cutoff = repo.rev_parse_single("A~")?.detach();
     let result = integrate_branch_with_steps(
         main,
         initial.integration,
@@ -2361,6 +2590,34 @@ fn update_lagging_target(checkout: TargetCheckout) -> Result<()> {
         &repo,
         &mut db,
     );
+    if matches!(
+        plan,
+        TargetPlan::CachedUpstreamAdvanced
+            | TargetPlan::UpstreamAdvanced
+            | TargetPlan::Stale
+            | TargetPlan::CachedStale
+    ) {
+        let Err(err) = result else {
+            bail!("a stale plan would apply to a different history")
+        };
+        assert_eq!(
+            err.custom_context().map(|ctx| ctx.code),
+            Some(Code::PreconditionFailed)
+        );
+        assert_eq!(
+            repo.rev_parse_single("main")?.detach(),
+            if matches!(
+                plan,
+                TargetPlan::UpstreamAdvanced | TargetPlan::CachedUpstreamAdvanced
+            ) {
+                old_main
+            } else {
+                sibling
+            },
+            "keep the current local commit"
+        );
+        return Ok(());
+    }
     if checkout == TargetCheckout::Archived {
         let Err(err) = result else {
             bail!("moving the target would leave an archived checkout stale")
@@ -2373,27 +2630,99 @@ fn update_lagging_target(checkout: TargetCheckout) -> Result<()> {
         return Ok(());
     }
     let rebase = result?;
+    let tip = rebase.reference_target(main)?;
     assert!(
         rebase.history.commit_mappings().is_empty(),
-        "fast-forwarding a target must not replay any commits"
+        "no original workspace commit was replaced"
     );
+    let preview = rebase.overlayed_graph()?;
     assert_eq!(
-        rebase.reference_target(main)?,
-        remote,
-        "the preview points at the upstream tip"
+        preview
+            .segment_and_commit_by_ref_name(main)
+            .map(|(_, c)| c.id),
+        Some(tip),
+        "the preview includes a real ref edit"
     );
     assert_eq!(
         repo.rev_parse_single("main")?.detach(),
         old_main,
-        "the preview leaves the local ref untouched"
+        "preview does not write the ref"
     );
     rebase.materialize(Default::default())?;
-    assert_eq!(base, old_main, "the plan starts at the actual target tip");
     assert_eq!(
         repo.rev_parse_single("main")?.detach(),
-        remote,
-        "the target fast-forwards to the exact upstream commit"
+        tip,
+        "materialization matches the preview"
     );
+    match plan {
+        TargetPlan::FastForward | TargetPlan::PickRemote | TargetPlan::SmartSquash => {
+            assert_eq!(tip, remote, "take the exact upstream object")
+        }
+        TargetPlan::Merge => assert_eq!(
+            repo.find_commit(tip)?
+                .parent_ids()
+                .map(|id| id.detach())
+                .collect::<Vec<_>>(),
+            vec![old_main, remote],
+            "explicit merge keeps both parents"
+        ),
+        TargetPlan::DropFirst => {
+            assert!(
+                repo.rev_parse_single("main:first").is_err(),
+                "the edit drops only the first file"
+            );
+            repo.rev_parse_single("main:second")?;
+            repo.rev_parse_single("main:tip")?;
+        }
+        TargetPlan::Squash => {
+            assert_eq!(
+                repo.rev_parse_single("main~2")?.detach(),
+                old_main,
+                "two upstream commits became one"
+            );
+            assert_eq!(
+                repo.find_commit(tip)?.tree_id()?,
+                repo.find_commit(remote)?.tree_id()?,
+                "squashing preserves merged files"
+            );
+        }
+        TargetPlan::CachedUpstreamAdvanced
+        | TargetPlan::UpstreamAdvanced
+        | TargetPlan::Stale
+        | TargetPlan::CachedStale => {
+            unreachable!()
+        }
+        TargetPlan::Merged | TargetPlan::DropFirstParent => {
+            let (merged, expected) = if matches!(plan, TargetPlan::Merged) {
+                (tip, remote)
+            } else {
+                (repo.rev_parse_single("main~")?.detach(), old_main)
+            };
+            assert_eq!(
+                repo.find_commit(merged)?
+                    .parent_ids()
+                    .map(|id| id.detach())
+                    .collect::<Vec<_>>(),
+                vec![expected],
+                "a side parent matching the new first parent appears only once"
+            );
+        }
+        TargetPlan::Padded | TargetPlan::Rebase => {
+            assert_eq!(
+                repo.rev_parse_single("main~")?.detach(),
+                remote,
+                "local commit was replayed on the upstream"
+            );
+            repo.rev_parse_single("main:local")?;
+        }
+    }
+    for name in ["empty-1", "empty-2"] {
+        assert_eq!(
+            repo.rev_parse_single(name)?.detach(),
+            cutoff,
+            "empty stacks keep the original cutoff"
+        );
+    }
     assert_eq!(
         repo.rev_parse_single("A")?.detach(),
         feature,
@@ -2670,6 +2999,8 @@ fn integrate_into_merge_stacked_on_a_branch(
     configure_tracking_for_branch_a(&mut repo)?;
     let integration = InteractiveIntegration {
         merge_base: repo.rev_parse_single("A~1")?.detach(),
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(repo.rev_parse_single("A")?.detach()),
         steps: plan(&repo)?,
     };
@@ -2811,6 +3142,8 @@ fn integrate_into_diverged_branch_stacked_on_low(
     configure_tracking_for_branch_a(&mut repo)?;
     let integration = InteractiveIntegration {
         merge_base: repo.rev_parse_single("A~2")?.detach(),
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(repo.rev_parse_single("low")?.detach()),
         steps: plan(&repo)?,
     };
@@ -2951,6 +3284,8 @@ fn leaving_out_a_merge_of_commits_that_conflict_with_upstream_succeeds() -> Resu
     let id = |spec| anyhow::Ok(repo.rev_parse_single(spec)?.detach());
     let integration = InteractiveIntegration {
         merge_base: id("main")?,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(id("A~2")?),
         steps: vec![
             InteractiveIntegrationStep::Pick {
@@ -3574,6 +3909,8 @@ fn integrate_upstream_commits_into_local_with_squashed_local_commits() -> Result
 
     let integration = InteractiveIntegration {
         merge_base: local_and_remote,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(local_commit_1),
         steps,
     };
@@ -3639,6 +3976,8 @@ fn integrate_upstream_commits_into_local_with_squashed_remote_commits() -> Resul
 
     let integration = InteractiveIntegration {
         merge_base: local_and_remote,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(local_commit_1),
         steps,
     };
@@ -3705,6 +4044,8 @@ fn integrate_upstream_commits_into_local_with_squashed_remote_into_local_commits
 
     let integration = InteractiveIntegration {
         merge_base: local_and_remote,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(local_commit_1),
         steps,
     };
@@ -3770,6 +4111,8 @@ fn integrate_upstream_commits_into_local_with_squashed_remote_into_local_conflic
 
     let integration = InteractiveIntegration {
         merge_base: local_and_remote,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(local_commit_1),
         steps,
     };
@@ -3860,6 +4203,8 @@ fn integrate_upstream_commits_into_local_with_merge_remote_into_local_conflicts(
     let local_and_remote = repo.rev_parse_single("main")?.detach();
     let integration = InteractiveIntegration {
         merge_base: local_and_remote,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(local_commit_1),
         steps: vec![
             InteractiveIntegrationStep::Pick {
@@ -3962,6 +4307,8 @@ fn integrate_upstream_commits_into_local_with_merge_remote_into_local_conflicts_
     let local_and_remote = repo.rev_parse_single("main")?.detach();
     let integration = InteractiveIntegration {
         merge_base: local_and_remote,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(local_commit_1),
         steps: vec![
             InteractiveIntegrationStep::Pick {
@@ -4030,6 +4377,8 @@ fn integrate_upstream_precomputes_squash_before_later_step_graph_rewiring() -> R
 
     let integration = InteractiveIntegration {
         merge_base: local_and_remote,
+        expected_target_tip: None,
+        expected_upstream_tip: None,
         first_local_not_integrated: Some(local_commit_1),
         steps,
     };

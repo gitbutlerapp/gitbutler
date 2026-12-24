@@ -280,6 +280,8 @@ pub struct Editor<'ws, 'meta, M: RefMetadata> {
     /// Used to track any references that might need
     /// deleted.
     initial_references: Vec<gix::refs::FullName>,
+    /// A single-reference edit must still start from the tip used to plan it.
+    isolated_reference: Option<(gix::refs::FullName, gix::ObjectId)>,
     /// Worktrees that we might need to perform `safe_checkout` on.
     checkouts: Vec<Checkout>,
     /// The steps of the graph's [extra refs](but_graph::init::Options::extra_refs), so
@@ -845,6 +847,15 @@ pub struct RevisionHistory {
 }
 
 impl<'ws, 'meta, M: RefMetadata> Editor<'ws, 'meta, M> {
+    /// The reference in the original workspace graph, before removing checkout
+    /// padding. A plan must not silently adopt a newer on-disk value.
+    pub fn original_reference_tip(&self, name: &gix::refs::FullNameRef) -> Option<gix::ObjectId> {
+        self.workspace
+            .graph
+            .segment_and_commit_by_ref_name(name)
+            .map(|(_, commit)| commit.id)
+    }
+
     pub(crate) fn new_selector(&self, id: StepGraphIndex) -> Selector {
         Selector {
             id,
