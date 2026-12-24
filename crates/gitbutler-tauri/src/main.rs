@@ -188,6 +188,7 @@ fn main() -> anyhow::Result<()> {
                 let app_handle = tauri_app.handle();
 
                 logs::init(app_handle, &app_log_dir, performance_logging, tokio_debug);
+                but_api::fd_limit::raise_soft_limit();
 
                 #[cfg(target_os = "macos")]
                 but_api::legacy::cli::auto_fix_broken_but_cli_symlink();

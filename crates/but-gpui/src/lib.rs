@@ -243,28 +243,6 @@ fn set_dock_icon(icon: &[u8]) {
     }
 }
 
-/// Let the app open more files than the 256 macOS starts it with, which reading a few dozen
-/// projects at once goes past. Git then says that their objects are missing.
-#[cfg(target_os = "macos")]
-fn allow_more_open_files() {
-    let mut limit = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    // SAFETY: both only read or write `limit`.
-    let raised = unsafe {
-        libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 && {
-            // As many as Apple says to ask for at most, OPEN_MAX in its headers.
-            limit.rlim_cur = limit.rlim_cur.max(limit.rlim_max.min(10_240));
-            libc::setrlimit(libc::RLIMIT_NOFILE, &limit) == 0
-        }
-    };
-    if !raised {
-        let err = std::io::Error::last_os_error();
-        tracing::warn!("couldn't raise how many files the app can open: {err}");
-    }
-}
-
 /// Start the log, before anything that could write to it. The desktop app's binary calls it
 /// before its own setup for the client, which logs too.
 pub use backend::logs::init as init_logging;
@@ -296,8 +274,6 @@ pub fn run(embedded: Option<Embedded>) {
     if let Err(err) = std::env::set_current_dir("/") {
         tracing::warn!("couldn't leave the folder the app started in: {err}");
     }
-    #[cfg(target_os = "macos")]
-    allow_more_open_files();
     backend::init();
     backend::metrics::start(embedded.as_ref().map(|embedded| embedded.version.clone()));
     // The desktop app writes to the same files, so say which app this is.
