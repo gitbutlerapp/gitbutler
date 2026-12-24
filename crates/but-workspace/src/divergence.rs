@@ -167,12 +167,26 @@ fn first_pick_parent<M: RefMetadata>(
         .ok_or_else(|| anyhow::anyhow!("Expected reference selector to point to a commit"))
 }
 
+/// Whether this is the local target of a managed workspace, independent of its applied stacks.
+pub(crate) fn is_workspace_target<M: RefMetadata>(
+    editor: &Editor<'_, '_, M>,
+    ref_name: &gix::refs::FullNameRef,
+) -> bool {
+    editor.target_ref() == Some(ref_name) && editor.workspace_reference().is_some()
+}
+
 fn tip_for_ref<M: RefMetadata>(
     editor: &Editor<'_, '_, M>,
     ref_name: &gix::refs::FullNameRef,
     repo: &gix::Repository,
 ) -> Result<Selector> {
     let reference_selector = ref_name.to_selector(editor)?;
+    // A managed workspace can be built on upstream history beyond its local target.
+    // Treating the next commit on HEAD's path as local would skip it in the plan
+    // and reconnect it above its own descendants when moving the reference.
+    if is_workspace_target(editor, ref_name) {
+        return Ok(editor.find_reference_target(reference_selector)?.0);
+    }
     // The editor leaves out padding commits.
     let head_id = beneath_unchanged_padding(repo.head_id()?.detach(), repo)?;
     if let Some(child_on_head_path) =

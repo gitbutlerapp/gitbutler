@@ -18,7 +18,7 @@ use crate::{
     },
     divergence::{
         BranchMergeBaseCommits, classify_selectors_against_target_ref, commit_ids_from_selectors,
-        find_local_commit_until_merge_base, get_commits_until_merge_base,
+        find_local_commit_until_merge_base, get_commits_until_merge_base, is_workspace_target,
         traverse_pick_ancestor_ids,
     },
 };
@@ -112,9 +112,27 @@ pub fn integrate_branch_with_steps<'ws, 'meta, M: RefMetadata>(
     if integration.steps.is_empty() {
         bail!("Integration steps cannot be empty")
     }
+    // Archived worktrees aren't checked out by the editor. Moving their target
+    // would leave the files and index behind at the old commit.
+    let visible_checkouts = workspace
+        .graph
+        .worktree_tips
+        .iter()
+        .filter(|tip| tip.ref_name.as_ref().map(|name| name.as_ref()) == Some(ref_name))
+        .count();
     // The editor maps every segment in the graph, including the remote
     // reference of the branch we're integrating.
     let mut editor = Editor::create(workspace, meta, repo, db)?;
+    let updating_target = is_workspace_target(&editor, ref_name);
+    if updating_target
+        && let Some(paths) = but_core::branch::SafeDelete::new(repo)?
+            .worktree_dirs_with_ref(&repo.find_reference(ref_name)?)
+        && paths.len() > visible_checkouts
+    {
+        bail_precondition!(
+            "Cannot update '{ref_name}' while it is checked out in a worktree outside the workspace. Unarchive the worktree before updating the target."
+        );
+    }
     // Step 1: We prepare the steps before building.
     // At this point, we construct the commits for the squash steps in memory.
     let prepared_steps = prepare_integration_steps_for_editor(&editor, &integration.steps)?;
@@ -164,6 +182,8 @@ pub fn integrate_branch_with_steps<'ws, 'meta, M: RefMetadata>(
         parents.sort_by_key(|(_, order)| *order);
         parents.first().map(|(selector, _)| *selector)
     };
+    // Other stacks can also build on the old target. Updating that reference alone
+    // must not rebase them onto the new target as a workspace pull would.
     let (children_of_old_tip, children_to_reconnect): (Vec<_>, Vec<_>) = children_to_reconnect
         .into_iter()
         .filter(|(selector, _)| match editor.lookup_pick(*selector) {
@@ -172,10 +192,11 @@ pub fn integrate_branch_with_steps<'ws, 'meta, M: RefMetadata>(
         })
         .partition(|(selector, _)| {
             old_tip.is_some()
-                && matches!(
-                    editor.lookup_step(*selector),
-                    Ok(Step::Pick(Pick { mutable: false, .. }))
-                )
+                && (updating_target
+                    || matches!(
+                        editor.lookup_step(*selector),
+                        Ok(Step::Pick(Pick { mutable: false, .. }))
+                    ))
         });
     let parents_to_reconnect = selected_edges_from_set(
         &editor,
@@ -221,6 +242,19 @@ pub fn integrate_branch_with_steps<'ws, 'meta, M: RefMetadata>(
         }
     }
 
+    // The workspace may contain empty stacks sharing a parent. Rebuilding its
+    // synthetic merge would add duplicate parents even on a target-only update.
+    if updating_target
+        && integration.first_local_not_integrated.is_none()
+        && let Some(workspace_commit) = editor
+            .workspace_reference()
+            .and_then(|r| editor.workspace_commit(r))
+    {
+        editor.update_pick(workspace_commit, |_, mut pick| {
+            pick.mutable = false;
+            Ok(pick)
+        })?;
+    }
     // The steps can leave out commits that nothing uses anymore. Rewriting one of them could fail
     // the whole update, for example a merge that can't be redone.
     editor.freeze_unused_picks()?;

@@ -2288,6 +2288,138 @@ fn integrate_branch_a(
 }
 
 #[test]
+fn fast_forward_lagging_target_across_upstream_merge() -> Result<()> {
+    update_lagging_target(TargetCheckout::None)
+}
+
+#[test]
+fn fast_forward_lagging_target_in_visible_worktree() -> Result<()> {
+    update_lagging_target(TargetCheckout::Visible)
+}
+
+#[test]
+fn reject_lagging_target_in_archived_worktree() -> Result<()> {
+    update_lagging_target(TargetCheckout::Archived)
+}
+
+#[derive(PartialEq, Eq)]
+enum TargetCheckout {
+    None,
+    Visible,
+    Archived,
+}
+
+fn update_lagging_target(checkout: TargetCheckout) -> Result<()> {
+    use crate::ref_info::with_workspace_commit::utils::project_meta;
+
+    let (repo, _tmp) = but_testsupport::writable_scenario("lagging-target-with-upstream-merge");
+    let mut meta = but_meta::VirtualBranchesMetadata::from_path(repo.path())?;
+    for (id, name) in (1..).zip(["empty-1", "A", "empty-2", "B"]) {
+        add_stack_with_segments(&mut meta, id, name, StackState::InWorkspace, &[]);
+    }
+    let mut db = but_testsupport::project_db(&repo)?;
+    if checkout != TargetCheckout::None {
+        // Worktrees present on first discovery are archived by default.
+        if checkout == TargetCheckout::Visible {
+            db.worktree_meta_mut().mark_adopted()?;
+        }
+        git(&repo).args(["worktree", "add", "wt", "main"]).run();
+    }
+    let mut project = project_meta(&repo)?;
+    project.target_commit_id = Some(repo.rev_parse_single("origin/main~")?.detach());
+    let mut ws = but_testsupport::graph_from_head(
+        &repo,
+        &meta,
+        project,
+        &mut db,
+        Options {
+            worktrees: true,
+            ..Options::limited()
+        },
+    )?
+    .into_workspace()?;
+    let main = r("refs/heads/main");
+    let old_main = repo.rev_parse_single("main")?.detach();
+    let remote = repo.rev_parse_single("origin/main")?.detach();
+    let feature = repo.rev_parse_single("A")?.detach();
+    let sibling = repo.rev_parse_single("B")?.detach();
+    let head = repo.head_id()?.detach();
+    let initial = get_initial_integration_steps_for_branch(
+        main,
+        BranchIntegrationStrategy::PullRebase,
+        &mut ws,
+        &mut meta,
+        &repo,
+        &mut db,
+    )?;
+    let base = initial.integration.merge_base;
+    let result = integrate_branch_with_steps(
+        main,
+        initial.integration,
+        &mut ws,
+        &mut meta,
+        &repo,
+        &mut db,
+    );
+    if checkout == TargetCheckout::Archived {
+        let Err(err) = result else {
+            bail!("moving the target would leave an archived checkout stale")
+        };
+        assert_eq!(
+            err.custom_context().map(|context| context.code),
+            Some(Code::PreconditionFailed),
+            "the caller can unarchive the worktree and retry"
+        );
+        return Ok(());
+    }
+    let rebase = result?;
+    assert!(
+        rebase.history.commit_mappings().is_empty(),
+        "fast-forwarding a target must not replay any commits"
+    );
+    assert_eq!(
+        rebase.reference_target(main)?,
+        remote,
+        "the preview points at the upstream tip"
+    );
+    assert_eq!(
+        repo.rev_parse_single("main")?.detach(),
+        old_main,
+        "the preview leaves the local ref untouched"
+    );
+    rebase.materialize(Default::default())?;
+    assert_eq!(base, old_main, "the plan starts at the actual target tip");
+    assert_eq!(
+        repo.rev_parse_single("main")?.detach(),
+        remote,
+        "the target fast-forwards to the exact upstream commit"
+    );
+    assert_eq!(
+        repo.rev_parse_single("A")?.detach(),
+        feature,
+        "the applied branch keeps its base"
+    );
+    assert_eq!(
+        repo.rev_parse_single("B")?.detach(),
+        sibling,
+        "a sibling branch based on the old target stays put"
+    );
+    assert_eq!(
+        repo.head_id()?.detach(),
+        head,
+        "updating the target alone leaves the workspace untouched"
+    );
+    if checkout == TargetCheckout::Visible {
+        let worktree = gix::open(repo.workdir().expect("non-bare fixture").join("wt"))?;
+        assert!(
+            !worktree.is_dirty()?,
+            "the target checkout follows the fast-forward"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn integrate_upstream_merge_commit_when_remote_is_ahead_of_local() -> Result<()> {
     let mut out = pull_rebase_branch_a(
         "remote-advanced-by-merge-with-workspace",
