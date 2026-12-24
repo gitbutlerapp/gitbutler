@@ -1651,6 +1651,7 @@ impl Store {
         }
         let beside = kind.beside();
         let remote_only = kind.remote_only();
+        let pushes = matches!(kind, OpKind::Push(_));
         let Label {
             name,
             text: label,
@@ -1841,6 +1842,10 @@ impl Store {
                         }
                     }
                     Err(err) => {
+                        // The branches below may have gone up before the one refused.
+                        if pushes {
+                            store.refresh_forge(&project);
+                        }
                         let first_card = store.next_toast;
                         // It made nothing, so a branch's stand-in goes, and the selection
                         // back from it, before the reload says so.
