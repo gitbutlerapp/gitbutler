@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context as _, Result, bail};
 use but_workspace::ui::workspace::{DetailedGraphRowData, DetailedGraphWorkspace};
@@ -6,9 +9,9 @@ use rmcp::{
     ErrorData as McpError, RoleServer, ServerHandler, ServiceExt,
     handler::server::{tool::ToolRouter, wrapper::Parameters},
     model::{
-        Annotated, CallToolResult, Content, ExtensionCapabilities, Implementation,
-        ListResourcesResult, Meta, ProtocolVersion, RawResource, ReadResourceRequestParams,
-        ReadResourceResult, Resource, ResourceContents, Root, ServerCapabilities, ServerInfo,
+        CallToolResult, ContentBlock, ExtensionCapabilities, Implementation, ListResourcesResult,
+        MetaObject, ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse,
+        ReadResourceResult, Resource, ResourceContents, ServerCapabilities, ServerConfig,
     },
     service::RequestContext,
     tool, tool_handler, tool_router,
@@ -84,7 +87,7 @@ impl Mcp {
             .and_then(workspace_view_result);
         Ok(match result {
             Ok(result) => result,
-            Err(err) => CallToolResult::error(vec![Content::text(format!(
+            Err(err) => CallToolResult::error(vec![ContentBlock::text(format!(
                 "Could not read the GitButler workspace: {err:#}"
             ))]),
         })
@@ -113,7 +116,7 @@ impl Mcp {
         });
         Ok(match result {
             Ok(result) => result,
-            Err(err) => CallToolResult::error(vec![Content::text(format!(
+            Err(err) => CallToolResult::error(vec![ContentBlock::text(format!(
                 "Could not load the commit details: {err:#}"
             ))]),
         })
@@ -142,7 +145,7 @@ impl Mcp {
         });
         Ok(match result {
             Ok(result) => result,
-            Err(err) => CallToolResult::error(vec![Content::text(format!(
+            Err(err) => CallToolResult::error(vec![ContentBlock::text(format!(
                 "Could not load the branch details: {err:#}"
             ))]),
         })
@@ -171,7 +174,7 @@ impl Mcp {
             .and_then(|view| review_view_result(view, "Loaded"));
         Ok(match result {
             Ok(result) => result,
-            Err(err) => CallToolResult::error(vec![Content::text(format!(
+            Err(err) => CallToolResult::error(vec![ContentBlock::text(format!(
                 "Could not load the GitButler review: {err:#}"
             ))]),
         })
@@ -198,7 +201,7 @@ impl Mcp {
             refresh_reviews(request).and_then(|view| review_view_result(view, "Refreshed"));
         Ok(match result {
             Ok(result) => result,
-            Err(err) => CallToolResult::error(vec![Content::text(format!(
+            Err(err) => CallToolResult::error(vec![ContentBlock::text(format!(
                 "Could not refresh the GitButler reviews: {err:#}"
             ))]),
         })
@@ -226,16 +229,16 @@ impl Mcp {
             .and_then(|view| review_view_result(view, "Marked as ready"));
         Ok(match result {
             Ok(result) => result,
-            Err(err) => CallToolResult::error(vec![Content::text(format!(
+            Err(err) => CallToolResult::error(vec![ContentBlock::text(format!(
                 "Could not mark the review as ready: {err:#}"
             ))]),
         })
     }
 }
 
-#[tool_handler]
+#[tool_handler(router = self.tool_router)]
 impl ServerHandler for Mcp {
-    fn get_info(&self) -> ServerInfo {
+    fn get_info(&self) -> ServerConfig {
         let mut extensions = ExtensionCapabilities::new();
         extensions.insert(
             "io.modelcontextprotocol/ui".to_owned(),
@@ -245,26 +248,28 @@ impl ServerHandler for Mcp {
             .expect("MCP Apps capability is an object"),
         );
 
-        ServerInfo {
-            instructions: Some(
-                "Use gitbutler_workspace to inspect a repository's current GitButler workspace. Pass the active repository path when it is available; omit it only when the client is known to expose that repository as a filesystem root. After `but pr new`, call gitbutler_review_card with the returned review numbers so the user can see the created reviews."
-                    .into(),
-            ),
-            capabilities: ServerCapabilities::builder()
+        ServerConfig::new(
+            ServerCapabilities::builder()
                 .enable_extensions_with(extensions)
                 .enable_resources()
                 .enable_tools()
                 .build(),
-            server_info: Implementation {
-                name: "gitbutler".into(),
-                title: Some("GitButler".into()),
-                version: option_env!("VERSION").unwrap_or("dev").into(),
-                description: Some("GitButler workspace tools and views".into()),
-                icons: None,
-                website_url: Some("https://gitbutler.com".into()),
-            },
-            protocol_version: ProtocolVersion::LATEST,
-        }
+        )
+        .with_instructions(
+            "Use gitbutler_workspace to inspect a repository's current GitButler workspace. Pass the active repository path when it is available; omit it only when the client is known to expose that repository as a filesystem root. After `but pr new`, call gitbutler_review_card with the returned review numbers so the user can see the created reviews.",
+        )
+        .with_server_info(
+            Implementation::new("gitbutler", option_env!("VERSION").unwrap_or("dev"))
+                .with_title("GitButler")
+                .with_description("GitButler workspace tools and views")
+                .with_website_url("https://gitbutler.com"),
+        )
+    }
+
+    /// Protocol 2026-07-28 forbids requests from the server to the client, and
+    /// `resolve_repository` has to ask the client for its filesystem roots.
+    fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {
+        Cow::Borrowed(ProtocolVersion::known_up_to(&ProtocolVersion::V_2025_11_25))
     }
 
     fn list_resources(
@@ -282,14 +287,14 @@ impl ServerHandler for Mcp {
         &self,
         request: ReadResourceRequestParams,
         _context: rmcp::service::RequestContext<rmcp::RoleServer>,
-    ) -> impl Future<Output = Result<ReadResourceResult, McpError>> + Send + '_ {
+    ) -> impl Future<Output = Result<ReadResourceResponse, McpError>> + Send + '_ {
         std::future::ready(match request.uri.as_str() {
-            WORKSPACE_RESOURCE_URI => Ok(ReadResourceResult {
-                contents: vec![workspace_resource_contents()],
-            }),
-            REVIEW_RESOURCE_URI => Ok(ReadResourceResult {
-                contents: vec![review_resource_contents()],
-            }),
+            WORKSPACE_RESOURCE_URI => {
+                Ok(ReadResourceResult::new(vec![workspace_resource_contents()]).into())
+            }
+            REVIEW_RESOURCE_URI => {
+                Ok(ReadResourceResult::new(vec![review_resource_contents()]).into())
+            }
             _ => Err(McpError::invalid_params(
                 format!("Unknown resource URI: {}", request.uri),
                 None,
@@ -485,6 +490,10 @@ async fn workspace_view_for_request(
     workspace_view_from_context(&resolved.ctx, &resolved.repository.path)
 }
 
+#[expect(
+    deprecated,
+    reason = "MCP deprecated roots, but clients still use them"
+)]
 async fn resolve_repository(
     repository: Option<PathBuf>,
     context: RequestContext<RoleServer>,
@@ -507,19 +516,20 @@ async fn resolve_repository(
         .list_roots()
         .await
         .context("Could not request filesystem roots from the MCP client")?;
-    repository_from_roots(&roots.roots)
+    let root_uris: Vec<_> = roots.roots.into_iter().map(|root| root.uri).collect();
+    repository_from_roots(&root_uris)
 }
 
-fn repository_from_roots(roots: &[Root]) -> Result<ResolvedRepository> {
-    if roots.is_empty() {
+fn repository_from_roots(root_uris: &[String]) -> Result<ResolvedRepository> {
+    if root_uris.is_empty() {
         bail!(
             "The MCP client did not provide any filesystem roots. Pass the repository argument explicitly."
         );
     }
 
     let mut failures = Vec::new();
-    for root in roots {
-        let path = match root_path(root) {
+    for root_uri in root_uris {
+        let path = match root_path(root_uri) {
             Ok(path) => path,
             Err(err) => {
                 failures.push(err.to_string());
@@ -538,11 +548,11 @@ fn repository_from_roots(roots: &[Root]) -> Result<ResolvedRepository> {
     )
 }
 
-fn root_path(root: &Root) -> Result<PathBuf> {
-    let url = Url::parse(&root.uri)
-        .with_context(|| format!("MCP root is not a valid URI: {}", root.uri))?;
+fn root_path(root_uri: &str) -> Result<PathBuf> {
+    let url =
+        Url::parse(root_uri).with_context(|| format!("MCP root is not a valid URI: {root_uri}"))?;
     url.to_file_path()
-        .map_err(|()| anyhow::anyhow!("MCP root is not a file URI: {}", root.uri))
+        .map_err(|()| anyhow::anyhow!("MCP root is not a file URI: {root_uri}"))
 }
 
 fn open_repository(repository: &Path) -> Result<ResolvedRepository> {
@@ -604,18 +614,11 @@ fn workspace_view_from_context(ctx: &but_ctx::Context, repository: &Path) -> Res
 }
 
 fn workspace_view_result(view: WorkspaceView) -> Result<CallToolResult> {
-    let structured_content = serde_json::to_value(&view)
-        .context("Could not serialize the GitButler workspace for the MCP client")?;
     let text = format!(
         "GitButler workspace for {}: {} stacks, {} branches, {} commits.",
         view.repository.name, view.summary.stacks, view.summary.branches, view.summary.commits
     );
-    Ok(CallToolResult {
-        content: vec![Content::text(text)],
-        structured_content: Some(structured_content),
-        is_error: Some(false),
-        meta: None,
-    })
+    structured_tool_result(text, view)
 }
 
 fn commit_details(request: CommitDetailsRequest) -> Result<CommitDetailsView> {
@@ -1057,18 +1060,14 @@ fn review_view_result(view: ReviewView, action: &str) -> Result<CallToolResult> 
 }
 
 fn structured_tool_result(message: String, value: impl Serialize) -> Result<CallToolResult> {
-    Ok(CallToolResult {
-        content: vec![Content::text(message)],
-        structured_content: Some(
-            serde_json::to_value(value).context("Could not serialize structured tool result")?,
-        ),
-        is_error: Some(false),
-        meta: None,
-    })
+    let mut result = CallToolResult::success(vec![ContentBlock::text(message)]);
+    result.structured_content =
+        Some(serde_json::to_value(value).context("Could not serialize structured tool result")?);
+    Ok(result)
 }
 
-fn workspace_tool_meta() -> Meta {
-    let mut meta = Meta::new();
+fn workspace_tool_meta() -> MetaObject {
+    let mut meta = MetaObject::new();
     meta.0.insert(
         "ui".to_owned(),
         json!({
@@ -1086,8 +1085,8 @@ fn workspace_tool_meta() -> Meta {
     meta
 }
 
-fn workspace_action_tool_meta() -> Meta {
-    let mut meta = Meta::new();
+fn workspace_action_tool_meta() -> MetaObject {
+    let mut meta = MetaObject::new();
     meta.0.insert(
         "ui".to_owned(),
         json!({
@@ -1097,8 +1096,8 @@ fn workspace_action_tool_meta() -> Meta {
     meta
 }
 
-fn review_card_tool_meta() -> Meta {
-    let mut meta = Meta::new();
+fn review_card_tool_meta() -> MetaObject {
+    let mut meta = MetaObject::new();
     meta.0.insert(
         "ui".to_owned(),
         json!({
@@ -1116,8 +1115,8 @@ fn review_card_tool_meta() -> Meta {
     meta
 }
 
-fn review_action_tool_meta() -> Meta {
-    let mut meta = Meta::new();
+fn review_action_tool_meta() -> MetaObject {
+    let mut meta = MetaObject::new();
     meta.0.insert(
         "ui".to_owned(),
         json!({
@@ -1128,26 +1127,23 @@ fn review_action_tool_meta() -> Meta {
 }
 
 fn workspace_resource() -> Resource {
-    let mut resource = RawResource::new(WORKSPACE_RESOURCE_URI, "gitbutler_workspace");
-    resource.title = Some("GitButler workspace".to_owned());
-    resource.description =
-        Some("Interactive view of GitButler stacks, branches, and commits".into());
-    resource.mime_type = Some(MCP_APP_MIME_TYPE.to_owned());
-    resource.size = u32::try_from(WORKSPACE_HTML.len()).ok();
-    Annotated::new(resource, None)
+    Resource::new(WORKSPACE_RESOURCE_URI, "gitbutler_workspace")
+        .with_title("GitButler workspace")
+        .with_description("Interactive view of GitButler stacks, branches, and commits")
+        .with_mime_type(MCP_APP_MIME_TYPE)
+        .with_size(WORKSPACE_HTML.len() as u64)
 }
 
 fn review_resource() -> Resource {
-    let mut resource = RawResource::new(REVIEW_RESOURCE_URI, "gitbutler_review_card");
-    resource.title = Some("GitButler review".to_owned());
-    resource.description = Some("Interactive cards for pull requests and merge requests".into());
-    resource.mime_type = Some(MCP_APP_MIME_TYPE.to_owned());
-    resource.size = u32::try_from(REVIEW_HTML.len()).ok();
-    Annotated::new(resource, None)
+    Resource::new(REVIEW_RESOURCE_URI, "gitbutler_review_card")
+        .with_title("GitButler review")
+        .with_description("Interactive cards for pull requests and merge requests")
+        .with_mime_type(MCP_APP_MIME_TYPE)
+        .with_size(REVIEW_HTML.len() as u64)
 }
 
 fn workspace_resource_contents() -> ResourceContents {
-    let mut meta = Meta::new();
+    let mut meta = MetaObject::new();
     meta.0.insert(
         "ui".to_owned(),
         json!({
@@ -1166,7 +1162,7 @@ fn workspace_resource_contents() -> ResourceContents {
 }
 
 fn review_resource_contents() -> ResourceContents {
-    let mut meta = Meta::new();
+    let mut meta = MetaObject::new();
     meta.0.insert(
         "ui".to_owned(),
         json!({
@@ -1208,7 +1204,8 @@ mod tests {
             "workspace tool is advertised as read-only"
         );
         assert_eq!(
-            serialized["inputSchema"]["properties"]["repository"]["type"], "string",
+            serialized["inputSchema"]["properties"]["repository"]["type"],
+            json!(["string", "null"]),
             "workspace tool accepts an optional repository path"
         );
         assert!(
@@ -1558,18 +1555,12 @@ mod tests {
             let repository_uri = Url::from_directory_path(env.projects_root()).map_err(|()| {
                 anyhow::anyhow!("fixture path cannot be represented as a file URI")
             })?;
-            let roots = vec![
-                Root {
-                    uri: "https://example.com/not-a-filesystem-root".into(),
-                    name: Some("Not a file root".into()),
-                },
-                Root {
-                    uri: repository_uri.into(),
-                    name: Some("Fixture repository".into()),
-                },
+            let root_uris = [
+                "https://example.com/not-a-filesystem-root".to_owned(),
+                repository_uri.into(),
             ];
 
-            let resolved = repository_from_roots(&roots)?;
+            let resolved = repository_from_roots(&root_uris)?;
             let view = workspace_view_from_context(&resolved.ctx, &resolved.repository.path)?;
 
             assert_eq!(
