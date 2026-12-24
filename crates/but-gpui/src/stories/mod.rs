@@ -19,6 +19,7 @@ mod button;
 mod byline;
 mod checkbox;
 mod code_block;
+mod commit_box;
 mod counts;
 mod crumb_menu;
 mod diff_stats;
@@ -157,6 +158,7 @@ fn examples() -> impl Iterator<Item = Example> {
         .chain(button::EXAMPLES)
         .chain(byline::EXAMPLES)
         .chain(code_block::EXAMPLES)
+        .chain(commit_box::EXAMPLES)
         .chain(diff_stats::EXAMPLES)
         .chain(drawer::ITEM_EXAMPLES)
         .chain(drawer::EXAMPLES)
@@ -244,6 +246,7 @@ impl Gallery {
             story("Byline", byline::BylineStory, cx),
             story("Checkbox", checkbox::CheckboxStory::default(), cx),
             story("CodeBlock", code_block::CodeBlockStory, cx),
+            story("Commit box", commit_box::CommitBoxStory, cx),
             story("Counts and marks", counts::CountsStory, cx),
             story("Crumb menu button", crumb_menu::CrumbMenuStory, cx),
             story("Diff stats", diff_stats::DiffStatsStory, cx),

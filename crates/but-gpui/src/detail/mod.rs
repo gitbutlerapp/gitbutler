@@ -33,6 +33,8 @@ mod slots;
 mod upstream;
 mod worktree;
 
+pub(crate) use composer::takes_commits;
+
 pub use diff_view::DiffPane;
 #[cfg(feature = "dev-script")]
 pub(crate) use graph::GraphWindow;
@@ -79,7 +81,7 @@ use crate::ui::change_marks::{Change, ChangeMarks};
 use crate::ui::diff::{self, DiffRow};
 use crate::ui::fold::{FOLD, Folds, Slide, edge, inert};
 use crate::ui::illustration::{Illustration, illustration};
-use crate::ui::message_editor::{COMMIT_PLACEHOLDERS, MessageEditor, MessageSize};
+use crate::ui::message_editor::{COMMIT_BOX_PLACEHOLDERS, MessageEditor, MessageSize};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{
     ButtonStyle, Icon, TextPoint, button, commit_title, dp, empty_state, fixed, h_flex, placed,
@@ -338,12 +340,6 @@ const FILES_POPOVER_DELAY: Duration = Duration::from_millis(100);
 /// How long a diff loads before the pane says it's loading.
 const SHOW_LOADING: Duration = Duration::from_millis(150);
 
-/// How tall the uncommitted changes' commit footer is, and the composer's row of buttons.
-pub const FOOTER_HEIGHT: f32 = 33.;
-
-/// How wide Commit… and the composer's Commit are at least, so the one covers the other.
-const COMMIT_BUTTON_WIDTH: f32 = 72.;
-
 struct LoadedDiff {
     key: DiffKey,
     /// In the file list's order: as picked, and in a tree, folder by folder.
@@ -447,6 +443,8 @@ pub struct Detail {
     /// What the new branch the commit being placed goes in is named, as typed when it was
     /// picked, made only with the commit.
     new_branch_name: Option<String>,
+    /// Where the composer's branch field is, for its list to open from.
+    target_field: std::rc::Rc<crate::palette::FieldAnchor>,
     checks: composer::Checks,
     /// The checks of the other checkouts looked at, by project and checkout, kept for coming
     /// back to them.
@@ -651,7 +649,7 @@ impl Detail {
             None => store.read(cx).selection.clone(),
         };
         let message =
-            cx.new(|cx| MessageEditor::new(MessageSize::Compact, COMMIT_PLACEHOLDERS, cx));
+            cx.new(|cx| MessageEditor::new(MessageSize::Compact, COMMIT_BOX_PLACEHOLDERS, cx));
         let branch_filter = cx.new(|cx| TextInput::new("Filter branches", false, cx));
         let target_filter = cx.new(|cx| TextInput::new("Filter commits", false, cx));
         let history_filter = cx.new(|cx| TextInput::new("Filter operations", false, cx));
@@ -908,6 +906,7 @@ impl Detail {
             message,
             commit_target: None,
             new_branch_name: None,
+            target_field: Default::default(),
             checks: Default::default(),
             other_checks: HashMap::new(),
             other_targets: HashMap::new(),
@@ -3269,11 +3268,11 @@ impl Detail {
         }
     }
 
-    /// Whether the uncommitted changes' commit footer, or the composer that takes its place,
+    /// Whether the uncommitted changes' commit box, or the bar that takes its place,
     /// is at the bottom of the page, where a snackbar would cover its buttons.
     pub fn shows_footer(&self, cx: &App) -> bool {
         let store = self.store.read(cx);
-        // Drawn with nothing uncommitted too, as Commit… and the composer still are.
+        // Drawn with nothing uncommitted too, as the commit box still is.
         !self.hides_files(cx)
             && self.selected_checkout().is_some_and(|(project, worktree)| {
                 (store.workspace(&project))

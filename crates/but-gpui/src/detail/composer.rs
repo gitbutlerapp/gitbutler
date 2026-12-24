@@ -5,7 +5,7 @@ use std::hash::{Hash as _, Hasher as _};
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Context, Entity, Focusable as _, Toggled, WeakEntity, Window,
-    div, prelude::*,
+    canvas, prelude::*,
 };
 
 use super::{ChecksChanged, Detail, DiffKey, page};
@@ -17,12 +17,11 @@ use crate::palette::Choice;
 use crate::state::{NewAt, Overlay, ProjectId, Selection, Store, snack};
 use crate::theme::Theme;
 use crate::transfer::{Changes, Move, Moving, Op, Stop};
-use crate::ui::Text;
 use crate::ui::message_editor::{COMMIT_PLACEHOLDERS, MessageEditor, MessageSize};
 use crate::ui::text_input::InputEvent;
 use crate::ui::{
-    ButtonStyle, Icon, Tooltip, button, commit_title, dp, faint, h_flex, icon_button, plural,
-    small_icon, v_flex,
+    ButtonStyle, Icon, Tooltip, button, commit_box, commit_title, icon_button, plural, select_led,
+    select_led_disabled,
 };
 
 /// The message box's text while a commit's being amended.
@@ -1572,7 +1571,6 @@ impl Detail {
         project: &ProjectId,
         files: &[FileChange],
         theme: &Theme,
-        window: &mut Window,
         cx: &Context<Self>,
     ) -> AnyElement {
         let (checked, whole) = (files.iter())
@@ -1593,7 +1591,10 @@ impl Detail {
         // Where the navigator places the commit, while it does: a new branch by where it goes,
         // as it has no name yet.
         let target = match self.committing(cx) {
-            _ if amending.is_some() => amended.clone().unwrap_or("no commit".into()),
+            _ if amending.is_some() => match &amended {
+                Some(title) => format!("Amend \"{title}\""),
+                None => "No commit to amend".to_owned(),
+            },
             Some(moving) => match moving.commit_to(self.store.read(cx)) {
                 Some(CommitTo::Branch(branch) | CommitTo::BelowCommit { branch, .. }) => {
                     short_ref(&branch).into_owned()
@@ -1603,195 +1604,132 @@ impl Detail {
                     ..
                 }) => {
                     let side = if below { "below" } else { "above" };
-                    format!("new branch {side} {}", short_ref(&beside))
+                    format!("New branch {side} {}", short_ref(&beside))
                 }
-                Some(CommitTo::NewBranchAt { beside: None, .. }) | None => NEW_STACK.into(),
+                Some(CommitTo::NewBranchAt { beside: None, .. }) | None => {
+                    (self.new_branch_name.as_ref())
+                        .map_or(NEW_STACK.into(), |name| format!("New branch \"{name}\""))
+                }
             },
             None => (self.effective_target(project, cx))
                 .map_or(NEW_STACK.into(), |branch| short_ref(&branch).into_owned()),
         };
-        let compose = v_flex()
-            .p(dp(12.))
-            .pb_0()
-            .gap(dp(8.))
-            .child(
-                h_flex()
-                    .gap(dp(6.))
-                    .text_12()
-                    .text_color(theme.muted_foreground)
-                    .child(match amending {
-                        Some(_) => "Amend",
-                        None => "Commit to",
-                    })
-                    .child(
-                        self.render_target_picker(
-                            target,
-                            amending.is_none(),
-                            (amending.clone().or_else(|| self.committing(cx)))
-                                .is_some_and(|moving| moving.conflicts(self.store.read(cx))),
-                            theme,
-                            cx,
-                        ),
-                    )
-                    // Saying it's writing, as an answer can take a while to start. Above the
-                    // box, as in it the words would run under it.
-                    .when(self.writing.is_some(), |el| {
-                        el.child(div().flex_1()).child(faint("Writing…", theme))
-                    }),
+        let conflicted = (amending.clone().or_else(|| self.committing(cx)))
+            .is_some_and(|moving| moving.conflicts(self.store.read(cx)));
+        let target = self.render_target(target, amending.is_some(), conflicted, theme, cx);
+        let writing = self.writing.is_some();
+        let write = icon_button(
+            match writing {
+                true => "writing-message",
+                false => "write-message",
+            },
+            Icon::AiText,
+        )
+        .disabled_because((!writing && checked == 0).then_some("Check some changes to write about"))
+        .tooltip(match writing {
+            true => "Writing… Click to keep what's written so far",
+            false => "Write the message with AI, guided by what's in the box",
+        })
+        // A slow model, as a local one can be, would otherwise hold the commit until it's done.
+        .on_click(cx.listener(|this, _, _, cx| match this.writing.take() {
+            // Before it wrote anything, what guided it comes back.
+            Some((_, notes)) if this.message.read(cx).text(cx).is_empty() => {
+                (this.message).update(cx, |input, cx| input.set_text(notes, cx))
+            }
+            Some(_) => cx.notify(),
+            None => this.write_message(cx),
+        }));
+        let cancel = button("close-composer", "Cancel")
+            .tooltip_with_key(
+                match amending {
+                    Some(_) => "Close without amending",
+                    None => "Close without committing",
+                },
+                Some("Esc".into()),
             )
-            .child(
-                div().relative().child(self.message.clone()).child(
-                    div().absolute().top(dp(4.)).right(dp(4.)).child(
-                        icon_button(
-                            match self.writing {
-                                Some(_) => "writing-message",
-                                None => "write-message",
-                            },
-                            Icon::Ai,
-                        )
-                        .small()
-                        .disabled_because(
-                            (self.writing.is_none() && checked == 0)
-                                .then_some("Check some changes to write about"),
-                        )
-                        .tooltip(if self.writing.is_some() {
-                            "Writing… Click to keep what's written so far"
-                        } else {
-                            "Write the message with AI, guided by what's in the box"
-                        })
-                        // A slow model, as a local one can be, would otherwise hold the
-                        // commit until it's done.
-                        .on_click(cx.listener(|this, _, _, cx| match this.writing.take() {
-                            // Before it wrote anything, what guided it comes back.
-                            Some((_, notes)) if this.message.read(cx).text(cx).is_empty() => {
-                                (this.message).update(cx, |input, cx| input.set_text(notes, cx))
-                            }
-                            Some(_) => cx.notify(),
-                            None => this.write_message(cx),
-                        })),
-                    ),
-                ),
-            );
-        v_flex()
-            .flex_none()
-            .border_t_1()
-            .border_color(theme.border_subtle)
-            .bg(theme.background)
-            .child(compose)
-            .child(
-                super::panes::footer_bar()
-                    .gap(dp(6.))
-                    .child(
-                        // Every line of them, said shorter, so a narrow pane cuts at most the
-                        // noun of a big count, rather than its second number. The narrowest
-                        // list has room for nothing but "Al…", so says nothing.
-                        faint(
-                            match files.len() {
-                                _ if self.files_width(window, cx) < 280. => String::new(),
-                                0 => "No changes".to_owned(),
-                                total if whole && total > 1 => {
-                                    format!("All {}", plural(total, "file"))
-                                }
-                                total => format!("{checked} of {}", plural(total, "file")),
-                            },
-                            theme,
-                        )
-                        .flex_1()
-                        .min_w_0()
-                        .truncate(),
-                    )
-                    .child(
-                        button("close-composer", "Cancel")
-                            .small()
-                            .style(ButtonStyle::Ghost)
-                            .tooltip_with_key(
-                                match amending {
-                                    Some(_) => "Close without amending",
-                                    None => "Close without committing",
-                                },
-                                Some("Esc".into()),
-                            )
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.leave_composer(window, cx)),
-                            ),
-                    )
-                    .child(match amending {
-                        Some(_) => button("amend", "Amend")
-                            .small()
-                            .min_width(dp(super::COMMIT_BUTTON_WIDTH))
-                            .style(ButtonStyle::Pop)
-                            .disabled_because(match &amended {
-                                None => Some("Pick a commit to amend"),
-                                Some(_) => (checked == 0 && !self.amend_message_rewritten(cx))
-                                    .then_some("Check some changes or change the message"),
-                            })
-                            .tooltip_for(
-                                if checked == 0 {
-                                    "Change only this commit's message"
-                                } else {
-                                    "Add the checked changes to this commit"
-                                },
-                                &crate::app::StartAmend,
-                            )
-                            .on_click(cx.listener(|this, _, window, cx| this.amend(window, cx))),
-                        None => button("commit", "Commit")
-                            .small()
-                            .min_width(dp(super::COMMIT_BUTTON_WIDTH))
-                            .style(ButtonStyle::Pop)
-                            .tooltip_with_key(
-                                if checked == 0 {
-                                    "Make an empty commit"
-                                } else {
-                                    "Commit the checked changes"
-                                },
-                                Some("⌘↩".into()),
-                            )
-                            .on_click(cx.listener(|this, _, window, cx| this.commit(window, cx))),
-                    }),
-            )
-            .into_any_element()
+            .on_click(cx.listener(|this, _, window, cx| this.leave_composer(window, cx)));
+        let commit = match amending {
+            Some(_) => button("amend", "Amend")
+                .disabled_because(match &amended {
+                    None => Some("Pick a commit to amend"),
+                    Some(_) => (checked == 0 && !self.amend_message_rewritten(cx))
+                        .then_some("Check some changes or change the message"),
+                })
+                .tooltip_for(
+                    if checked == 0 {
+                        "Change only this commit's message"
+                    } else {
+                        "Add the checked changes to this commit"
+                    },
+                    &crate::app::StartAmend,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.amend(window, cx))),
+            None => button("commit", "Commit changes")
+                .tooltip_with_key(
+                    match files.len() {
+                        _ if checked == 0 => "Make an empty commit".to_owned(),
+                        total if whole && total > 1 => {
+                            format!("Commit all {}", plural(total, "file"))
+                        }
+                        total if whole => format!("Commit {}", plural(total, "file")),
+                        total => format!("Commit from {checked} of {}", plural(total, "file")),
+                    },
+                    Some("⌘↩".into()),
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.commit(window, cx))),
+        };
+        commit_box(
+            target,
+            self.message.clone(),
+            write,
+            // Said, as an answer can take a while to start.
+            writing.then(|| "Writing…".into()),
+            [cancel, commit.icon(Icon::Commit).style(ButtonStyle::Pop)],
+            theme,
+        )
+        .into_any_element()
     }
 
-    /// Where the commit goes, said as `label`, which with `pickable` picks another branch, the
-    /// main checkout's or a linked worktree's. A linked worktree's commits go on its own
-    /// branches.
-    /// What the commit goes to, or the commit amended when it isn't `pickable`, marked as a
-    /// conflicted commit is when committing or amending there leaves the commit `conflicted`.
-    fn render_target_picker(
+    /// Where the commit goes, said as `label`, which picks another branch in the main checkout:
+    /// a linked worktree's commits go on its own. When `amending`, the commit amended, which the
+    /// navigator picks. Marked as a conflicted commit is when it leaves the commit `conflicted`.
+    fn render_target(
         &self,
         label: String,
-        pickable: bool,
+        amending: bool,
         conflicted: bool,
         theme: &Theme,
         cx: &Context<Self>,
-    ) -> impl IntoElement {
-        h_flex()
-            .id("commit-target")
-            .min_w_0()
-            .h(dp(22.))
-            .px(dp(8.))
-            .gap(dp(4.))
-            .rounded(dp(theme.shape.control))
-            .bg(theme.muted)
-            .font_family(theme.mono_font.clone())
-            .text_color(theme.info_text)
-            .child({
-                let (glyph, colour) = match (pickable, conflicted) {
-                    (_, true) => (Icon::Warning, theme.warning_text),
-                    (true, false) => (Icon::Branch, theme.info_text),
-                    (false, false) => (Icon::Commit, theme.info_text),
-                };
-                small_icon(glyph).text_color(colour)
-            })
-            .child(div().min_w_0().truncate().child(label))
-            .when(pickable && !self.checks_worktree.is_linked(), |el| {
-                el.hover(|el| el.bg(theme.derived.muted_hover))
-                    .child(small_icon(Icon::ChevronDown).text_color(theme.muted_foreground))
+    ) -> AnyElement {
+        let (glyph, ink) = match (amending, conflicted) {
+            (_, true) => (Icon::Warning, theme.warning_text),
+            (true, false) => (Icon::Commit, theme.muted_foreground),
+            (false, false) => (Icon::Branch, theme.muted_foreground),
+        };
+        let fixed = if amending {
+            Some("Pick what to amend in the navigator")
+        } else {
+            (self.checks_worktree.is_linked()).then_some("A worktree commits to its own branch")
+        };
+        match fixed {
+            Some(why) => select_led_disabled("commit-target", glyph, ink, label, why, theme)
+                .into_any_element(),
+            None => {
+                let (field, open) = (self.target_field.clone(), self.target_field.is_open());
+                select_led("commit-target", glyph, ink, label, open, theme)
+                    .relative()
+                    .child(
+                        canvas(move |bounds, _, _| field.place(bounds), |_, _, _, _| {})
+                            .absolute()
+                            .inset_0(),
+                    )
                     .tooltip(Tooltip::text("Pick the branch to commit to"))
                     .on_click(
                         cx.listener(|this, _, window, cx| this.pick_commit_target(window, cx)),
                     )
-            })
+                    .into_any_element()
+            }
+        }
     }
 
     /// Pick the branch the next commit goes to, or make a new one for it, typing to filter.
@@ -1803,15 +1741,32 @@ impl Detail {
         if self.amending(cx).is_some() {
             return;
         }
-        let current = self.effective_target(&project, cx);
+        // As the field says: where the navigator places the commit, while it does.
+        let (current, in_new) = match self.committing(cx) {
+            Some(moving) => match moving.commit_to(self.store.read(cx)) {
+                Some(CommitTo::Branch(branch) | CommitTo::BelowCommit { branch, .. }) => {
+                    (Some(branch), false)
+                }
+                Some(CommitTo::NewBranchAt { beside, .. }) => (None, beside.is_none()),
+                None => (None, true),
+            },
+            None => {
+                let target = self.effective_target(&project, cx);
+                let in_new = target.is_none();
+                (target, in_new)
+            }
+        };
         let detail = cx.entity().downgrade();
         let Some(workspace) = self.store.read(cx).workspace(&project) else {
             return;
         };
         let store = self.store.read(cx);
-        let place = store.place(&Selection::Uncommitted(project.clone(), Checkout::Main));
         let mut choices: Vec<Choice> = (workspace.all_branches())
-            .filter(|branch| takes_commits(store, &project, branch))
+            // The one it's on too, as a merged one can be stepped to.
+            .filter(|branch| {
+                takes_commits(store, &project, branch)
+                    || (current.is_some() && branch.ref_name == current)
+            })
             .filter_map(|branch| {
                 let (detail, ref_name) = (detail.clone(), branch.ref_name.clone()?);
                 let (picked, name) = (project.clone(), branch.name.clone());
@@ -1836,14 +1791,14 @@ impl Detail {
                 // A linked worktree's branch by the worktree it's in.
                 let linked = (workspace.lane_of(branch.ref_name.as_ref()))
                     .and_then(|(lane, _)| lane.checkout.linked().map(|name| name.to_string()));
-                let choice = choice.current(current == branch.ref_name);
+                let choice = (choice.icon(Icon::Branch)).current(current == branch.ref_name);
                 Some(match linked {
                     Some(worktree) => choice.detail(worktree),
                     None => choice,
                 })
             })
             .collect();
-        choices.push(Choice::naming("New branch", move |this, name, _, cx| {
+        let new_branch = Choice::naming("New branch", move |this, name, _, cx| {
             let (targeted, detail) = (project.clone(), detail.clone());
             let name = (!name.is_empty()).then(|| name.to_owned());
             // While the navigator places the commit, there, made with it.
@@ -1872,22 +1827,17 @@ impl Detail {
                     cx,
                 )
             });
-        }));
+        });
+        choices.push(new_branch.icon(Icon::Plus).current(in_new));
+        let field = self.target_field.clone();
         self.app.update_later(window, cx, move |app, window, cx| {
-            app.open_picker(
-                Some(place),
-                "Commit to a branch",
-                "Pick",
-                choices,
-                window,
-                cx,
-            )
+            app.open_combobox(field, "Find or name a branch", choices, window, cx)
         });
     }
 }
 
 /// What a commit's new branch in a stack of its own is called before it has a name.
-const NEW_STACK: &str = "new independent branch";
+pub(super) const NEW_STACK: &str = "New independent branch";
 
 /// Whether `moving` places a commit of `project`'s checkout `worktree`'s changes.
 fn places(moving: &Move, project: Option<&ProjectId>, worktree: &Checkout) -> bool {
@@ -1907,7 +1857,7 @@ fn changes_of(moving: &Move, project: Option<&ProjectId>, worktree: &Checkout) -
 /// Whether the composer commits to `branch`. Not to the default branch, as new work goes on a
 /// branch of its own, as `but commit` does; nor to one merged upstream, even before an update
 /// takes it out, or being unapplied.
-fn takes_commits(store: &Store, project: &ProjectId, branch: &Branch) -> bool {
+pub(crate) fn takes_commits(store: &Store, project: &ProjectId, branch: &Branch) -> bool {
     let Some(ref_name) = &branch.ref_name else {
         return false;
     };

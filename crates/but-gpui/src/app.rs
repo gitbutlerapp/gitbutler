@@ -2053,9 +2053,9 @@ impl AppView {
         self.navigator_open || self.peek.open
     }
 
-    /// Place a commit of the uncommitted changes of the selection's checkout with the keys,
-    /// from the selection: the navigator steps through where it can go, and the composer shows
-    /// what goes in and the message. While one's being placed, as Return does there. With the
+    /// Commit the uncommitted changes of the selection's checkout, from the selection: the
+    /// composer opens with the keys in its message, and Escape gives them to the navigator, to
+    /// step through where it can go. While one's being placed, as Return does there. With the
     /// navigator out of sight, only the status bar says where it goes, the composer stays
     /// closed and what's shown stays as it is: Return, or this again, commits it all there
     /// without a message.
@@ -2175,6 +2175,11 @@ impl AppView {
         if amend && !placing && opens {
             self.detail
                 .update(cx, |detail, cx| detail.leave_composer(window, cx));
+        }
+        // An amend's message is its commit's, which is chosen first.
+        if !amend {
+            self.detail
+                .update(cx, |detail, cx| detail.focus_message(window, cx));
         }
     }
 
@@ -6188,7 +6193,7 @@ impl Render for AppView {
             .children(self.render_modal(cx).map(overlay))
             // Above a modal: Git can ask for credentials while one is open.
             .children(self.render_prompt(window, cx).map(overlay))
-            .children(self.render_palette(cx).map(overlay))
+            .children(self.render_palette(window, cx))
             // Above what dims the window, so their buttons take clicks rather than close it.
             .child(overlay(self.render_toasts(cx)))
             .children(self.render_menu(window, cx))

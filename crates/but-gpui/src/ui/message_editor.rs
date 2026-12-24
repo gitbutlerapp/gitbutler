@@ -7,17 +7,19 @@ use gpui::{
 };
 
 use super::text_input::{InputEvent, TextInput};
-use super::{dp, field, fixed, v_flex};
+use super::{commit_message, dp, field, fixed, v_flex};
 use crate::theme::Theme;
 use crate::ui::Text;
 
 actions!(message_editor, [ToBody, ToTitle, LeaveEmptyBody]);
 
 pub const COMMIT_PLACEHOLDERS: [&str; 2] = ["Commit title", "Commit message"];
+/// The commit box's, as but-ui-react's `CommitBox` has them.
+pub const COMMIT_BOX_PLACEHOLDERS: [&str; 2] = ["Commit summary", "Commit message (optional)"];
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum MessageSize {
-    /// Under the file list, with room left for the AI button in its corner.
+    /// In the commit box, with room left for the AI button after its title.
     Compact,
     /// In a commit's header or a pull request's tab, where a message written already is read
     /// and edited.
@@ -105,52 +107,76 @@ impl Render for MessageEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(cx);
         let focused = self.contains_focus(window, cx);
+        let compact = self.size == MessageSize::Compact;
         let (min_body, max_body) = match self.size {
-            MessageSize::Compact => (56., 200.),
+            // Shorter in a short window, so the files above it still show.
+            MessageSize::Compact => {
+                let room = f32::from(window.viewport_size().height) / theme.scale * 0.4;
+                (
+                    (room - 136.).clamp(56., 120.),
+                    (room - 100.).clamp(56., 240.),
+                )
+            }
             MessageSize::Large => (240., 420.),
+        };
+        let (radius, x, y) = match self.size {
+            MessageSize::Compact => (theme.shape.control, 12., 12.),
+            MessageSize::Large => (theme.shape.card, 10., 8.),
         };
         let part = |input| {
             field(input, false, theme)
                 .border_0()
-                .rounded(dp(theme.shape.card - 1.))
-                .px(dp(10.))
-                .py(dp(8.))
+                .rounded(dp(radius - 1.))
+                .px(dp(x))
+                .py(dp(y))
                 .cursor_text()
         };
+        let title = part(&self.title)
+            .key_context("MessageTitle")
+            // Room at its end for the AI button.
+            .when(compact, |el| {
+                el.size_full()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .py_0()
+                    .pr(dp(44.))
+                    .text_14()
+                    .semibold()
+            })
+            .on_action(cx.listener(|this, _: &ToBody, window, cx| {
+                window.focus(&this.body.focus_handle(cx), cx)
+            }));
+        let body = part(&self.body)
+            .key_context("MessageBody")
+            .when(compact, |el| el.body())
+            .on_action(cx.listener(|this, _: &ToTitle, window, cx| {
+                window.focus(&this.title.focus_handle(cx), cx)
+            }))
+            .on_action(cx.listener(|this, _: &LeaveEmptyBody, window, cx| {
+                if this.body.read(cx).text().is_empty() {
+                    window.focus(&this.title.focus_handle(cx), cx)
+                } else {
+                    cx.propagate()
+                }
+            }))
+            .id("message-body")
+            .min_h(dp(min_body))
+            .max_h(dp(max_body))
+            .overflow_y_scroll()
+            .track_scroll(&self.body_scroll);
+        if compact {
+            return commit_message(title, body, focused, theme);
+        }
         v_flex()
             .rounded(dp(theme.shape.card))
             .border_1()
             .border_color(if focused { theme.ring } else { theme.border })
             .bg(theme.background)
             .body()
-            .child(
-                part(&self.title)
-                    .key_context("MessageTitle")
-                    .when(self.size == MessageSize::Compact, |el| el.pr(dp(30.)))
-                    .on_action(cx.listener(|this, _: &ToBody, window, cx| {
-                        window.focus(&this.body.focus_handle(cx), cx)
-                    })),
-            )
+            .child(title)
             .child(div().h(fixed(1.)).bg(theme.border_subtle))
-            .child(
-                part(&self.body)
-                    .key_context("MessageBody")
-                    .on_action(cx.listener(|this, _: &ToTitle, window, cx| {
-                        window.focus(&this.title.focus_handle(cx), cx)
-                    }))
-                    .on_action(cx.listener(|this, _: &LeaveEmptyBody, window, cx| {
-                        if this.body.read(cx).text().is_empty() {
-                            window.focus(&this.title.focus_handle(cx), cx)
-                        } else {
-                            cx.propagate()
-                        }
-                    }))
-                    .id("message-body")
-                    .min_h(dp(min_body))
-                    .max_h(dp(max_body))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.body_scroll),
-            )
+            .child(body)
     }
 }
 

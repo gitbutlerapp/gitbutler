@@ -18,6 +18,7 @@ use crate::app::{
     MoveHere, MoveSelection, SquashIntoSelection, SquashSelection, StartAmend, UseTargetMessage,
 };
 use crate::backend::{Checkout, Commit, CommitId, Destination, FullName, Messages, Workspace};
+use crate::detail::takes_commits;
 use crate::state::{Overlay, ProjectCheckout, ProjectId, Section, Selection, Store, snack};
 use crate::terminal::TerminalId;
 use crate::theme::{Hue, Theme};
@@ -1120,7 +1121,7 @@ impl Navigator {
     /// mode does: the keys step through where it can go until Return commits it there, its
     /// message written first, or Escape lets go. The composer shows what goes in, and the
     /// message. So c and Return commit on top of the branch below the changes. The keys come
-    /// here to place it. Whether it started.
+    /// here to place it, till the caller gives them to the message. Whether it started.
     pub(crate) fn start_committing(
         &mut self,
         project: ProjectId,
@@ -1138,17 +1139,18 @@ impl Navigator {
         let stops = (self.stops_for(&project, &what, Op::Commit, cx))
             .map(|(stops, _)| stops)
             .unwrap_or_default();
-        // Its own checkout's topmost branch, else a new branch of its own: another checkout's
-        // branches take it only when stepped to.
-        let workspace = self.store.read(cx).workspace(&project);
-        let own = |branch: &FullName| {
-            (workspace.and_then(|ws| ws.lane_of(Some(branch))))
-                .is_some_and(|(lane, _)| lane.checkout == worktree)
-        };
-        let topmost = (stops.iter())
-            .position(|stop| matches!(stop, Stop::In(Destination::Branch(b)) if own(b)))
-            .or_else(|| (stops.iter()).position(|stop| matches!(stop, Stop::NewStack { .. })))
-            .unwrap_or_default();
+        // Its own checkout's topmost branch that takes commits, else a new branch of its own:
+        // another checkout's branches, and merged ones, take it only when stepped to.
+        let store = self.store.read(cx);
+        let workspace = store.workspace(&project);
+        let topmost = first_commit_stop(&stops, |branch| {
+            let Some(workspace) = workspace else {
+                return false;
+            };
+            (workspace.lane_of(Some(branch))).is_some_and(|(lane, _)| lane.checkout == worktree)
+                && (workspace.find_branch(Some(branch)))
+                    .is_some_and(|branch| takes_commits(store, &project, branch))
+        });
         // The branch being made too, which takes it once it's made.
         let making = |stop: &Stop| match stop {
             Stop::In(Destination::Branch(b)) => (self.store.read(cx).new_branch(&project))
@@ -1868,6 +1870,15 @@ fn clicked_stop(
     }
 }
 
+/// Which of `stops` a commit goes to first: the topmost branch that `takes` it, else a new branch
+/// of its own.
+fn first_commit_stop(stops: &[Stop], takes: impl Fn(&FullName) -> bool) -> usize {
+    (stops.iter())
+        .position(|stop| matches!(stop, Stop::In(Destination::Branch(b)) if takes(b)))
+        .or_else(|| (stops.iter()).position(|stop| matches!(stop, Stop::NewStack { .. })))
+        .unwrap_or_default()
+}
+
 /// The stops of `all` a branch lands at, between branches, as a new branch would, and where it
 /// is: the place above it, and the place below it, just as where it is, no stop. `lands` says
 /// whether landing at a stop moves it, as it doesn't where it already is.
@@ -2169,8 +2180,8 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        Row, RowKey, branch_stops, clicked_stop, squash_stops, stops, taken_away, terminal_lists,
-        under_commit_at,
+        Row, RowKey, branch_stops, clicked_stop, first_commit_stop, squash_stops, stops,
+        taken_away, terminal_lists, under_commit_at,
     };
     use crate::backend::model::build::{branch, full, id, workspace, worktree};
     use crate::backend::{Checkout, CommitId, Destination, Messages, Workspace, short_ref};
@@ -2924,6 +2935,27 @@ last on p/empty
             None,
         );
         assert_eq!(clicked, Some(start), "it goes back from the first stop");
+    }
+
+    #[test]
+    fn a_commit_passes_over_merged_branches_for_a_new_one() {
+        let on = |name| Stop::In(Destination::Branch(full(name)));
+        let stops = [
+            on("refs/heads/merged"),
+            on("refs/heads/open"),
+            Stop::NewStack { before: None },
+        ];
+        let open = |branch: &crate::backend::FullName| *branch == full("refs/heads/open");
+        assert_eq!(
+            first_commit_stop(&stops, open),
+            1,
+            "the topmost branch that takes commits"
+        );
+        assert_eq!(
+            first_commit_stop(&stops, |_| false),
+            2,
+            "with every branch merged, a new one"
+        );
     }
 
     #[test]

@@ -38,9 +38,9 @@ use crate::ui::scrollbar::{Scroll, scrolled};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{
     Button, ButtonStyle, Icon, ROW_HEIGHT, RankColumn, Tooltip, WINDOW_CONTROLS_WIDTH, above_drag,
-    age_column, button, commit_title, dp, empty_state, faint, field_leading, filter_menu, fixed,
-    h_flex, icon, icon_at, icon_button, list_row, plural, rank_caption, rank_heading, shortcut,
-    small_icon, v_flex,
+    age_column, button, commit_box_folded, commit_title, dp, empty_state, faint, field_leading,
+    filter_menu, fixed, h_flex, icon, icon_at, icon_button, list_row, plural, rank_caption,
+    rank_heading, shortcut, small_icon, v_flex,
 };
 use crate::ui::{MetaPartTone, ago, meta_part};
 
@@ -525,18 +525,18 @@ impl Detail {
             // Where c or this would place it first, as the navigator then shows it.
             let target = self.start_target(project, checkout, cx);
             let target = match (target.as_ref(), checkout) {
-                (Some(target), _) => format!("Commit to {}", short_ref(target)),
-                (None, Checkout::Main) => "Commit to a new independent branch".to_owned(),
+                (Some(target), _) => short_ref(target).into_owned(),
+                (None, Checkout::Main) => super::composer::NEW_STACK.to_owned(),
                 (None, Checkout::Linked(_)) => "No branch of its own checked out".to_owned(),
             };
-            let open = button("open-composer", "Commit…")
-                .small()
-                .min_width(dp(super::COMMIT_BUTTON_WIDTH))
-                .tooltip_for("Commit, choosing where in the navigator", &StartCommit)
+            let open = button("open-composer", "Commit changes")
+                .icon(Icon::Commit)
+                .style(ButtonStyle::Pop)
+                .tooltip_for("Write the message, and pick where it goes", &StartCommit)
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(StartCommit), cx));
-            footer(target, [open], theme)
+            commit_box_folded("commit-to", target, open, theme).into_any_element()
         } else {
-            self.render_composer(project, files, theme, window, cx)
+            self.render_composer(project, files, theme, cx)
         };
 
         let banner = self.conflict_banner(cx.entity().downgrade(), cx);
@@ -1768,26 +1768,19 @@ pub(super) fn side_header(theme: &Theme) -> Div {
         .border_color(theme.border_subtle)
 }
 
-/// The bar along the bottom of a checkout's uncommitted changes, and the composer's row of
-/// buttons, so Commit opens where Commit… was and a double click commits. Its top rule takes
-/// its room in both, drawn only where given a colour.
-pub(super) fn footer_bar() -> Div {
-    h_flex()
-        .flex_none()
-        .h(dp(super::FOOTER_HEIGHT))
-        .px(dp(12.))
-        .gap(dp(8.))
-        .border_t_1()
-}
-
-/// The bar along the bottom of a checkout's uncommitted changes: what committing there does,
-/// in `label`, and the buttons that do it.
+/// The bar along the bottom of a checkout's uncommitted changes in place of the commit box: what
+/// happens there, in `label`, and the buttons that act on it.
 fn footer(
     label: impl IntoElement,
     actions: impl IntoIterator<Item = impl IntoElement>,
     theme: &Theme,
 ) -> AnyElement {
-    footer_bar()
+    h_flex()
+        .flex_none()
+        .h(dp(33.))
+        .px(dp(12.))
+        .gap(dp(8.))
+        .border_t_1()
         .border_color(theme.border_subtle)
         .child(
             div()

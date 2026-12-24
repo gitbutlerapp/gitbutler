@@ -425,8 +425,9 @@
     "context": "Diff && Amending && !TextInput",
     "bindings": { "enter": "app::StartAmend" }
   },
-  // c commits the uncommitted changes, as the TUI's c does: the keys above step through where
-  // the commit goes, and Return writes its message, or commits once it's written. ⌘↩ does too,
+  // c commits the uncommitted changes, as the TUI's c does: its message has the keys as it
+  // opens, and after Escape the keys above step through where the commit goes, and Return goes
+  // back to the message, or commits once it's written. ⌘↩ does too,
   // from the file filter and a terminal as well. After Return's,
   // above, so c is the key shown.
   {
@@ -490,12 +491,6 @@
     "bindings": {
       "enter": "message_editor::ToBody"
     }
-  },
-  // A commit's title commits on Return, written or not, as a body is seldom wanted: Tab goes
-  // to it. A pull request's title goes on to its body.
-  {
-    "context": "Composer > MessageTitle > TextInput",
-    "bindings": { "enter": "text_input::Submit" }
   },
   {
     "context": "MessageBody > TextInput",
