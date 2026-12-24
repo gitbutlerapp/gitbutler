@@ -2896,6 +2896,11 @@ impl AppView {
         // The detail draws the card under it; a terminal's edge is drawn over it here. Alone,
         // it has no card: the page fills the room.
         let flush = self.detail.read(cx).flush(cx);
+        // Alone, an edge follows the pane the page fills, square, rather than a card.
+        let edged = |edge: Div| match flush {
+            true => edge.inset_0().rounded_none(),
+            false => edge,
+        };
         let home = placed(home)
             .when_some(close_home, |el, close| {
                 el.on_action(move |_: &CloseWindow, window, cx| close(window, cx))
@@ -2904,11 +2909,11 @@ impl AppView {
                 true => el.child(div().absolute().inset_0().child(page).children(home_bar)),
                 false => el
                     .child(tile_content().child(page).children(home_bar))
-                    .children(crate::ui::tile_corners(theme))
-                    .children(self.tile_edge(&Tile::Home, window, theme, cx)),
+                    .children(crate::ui::tile_corners(theme)),
             })
+            .children(self.tile_edge(&Tile::Home, window, theme, cx).map(edged))
             .when(self.shown_terminal(cx).is_some(), |el| {
-                el.child(self.paste_outline(theme))
+                el.child(edged(self.paste_outline(theme)))
             });
         // Dragged by its bar or zoomed, over the others, as the detail draws its card and page.
         let home = match lifted == Some(Tile::Home) {
