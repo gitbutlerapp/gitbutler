@@ -748,6 +748,40 @@ impl<'rebase> Transaction<'_, 'rebase> {
         })
     }
 
+    /// Revert commits in the transaction's workspace graph, each with a new commit that undoes its
+    /// changes, see [`but_workspace::commit::revert_commits()`].
+    ///
+    /// Source and target commit IDs are automatically mapped through changes made earlier in the
+    /// transaction. The returned identifiers refer to the newly created commits and can be passed
+    /// to subsequent transaction operations.
+    pub fn revert_commits(
+        &mut self,
+        source_commit_ids: impl IntoIterator<Item = ObjectId>,
+        relative_to: RelativeTo,
+        side: InsertSide,
+    ) -> anyhow::Result<Vec<CommitIdentifiers>> {
+        self.rebase(|editor, commit_mappings| {
+            let source_commit_ids = source_commit_ids
+                .into_iter()
+                .map(|commit| commit_mappings.current(commit))
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            let relative_to = current_relative_to(commit_mappings, relative_to)?;
+
+            let (rebase, inserted_selectors) = but_workspace::commit::revert_commits(
+                editor,
+                source_commit_ids,
+                relative_to,
+                side,
+            )?;
+            let new_commits = inserted_selectors
+                .into_iter()
+                .map(|selector| rebase.lookup_commit(selector))
+                .collect::<anyhow::Result<Vec<_>>>()?;
+
+            Ok((new_commits, rebase))
+        })
+    }
+
     pub fn move_commits(
         &mut self,
         subject_commit_ids: impl IntoIterator<Item = ObjectId>,

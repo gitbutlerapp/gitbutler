@@ -26,6 +26,7 @@ export type Operation =
 	| "DiscardCommit"
 	| "UnapplyBranch"
 	| "CherryPick"
+	| "RevertCommit"
 	| "SquashCommit"
 	| "UpdateCommitMessage"
 	| "MoveCommit"
