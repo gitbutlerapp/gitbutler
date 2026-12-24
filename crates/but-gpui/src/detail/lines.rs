@@ -49,12 +49,26 @@ impl Pick {
 }
 
 /// The changed lines of `file` in its order, by hunk and index in it.
-fn changed(file: &FileDiff) -> impl Iterator<Item = (HunkKey, usize)> + '_ {
+pub(super) fn changed(file: &FileDiff) -> impl Iterator<Item = (HunkKey, usize)> + '_ {
     file.hunks().iter().flat_map(|hunk| {
         (hunk.lines.iter().enumerate())
             .filter(|(_, line)| line.kind != LineKind::Context)
             .map(move |(ix, _)| (hunk.key, ix))
     })
+}
+
+/// The changed lines of `file` from one of them to another, whichever comes first.
+pub(super) fn changed_between(
+    file: &FileDiff,
+    from: (HunkKey, usize),
+    to: (HunkKey, usize),
+) -> Vec<(HunkKey, usize)> {
+    let mut lines: Vec<_> = changed(file).collect();
+    let at = |line| lines.iter().position(|it| *it == line);
+    let (Some(from), Some(to)) = (at(from), at(to)) else {
+        return Vec::new();
+    };
+    lines.drain(from.min(to)..=from.max(to)).collect()
 }
 
 impl Detail {
@@ -96,12 +110,8 @@ impl Detail {
         state.line_picks =
             match (how, picks) {
                 (Pick::Run, Some(mut picks)) => {
-                    let order: Vec<_> = changed(file).collect();
-                    let at = |item| order.iter().position(|it| *it == item);
-                    if let (Some(from), Some(to)) = (at(picks.anchor), at(item)) {
-                        let run = order.iter().skip(from.min(to)).take(from.abs_diff(to) + 1);
-                        picks.lines = picks.kept.iter().copied().chain(run.copied()).collect();
-                    }
+                    let run = changed_between(file, picks.anchor, item);
+                    picks.lines = picks.kept.iter().copied().chain(run).collect();
                     Some(picks)
                 }
                 (Pick::Toggle, Some(mut picks)) => {
@@ -141,8 +151,10 @@ impl Detail {
 
     /// A plain press in the diff off the line numbers: it lets the picked lines go, as a
     /// click elsewhere lets a selection go, and ends picking by dragging over the numbers.
+    /// Nor does ⇧-click then run from the line checked before.
     pub(super) fn press_off_picks(&mut self, cx: &mut Context<Self>) {
         self.picking_lines = false;
+        self.checks.run = None;
         self.clear_line_picks(cx);
     }
 
@@ -161,7 +173,6 @@ impl Detail {
             // Nor does it pick the lines whose numbers it passes over, nor keep the grip it
             // started from, which hears nothing more while dragging.
             (detail.update(cx, |detail, cx| {
-                detail.picking_lines = false;
                 detail.let_go(cx);
                 if !carries_picks {
                     detail.clear_line_picks(cx);

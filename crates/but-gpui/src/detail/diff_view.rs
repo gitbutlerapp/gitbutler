@@ -9,12 +9,13 @@ use std::time::Instant;
 
 use gpui::{
     Action, AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, DispatchPhase, Div, Entity,
-    HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollDelta,
-    ScrollHandle, ScrollWheelEvent, SharedString, Stateful, Subscription, WeakEntity, Window,
-    anchored, canvas, deferred, div, list, point, prelude::*, relative,
+    HitboxBehavior, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
+    ScrollDelta, ScrollHandle, ScrollWheelEvent, SharedString, Stateful, Subscription, WeakEntity,
+    Window, anchored, canvas, deferred, div, list, point, prelude::*, relative,
 };
 
 use super::blame::Blamed;
+use super::composer::LinePress;
 use super::file_list::At;
 use super::find::Spot;
 use super::lines::Pick;
@@ -1085,6 +1086,7 @@ impl Detail {
     /// go of its outline too, which hovering it again brings back.
     pub(super) fn let_go(&mut self, cx: &mut Context<Self>) {
         self.selecting = false;
+        self.picking_lines = false;
         if std::mem::take(&mut self.grip_held) {
             self.grip_over = None;
             cx.notify();
@@ -1859,13 +1861,13 @@ impl Detail {
     }
 
     /// Whether a hunk's line is left out of the next commit, and while composing, for a
-    /// changed line, what clicking its numbers does.
+    /// changed line, what pressing its numbers does.
     fn line_check(
         &self,
         diff: &LoadedDiff,
         (file, hunk, line): (usize, usize, usize),
         entity: &WeakEntity<Detail>,
-    ) -> (bool, Option<diff::OnToggle>) {
+    ) -> (bool, Option<diff::OnPick>) {
         let cursor = Cursor::on_hunk(file, hunk);
         let Some(file_diff) = diff.files.get(file) else {
             return (false, None);
@@ -1885,16 +1887,28 @@ impl Detail {
         }
         let excluded = !self.checks.line_checked(&path, key, line);
         let entity = entity.clone();
-        // With the diff's keys, as a press on the line's text: they then act on its hunk,
-        // rather than typing into the message.
-        let toggle = Rc::new(move |window: &mut Window, cx: &mut App| {
-            (entity.update(cx, |detail, cx| {
-                detail.cursor = cursor;
-                window.focus(&detail.focus, cx);
-                detail.toggle_line(&path, key, line, cx)
-            }))
-            .ok();
-        });
+        let toggle = Rc::new(
+            move |modifiers: Modifiers, dragging, window: &mut Window, cx: &mut App| {
+                (entity.update(cx, |detail, cx| {
+                    let press = match dragging {
+                        true if !detail.picking_lines => return,
+                        true => LinePress::Drag,
+                        false if modifiers.shift => LinePress::ShiftClick,
+                        false => LinePress::Click,
+                    };
+                    if !dragging {
+                        // With the diff's keys, as a press on the line's text: they then act
+                        // on its hunk, rather than typing into the message.
+                        detail.picking_lines = true;
+                        window.focus(&detail.focus, cx);
+                    }
+                    if detail.check_line(&path, (key, line), press, cx) {
+                        detail.cursor = cursor;
+                    }
+                }))
+                .ok();
+            },
+        );
         (excluded, Some(toggle))
     }
 
