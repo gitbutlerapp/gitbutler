@@ -491,12 +491,6 @@
       "enter": "message_editor::ToBody"
     }
   },
-  // A commit's title commits on Return, written or not, as a body is seldom wanted: Tab goes
-  // to it. A pull request's title goes on to its body.
-  {
-    "context": "Composer > MessageTitle > TextInput",
-    "bindings": { "enter": "text_input::Submit" }
-  },
   {
     "context": "MessageBody > TextInput",
     "bindings": {

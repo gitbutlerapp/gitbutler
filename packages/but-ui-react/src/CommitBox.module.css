@@ -1,0 +1,100 @@
+.box {
+	display: flex;
+	flex-shrink: 0;
+	min-width: 0;
+	padding: var(--but-padding-panel);
+	border-block-start: 1px solid var(--but-border);
+	background-color: var(--but-background);
+}
+
+/* The branch lines up with the list's title above; Commit sits where the unfolded box has it. */
+.folded {
+	column-gap: var(--but-gap-buttons);
+	align-items: center;
+	padding-inline-start: 16px;
+}
+
+.unfolded {
+	row-gap: 12px;
+	flex-direction: column;
+}
+
+.branch {
+	display: flex;
+	column-gap: 4px;
+	flex: 1;
+	align-items: center;
+	min-width: 0;
+	color: var(--but-subtle-foreground);
+}
+
+.branchName {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* The summary and the message as one field, a line between them. */
+.text {
+	border-radius: var(--but-radius-control);
+	outline: 1px solid var(--but-border);
+	outline-offset: -1px;
+	background-color: var(--but-background);
+	transition: outline-color var(--but-transition-fast);
+
+	&:hover:not(:has(:is(input, textarea):focus)) {
+		outline-color: var(--but-border-hover);
+	}
+
+	&:has(:is(input, textarea):focus) {
+		outline: var(--but-focus-ring);
+		outline-offset: -1.5px;
+	}
+}
+
+.summaryRow {
+	display: flex;
+	column-gap: 8px;
+	align-items: center;
+	height: 42px;
+	padding-inline: 12px 8px;
+	border-block-end: 1px solid var(--but-border);
+}
+
+.summary,
+.message {
+	min-width: 0;
+	border: none;
+	outline: none;
+	background: none;
+	color: var(--but-foreground);
+
+	&::placeholder {
+		color: var(--but-subtle-foreground);
+	}
+}
+
+.summary {
+	flex: 1;
+	padding: 0;
+}
+
+/* Grows with what's written, up to twice its height, so the files above keep theirs. */
+.message {
+	box-sizing: border-box;
+	display: block;
+	field-sizing: content;
+	width: 100%;
+	min-height: 120px;
+	max-height: 240px;
+	padding: 12px;
+	line-height: 1.6;
+	resize: none;
+}
+
+.actions {
+	display: flex;
+	column-gap: var(--but-gap-buttons);
+	justify-content: flex-end;
+}

@@ -41,6 +41,7 @@ macro_rules! icons {
 icons! {
     Absorb => "absorb",
     Ai => "ai",
+    AiText => "ai-text",
     Anchor => "anchor",
     ArrowDoubleDown => "arrow-double-down",
     ArrowDoubleUp => "arrow-double-up",

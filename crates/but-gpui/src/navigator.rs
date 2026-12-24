@@ -108,9 +108,9 @@ const LIST_TOP: f32 = 0.;
 /// from past its bottom, so it's drawn though the rows moved since.
 const ABOVE_LAST_LISTED: usize = 2;
 
-/// How tall the bar of a card at the navigator's foot is, the drawer's level with the commit
-/// footer beside it, and the space under the drawer's rows.
-pub(super) const CARD_BAR_HEIGHT: f32 = crate::detail::FOOTER_HEIGHT;
+/// How tall the bar of a card at the navigator's foot is, and the space under the
+/// drawer's rows.
+pub(super) const CARD_BAR_HEIGHT: f32 = 33.;
 
 /// How far that bar sits in from its card's edges, as a row from a card's.
 pub(super) const CARD_BAR_INSET: f32 = 3.;

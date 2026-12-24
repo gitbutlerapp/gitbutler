@@ -1052,6 +1052,7 @@ impl AppView {
             }
         }
         let bar = self.status_bar_height(cx);
+        let commit_box = crate::ui::commit_box_height(theme);
         div()
             .absolute()
             .inset_0()
@@ -1067,9 +1068,9 @@ impl AppView {
                     .children(self.render_update_card(cx)),
             )
             .children(snackbar.map(|snackbar| {
-                // Lifted above the commit footer's buttons, as the design system's hosts do.
+                // Lifted above the commit box's buttons, as the design system's hosts do.
                 let footer = match self.detail.read(cx).shows_footer(cx) {
-                    true => crate::detail::FOOTER_HEIGHT,
+                    true => commit_box,
                     false => 0.,
                 };
                 h_flex()

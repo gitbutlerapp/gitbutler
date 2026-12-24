@@ -6188,7 +6188,7 @@ impl Render for AppView {
             .children(self.render_modal(cx).map(overlay))
             // Above a modal: Git can ask for credentials while one is open.
             .children(self.render_prompt(window, cx).map(overlay))
-            .children(self.render_palette(cx).map(overlay))
+            .children(self.render_palette(window, cx))
             // Above what dims the window, so their buttons take clicks rather than close it.
             .child(overlay(self.render_toasts(cx)))
             .children(self.render_menu(window, cx))
