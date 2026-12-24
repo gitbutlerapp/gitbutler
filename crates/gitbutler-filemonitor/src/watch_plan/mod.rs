@@ -181,9 +181,10 @@ pub(crate) fn build_index_icase_accelerator_if_needed<'index>(
     repo: &gix::Repository,
     index: &'index gix::index::State,
 ) -> Option<gix::index::AccelerateLookup<'index>> {
-    repo.filesystem_options()
-        .ok()
-        .and_then(|opts| opts.ignore_case.then(|| index.prepare_icase_backing()))
+    repo.filesystem_options().ok().and_then(|opts| {
+        opts.ignore_case
+            .then(|| index.prepare_icase_backing(gix::index::accelerate::Mode::Lazy))
+    })
 }
 
 /// `relative_path` is a `/` separated repo-relative path, which is considered a directory if
