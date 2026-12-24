@@ -64,6 +64,12 @@ const NOTES: &[(&str, &str)] = &[
         "remote",
         "`but` uses the remotes of Git. List and change them with `git remote`.",
     ),
+    (
+        "reset",
+        "`but uncommit <commit>` turns a commit back into uncommitted changes, \
+         `but discard <id>` drops a commit or uncommitted changes, and `but undo` takes back the \
+         last operation.",
+    ),
     ("stage", STAGE),
     (
         "stash",

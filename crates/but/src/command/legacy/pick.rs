@@ -8,7 +8,6 @@ use but_core::{
     sync::{RepoExclusive, RepoShared},
 };
 use but_ctx::Context;
-use but_rebase::graph_rebase::mutate::{InsertSide, RelativeTo};
 use but_transaction::Transaction;
 use but_workspace::RefInfo;
 use gitbutler_oplog::entry::{OperationKind, SnapshotDetails};
@@ -19,13 +18,13 @@ use serde::Serialize;
 use crate::{
     CliResult, IdMap,
     args::{
-        atoms::{CommitArg, Priority, Purpose, ResolvedCliIdArg},
+        atoms::{CliIdArg, CommitArg, Priority, Purpose, ResolvedCliIdArg},
         pick::Platform,
     },
     bad_input,
     command::legacy::commit::{
-        BranchNameTarget, CommitOperation, CommitOperationTargetIsh, CommitToNewBranchOperation,
-        RouteCommitOperationError, refuse_switch_with_detached_head, route_commit_operation,
+        BranchNameTarget, CommitOperation, CommitOperationTargetIsh, RouteCommitOperationError,
+        refuse_switch_with_detached_head, route_commit_operation,
     },
     id::CommitId,
     theme::{self, Theme},
@@ -188,41 +187,7 @@ fn resolve(
         allow_merged,
     );
 
-    let sources = {
-        let repo = ctx.repo.get()?;
-        sources
-            .into_iter()
-            .map(|source| {
-                if let Some(resolved) =
-                    source.try_resolve(&repo, id_map, Purpose::Source, Some(Priority::Commit))?
-                {
-                    match resolved {
-                        ResolvedCliIdArg::Commit(commit_id) => Ok(commit_id.commit_id),
-                        ResolvedCliIdArg::AnonymousSegment(segment) => {
-                            Err(crate::args::atoms::anonymous_segment_error(&segment.id))
-                        }
-                        ResolvedCliIdArg::Branch(..)
-                        | ResolvedCliIdArg::UncommittedHunkOrFile(..)
-                        | ResolvedCliIdArg::CommittedFile(..)
-                        | ResolvedCliIdArg::CommittedHunk(..)
-                        | ResolvedCliIdArg::Uncommitted(..)
-                        | ResolvedCliIdArg::PathPrefix { .. }
-                        | ResolvedCliIdArg::Stack { .. } => Err(bad_input(format!(
-                            "Only commits can be cherry-picked. {} is {}",
-                            source,
-                            resolved.kind_for_humans()
-                        ))
-                        .into()),
-                    }
-                } else {
-                    CommitArg(source.0).resolve(&repo)
-                }
-            })
-            .collect::<CliResult<Vec<_>>>()?
-            .into_iter()
-            .unique()
-            .collect()
-    };
+    let sources = resolve_source_commits(&*ctx.repo.get()?, id_map, sources, "cherry-picked")?;
 
     let target_ish = CommitOperationTargetIsh::resolve(branch, above, below)?;
 
@@ -259,6 +224,47 @@ fn resolve(
         commit_op,
         order_commits_by_parentage: false,
     })
+}
+
+/// Resolve `sources` to commits without duplicates, where anything else can't be `done` to, as
+/// "cherry-picked".
+pub(super) fn resolve_source_commits(
+    repo: &gix::Repository,
+    id_map: &IdMap,
+    sources: Vec<CliIdArg>,
+    done: &str,
+) -> CliResult<Vec<ObjectId>> {
+    Ok(sources
+        .into_iter()
+        .map(|source| {
+            if let Some(resolved) =
+                source.try_resolve(repo, id_map, Purpose::Source, Some(Priority::Commit))?
+            {
+                match resolved {
+                    ResolvedCliIdArg::Commit(commit_id) => Ok(commit_id.commit_id),
+                    ResolvedCliIdArg::AnonymousSegment(segment) => {
+                        Err(crate::args::atoms::anonymous_segment_error(&segment.id))
+                    }
+                    ResolvedCliIdArg::Branch(..)
+                    | ResolvedCliIdArg::UncommittedHunkOrFile(..)
+                    | ResolvedCliIdArg::CommittedFile(..)
+                    | ResolvedCliIdArg::CommittedHunk(..)
+                    | ResolvedCliIdArg::Uncommitted(..)
+                    | ResolvedCliIdArg::PathPrefix { .. }
+                    | ResolvedCliIdArg::Stack { .. } => Err(bad_input(format!(
+                        "Only commits can be {done}. {source} is {}",
+                        resolved.kind_for_humans()
+                    ))
+                    .into()),
+                }
+            } else {
+                CommitArg(source.0).resolve(repo)
+            }
+        })
+        .collect::<CliResult<Vec<_>>>()?
+        .into_iter()
+        .unique()
+        .collect())
 }
 
 #[derive(Debug)]
@@ -314,20 +320,7 @@ fn pick_with_transaction(
     sources: &[ObjectId],
     order_commits_by_parentage: bool,
 ) -> anyhow::Result<but_transaction::Commit<(Vec<CommitIdentifiers>, Option<BranchNameTarget>)>> {
-    let (relative_to, side, branch_name_target) = match commit_op {
-        CommitOperation::CommitToNewBranch(CommitToNewBranchOperation {
-            branch_name,
-            switch,
-        }) => {
-            let branch_name = tx.create_unstacked_reference(branch_name, switch)?;
-            (
-                RelativeTo::Reference(branch_name.clone()),
-                InsertSide::Below,
-                Some(BranchNameTarget::New(branch_name)),
-            )
-        }
-        CommitOperation::CommitAt(op) => op.create_target(&mut tx)?,
-    };
+    let (relative_to, side, branch_name_target) = commit_op.create_target(&mut tx)?;
     let new_commits = tx.cherry_pick_commits(
         sources.iter().copied(),
         relative_to,

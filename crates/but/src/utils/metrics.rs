@@ -162,6 +162,7 @@ impl Subcommands {
             // Preserve the original event name for metrics continuity, including the `land` alias.
             Subcommands::Merge { .. } => Land,
             Subcommands::Pick(..) => Pick,
+            Subcommands::Revert(..) => Revert,
             Subcommands::Skill(skill::Platform { cmd, .. }) => match cmd {
                 Some(skill::Subcommands::Install { .. }) => SkillInstall,
                 Some(skill::Subcommands::Check { .. }) => SkillCheck,

@@ -1177,6 +1177,7 @@ but config ai ollama
 but config ai lmstudio
 but config ai openrouter
 but pick
+but revert
 but switch
 but skill
 but skill reference

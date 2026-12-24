@@ -110,6 +110,7 @@ pub(crate) fn grouped_subcommands(cmd: &clap::Command) -> IndexMap<Group, Vec<&c
                 SubcommandDiscriminant::Apply => Group::BranchingAndCommitting,
                 SubcommandDiscriminant::Clean => Group::BranchingAndCommitting,
                 SubcommandDiscriminant::Pick => Group::BranchingAndCommitting,
+                SubcommandDiscriminant::Revert => Group::BranchingAndCommitting,
                 SubcommandDiscriminant::Switch => Group::BranchingAndCommitting,
                 SubcommandDiscriminant::Resolve => Group::BranchingAndCommitting,
 
@@ -349,6 +350,7 @@ Branching and Committing:
   apply        Apply a branch
   clean        Remove empty branches from the workspace
   pick         Cherry-pick commits into an applied branch
+  revert       Revert commits, each with a new commit that undoes its changes
 
 Editing Commits:
   squash       Squash commits, branches, or changes

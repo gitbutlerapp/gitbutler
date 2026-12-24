@@ -22,7 +22,9 @@ impl CommitArg {
     /// Resolve the argument to a commit that exists in the repository.
     pub fn resolve(&self, repo: &gix::Repository) -> CliResult<gix::ObjectId> {
         let Ok(prefix) = gix::hash::Prefix::from_hex(&self.0) else {
-            return Err(bad_input(format!("'{self}' is not a valid commit")).into());
+            return Err(bad_input(format!("'{self}' is not a valid commit"))
+                .hint("Name each commit by its SHA, which `git log` shows, or by its CLI ID from `but status`")
+                .into());
         };
         match repo.objects.lookup_prefix(prefix, None)? {
             Some(Ok(commit)) => {
