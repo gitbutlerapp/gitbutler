@@ -207,6 +207,11 @@ impl<'out> IntermediateChannel<'out> {
     pub fn format(&self) -> OutputFormat {
         self.out.format()
     }
+
+    /// Whether progress is shown on stderr, so that a child process may write its own there.
+    pub fn shows_progress(&self) -> bool {
+        self.out.progress_channel().inner.is_some()
+    }
 }
 
 pub trait CliOutputHuman {

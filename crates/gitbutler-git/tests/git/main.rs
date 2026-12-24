@@ -42,7 +42,7 @@ EOF
         // error, proving the no-prompt path completes on its own.
         gitbutler_git::fetch(
             tmp.path().join("client"),
-            TokioExecutor,
+            TokioExecutor::default(),
             "origin",
             Some(|_prompt: String| async { None::<String> }),
         )
@@ -90,7 +90,7 @@ mod silent_remote {
             Duration::from_secs(30),
             gitbutler_git::fetch(
                 tmp.path(),
-                TokioExecutor,
+                TokioExecutor::default(),
                 "origin",
                 None::<fn(String) -> std::future::Ready<Option<String>>>,
             ),
@@ -118,7 +118,7 @@ mod askpass {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn git_askpass() {
         let secret = "super-secret-secret";
-        let executor = TokioExecutor;
+        let executor = TokioExecutor::default();
         #[expect(unsafe_code)]
         let sock_server: TokioAskpassServer = unsafe { executor.create_askpass_server() }
             .await

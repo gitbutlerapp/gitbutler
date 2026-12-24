@@ -120,6 +120,7 @@ pub(crate) fn outputs(command_path: &[&str]) -> Option<Vec<JsonOutput>> {
             JsonOutput::of::<resolve::WorkflowHelpOutcome>(),
         ]),
         Command::Init => Vec::from([JsonOutput::of::<init::InitOutcome>()]),
+        Command::Clone => Vec::from([JsonOutput::of::<crate::command::clone::CloneOutcome>()]),
         Command::Diff => Vec::from([JsonOutput::of::<diff::DiffOutcome<'static>>()]),
         Command::Show => Vec::from([JsonOutput::of::<show::ShowOutcome>()]),
         Command::Commit => Vec::from([JsonOutput::of::<commit::CommitOutcome>()]),

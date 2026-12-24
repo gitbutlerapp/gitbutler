@@ -1171,6 +1171,7 @@ pub async fn folder_gone(path: std::path::PathBuf) -> bool {
     run(move || Ok(!path.exists())).await.unwrap_or(false)
 }
 
+pub use but_api::legacy::repo::clone_directory_name;
 pub use but_workspace::ref_info::CommitsAboveWorkspaceCommit;
 
 /// What a project that failed to load needs said beyond its error.

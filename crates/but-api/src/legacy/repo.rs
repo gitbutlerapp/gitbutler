@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 use but_api_macros::but_api;
@@ -6,6 +6,7 @@ use but_askpass as askpass;
 use but_core::DiffSpec;
 use but_ctx::Context;
 
+pub use gitbutler_git::{clone_directory_name, git_failure};
 use gitbutler_repo::{
     FileInfo, RepoCommands,
     hooks::{self, HookResult, MessageHookResult},
@@ -55,16 +56,29 @@ pub fn check_signing_settings(ctx: &Context) -> Result<bool> {
 #[but_api]
 #[instrument(err(Debug))]
 pub async fn git_clone_repository(repository_url: String, target_dir: PathBuf) -> Result<()> {
+    let work_dir = target_dir.parent().unwrap_or(Path::new("."));
+    git_clone_repository_from(&repository_url, &target_dir, work_dir, false).await
+}
+
+/// Like [`git_clone_repository()`], but resolve a relative `repository_url` against `work_dir`.
+/// With `inherit_stderr`, Git writes to this process's stderr, to show its progress in a terminal.
+pub async fn git_clone_repository_from(
+    repository_url: &str,
+    target_dir: &Path,
+    work_dir: &Path,
+    inherit_stderr: bool,
+) -> Result<()> {
     let handle_prompt = if askpass::get_broker().is_some() {
-        Some(|prompt: String| handle_git_prompt_clone(prompt, repository_url.clone()))
+        Some(|prompt: String| handle_git_prompt_clone(prompt, repository_url.to_owned()))
     } else {
         None
     };
 
     gitbutler_git::clone(
-        &repository_url,
-        &target_dir,
-        gitbutler_git::tokio::TokioExecutor,
+        repository_url,
+        target_dir,
+        work_dir,
+        gitbutler_git::tokio::TokioExecutor { inherit_stderr },
         handle_prompt,
     )
     .await?;

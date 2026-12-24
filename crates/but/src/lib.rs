@@ -724,7 +724,7 @@ async fn match_subcommand(
 
 async fn dispatch_subcommand(
     cmd: Subcommands,
-    args: Args,
+    mut args: Args,
     app_settings: AppSettings,
     output: &mut OutputChannel,
 ) -> CliResult<DispatchOutcome> {
@@ -912,6 +912,25 @@ async fn dispatch_subcommand(
             out.print_cli_output(outcome)?;
             return Ok(DispatchOutcome::Return);
         }
+        Subcommands::Clone(clone_args) => {
+            args.current_dir = command::clone::clone(
+                clone_args,
+                &args.current_dir,
+                utils::IntermediateChannel::new(out),
+            )
+            .await?;
+            let mut ctx = setup::init_ctx(
+                &args,
+                InitCtxOptions {
+                    target_requirement: TargetRequirement::Optional,
+                    workspace_check: setup::WorkspaceCheck::Disabled,
+                    ..Default::default()
+                },
+                out,
+            )?;
+            out.print_cli_output(command::clone::set_up(&mut ctx)?)?;
+            return Ok(DispatchOutcome::Return);
+        }
         Subcommands::Edit { file } => {
             let path = args.current_dir.join(&file);
             return Ok(DispatchOutcome::ExitWithoutDestructors(
@@ -1036,7 +1055,7 @@ async fn dispatch_subcommand(
     let mut status_after_data: Option<bool> = None;
     let mut command_outcome = None;
     let ws: Option<WorkspaceState> = match cmd {
-        Subcommands::Init(..) => unreachable!("handled above"),
+        Subcommands::Init(..) | Subcommands::Clone(..) => unreachable!("handled above"),
         Subcommands::Metrics { .. }
         | Subcommands::Gui { .. }
         | Subcommands::Completions { .. }

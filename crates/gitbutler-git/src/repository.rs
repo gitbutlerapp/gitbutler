@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    path::{Path, PathBuf},
+    path::{Path, PathBuf, is_separator},
 };
 
 use futures::{FutureExt, select};
@@ -674,11 +674,14 @@ where
 /// carefully as it will unceremoniously override any askpass configuration the user might have,
 /// making it unsuitable for use in e.g. the CLI. It is designed to be used with a GUI/TUI.
 ///
+/// Git runs in `work_dir`, which it resolves a relative `repository_url` against.
+///
 /// Unlike fetch/push, this function always uses the Git CLI regardless of any
 /// backend selection, as it needs to work before a repository exists.
 pub async fn clone<P, F, Fut, E>(
     repository_url: &str,
     target_dir: P,
+    work_dir: &Path,
     executor: E,
     on_prompt: Option<F>,
 ) -> Result<(), crate::Error<Error<E>>>
@@ -689,8 +692,6 @@ where
     Fut: std::future::Future<Output = Option<String>>,
 {
     let target_dir = target_dir.as_ref();
-
-    let work_dir = target_dir.parent().unwrap_or(Path::new("."));
 
     let target_dir_str = target_dir.to_string_lossy();
     let args = vec!["clone", "--", repository_url, &target_dir_str];
@@ -731,8 +732,44 @@ where
     }
 }
 
+/// The directory `git clone` puts a clone of `repository` in, a URL or a local path, when it isn't
+/// told: the repository's name. `None` if there is none.
+pub fn clone_directory_name(repository: &str) -> Option<&str> {
+    let repository = repository.trim().trim_end_matches(is_separator);
+    let repository = (repository.strip_suffix(".git"))
+        .unwrap_or(repository)
+        .trim_end_matches(is_separator);
+    let name = repository.rsplit(|c| c == ':' || is_separator(c)).next()?;
+    (!name.is_empty()).then_some(name)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_clone_is_named_after_the_repository() {
+        for (repository, expected) in [
+            (
+                "https://github.com/gitbutlerapp/gitbutler.git",
+                Some("gitbutler"),
+            ),
+            (
+                "https://github.com/gitbutlerapp/gitbutler/",
+                Some("gitbutler"),
+            ),
+            ("git@github.com:owner/repo", Some("repo")),
+            ("host:repo.git", Some("repo")),
+            ("../repo/.git", Some("repo")),
+            ("https://", None),
+            ("  ", None),
+        ] {
+            assert_eq!(
+                super::clone_directory_name(repository),
+                expected,
+                "{repository:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_refusal_keeps_every_line_with_a_reason() {
         let full_disk = "error: remote unpack failed: unable to create temporary object directory\n\
@@ -769,9 +806,14 @@ mod tests {
         let tmp = but_testsupport::gix_testtools::tempfile::tempdir()?;
         let repo = gix::init(tmp.path())?;
         let on_prompt = None::<fn(String) -> std::future::Ready<Option<String>>>;
-        let err = super::fetch(tmp.path(), crate::tokio::TokioExecutor, "origin", on_prompt)
-            .await
-            .unwrap_err();
+        let err = super::fetch(
+            tmp.path(),
+            crate::tokio::TokioExecutor::default(),
+            "origin",
+            on_prompt,
+        )
+        .await
+        .unwrap_err();
         assert!(
             matches!(err, crate::Error::NoSuchRemote(..)),
             "a missing remote retains its public error variant"
@@ -785,9 +827,14 @@ mod tests {
             )?;
             Ok(())
         })?;
-        let err = super::fetch(tmp.path(), crate::tokio::TokioExecutor, "origin", on_prompt)
-            .await
-            .unwrap_err();
+        let err = super::fetch(
+            tmp.path(),
+            crate::tokio::TokioExecutor::default(),
+            "origin",
+            on_prompt,
+        )
+        .await
+        .unwrap_err();
         assert!(
             matches!(
                 err,

@@ -194,7 +194,8 @@ fn with_askpass(
         )?;
         let run = || {
             runtime.block_on(async {
-                let (executor, on_prompt) = (crate::tokio::TokioExecutor, on_prompt.clone());
+                let (executor, on_prompt) =
+                    (crate::tokio::TokioExecutor::default(), on_prompt.clone());
                 match call {
                     RemoteCall::Fetch => {
                         crate::fetch(&repo_path, executor, &remote, on_prompt).await
@@ -260,6 +261,19 @@ fn map_needs_authorization(err: GitError) -> anyhow::Error {
     anyhow::Error::from(err).context(context)
 }
 
+/// Git's exit code and what it wrote to stderr, if `err` is a clone, fetch or push that failed
+/// for a reason without an [`Error`](crate::Error) variant of its own.
+pub fn git_failure(err: &anyhow::Error) -> Option<(usize, &str)> {
+    use crate::repository::RepositoryError::Failed;
+    match err.downcast_ref::<GitError>()? {
+        crate::Error::Backend(Failed { status, stderr, .. })
+        | crate::Error::AuthorizationFailed(Failed { status, stderr, .. }) => {
+            Some((*status, stderr))
+        }
+        _ => None,
+    }
+}
+
 /// What Git said if `err` is a fetch or push that Git gave up on with exit code 128, the code of
 /// its `die()`. That nearly always means it couldn't talk to the remote: the URL is wrong, the
 /// host can't be reached, the credentials are refused or the connection dropped. Git also dies
@@ -269,20 +283,9 @@ fn map_needs_authorization(err: GitError) -> anyhow::Error {
 /// Every other failure returns `None`, like refs that can't be written locally or a push that
 /// the remote refused.
 pub fn remote_failure_reason(err: &anyhow::Error) -> Option<&str> {
-    use crate::repository::RepositoryError::Failed;
-    match err.downcast_ref::<GitError>()? {
-        crate::Error::Backend(Failed {
-            status: 128,
-            stderr,
-            ..
-        })
-        | crate::Error::AuthorizationFailed(Failed {
-            status: 128,
-            stderr,
-            ..
-        }) => Some(stderr),
-        _ => None,
-    }
+    git_failure(err)
+        .filter(|(status, _)| *status == 128)
+        .map(|(_, stderr)| stderr)
 }
 
 /// Whether `err` is a push that the remote itself turned down. The [`but_error::Context`] above it
@@ -349,7 +352,7 @@ where
         )?;
         Ok(runtime.block_on(crate::push(
             repo_path,
-            crate::tokio::TokioExecutor,
+            crate::tokio::TokioExecutor::default(),
             &remote,
             refspec,
             with_force,

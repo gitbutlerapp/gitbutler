@@ -1,7 +1,7 @@
 use std::{fmt::Write, path::Path};
 
 use crate::theme::{self, Paint};
-use but_core::{WORKSPACE_REF_NAME, sync::LockScope};
+use but_core::{WORKSPACE_REF_NAME, ref_metadata::LocalRefName, sync::LockScope};
 use but_ctx::Context;
 use command_group::AsyncCommandGroup;
 
@@ -146,13 +146,13 @@ pub fn init_ctx(
 
         match options.target_requirement {
             TargetRequirement::Required => {
-                infer_target(&mut ctx)?;
+                require_target(&mut ctx)?;
             }
             TargetRequirement::OptionalIfUnborn => {
                 if ctx.repo.get()?.head()?.is_unborn() {
                     // target is optional, so don't infer it
                 } else {
-                    infer_target(&mut ctx)?;
+                    require_target(&mut ctx)?;
                 }
             }
             TargetRequirement::Optional => {}
@@ -226,33 +226,36 @@ fn unarchive_invoked_worktree(ctx: &Context, directory: &Path) -> anyhow::Result
     Ok(())
 }
 
-fn infer_target(ctx: &mut Context) -> CliResult<()> {
-    if ctx.project_meta()?.target_ref.is_none() {
-        let target_ref = {
-            let repo = ctx.repo.get()?;
-            if let Some(target) = but_workspace::init::infer_default_target_ref(&repo)? {
-                target
-            } else if repo.head()?.is_unborn() {
-                return Err(bad_input("Checked out to branch without commits")
-                    .hint("Run `but commit` to create an initial commit")
-                    .into());
-            } else {
-                return Err(
-                    bad_input("No target branch is configured and none could be inferred")
-                        .hint("Run `but config target <remote>/<branch>` to configure one")
-                        .into(),
-                );
-            }
-        };
+fn require_target(ctx: &mut Context) -> CliResult<()> {
+    if infer_target(ctx)?.is_some() {
+        return Ok(());
+    }
+    if ctx.repo.get()?.head()?.is_unborn() {
+        return Err(bad_input("Checked out to branch without commits")
+            .hint("Run `but commit` to create an initial commit")
+            .into());
+    }
+    Err(
+        bad_input("No target branch is configured and none could be inferred")
+            .hint("Run `but config target <remote>/<branch>` to configure one")
+            .into(),
+    )
+}
 
+/// Return the target branch, choosing one if there is none yet, or `None` if none can be inferred.
+pub(crate) fn infer_target(ctx: &mut Context) -> anyhow::Result<Option<LocalRefName>> {
+    if let Some(target) = ctx.project_meta()?.target_ref {
+        return Ok(Some(target));
+    }
+    let target = but_workspace::init::infer_default_target_ref(&*ctx.repo.get()?)?;
+    if let Some(target) = &target {
         but_api::workspace::set_target_ref_and_init_project(
             ctx,
-            target_ref.as_local_full_name_ref(),
+            target.as_local_full_name_ref(),
             None,
         )?;
     }
-
-    Ok(())
+    Ok(target)
 }
 
 #[derive(Debug)]
