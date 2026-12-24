@@ -15,7 +15,7 @@ fn clients_can_initialize_after_probing_for_a_newer_protocol() {
         .assert()
         .success()
         .stdout_eq(str![[r#"
-{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"Unsupported protocol version","data":{"requested":"2026-07-28","supported":["2024-11-05","2025-03-26","2025-06-18","2025-11-25"]}}}
+{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"server/discover"}}
 {"jsonrpc":"2.0","id":2,"result":{"protocolVersion":"2025-11-25",[..]}}
 
 "#]]);

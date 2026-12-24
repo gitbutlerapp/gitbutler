@@ -1,7 +1,4 @@
-use std::{
-    borrow::Cow,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail};
 use but_workspace::ui::workspace::{DetailedGraphRowData, DetailedGraphWorkspace};
@@ -9,9 +6,10 @@ use rmcp::{
     ErrorData as McpError, RoleServer, ServerHandler, ServiceExt,
     handler::server::{tool::ToolRouter, wrapper::Parameters},
     model::{
-        CallToolResult, ContentBlock, ExtensionCapabilities, Implementation, ListResourcesResult,
-        MetaObject, ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse,
-        ReadResourceResult, Resource, ResourceContents, ServerCapabilities, ServerConfig,
+        CallToolResult, ContentBlock, DiscoverRequestMethod, DiscoverResult, ExtensionCapabilities,
+        Implementation, ListResourcesResult, MetaObject, ReadResourceRequestParams,
+        ReadResourceResponse, ReadResourceResult, Resource, ResourceContents, ServerCapabilities,
+        ServerConfig,
     },
     service::RequestContext,
     tool, tool_handler, tool_router,
@@ -266,10 +264,15 @@ impl ServerHandler for Mcp {
         )
     }
 
-    /// Protocol 2026-07-28 forbids requests from the server to the client, and
-    /// `resolve_repository` has to ask the client for its filesystem roots.
-    fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {
-        Cow::Borrowed(ProtocolVersion::known_up_to(&ProtocolVersion::V_2025_11_25))
+    /// Answers like a server that predates `server/discover`, so that clients
+    /// fall back to `initialize`. Protocol 2026-07-28 forbids requests from the
+    /// server to the client, and `resolve_repository` has to ask the client for
+    /// its filesystem roots.
+    async fn discover(
+        &self,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<DiscoverResult, McpError> {
+        Err(McpError::method_not_found::<DiscoverRequestMethod>())
     }
 
     fn list_resources(
