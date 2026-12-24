@@ -8,6 +8,7 @@ use gpui::{
     canvas, prelude::*,
 };
 
+use super::lines::{changed, changed_between};
 use super::{ChecksChanged, Detail, DiffKey, page};
 use crate::backend::{
     self, Branch, Checkout, CommitId, CommitTo, DiffBody, DiffSource, FileChange, FileDiff,
@@ -47,6 +48,31 @@ pub(super) struct Checks {
     /// it starts unchecked, leaving it for another checkout keeps them until it opens again,
     /// to tell what was checked from what's new.
     known: Option<HashSet<String>>,
+    /// What pressing the lines' numbers last checked or unchecked, until anything else does.
+    pub(super) run: Option<LineRun>,
+}
+
+/// The lines of one file from the one whose number was clicked last to the one ⇧-click or
+/// dragging went on to, which go in the next commit or out of it as the first did.
+pub(super) struct LineRun {
+    /// The file, by path, and its patch's fingerprint: the lines go by their place in it.
+    path: String,
+    fingerprint: u64,
+    from: (HunkKey, usize),
+    to: (HunkKey, usize),
+    /// The file's lines that were in once the first was clicked, which the others go back to
+    /// when the run no longer reaches them.
+    clicked: HashSet<(HunkKey, usize)>,
+}
+
+/// How a line's number is pressed to check or uncheck it.
+pub(super) enum LinePress {
+    /// The line alone.
+    Click,
+    /// The lines from the one clicked last to it, or it alone if that's in another file.
+    ShiftClick,
+    /// The pointer dragged on to it from a press, which takes the lines between.
+    Drag,
 }
 
 impl Checks {
@@ -125,8 +151,73 @@ impl Checks {
         self.known = None;
     }
 
+    /// Put changed line `line` of `file`, by its hunk and index in it, in the next commit or
+    /// take it out, with the others `press` takes. Whether that did anything.
+    fn press_line(&mut self, file: &FileDiff, line: (HunkKey, usize), press: LinePress) -> bool {
+        let path = &file.file.path;
+        match (press, self.run.as_mut().filter(|run| run.path == *path)) {
+            (LinePress::Drag, None) => return false,
+            (LinePress::Drag, Some(run)) if run.to == line => return false,
+            (LinePress::Drag | LinePress::ShiftClick, Some(run)) => run.to = line,
+            _ => {
+                let mut clicked: HashSet<_> = changed(file)
+                    .filter(|(key, ix)| self.line_checked(path, *key, *ix))
+                    .collect();
+                if !clicked.remove(&line) {
+                    clicked.insert(line);
+                }
+                self.run = Some(LineRun {
+                    path: path.clone(),
+                    fingerprint: file.fingerprint,
+                    from: line,
+                    to: line,
+                    clicked,
+                });
+            }
+        }
+        let Some(run) = &self.run else {
+            return false;
+        };
+        let mut lines = run.clicked.clone();
+        for line in changed_between(file, run.from, run.to) {
+            match run.clicked.contains(&run.from) {
+                true => lines.insert(line),
+                false => lines.remove(&line),
+            };
+        }
+        self.set_lines(file, &lines);
+        true
+    }
+
+    /// Have `lines` of `file` in the next commit, and no others of it.
+    fn set_lines(&mut self, file: &FileDiff, lines: &HashSet<(HunkKey, usize)>) {
+        let path = &file.file.path;
+        self.unchecked.remove(path);
+        for hunk in file.hunks() {
+            let entry = (path.clone(), hunk.key);
+            self.unchecked_hunks.remove(&entry);
+            self.line_picks.remove(&entry);
+            let (picked, out): (BTreeSet<usize>, BTreeSet<usize>) = (hunk.lines.iter().enumerate())
+                .filter(|(_, line)| line.kind != LineKind::Context)
+                .map(|(ix, _)| ix)
+                .partition(|ix| lines.contains(&(hunk.key, *ix)));
+            if picked.is_empty() {
+                self.unchecked_hunks.insert(entry);
+            } else if !out.is_empty() {
+                self.line_picks.insert(entry, (picked, fingerprint(hunk)));
+            }
+        }
+        self.settle(path, file.hunks());
+    }
+
     /// Carry what's left out over to a reload of the worktree diff, `files`.
     pub(super) fn reconcile(&mut self, files: &[FileDiff]) {
+        // A run ends once its file changes, even if it changes back: other lines of it may be in
+        // the commit by then.
+        self.run.take_if(|run| {
+            let file = files.iter().find(|f| f.file.path == run.path);
+            file.is_none_or(|file| file.fingerprint != run.fingerprint)
+        });
         // A file left out stays out while it's gone, as an agent's `git stash` and `git stash
         // pop` take it away and bring it back.
         let present: HashSet<&str> = files.iter().map(|f| f.file.path.as_str()).collect();
@@ -310,8 +401,7 @@ impl Detail {
             .unwrap_or_default();
         self.message.update(cx, |input, cx| input.load(draft, cx));
         self.composing = false;
-        cx.emit(ChecksChanged);
-        cx.notify();
+        self.checks_changed(cx);
     }
 
     /// Take up the message a pinned tile's detail was editing, once this detail shows it.
@@ -340,6 +430,13 @@ impl Detail {
                 .update(cx, |input, cx| input.set_text(notes, cx));
         }
         self.checks.clear();
+        self.checks_changed(cx);
+    }
+
+    /// The checks changed other than by pressing a line's number, so ⇧-click has no line to
+    /// run from: going on from the one clicked before would undo that change.
+    fn checks_changed(&mut self, cx: &mut Context<Self>) {
+        self.checks.run = None;
         cx.emit(ChecksChanged);
         cx.notify();
     }
@@ -410,10 +507,6 @@ impl Detail {
         })
     }
 
-    pub(super) fn worktree_file_hunks(&self, path: &str) -> &[Hunk] {
-        self.loaded_file(path).map_or(&[], FileDiff::hunks)
-    }
-
     /// `path` as the diff of the composer's checkout loaded it.
     pub(super) fn loaded_file(&self, path: &str) -> Option<&FileDiff> {
         (self.checks_diff()?.files.iter()).find(|f| f.file.path == path)
@@ -467,73 +560,41 @@ impl Detail {
     }
 
     pub(super) fn toggle_hunk(&mut self, path: &str, key: HunkKey, cx: &mut Context<Self>) {
+        let hunks = self
+            .loaded_file(path)
+            .map_or(&[][..], FileDiff::hunks)
+            .to_vec();
         let entry = (path.to_owned(), key);
-        if self.checks.line_picks.remove(&entry).is_some() {
+        let checks = &mut self.checks;
+        if checks.line_picks.remove(&entry).is_some() {
             // Partly in: all of it now.
-        } else if self.checks.unchecked.contains(path) {
-            self.bring_back_only(path, key);
-        } else if !self.checks.unchecked_hunks.remove(&entry) {
-            self.checks.unchecked_hunks.insert(entry);
+        } else if checks.unchecked.remove(path) {
+            // The file was out as a whole: only this hunk of it comes in.
+            let others = hunks.iter().filter(|hunk| hunk.key != key);
+            (checks.unchecked_hunks).extend(others.map(|hunk| (path.to_owned(), hunk.key)));
+        } else if !checks.unchecked_hunks.remove(&entry) {
+            checks.unchecked_hunks.insert(entry);
         }
-        self.settle_checks(path, cx);
+        checks.settle(path, &hunks);
+        self.checks_changed(cx);
     }
 
-    /// Put one changed line of a hunk in the next commit, or take it out. Into a hunk
-    /// that's out, it brings just that line.
-    pub(super) fn toggle_line(
+    /// Check or uncheck a changed line of the file at `path`, as [`Checks::press_line`] does.
+    pub(super) fn check_line(
         &mut self,
         path: &str,
-        key: HunkKey,
-        line: usize,
+        line: (HunkKey, usize),
+        press: LinePress,
         cx: &mut Context<Self>,
-    ) {
-        let Some(hunk) = self.worktree_file_hunks(path).iter().find(|h| h.key == key) else {
-            return;
-        };
-        let print = fingerprint(hunk);
-        let changed: BTreeSet<usize> = (hunk.lines.iter().enumerate())
-            .filter(|(_, l)| l.kind != LineKind::Context)
-            .map(|(ix, _)| ix)
-            .collect();
-        let entry = (path.to_owned(), key);
-        let mut picks = match self.checks.hunk_check(path, key) {
-            Toggled::True => changed.clone(),
-            Toggled::Mixed => {
-                (self.checks.line_picks.remove(&entry)).map_or_else(BTreeSet::new, |(p, _)| p)
-            }
-            Toggled::False => BTreeSet::new(),
-        };
-        if !picks.remove(&line) {
-            picks.insert(line);
+    ) -> bool {
+        let files = self.checks_diff().map(|diff| diff.files.clone());
+        let file = (files.iter().flat_map(|files| files.iter())).find(|f| f.file.path == path);
+        let done = file.is_some_and(|file| self.checks.press_line(file, line, press));
+        if done {
+            cx.emit(ChecksChanged);
+            cx.notify();
         }
-        if self.checks.unchecked.contains(path) {
-            self.bring_back_only(path, key);
-        }
-        self.checks.unchecked_hunks.remove(&entry);
-        if picks.is_empty() {
-            self.checks.unchecked_hunks.insert(entry);
-        } else if picks != changed {
-            self.checks.line_picks.insert(entry, (picks, print));
-        }
-        self.settle_checks(path, cx);
-    }
-
-    /// Put back a file that was out as a whole, with only hunk `key` of it in.
-    fn bring_back_only(&mut self, path: &str, key: HunkKey) {
-        self.checks.unchecked.remove(path);
-        let others: Vec<_> = (self.worktree_file_hunks(path).iter())
-            .filter(|hunk| hunk.key != key)
-            .map(|hunk| (path.to_owned(), hunk.key))
-            .collect();
-        self.checks.unchecked_hunks.extend(others);
-    }
-
-    /// A file none of whose hunks are in is out as a whole.
-    fn settle_checks(&mut self, path: &str, cx: &mut Context<Self>) {
-        let hunks = self.worktree_file_hunks(path).to_vec();
-        self.checks.settle(path, &hunks);
-        cx.emit(ChecksChanged);
-        cx.notify();
+        done
     }
 
     pub fn focus_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -963,7 +1024,7 @@ impl Detail {
                     .extend(partly.map(|(path, _)| path.to_string()));
             }
         }
-        cx.emit(ChecksChanged);
+        self.checks_changed(cx);
     }
 
     pub fn start_reword(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1520,8 +1581,7 @@ impl Detail {
                 false => checks.unchecked.insert(path),
             };
         }
-        cx.emit(ChecksChanged);
-        cx.notify();
+        self.checks_changed(cx);
     }
 
     /// Put every file the list shows in the next commit, or with `check` false, leave them all
@@ -1872,7 +1932,7 @@ mod tests {
 
     use gpui::Toggled;
 
-    use super::{Checks, covers_same_lines, fingerprint};
+    use super::{Checks, LinePress, changed, covers_same_lines, fingerprint};
     use crate::backend::{DiffBody, DiffLine, FileChange, FileDiff, Hunk, HunkKey, LineKind};
 
     fn key(old_start: u32, old_lines: u32) -> HunkKey {
@@ -2018,26 +2078,25 @@ mod tests {
         );
     }
 
-    #[test]
-    fn line_picks_last_only_while_their_hunk_is_unchanged() {
-        let line = |kind, text: &str| DiffLine::new(kind, Some(10), Some(10), text);
-        let hunk = |key, added: &str| Hunk {
+    fn hunk_of(key: HunkKey, lines: &[(LineKind, &str)]) -> Hunk {
+        Hunk {
             key,
             header: String::new(),
             patch: "".into(),
-            lines: vec![
-                line(LineKind::Context, "fn main() {"),
-                line(LineKind::Removed, "    old();"),
-                line(LineKind::Added, added),
-            ],
+            lines: (lines.iter())
+                .map(|(kind, text)| DiffLine::new(*kind, Some(10), Some(10), text))
+                .collect(),
             scope: Vec::new(),
             lead: Vec::new(),
             tail: Vec::new(),
-        };
-        let file = |hunk| FileDiff {
-            file: FileChange::bare("a.rs"),
+        }
+    }
+
+    fn file_of(path: &str, hunks: Vec<Hunk>) -> FileDiff {
+        FileDiff {
+            file: FileChange::bare(path),
             body: DiffBody::Hunks {
-                hunks: vec![hunk],
+                hunks,
                 added: 1,
                 removed: 1,
                 widest: [0, 0],
@@ -2048,7 +2107,155 @@ mod tests {
             scope_lines: None,
             drawing: None,
             made_by: Vec::new(),
+        }
+    }
+
+    /// A file of two hunks, the first of four added lines around an unchanged one, at index 2,
+    /// and the second of two.
+    fn two_hunks(path: &str) -> FileDiff {
+        use LineKind::{Added, Context};
+        let first = [
+            (Added, "a"),
+            (Added, "b"),
+            (Context, "c"),
+            (Added, "d"),
+            (Added, "e"),
+        ];
+        let second = [(Added, "f"), (Added, "g")];
+        file_of(
+            path,
+            vec![hunk_of(key(1, 1), &first), hunk_of(key(40, 1), &second)],
+        )
+    }
+
+    /// The lines of `file` in the next commit, by their text.
+    fn lines_in(checks: &Checks, file: &FileDiff) -> String {
+        let path = &file.file.path;
+        let hunk = |key| file.hunks().iter().find(|hunk| hunk.key == key).unwrap();
+        (changed(file).filter(|(key, ix)| checks.line_checked(path, *key, *ix)))
+            .map(|(key, ix)| hunk(key).lines[ix].text.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_line_clicked_in_a_file_left_out_comes_in_alone() {
+        let file = two_hunks("a.rs");
+        let mut checks = Checks {
+            unchecked: ["a.rs".to_owned()].into(),
+            ..Checks::default()
         };
+
+        checks.press_line(&file, (key(1, 1), 1), LinePress::Click);
+        assert_eq!(
+            lines_in(&checks, &file),
+            "b",
+            "only the line clicked comes in"
+        );
+        checks.press_line(&file, (key(1, 1), 1), LinePress::Click);
+        assert_eq!(
+            checks.file_check("a.rs"),
+            Toggled::False,
+            "with that line out again, so is the file"
+        );
+    }
+
+    #[test]
+    fn shift_click_takes_the_lines_between_as_the_first_one_is() {
+        let file = two_hunks("a.rs");
+        let (first, second) = (key(1, 1), key(40, 1));
+        let mut checks = Checks::default();
+
+        checks.press_line(&file, (first, 1), LinePress::Click);
+        assert_eq!(lines_in(&checks, &file), "adefg", "a click flips one line");
+        checks.press_line(&file, (second, 0), LinePress::ShiftClick);
+        assert_eq!(
+            lines_in(&checks, &file),
+            "ag",
+            "the lines to the next hunk go out with the one clicked first"
+        );
+        checks.press_line(&file, (first, 3), LinePress::ShiftClick);
+        assert_eq!(
+            lines_in(&checks, &file),
+            "aefg",
+            "⇧-clicking short of that brings those beyond back in"
+        );
+        checks.press_line(&file, (first, 3), LinePress::Click);
+        checks.press_line(&file, (first, 0), LinePress::ShiftClick);
+        assert_eq!(
+            checks.file_check("a.rs"),
+            Toggled::True,
+            "from one clicked in, those above it come in, and the file is whole again"
+        );
+    }
+
+    #[test]
+    fn dragging_back_over_the_numbers_leaves_lines_as_they_were() {
+        let file = two_hunks("a.rs");
+        let first = key(1, 1);
+        let mut checks = Checks::default();
+        checks.press_line(&file, (first, 3), LinePress::Click);
+
+        checks.press_line(&file, (first, 0), LinePress::Click);
+        checks.press_line(&file, (first, 4), LinePress::Drag);
+        assert_eq!(
+            lines_in(&checks, &file),
+            "fg",
+            "dragging down the first hunk takes all of it out"
+        );
+        checks.press_line(&file, (first, 1), LinePress::Drag);
+        assert_eq!(
+            lines_in(&checks, &file),
+            "efg",
+            "the line dragged back off is in again, and the one out before stays out"
+        );
+    }
+
+    #[test]
+    fn lines_run_only_within_the_file_as_it_was_clicked() {
+        let (file, other) = (two_hunks("a.rs"), two_hunks("b.rs"));
+        let (first, last) = ((key(1, 1), 0), (key(1, 1), 4));
+        let mut checks = Checks::default();
+
+        checks.press_line(&file, first, LinePress::Click);
+        checks.press_line(&other, last, LinePress::Drag);
+        assert_eq!(
+            lines_in(&checks, &other),
+            "abdefg",
+            "dragging on into another file does nothing there"
+        );
+        checks.press_line(&other, last, LinePress::ShiftClick);
+        assert_eq!(
+            lines_in(&checks, &other),
+            "abdfg",
+            "and ⇧-click there flips the one line"
+        );
+
+        checks.press_line(&file, first, LinePress::Click);
+        let edited = FileDiff {
+            fingerprint: 1,
+            ..two_hunks("a.rs")
+        };
+        checks.reconcile(&[edited]);
+        checks.reconcile(&[two_hunks("a.rs")]);
+        checks.press_line(&file, last, LinePress::ShiftClick);
+        assert_eq!(
+            lines_in(&checks, &file),
+            "abdfg",
+            "nor does it run from a line clicked before an edit, even one undone"
+        );
+    }
+
+    #[test]
+    fn line_picks_last_only_while_their_hunk_is_unchanged() {
+        let hunk = |key, added: &str| {
+            let lines = [
+                (LineKind::Context, "fn main() {"),
+                (LineKind::Removed, "    old();"),
+                (LineKind::Added, added),
+            ];
+            hunk_of(key, &lines)
+        };
+        let file = |hunk| file_of("a.rs", vec![hunk]);
         let mut checks = Checks::default();
         let picked = hunk(key(10, 2), "    new();");
         checks.line_picks.insert(
@@ -2091,15 +2298,7 @@ mod tests {
 
     #[test]
     fn a_file_that_turns_up_while_committing_starts_out() {
-        let file = |path: &str| FileDiff {
-            file: FileChange::bare(path),
-            body: DiffBody::Binary,
-            fingerprint: 0,
-            annotated: true,
-            scope_lines: None,
-            drawing: None,
-            made_by: Vec::new(),
-        };
+        let file = |path| file_of(path, Vec::new());
         let mut checks = Checks {
             known: Some(["picked.rs".to_owned()].into()),
             ..Checks::default()

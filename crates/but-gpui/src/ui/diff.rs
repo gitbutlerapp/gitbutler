@@ -402,8 +402,9 @@ pub struct HeaderDecor {
 pub struct LineDecor {
     /// Dims a line left out of the next commit.
     pub excluded: bool,
-    /// Clicking the line's numbers puts it in the next commit or takes it out.
-    pub toggle: Option<OnToggle>,
+    /// Pressing the line's numbers, or dragging on over them, puts it in the next commit or
+    /// takes it out.
+    pub toggle: Option<OnPick>,
     /// Lets the pointer select the line's text.
     pub select: Option<LineSelect>,
     pub selected: Option<Range<usize>>,
@@ -418,8 +419,7 @@ pub struct LineDecor {
 pub struct Gutter {
     /// Picked by its number.
     pub picked: bool,
-    /// Pressing the number picks the line as the modifiers say; `true` while the pointer drags
-    /// on over the numbers from an earlier press.
+    /// Pressing the number picks the line as the modifiers say.
     pub pick: OnPick,
     /// A handle left of the number, shown while the pointer's on the line, that drags what it
     /// takes.
@@ -470,6 +470,8 @@ pub struct LineSelect {
 pub type OnLineDown = Rc<dyn Fn(usize, &MouseDownEvent, &mut Window, &mut App)>;
 pub type OnLineDrag = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 pub type OnToggle = Rc<dyn Fn(&mut Window, &mut App)>;
+/// A press on a line's number, with its modifiers; `true` while the pointer drags on over the
+/// numbers from an earlier press.
 pub type OnPick = Rc<dyn Fn(Modifiers, bool, &mut Window, &mut App)>;
 
 /// A line's row by its file, hunk and index in the hunk, as a number unique to each row
@@ -905,7 +907,7 @@ pub fn digit_width(theme: &Theme) -> f32 {
 }
 
 /// A line's number, in a column that fits `digits`, at least three, as on but.dev: with two
-/// digits' room on the left, where the bar goes, and one on the right. With `toggle`, a click
+/// digits' room on the left, where the bar goes, and one on the right. With `toggle`, a press
 /// on it puts the line in the next commit or takes it out. In the `last` row of a card, its
 /// ground and bar round to the curve inside the card's border, as GPUI clips to the card's
 /// bounds, not its rounded corners.
@@ -913,13 +915,14 @@ pub(super) fn number_cell(
     n: Option<u32>,
     digits: usize,
     look: &Look,
-    toggle: Option<OnToggle>,
+    toggle: Option<OnPick>,
     gutter: Option<Gutter>,
     last: bool,
     theme: &Theme,
 ) -> gpui::Div {
     let digit = digit_width(theme);
     let picked = gutter.as_ref().is_some_and(|gutter| gutter.picked);
+    let press = toggle.or_else(|| Some(gutter.as_ref()?.pick.clone()));
     let bar = match picked {
         true => Some(theme.primary_text.into()),
         false => look.bar,
@@ -941,33 +944,35 @@ pub(super) fn number_cell(
         .when(picked, |el| {
             el.bg(theme.highlight(Highlight::Picked)).semibold()
         })
-        .when_some(gutter, |el, Gutter { pick, grip, .. }| {
-            let drag = pick.clone();
+        .when_some(press, |el, press| {
+            let drag = press.clone();
             // The arrow over the line's I-beam, as over any control.
             el.cursor(CursorStyle::Arrow)
                 .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                     cx.stop_propagation();
-                    pick(event.modifiers, false, window, cx)
+                    press(event.modifiers, false, window, cx)
                 })
                 .on_mouse_move(move |event, window, cx| {
                     if event.pressed_button == Some(MouseButton::Left) {
                         drag(event.modifiers, true, window, cx)
                     }
                 })
-                .child(
-                    div()
-                        .absolute()
-                        .left(dp(4.))
-                        .top_0()
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        // Faded rather than hidden, so a press lands on it even before a
-                        // frame has drawn it under the pointer.
-                        .opacity(0.)
-                        .group_hover(LINE_GROUP, |style| style.opacity(1.))
-                        .child(grip),
-                )
+        })
+        .when_some(gutter, |el, Gutter { grip, .. }| {
+            el.child(
+                div()
+                    .absolute()
+                    .left(dp(4.))
+                    .top_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    // Faded rather than hidden, so a press lands on it even before a
+                    // frame has drawn it under the pointer.
+                    .opacity(0.)
+                    .group_hover(LINE_GROUP, |style| style.opacity(1.))
+                    .child(grip),
+            )
         })
         .when_some(bar, |el, bar| {
             // GPUI rounds a corner by at most half the bar's width, short of the card's
@@ -985,13 +990,6 @@ pub(super) fn number_cell(
                         false => shape.right_0().bg(bar),
                     }),
             )
-        })
-        .when_some(toggle, |el, toggle| {
-            el.cursor(CursorStyle::Arrow)
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    cx.stop_propagation();
-                    toggle(window, cx)
-                })
         })
         .child(n.map(|n| n.to_string()).unwrap_or_default())
 }
