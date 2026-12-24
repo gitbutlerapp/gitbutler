@@ -133,6 +133,10 @@ pub enum Subcommands {
     ///
     /// This allows you to resolve the divergence between your local branch and its
     /// tracked remote in different ways.
+    ///
+    /// It doesn't fetch: run `but pull --check` first for commits pushed since the last fetch.
+    /// When the branch already has everything its remote counterpart has, it says so and
+    /// changes nothing.
     #[clap(short_flag = 'u')]
     #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
     Update {

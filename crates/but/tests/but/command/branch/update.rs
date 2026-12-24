@@ -875,3 +875,226 @@ Error: Branch 'refs/heads/A' has no tracking branch
 
 "#]]);
 }
+
+#[test]
+fn integrate_without_new_remote_commits_reports_up_to_date_and_changes_nothing() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("status-pushed");
+    env.setup_metadata_at_target(&["A"], "main");
+    let before_log = env.git_log();
+
+    // The editor would fail the command if `--interactive` opened it for an empty plan.
+    for args in ["", "--dry-run", "--interactive", "--strategy pick-remote"] {
+        env.but(format!("branch update A {args}"))
+            .env("GIT_EDITOR", "false")
+            .assert()
+            .success()
+            .stderr_eq(str![])
+            .stdout_eq(str![[r#"
+Branch A is already up to date with origin/A; nothing changed.
+
+Hint: if someone pushed to origin/A since the last fetch, run `but pull --check` to fetch, then this command again
+
+"#]]);
+    }
+    env.but("branch update A --json")
+        .allow_json()
+        .assert()
+        .success()
+        .stderr_eq(str![])
+        .stdout_eq(str![[r#"
+{
+  "upToDate": true,
+  "workspace": {
+...
+}
+
+"#]]);
+
+    assert_eq!(env.git_log(), before_log, "a no-op must not rewrite refs");
+    // There is nothing to undo.
+    env.but("oplog").assert().success().stdout_eq(str![[r#"
+No operations found in history.
+
+"#]]);
+}
+
+#[test]
+fn integrate_branch_that_is_only_ahead_reports_up_to_date() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("status-pushed");
+    env.setup_metadata_at_target(&["A"], "main");
+    env.file("local", "local");
+    env.but("commit -b A -m local").assert().success();
+    let before_log = env.git_log();
+
+    for strategy in ["pull-rebase", "smart-squash", "merge"] {
+        env.but(format!("branch update A --strategy {strategy}"))
+            .assert()
+            .success()
+            .stderr_eq(str![])
+            .stdout_eq(str![[r#"
+Branch A is already up to date with origin/A; nothing changed.
+
+Hint: if someone pushed to origin/A since the last fetch, run `but pull --check` to fetch, then this command again
+
+"#]]);
+    }
+    // `pick-remote` has nothing to pick.
+    env.but("branch update A --strategy pick-remote")
+        .assert()
+        .failure()
+        .stdout_eq(str![])
+        .stderr_eq(str![[r#"
+Error: Nothing to pick: 'A' already has every commit of 'origin/A'
+
+Hint: To drop commits that only 'A' has, run `but discard <commit>` while the branch is applied
+
+"#]]);
+    assert_eq!(env.git_log(), before_log, "nothing changed");
+
+    // `--interactive` can still edit the branch's own commits.
+    env.but("branch update A --interactive")
+        .env("GIT_EDITOR", "true")
+        .assert()
+        .success()
+        .stdout_eq(str![[r#"
+Updated branch A.
+
+"#]]);
+}
+
+#[test]
+fn integrate_pick_remote_undoes_a_merge_of_the_remote() {
+    let env =
+        Sandbox::init_scenario_with_target_and_default_settings("branch-integrate-remote-merge");
+    env.setup_metadata_at_target(&["A"], "main");
+    env.file("local", "local");
+    env.but("commit -b A -m local").assert().success();
+    env.but("branch update A --strategy merge")
+        .assert()
+        .success();
+
+    // `A` is only ahead now, but its merge commit still brings in commits to pick.
+    env.but("branch update A --strategy pick-remote")
+        .assert()
+        .success()
+        .stdout_eq(str![[r#"
+Updated branch A.
+
+"#]]);
+    assert!(
+        !env.projects_root().join("local").exists(),
+        "only the commits of the remote are left"
+    );
+    assert!(
+        env.projects_root().join("guard").is_file(),
+        "the commits of the remote are still there"
+    );
+}
+
+#[test]
+fn integrate_level_branch_that_git_moved_past_the_workspace() {
+    let env =
+        Sandbox::init_scenario_with_target_and_default_settings("branch-integrate-remote-merge");
+    env.setup_metadata_at_target(&["A"], "main");
+
+    // What `git fetch origin A:A` does to the branch.
+    env.invoke_git("update-ref refs/heads/A refs/remotes/origin/A");
+    env.but("branch update A")
+        .assert()
+        .success()
+        .stderr_eq(str![])
+        .stdout_eq(str![[r#"
+Branch A is already up to date with origin/A; nothing changed.
+
+Hint: something other than `but` moved the branch, so its latest commits are not in the workspace; run `but apply A` to add them
+
+"#]]);
+    assert!(
+        !env.projects_root().join("guard").exists(),
+        "the update itself leaves the worktree alone"
+    );
+
+    env.but("apply A").assert().success();
+    assert!(
+        env.projects_root().join("guard").is_file(),
+        "following the hint checks out the branch's new commits"
+    );
+}
+
+#[test]
+fn integrate_level_branch_that_git_moved_from_under_a_stacked_branch() {
+    let env =
+        Sandbox::init_scenario_with_target_and_default_settings("branch-integrate-remote-merge");
+    env.setup_metadata_at_target(&["A"], "main");
+    env.but("branch new B --above A").assert().success();
+    env.file("b", "b");
+    env.but("commit -b B -m b").assert().success();
+
+    env.invoke_git("update-ref refs/heads/A refs/remotes/origin/A");
+    // It doesn't suggest `but apply A`, which fails while `B` is stacked on `A`.
+    env.but("branch update A")
+        .assert()
+        .success()
+        .stderr_eq(str![])
+        .stdout_eq(str![[r#"
+Branch A is already up to date with origin/A; nothing changed.
+
+Hint: something other than `but` moved the branch, so its latest commits are not in the workspace
+
+"#]]);
+}
+
+#[test]
+fn integrate_level_branch_that_is_not_applied_says_how_to_update_it() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("status-pushed");
+    env.setup_metadata_at_target(&["A"], "main");
+    env.but("unapply A").assert().success();
+
+    env.but("branch update A")
+        .assert()
+        .success()
+        .stderr_eq(str![])
+        .stdout_eq(str![[r#"
+Branch A is already up to date with origin/A; nothing changed.
+
+Hint: the branch is not applied; if someone pushed to origin/A since the last fetch, run `but pull --check` to fetch, then `but apply A` and this command again
+
+"#]]);
+    // The target can't be applied, but `but pull` moves it.
+    env.but("branch update main")
+        .assert()
+        .success()
+        .stderr_eq(str![])
+        .stdout_eq(str![[r#"
+Branch main is already up to date with origin/main; nothing changed.
+
+Hint: run `but pull` to get new commits from origin/main
+
+"#]]);
+}
+
+#[test]
+fn integrate_level_branch_below_another_does_not_take_its_commits() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("status-pushed");
+    env.setup_metadata_at_target(&["A"], "main");
+    env.but("branch new B --above A").assert().success();
+    for name in ["b1", "b2"] {
+        env.file(name, name);
+        env.but(format!("commit -b B -m {name}")).assert().success();
+    }
+    let before_log = env.git_log();
+
+    for strategy in ["pull-rebase", "pick-remote"] {
+        env.but(format!("branch update A --strategy {strategy}"))
+            .assert()
+            .success()
+            .stderr_eq(str![])
+            .stdout_eq(str![[r#"
+Branch A is already up to date with origin/A; nothing changed.
+
+Hint: if someone pushed to origin/A since the last fetch, run `but pull --check` to fetch, then this command again
+
+"#]]);
+    }
+    assert_eq!(env.git_log(), before_log, "`A` stays on its own commit");
+}
