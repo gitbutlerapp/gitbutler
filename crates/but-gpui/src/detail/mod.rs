@@ -3735,9 +3735,10 @@ impl Detail {
     /// The place the diff shows from: its top row and how far down it, by its height.
     fn scrolled_to(&self) -> f32 {
         let top = self.list.logical_scroll_top();
+        // A guess taller than the row as drawn scrolls past its end: count that as its end.
         let into = (self.list.bounds_for_item(top.item_ix))
             .filter(|item| item.size.height > Pixels::ZERO)
-            .map_or(0., |item| top.offset_in_item / item.size.height);
+            .map_or(0., |item| (top.offset_in_item / item.size.height).min(1.));
         top.item_ix as f32 + into
     }
 
