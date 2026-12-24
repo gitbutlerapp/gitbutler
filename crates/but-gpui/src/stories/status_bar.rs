@@ -266,7 +266,7 @@ pub(super) const EXAMPLES: [Example; 20] = [
                 [
                     hint("⌘Z", "Undo update from upstream", theme),
                     commands("dev-commands", theme),
-                    button("dev-build", "Build and restart")
+                    button("dev-build", "Rebuild")
                         .small()
                         .style(ButtonStyle::Outline)
                         .icon(Icon::Play)
