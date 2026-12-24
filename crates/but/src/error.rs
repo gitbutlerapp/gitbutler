@@ -411,12 +411,13 @@ mod tests {
     use super::CliError;
 
     #[test]
-    fn github_org_policy_refusals_are_bad_input_with_their_message() {
+    fn github_credential_refusals_are_bad_input_with_their_message() {
         use but_error::Code;
         for code in [
             Code::GitHubOrgOAuthRestricted,
             Code::GitHubOrgSamlRestricted,
             Code::GitHubTokenLifetimeRestricted,
+            Code::GitHubInsufficientPermissions,
         ] {
             let error = anyhow::anyhow!("403 Forbidden")
                 .context(but_error::Context::new_static(

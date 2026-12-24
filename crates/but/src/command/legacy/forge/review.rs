@@ -1051,9 +1051,7 @@ async fn publish_review_for_branch(
     .await
     .map_err(|err| match CliError::from(err) {
         CliError::BadInput(refusal) if !refusal.has_hint() => refusal
-            .hint(format!(
-                "The branch is pushed already. Fix that, then run `but pr new {branch_name}` again"
-            ))
+            .hint("The branch is pushed already. Fix that, then retry")
             .into(),
         err => err,
     })?;

@@ -138,6 +138,18 @@ async fn refusals_keep_githubs_reason() {
             "Must have push access",
         ),
         (
+            StatusCode::FORBIDDEN,
+            json!({ "message": "You have exceeded a secondary rate limit." }),
+            Code::GitHubRateLimited,
+            "You have exceeded a secondary rate limit.",
+        ),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({ "message": "Validation Failed", "errors": null }),
+            Code::PreconditionFailed,
+            "Validation Failed",
+        ),
+        (
             StatusCode::NOT_FOUND,
             json!({ "message": "Not Found" }),
             Code::GitHubInsufficientPermissions,
@@ -161,7 +173,7 @@ async fn refusals_keep_githubs_reason() {
                 .downcast_ref::<but_github::HttpStatusError>()
                 .map(|error| error.status),
             Some(status),
-            "the status stays, as naming a policy or rate limit behind the refusal needs it"
+            "the status stays in the error, as for other requests"
         );
     }
 }

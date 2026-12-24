@@ -447,20 +447,26 @@ impl GitHubClient {
         let response = self.client.post(&url).json(&body).send().await?;
         use reqwest::StatusCode;
         let status = response.status();
+        if !matches!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
+        ) {
+            let pr: GitHubPullRequest = ensure_success(response).await?.json().await?;
+            return Ok(pr.into());
+        }
+        let said = match response.text().await {
+            Ok(body) if !body.is_empty() => refusal_message(body),
+            _ => status.to_string(),
+        };
         let code = match status {
             StatusCode::UNPROCESSABLE_ENTITY => but_error::Code::PreconditionFailed,
-            StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
-                but_error::Code::GitHubInsufficientPermissions
+            // GitHub answers 403 for a used up rate limit too.
+            StatusCode::FORBIDDEN if said.contains("rate limit") => {
+                but_error::Code::GitHubRateLimited
             }
-            _ => {
-                let pr: GitHubPullRequest = ensure_success(response).await?.json().await?;
-                return Ok(pr.into());
-            }
+            _ => but_error::Code::GitHubInsufficientPermissions,
         };
-        let mut refused = format!(
-            "GitHub refused to create the pull request: {}",
-            refusal_message(response.text().await.unwrap_or_default())
-        );
+        let mut refused = format!("GitHub refused to create the pull request: {said}");
         // GitHub hides what the credentials can't use, so its answer names no reason.
         if status == StatusCode::NOT_FOUND {
             refused.push_str(&format!(
@@ -2450,12 +2456,12 @@ fn refusal_message(body: String) -> String {
     struct Refusal {
         message: String,
         #[serde(default)]
-        errors: Vec<serde_json::Value>,
+        errors: serde_json::Value,
     }
     let Ok(refusal) = serde_json::from_str::<Refusal>(&body) else {
         return body;
     };
-    let reasons: Vec<String> = (refusal.errors.iter())
+    let reasons: Vec<String> = (refusal.errors.as_array().into_iter().flatten())
         .filter_map(|error| {
             let text = |key: &str| error.get(key)?.as_str();
             match text("message").or(error.as_str()) {
