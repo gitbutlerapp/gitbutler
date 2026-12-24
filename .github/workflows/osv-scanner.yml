@@ -23,7 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Run scanner
-        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        uses: google/osv-scanner-action/osv-scanner-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
         with:
           scan-args: |-
             --config=.github/osv-scanner.toml
@@ -93,7 +93,7 @@ jobs:
             git checkout FETCH_HEAD
           fi
       - name: Run scanner on existing code
-        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        uses: google/osv-scanner-action/osv-scanner-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
         with:
           scan-args: |-
             --config=.github/osv-scanner.toml
@@ -105,7 +105,7 @@ jobs:
       - name: Checkout current branch
         run: git checkout -f "$GITHUB_SHA"
       - name: Run scanner on new code
-        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        uses: google/osv-scanner-action/osv-scanner-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
         with:
           scan-args: |-
             --config=.github/osv-scanner.toml
@@ -130,7 +130,7 @@ jobs:
       - name: Run reporter
         id: run_reporter
         if: ${{ always() && !cancelled() && steps.check_scan_outputs.outcome == 'success' }}
-        uses: google/osv-scanner-action/osv-reporter-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        uses: google/osv-scanner-action/osv-reporter-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
         with:
           scan-args: |-
             --output=results.sarif
