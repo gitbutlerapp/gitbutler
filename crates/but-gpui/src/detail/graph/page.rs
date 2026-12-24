@@ -12,7 +12,9 @@ use crate::backend::CommitId;
 use crate::commands::Command;
 use crate::detail::Detail;
 use crate::detail::page::PageState;
-use crate::edits::{CherryPick, CommitEdits, CopyChangeId, CopyMessage, NewBranchHere, Uncommit};
+use crate::edits::{
+    CherryPick, CommitEdits, CopyChangeId, CopyMessage, NewBranchHere, Revert, Uncommit,
+};
 use crate::overlays::MenuItem;
 use crate::state::{ProjectId, ProjectTab, Selection};
 use crate::transfer::Moving;
@@ -140,7 +142,8 @@ impl Detail {
 
     /// What a right-click on commit `id` offers: for one of the workspace's, what the
     /// navigator's row offers that needs nothing more than the commit, and the way to its row for
-    /// the rest; for one outside it, copying it in where a remote or the target has it.
+    /// the rest; for one outside it, copying it in where a remote or the target has it; and for
+    /// one that landed, reverting it.
     fn graph_menu_items(
         &self,
         project: &ProjectId,
@@ -154,18 +157,23 @@ impl Detail {
         });
         let store = self.store.read(cx);
         let Some((branch, commit)) = store.find_commit(project, id) else {
-            // A fetch can take it away while the menu is open: then it isn't copied in.
+            // A fetch can take it away while the menu is open: then nothing is done to it.
             let (project, graph) = (project.clone(), self.graph.downgrade());
-            let pick = MenuItem::new(CherryPick.title(), move |app, window, cx| {
-                if graph.upgrade().is_some_and(|graph| graph.read(cx).has(id)) {
-                    let copies = Moving::Copies(Arc::from([(id, title.clone())]));
-                    app.cherry_pick(project.clone(), copies, window, cx)
-                }
-            });
-            return match outside {
-                true => vec![pick, copy_id.separated()],
-                false => vec![copy_id],
+            let there = move |cx: &App| (graph.upgrade()).is_some_and(|g| g.read(cx).has(id));
+            let item = match outside {
+                true => MenuItem::new(CherryPick.title(), move |app, window, cx| {
+                    if there(cx) {
+                        let copies = Moving::Copies(Arc::from([(id, title.clone())]));
+                        app.cherry_pick(project.clone(), copies, window, cx)
+                    }
+                }),
+                false => MenuItem::new(Revert.title(), move |app, _, cx| {
+                    if there(cx) {
+                        (app.store).update(cx, |store, cx| store.revert(&project, id, cx))
+                    }
+                }),
             };
+            return vec![item, copy_id.separated()];
         };
         let edits = CommitEdits::of(branch, commit);
         let row = Selection::Commit(project.clone(), id);

@@ -203,6 +203,9 @@ commands! {
             (n > 1).then(|| format!("Cherry-pick {n} commits"))
         },
     },
+    crate::edits::Revert => "Revert on a new branch" {
+        aliases: &["Undo landed commit", "Back out commit"],
+    },
     AddEmptyCommitAbove => "Add empty commit above" {
         // On a branch, above is on top: it's the only place there.
         phrase: |app, cx| on_branch(app, cx).then(|| "Add empty commit".to_owned()),

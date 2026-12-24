@@ -2173,6 +2173,37 @@ impl Intent for MoveToNewBranch {
     }
 }
 
+/// Revert `commit` on a new branch in a stack of its own, after the others. For a merge, that
+/// undoes all it brought in. Done is the new branch's full name.
+pub struct Revert {
+    pub commit: CommitId,
+}
+
+impl Intent for Revert {
+    type Done = FullName;
+
+    fn apply(self, run: &mut Run) -> Result<FullName> {
+        let Self { commit } = self;
+        run.locked(|ctx, perm| {
+            let name = but_core::branch::unique_revert_refname(&*ctx.repo.get()?, commit.0)?;
+            but_transaction::with_transaction_with_perm(
+                ctx,
+                perm,
+                SnapshotDetails::new(OperationKind::RevertCommit),
+                &[name.as_ref()],
+                DryRun::No,
+                |mut tx| {
+                    tx.create_reference(name.as_ref(), None, None)?;
+                    let to = RelativeTo::Reference(name.clone());
+                    tx.revert_commits([commit.0], to, InsertSide::Below)
+                        .map(drop)
+                },
+            )?;
+            Ok(name)
+        })
+    }
+}
+
 /// Give `commit` the title and body in `message`.
 pub struct Reword {
     pub commit: CommitId,
@@ -5348,6 +5379,37 @@ below true: feature [edit, second], <new> [second]
             snapbox::assert_data_eq!(
                 said,
                 snapbox::str!["feature [second, edit], <new> [second, edit]"]
+            );
+        })
+    }
+
+    #[test]
+    fn a_revert_of_a_landed_commit_goes_on_a_branch_that_undo_removes() {
+        but_testsupport::isolated_app_data_dir(|| {
+            let dir = repo_with("one\n");
+            let path = dir.path();
+            std::fs::write(path.join("landed"), "landed\n").unwrap();
+            git(path, &["add", "landed"]);
+            git(path, &["commit", "-q", "-m", "land it"]);
+            let landed = head(path);
+            target_origin_main(path);
+            git(path, &["checkout", "-q", "-b", "gitbutler/workspace"]);
+            git(path, &["commit", "-q", "--allow-empty", "-m", "mine"]);
+
+            let (new, _) = crate::backend::apply(path, Revert { commit: landed }).unwrap();
+
+            let new = new.to_string();
+            assert_eq!(titles_on(path, &new), "Revert \"land it\"");
+            assert_eq!(
+                git(path, &["ls-tree", "--name-only", &new]).trim(),
+                "file",
+                "what landed is gone on the new branch"
+            );
+            undo(path, newest_entry(path), None).unwrap();
+            assert_eq!(
+                git(path, &["for-each-ref", &new]),
+                "",
+                "undo takes the branch away too"
             );
         })
     }

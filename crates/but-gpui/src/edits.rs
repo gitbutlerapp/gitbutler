@@ -27,6 +27,7 @@ actions!(
         AddEmptyCommitAbove,
         AddEmptyCommitBelow,
         CherryPick,
+        Revert,
         SquashAll,
         SquashPicked,
         NewBranchBelow,

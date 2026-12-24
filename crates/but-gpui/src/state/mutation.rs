@@ -1440,6 +1440,23 @@ impl Store {
         );
     }
 
+    /// Revert `commit` of `project` on a new branch, and select that branch: what's next is its
+    /// pull request.
+    pub fn revert(&mut self, project: &ProjectId, commit: CommitId, cx: &mut Context<Self>) {
+        let selected = project.clone();
+        self.apply(
+            project,
+            "Revert",
+            Overlay::default(),
+            backend::Revert { commit },
+            move |store, name, cx| {
+                store.select(Some(Selection::Branch(selected, Some(name))), cx);
+                store.snack_undoable("Reverted on a new branch", cx)
+            },
+            cx,
+        );
+    }
+
     /// Take `branch` out of the stack it shares into a stack of its own, right before the stack
     /// holding `before` or after them all, or move it there if it's alone in its stack already,
     /// landing the move with the keys `lands` if it's that.
