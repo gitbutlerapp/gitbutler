@@ -327,11 +327,6 @@ impl DiffKey {
                     .is_some_and(|commit| store.hides_commit_file(project, commit, path))
         }
     }
-
-    /// The checkout this diff's files open from: a commit's from the main one.
-    fn files_checkout(&self) -> Checkout {
-        self.checkout().unwrap_or_default()
-    }
 }
 
 /// How long the pointer rests on the files button before it lists the files.
@@ -356,6 +351,22 @@ struct LoadedDiff {
     marks: Option<Rc<ChangeMarks>>,
     /// What was selected when it loaded.
     selection: Option<Selection>,
+}
+
+impl LoadedDiff {
+    /// The checkout this diff's files open from: the one whose uncommitted files they are, or
+    /// that the commits shown are in. The main one for commits in none, as the target's.
+    fn files_checkout(&self, store: &Store) -> Checkout {
+        let shown = || store.checkout_of(self.selection.as_ref()?);
+        // One picked on a page of the project's, as in the graph.
+        let picked = || match self.key.source {
+            DiffSource::Commit(id) => {
+                store.checkout_of(&Selection::Commit(self.key.project.clone(), id))
+            }
+            _ => None,
+        };
+        (self.key.checkout().or_else(shown).or_else(picked)).unwrap_or_default()
+    }
 }
 
 /// A place to open the diff on its way at.
@@ -3242,7 +3253,7 @@ impl Detail {
             .and_then(|ix| file.hunks().get(ix))
             .map(|h| h.key.0.new_start);
         let (project, path) = (diff.key.project.clone(), file.file.path.clone());
-        let worktree = diff.key.files_checkout();
+        let worktree = diff.files_checkout(self.store.read(cx));
         let position = window.mouse_position();
         self.app.update_later(window, cx, move |app, _, cx| {
             app.open_in_editor(&project, worktree, Some(path), line, position, cx)
