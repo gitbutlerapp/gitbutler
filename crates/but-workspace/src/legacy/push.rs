@@ -10,6 +10,7 @@ use anyhow::{Context as _, Result};
 use bstr::{BStr, BString, ByteSlice, ByteVec};
 use but_core::extract_remote_name_and_short_name;
 use but_db::DbHandle;
+pub use gitbutler_git::is_remote_rejection;
 use gitbutler_git::{PushResult, push_with_askpass};
 use gitbutler_reference::RemoteRefname;
 use gitbutler_repo::hooks;
@@ -21,6 +22,28 @@ use crate::{
     ref_info::{LocalCommitRelation, Segment},
     ui::PushStatus,
 };
+
+/// The repository's `pre-push` hook turned a push down, with what the hook printed.
+///
+/// It sits below the [`but_error::Context`] with the message, so callers can tell this refusal
+/// from other preconditions by downcasting to it.
+#[derive(Debug)]
+pub struct PrePushHookFailed(pub String);
+
+impl std::fmt::Display for PrePushHookFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "pre-push hook failed:\n{}", self.0)
+    }
+}
+
+impl PrePushHookFailed {
+    fn refusal(output: &str) -> anyhow::Error {
+        let failed = Self(output.trim_end().to_owned());
+        let refusal = but_error::Context::new(failed.to_string())
+            .with_code(but_error::Code::PreconditionFailed);
+        anyhow::anyhow!(failed).context(refusal)
+    }
+}
 
 /// Push a given branch and its ancestors.
 ///
@@ -104,10 +127,9 @@ pub fn workspace_branch_and_ancestors_push(
                 run_husky_hooks,
             )? {
                 hooks::HookResult::Success | hooks::HookResult::NotConfigured => Ok(()),
-                hooks::HookResult::Failure(error_data) => Err(anyhow::anyhow!(
-                    "pre-push hook failed: {}",
-                    error_data.error
-                )),
+                hooks::HookResult::Failure(error_data) => {
+                    Err(PrePushHookFailed::refusal(&error_data.error))
+                }
             }?;
         }
 

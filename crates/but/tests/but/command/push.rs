@@ -271,6 +271,30 @@ Error: failed to push 2 of 2 branches
 "#]]);
 }
 
+#[test]
+fn push_says_why_the_remote_refused() {
+    let env = repo_with_unpushed_branch();
+    let hook = env.app_data_dir().join("origin.git/hooks/pre-receive");
+    let hook = hook.display();
+    env.invoke_bash(format!(
+        "mkdir -p \"$(dirname {hook})\" \
+         && printf '#!/bin/sh\\necho \"branch names need a ticket\" >&2; exit 1\\n' > {hook} \
+         && chmod +x {hook}",
+    ));
+
+    env.but("push branchB")
+        .assert()
+        .failure()
+        .stderr_eq(str![[r#"
+Error: The remote refused the push:
+remote: branch names need a ticket
+! [remote rejected] [..] -> branchB (pre-receive hook declined)
+
+Hint: Fix what the remote reports, then retry. After a race with another push or a server error, retrying may be enough
+
+"#]]);
+}
+
 /// Git reached the remote and can't write the refs it fetched, because `origin/blocked` is in the
 /// way of `origin/blocked/ref`. The remote isn't at fault, so this stays an internal error.
 #[test]
@@ -791,6 +815,18 @@ fn push_all_exits_nonzero_when_push_fails() {
 Error: failed to push [..] of [..] branches
 
 "#]]);
+
+    env.but("push branchB")
+        .assert()
+        .failure()
+        .stderr_eq(str![[r#"
+Error: pre-push hook failed:
+PRE-PUSH DENY
+
+Hint: Fix what the hook reports, then retry, or skip the hook with `--no-hooks`
+
+"#]]);
+    env.but("push branchB --no-hooks").assert().success();
 }
 
 #[test]

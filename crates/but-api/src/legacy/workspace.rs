@@ -345,6 +345,22 @@ pub fn stash_into_branch(
     outcome
 }
 
+/// `push_err`, also saying that the pull requests kept the targets they had for the push.
+fn with_restore_failure(push_err: anyhow::Error, restore_err: &anyhow::Error) -> anyhow::Error {
+    use but_error::AnyhowContextExt as _;
+    let also = format!("Additionally failed to restore review targets: {restore_err:#}");
+    match push_err.custom_context() {
+        // Of a refusal, clients show only the message that comes with its code.
+        Some(but_error::Context {
+            code,
+            message: Some(said),
+        }) => {
+            push_err.context(but_error::Context::new(format!("{said}\n\n{also}")).with_code(code))
+        }
+        _ => push_err.context(also),
+    }
+}
+
 /// Push a branch and any parent references that lie within the current workspace projection.
 #[but_api(json::PushResult, refreshes)]
 #[instrument(err(Debug))]
@@ -389,9 +405,7 @@ pub async fn workspace_branch_and_ancestors_push(
                 && let Err(restore_err) =
                     crate::legacy::forge::restore_review_targets(sync_ctx, flattening).await
             {
-                return Err(push_err.context(format!(
-                    "Additionally failed to restore review targets: {restore_err:#}"
-                )));
+                return Err(with_restore_failure(push_err, &restore_err));
             }
             return Err(push_err);
         }
@@ -532,7 +546,27 @@ pub mod json {
 
 #[cfg(test)]
 mod tests {
-    use super::push_needs_review_sync;
+    use super::{push_needs_review_sync, with_restore_failure};
+
+    #[test]
+    fn a_refused_push_also_says_that_restoring_review_targets_failed() {
+        let refusal = but_error::Context::new("The remote refused the push")
+            .with_code(but_error::Code::PreconditionFailed);
+        let err = with_restore_failure(
+            anyhow::anyhow!("git failed").context(refusal),
+            &anyhow::anyhow!("offline"),
+        );
+        let shown = err.downcast_ref::<but_error::Context>().unwrap();
+        assert_eq!(
+            (shown.code, shown.to_string().as_str()),
+            (
+                but_error::Code::PreconditionFailed,
+                "The remote refused the push\n\n\
+                 Additionally failed to restore review targets: offline"
+            ),
+            "clients show this message and nothing else of the error"
+        );
+    }
 
     #[test]
     fn no_op_push_does_not_request_review_synchronization() {
