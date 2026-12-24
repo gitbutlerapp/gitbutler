@@ -179,7 +179,7 @@ impl Navigator {
         let at = (current.as_ref())
             .filter(|_| !self.stepped_up())
             .and_then(|s| items.iter().position(|item| *item == s));
-        let bar = self.drawer_toggles(cx).then(|| match &built {
+        let bar = self.drawer_bar_stops(cx).then(|| match &built {
             Some(built) => self.staying(&built.rows, &built.moving, &[]).len(),
             None => self
                 .staying(&self.built.rows, &self.built.moving, &[])
@@ -219,12 +219,17 @@ impl Navigator {
         self.select(next, window, cx);
     }
 
-    /// Whether the drawer's bar opens and closes it, and so is a stop for the keys: with no
-    /// cards it's always open, and while the filter lists what it finds, they show as they
-    /// are, as cards don't fold.
+    /// Whether the drawer's bar opens and closes it: with no cards it's always open, and while
+    /// the filter lists what it finds, they show as they are, as cards don't fold.
     pub(super) fn drawer_toggles(&self, cx: &App) -> bool {
         // Under its tab the card shows it whole, with nothing to fold.
         self.scope.is_none() && (!self.built.rows.is_empty() && !self.filtering(cx))
+    }
+
+    /// Whether the drawer's bar is a stop for the keys: it folds the drawer, and it's drawn, as
+    /// it isn't with no projects hidden.
+    pub(super) fn drawer_bar_stops(&self, cx: &App) -> bool {
+        self.built.drawer.total > 0 && self.drawer_toggles(cx)
     }
 
     /// Whether the keys were stepped up off the rows onto the tab the card being worked on hangs
