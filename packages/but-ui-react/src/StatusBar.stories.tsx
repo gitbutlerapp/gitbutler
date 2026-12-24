@@ -216,7 +216,7 @@ export const DevButton = meta.story({
 					<Commands />
 					<Button size="small" variant="outline">
 						<Icon name="play" />
-						Build and restart
+						Rebuild
 					</Button>
 				</>
 			}
