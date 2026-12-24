@@ -1144,6 +1144,17 @@ fn pull_ignores_unreachable_unrelated_remote() {
     env.but("pull").assert().success();
 }
 
+/// `but pull --check` stands in for `git fetch`, so it also gets what no branch tracks yet.
+#[test]
+fn pull_check_fetches_a_remote_added_just_now() {
+    let env = single_branch_integration_scenario();
+    env.invoke_bash("git clone -q --bare . ../alice.git && git remote add alice ../alice.git");
+
+    env.but("pull --check").assert().success();
+
+    env.invoke_git("rev-parse --verify refs/remotes/alice/main");
+}
+
 /// With the network down every remote fails, and only the target's failure stops the pull, so
 /// that's the reason to show. `broken` sorts first, so the first failure isn't the target's.
 #[test]

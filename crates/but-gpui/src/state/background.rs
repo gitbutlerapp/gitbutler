@@ -97,7 +97,7 @@ impl Store {
                     if busy.unwrap_or(true) {
                         continue;
                     }
-                    let fetched = backend::run(move || backend::fetch(&path)).await;
+                    let fetched = backend::run(move || backend::fetch(&path, "auto")).await;
                     if let Err(err) = &fetched {
                         tracing::warn!(%project, "background fetch failed: {err:#}");
                     }

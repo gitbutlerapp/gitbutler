@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use bstr::ByteSlice;
 use but_api_macros::but_api;
 use but_core::{
     DiffSpec, RefMetadata,
@@ -527,24 +526,19 @@ pub fn get_branch_listing_details(
     Ok(branches)
 }
 
-/// Fetch from every configured remote, tolerating failures of remotes the workspace does not
-/// depend on: the call fails only when the target branch's own fetch remote failed (or when no
-/// target is configured to judge by). An unreachable unrelated remote (an old fork, a deleted
-/// mirror) must not block operations that only need the target refreshed, like `pull` or a
-/// dry-run push. Every remote's error is still recorded on the project's fetch status.
+/// Fetch from the configured remotes, only the ones in use with the `"auto"` action, tolerating
+/// failures of remotes the workspace does not depend on: the call fails only when the target
+/// branch's own fetch remote failed (or when no target is configured to judge by). An unreachable
+/// unrelated remote (an old fork, a deleted mirror) must not block operations that only need the
+/// target refreshed, like `pull` or a dry-run push. Every fetched remote's error is still recorded
+/// on the project's fetch status.
 ///
 /// The modern equivalent with the same policy (which additionally treats the push remote as
 /// depended-on) is [`crate::workspace::workspace_fetch_from_remotes()`]; keep them aligned.
 #[but_api]
 #[instrument(err(Debug))]
 pub fn fetch_from_remotes(ctx: &Context, action: Option<String>) -> Result<BaseBranch> {
-    let remotes = {
-        let repo = ctx.repo.get()?;
-        repo.remote_names()
-            .iter()
-            .map(|name| name.to_str().map(str::to_owned))
-            .collect::<std::result::Result<Vec<_>, _>>()?
-    };
+    let remotes = crate::workspace::remotes_to_contact(&*ctx.repo.get()?, action.as_deref())?;
     let target_fetch_remote: Option<String> = {
         let project_meta = ctx.project_meta()?;
         let repo = ctx.repo.get()?;

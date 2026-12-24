@@ -471,7 +471,7 @@ impl Intent for Merge {
                 true
             }
         };
-        if let Err(err) = super::fetch(run.path()) {
+        if let Err(err) = super::fetch(run.path(), "auto") {
             tracing::warn!(?err, "merged, but couldn't fetch");
         }
         Ok(match merged {
