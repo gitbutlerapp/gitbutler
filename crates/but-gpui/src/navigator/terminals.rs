@@ -758,12 +758,15 @@ impl TerminalOverview {
             .into_any_element()
     }
 
+    /// Whether the card, or its bar once folded, is outlined as what has the keys.
+    fn outlined(&self, cx: &App) -> bool {
+        self.store.read(cx).prefs.shows(Part::FocusOutline) && self.keys.in_list(&List::Terminals)
+    }
+
     /// The card's edge: the focus's colour while the keys are in its rows.
     fn card_edge(&self, cx: &App) -> gpui::Hsla {
         let theme = Theme::get(cx);
-        match self.store.read(cx).prefs.shows(Part::FocusOutline)
-            && self.keys.in_list(&List::Terminals)
-        {
+        match self.outlined(cx) {
             true => theme.focus_edge(),
             false => theme.border_subtle,
         }
@@ -1021,13 +1024,15 @@ impl TerminalOverview {
         let in_tab = self.in_tab(cx);
         let open = (!in_tab).then_some(!self.shut);
         let drawn_folded = self.drawn_folded(cx);
+        // Folded, there's no card to edge, so the bar is ringed, as the projects' drawer's is.
+        let solid = drawn_folded && self.outlined(cx);
         let bar = card_bar(
             "overview-bar",
             (Icon::TerminalCopy, "Terminals"),
             Some(count.to_string()),
             open,
-            false,
-            false,
+            solid,
+            solid,
             theme,
         );
         // At the navigator's foot a drawer, as but-ui-react's, its buttons always shown, and
@@ -1082,8 +1087,7 @@ impl Render for TerminalOverview {
         // them and goes back under them.
         let shutting = (self.card.openness(now)).map(|open| 1. - open);
         let theme = Theme::get(cx);
-        let outlined = self.store.read(cx).prefs.shows(Part::FocusOutline)
-            && self.keys.in_list(&List::Terminals);
+        let outlined = self.outlined(cx);
         let in_tab = self.in_tab(cx);
         let empty = self.items.is_empty();
         let (stuck, ruled) = self.stuck_heading(cx);
