@@ -124,8 +124,11 @@ fn parse_invocation(args: Vec<OsString>, agent_detected: bool) -> Invocation {
                     }
                     utils::metrics::emit_parse_error(&args, &err, retired_hint.is_some());
                     // The examples say what to run instead of a Git flag. Clap's tips don't: they
-                    // read `--staged` as a typo of `--stat`, or pass `--name-only` after `--`.
-                    if args::find_subcommand(&args).is_some_and(|(_, name)| name == "diff") {
+                    // read `--staged` as a typo of `--stat` and `--no-commit` as one of `--no-edit`,
+                    // or pass `--name-only` after `--`.
+                    if args::find_subcommand(&args)
+                        .is_some_and(|(_, name)| name == "diff" || name == "revert")
+                    {
                         err.remove(clap::error::ContextKind::SuggestedArg);
                         err.remove(clap::error::ContextKind::Suggested);
                     }
@@ -985,6 +988,7 @@ async fn dispatch_subcommand(
         | Subcommands::Uncommit(..)
         | Subcommands::Amend(..)
         | Subcommands::Pick(..)
+        | Subcommands::Revert(..)
         | Subcommands::Unapply(..)
         | Subcommands::Apply(..) => setup::init_ctx(
             &args,
@@ -1844,6 +1848,23 @@ async fn dispatch_subcommand(
                 &mut ctx,
                 IntermediateChannel::new(out),
                 pick_args,
+                &InvokedFrom::discover(&args.current_dir)?,
+            )?;
+            out.print_cli_output(outcome)?;
+            Some(ws)
+        }
+        Subcommands::Revert(revert_args) => {
+            use crate::utils::IntermediateChannel;
+
+            let status_after = args.status_after;
+            out.begin_status_after(status_after);
+            status_after_data = Some(status_after);
+
+            newly_conflicted_data = Some(command::legacy::conflict_notice::snapshot(&ctx));
+            let (outcome, ws) = command::legacy::revert::revert(
+                &mut ctx,
+                IntermediateChannel::new(out),
+                revert_args,
                 &InvokedFrom::discover(&args.current_dir)?,
             )?;
             out.print_cli_output(outcome)?;

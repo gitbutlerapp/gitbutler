@@ -58,7 +58,7 @@ The first token on each `but diff` / `but status` line is that line's ID. When a
 
 ## Non-Negotiable Rules
 
-1. Use `but` for all write operations. Never run `git add`, `git commit`, `git push`, `git fetch`, `git pull`, `git checkout`, `git merge`, `git rebase`, `git stash`, or `git cherry-pick`; `but pull --check` fetches. The only exceptions are selecting a side of a conflicted submodule in resolution mode (see Resolve conflicted commits) and creating a missing target branch (see Notes). If the user says a `git` write command, translate it to `but` and run that.
+1. Use `but` for all write operations. Never run `git add`, `git commit`, `git push`, `git fetch`, `git pull`, `git checkout`, `git merge`, `git rebase`, `git stash`, `git cherry-pick`, or `git revert`; `but pull --check` fetches. The only exceptions are selecting a side of a conflicted submodule in resolution mode (see Resolve conflicted commits) and creating a missing target branch (see Notes). If the user says a `git` write command, translate it to `but` and run that.
 2. Mutation commands print their result without appending workspace status. Add `--status-after` only when the next step needs resulting workspace IDs or details; otherwise trust the mutation result and do not run a verification status/diff.
 3. Branches marked `(merged upstream)` have landed; start new work on another branch. That marker alone does not mean `but pull` removes them: run `but pull --check` first. `but pull` removes only branches listed `[integrated]` ("has been integrated upstream and removed locally", or "has been merged into <target> and removed" when the target has no upstream) and rebases the rest, which stay applied. To clear a landed branch that stays applied, use `but unapply <branch>` (acts on its whole stack) rather than `but discard`. `push` and mutations (`commit`, `amend`, `squash`, `uncommit`, `reword`, `move`) refuse landed branches and commits, `absorb` skips them with a notice, and `commit` skips them when picking a default target.
 4. Keep going between routine `but` commands. Put any status note in the same message as the next command, and don't end a turn on a summary that announces the next `but` step without running it. Finish with a concise summary.
@@ -72,7 +72,7 @@ The first token on each `but diff` / `but status` line is that line's ID. When a
 - Commit: `but commit -b <branch> -m "<msg>" <id> <id>` — `-b <branch>` creates the branch if it does not exist
 - Commit everything uncommitted: `but commit -b <branch> -m "<msg>"` (omit the IDs)
 - Several commits from one diff: chain `but commit` calls with `&&` (commits stack oldest-first)
-- Never pass `-s` to `commit`, `move`, or `pick`: it is `--switch`, not git's `--signoff`, and it unapplies every other stack.
+- Never pass `-s` to `commit`, `move`, `pick`, or `revert`: it is `--switch`, not git's `--signoff`, and it unapplies every other stack.
 - The branch is never positional (`but commit <branch>` fails; use `-b`), and `but amend` needs `-t` when several branches are applied.
 - Commit at a specific history position: `--above <commit-or-branch>` or `--below <commit-or-branch>` (mutually exclusive). With a branch target, add `-b <new-name>` to name the new branch; otherwise its name is generated. The name must not already exist. Do not combine `-b` (even without a name) with commit/worktree targets.
 - Targeting is **required** when more than one **stack** is applied; without it `but commit` fails with "Unclear where to commit. Found more than one stack". Several branches stacked together count as one stack — an untargeted commit then silently lands on the stack's top branch, so pass `-b` whenever the branch matters.
@@ -80,6 +80,7 @@ The first token on each `but diff` / `but status` line is that line's ID. When a
 - Amend: `but amend -t <commit-or-branch> <file-or-hunk-id> <file-or-hunk-id>` — a branch target resolves to its newest commit; a branch with no commits takes `but commit` instead. Without `-t` the changes go to the newest commit of the branch checked out where they are, also in a linked worktree; with `gitbutler/workspace` checked out that takes exactly one applied branch
 - Uncommit: `but uncommit <commit-id>` (whole commit), `but uncommit <branch>` (all commits and remove branch), `but uncommit <commit-id>:<file-id>` (committed file), or `but uncommit <commit-id>:<file-id>:<hunk-id>` (committed hunk); committed files and hunks may be mixed, but all must come from one commit
 - Copy commits (sources stay unchanged): `but pick <sha> [<sha>...] -b <new-branch>` puts the copies on a new independent branch from the target, `-b <existing-branch>` on that applied branch's tip, and `--above <branch> -b <new-name>` (or `--below`) on a new branch stacked there. Pick applies sources in the order given, so pass them oldest first. For a branch that is not applied, list SHAs with `git log --reverse <target>..<branch>` and inspect them with `git show` or `but show <sha>`; `but diff` and the IDs that `but branch show` prints for it do not work.
+- Revert landed commits: `but revert <sha> [<sha>...] -b <new-branch>` puts commits that undo them on a new independent branch from the target, ready for `but pr new`. Pass the newest first. Other targets work as for `but pick`.
 - Move committed changes into an existing commit or `@`: `but squash <commit-id>:<file-id> -t <commit-id-or-@>` for a committed file; `but squash <commit-id>:<file-id>:<hunk-id> -t <commit-id-or-@>` for a committed hunk; all sources must come from one commit
 - Move committed changes into a new commit at a chosen position: `but move <commit-id>:<file-id> --above <commit-or-branch> -m "<msg>"` for a committed file; `but move <commit-id>:<file-id>:<hunk-id> --above <commit-or-branch> -m "<msg>"` for a committed hunk (`--below`, `--branch`, and `--unstack` also work)
 - `but split` and a `but move` of committed changes name their new commit with `-m` or `-F` too; without either the commit gets an empty message. `but move` rejects `-m`/`-F` for whole-commit and branch sources.
@@ -238,6 +239,7 @@ A wrong resolution is reverted with `but undo`.
 | `git rebase --onto` | `but move <branch> --above <new-base>` |
 | `git checkout -- <file>` / `git restore` | `but discard <path>`, or a hunk ID from `but diff` |
 | `git cherry-pick` | `but pick` |
+| `git revert` | `but revert`, or `but discard` for a commit that has not landed |
 | `git fetch` | `but pull --check` (fetches; changes no branch) |
 | `git pull` on a branch others pushed to | `but branch update <branch>`, then `but pull` |
 | `git worktree add -b <branch>` | `but worktree new <branch>` |

@@ -119,7 +119,7 @@ on one discards it in that worktree, and isn't recorded in the oplog, so `but un
 it back. Without a target flag, worktree changes commit or amend to the tip of the worktree's own branch; an explicit target
 commit or branch does not have to be the worktree's own. One operation reads from one worktree
 at a time — a selection mixing worktrees is refused. A worktree's branches are also targets:
-`but commit`, `but move`, and `but pick` with `-b <branch>` place the commit on that branch's tip,
+`but commit`, `but move`, `but pick`, and `but revert` with `-b <branch>` place the commit on that branch's tip,
 and `--below <checked-out-branch-id>` on the tip of the branch the worktree has checked out
 (`--above` it is refused — that is its uncommitted area). `but branch new <name> --above <worktree-branch>`
 creates a branch that becomes the worktree's checked-out branch. `but move <branch> --above <branch>`
@@ -133,7 +133,7 @@ worktree's area ID (`<id>:@`), not `@`; `but uncommit` infers it.
 IDs are the same whichever checkout `but` runs in, and `@` always means the main worktree's
 area. Only what a command falls back to when no location is named depends on it: run from
 inside a linked worktree, a bare `but commit`, `but diff` and `but amend`, and `but squash`
-with `-t` but no sources, take that worktree's changes, while `but commit --empty` and `but pick`
+with `-t` but no sources, take that worktree's changes, while `but commit --empty`, `but pick` and `but revert`
 without a target go on its branch, and a bare `but discard` discards that worktree's changes.
 `but absorb` and `but branch new` without `--above`/`--below` refuse there instead of acting on
 the main worktree, and every such default is refused in a worktree GitButler doesn't manage (its `HEAD` is unusable).

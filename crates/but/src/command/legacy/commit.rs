@@ -969,23 +969,50 @@ pub enum CommitOperation {
 impl CommitOperation {
     /// Name the branch it makes, if it makes one, as [`name_new_branch`] does in `repo`.
     pub fn name_new_branch(&mut self, repo: &gix::Repository) -> anyhow::Result<Option<FullName>> {
-        let name = match self {
-            CommitOperation::CommitToNewBranch(op) => &mut op.branch_name,
+        self.new_branch_name()
+            .map(|name| name_new_branch(name, repo))
+            .transpose()
+    }
+
+    /// The name of the branch it makes, if it makes one, which is `None` until it's named.
+    pub fn new_branch_name(&mut self) -> Option<&mut Option<FullName>> {
+        match self {
+            CommitOperation::CommitToNewBranch(op) => Some(&mut op.branch_name),
             CommitOperation::CommitAt(CommitAtOperation {
                 target:
                     CommitRelativeToTarget::BranchBucket {
                         new_branch_name, ..
                     },
-            }) => new_branch_name,
+            }) => Some(new_branch_name),
             // A detached worktree's new branch is named already.
             CommitOperation::CommitAt(CommitAtOperation {
                 target:
                     CommitRelativeToTarget::Commit { .. }
                     | CommitRelativeToTarget::BranchTip { .. }
                     | CommitRelativeToTarget::DetachedWorktree { .. },
-            }) => return Ok(None),
-        };
-        name_new_branch(name, repo).map(Some)
+            }) => None,
+        }
+    }
+
+    /// Make the branch it needs, if any, and return where its commits go.
+    pub fn create_target(
+        self,
+        tx: &mut Transaction<'_, '_>,
+    ) -> anyhow::Result<(RelativeTo, InsertSide, Option<BranchNameTarget>)> {
+        match self {
+            CommitOperation::CommitToNewBranch(CommitToNewBranchOperation {
+                branch_name,
+                switch,
+            }) => {
+                let branch_name = tx.create_unstacked_reference(branch_name, switch)?;
+                Ok((
+                    RelativeTo::Reference(branch_name.clone()),
+                    InsertSide::Below,
+                    Some(BranchNameTarget::New(branch_name)),
+                ))
+            }
+            CommitOperation::CommitAt(op) => op.create_target(tx),
+        }
     }
 
     pub fn switch(&self) -> bool {
@@ -1034,10 +1061,16 @@ impl CommitOperation {
         changes: Vec<DiffSpec>,
         source: ChangeSource<'_>,
     ) -> anyhow::Result<(IntermediateCommitCreateResult, Option<BranchNameTarget>)> {
-        match self {
-            CommitOperation::CommitToNewBranch(op) => op.execute(tx, changes, source),
-            CommitOperation::CommitAt(op) => op.execute(tx, changes, source),
-        }
+        let (relative_to, side, branch_name) = self.create_target(tx)?;
+        let commit_create_result = tx.create_commit(
+            relative_to,
+            side,
+            changes,
+            String::new(),
+            source,
+            but_workspace::commit::Conflicts::Reject,
+        )?;
+        Ok((commit_create_result, branch_name))
     }
 }
 
@@ -1058,63 +1091,12 @@ pub struct CommitToNewBranchOperation {
     pub switch: bool,
 }
 
-impl CommitToNewBranchOperation {
-    fn execute(
-        self,
-        tx: &mut Transaction<'_, '_>,
-        changes: Vec<DiffSpec>,
-        source: ChangeSource<'_>,
-    ) -> anyhow::Result<(IntermediateCommitCreateResult, Option<BranchNameTarget>)> {
-        let Self {
-            branch_name,
-            switch,
-        } = self;
-        let branch_name = tx.create_unstacked_reference(branch_name, switch)?;
-
-        let commit_create_result = tx
-            .create_commit(
-                RelativeTo::Reference(branch_name.clone()),
-                InsertSide::Below,
-                changes,
-                String::new(),
-                source,
-                but_workspace::commit::Conflicts::Reject,
-            )
-            .context("failed to create commit")?;
-
-        Ok((
-            commit_create_result,
-            Some(BranchNameTarget::New(branch_name)),
-        ))
-    }
-}
-
 #[derive(Debug)]
 pub struct CommitAtOperation {
     pub target: CommitRelativeToTarget,
 }
 
 impl CommitAtOperation {
-    fn execute(
-        self,
-        tx: &mut Transaction<'_, '_>,
-        changes: Vec<DiffSpec>,
-        source: ChangeSource<'_>,
-    ) -> anyhow::Result<(IntermediateCommitCreateResult, Option<BranchNameTarget>)> {
-        let (relative_to, side, branch_name_target) = self.create_target(tx)?;
-
-        let commit_create_result = tx.create_commit(
-            relative_to,
-            side,
-            changes,
-            String::new(),
-            source,
-            but_workspace::commit::Conflicts::Reject,
-        )?;
-
-        Ok((commit_create_result, branch_name_target))
-    }
-
     pub fn switch(&self) -> bool {
         match &self.target {
             CommitRelativeToTarget::Commit { .. }

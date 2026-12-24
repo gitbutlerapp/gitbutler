@@ -81,6 +81,7 @@ pub enum CommandName {
     AgentSetup,
     AgentUninstall,
     Pick,
+    Revert,
     Clean,
     External,
 }

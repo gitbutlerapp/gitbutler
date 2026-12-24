@@ -9,7 +9,7 @@
 
 use but_core::{DiffSpec, HunkHeader, ref_metadata::StackId, tree::create_tree::RejectionReason};
 use but_graph::Workspace;
-use gix::bstr::{BStr, BString, ByteSlice as _};
+use gix::bstr::{BString, ByteSlice as _};
 
 use crate::ui::{
     HunkDependencies, HunkLockTarget, hunk_dependencies_for_workspace_changes_by_worktree_dir,
@@ -128,7 +128,7 @@ pub fn explain_rejections(
             // The branch being committed to never explains its own rejection,
             // so it is excluded from the suspects.
             let suspected_branches = if dependencies.is_empty() && is_dependency_reason(*reason) {
-                branches_touching_path(repo, ws, spec.path.as_bstr())
+                branches_touching_paths(repo, ws, std::slice::from_ref(&spec.path))
                     .into_iter()
                     .filter(|branch| Some(branch.as_ref()) != target_branch)
                     .collect()
@@ -486,21 +486,28 @@ pub fn branch_of_commit(
     None
 }
 
-/// All branches whose workspace commits touch `path` — the dependency
+/// All branches whose workspace commits touch or rename any of `paths` — the dependency
 /// suspects when hunk-level locks cannot pinpoint one. Callers filter out the
 /// branch being committed to. Only runs on failure paths, so the per-commit
 /// tree diffs are acceptable.
-fn branches_touching_path(
+pub fn branches_touching_paths(
     repo: &gix::Repository,
     ws: &Workspace,
-    path: &BStr,
+    paths: &[BString],
 ) -> Vec<gix::refs::FullName> {
     let mut branches = Vec::new();
     for stack in &ws.stacks {
         for segment in &stack.segments {
             let touches = segment.commits.iter().any(|commit| {
                 but_core::diff::tree_changes(repo, commit.parent_ids.first().copied(), commit.id)
-                    .map(|changes| changes.iter().any(|change| change.path == path))
+                    .map(|changes| {
+                        changes.iter().any(|change| {
+                            (paths.iter()).any(|path| {
+                                *path == change.path
+                                    || Some(path.as_bstr()) == change.previous_path()
+                            })
+                        })
+                    })
                     .unwrap_or(false)
             });
             if touches

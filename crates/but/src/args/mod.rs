@@ -866,6 +866,9 @@ pub enum Subcommands {
     Pick(pick::Platform),
 
     #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
+    Revert(revert::Platform),
+
+    #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
     #[clap(hide = true)]
     Switch(switch::Platform),
 
@@ -1059,6 +1062,7 @@ pub mod mcp;
 pub mod r#move;
 pub mod pick;
 pub mod redo;
+pub mod revert;
 pub mod reword2;
 pub mod skill;
 pub mod split;
@@ -1146,6 +1150,7 @@ pub(crate) fn error_examples(subcommand: &str) -> Option<&'static str> {
         "amend" => amend::ERROR_EXAMPLES,
         "diff" => diff::ERROR_EXAMPLES,
         "move" => r#move::ERROR_EXAMPLES,
+        "revert" => revert::ERROR_EXAMPLES,
         "squash" => squash::ERROR_EXAMPLES,
         #[cfg(feature = "nightly")]
         "_open" => OPEN_ERROR_EXAMPLES,

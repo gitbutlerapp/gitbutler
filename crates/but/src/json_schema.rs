@@ -106,7 +106,7 @@ pub(crate) fn outputs(command_path: &[&str]) -> Option<Vec<JsonOutput>> {
         args::SubcommandDiscriminant as Command,
         command::legacy::{
             absorb, apply, clean, commit, diff, discard, init, r#move, pick, pull, push, resolve,
-            reword, reword2, show, squash, status, switch, teardown, unapply, undo_redo,
+            revert, reword, reword2, show, squash, status, switch, teardown, unapply, undo_redo,
         },
     };
 
@@ -154,6 +154,7 @@ pub(crate) fn outputs(command_path: &[&str]) -> Option<Vec<JsonOutput>> {
         }
         Command::Teardown => Vec::from([JsonOutput::of::<teardown::TeardownOutcome>()]),
         Command::Pick => Vec::from([JsonOutput::of::<pick::PickOutcome>()]),
+        Command::Revert => Vec::from([JsonOutput::of::<revert::RevertOutcome>()]),
         Command::Switch => Vec::from([JsonOutput::of::<switch::SwitchOutcome>()]),
         Command::Alias => alias_outputs(path)?,
         Command::AgentLog => agentlog_outputs(path)?,

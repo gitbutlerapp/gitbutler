@@ -53,6 +53,7 @@ but-hunk-dependency.workspace = true
 but-meta.workspace = true
 but-llm.workspace = true
 but-agentlog.workspace = true
+but-oplog = { workspace = true, features = ["legacy"] }
 but-transaction.workspace = true
 but-comments = { workspace = true, features = ["export-schema"] }
 but-db.workspace = true

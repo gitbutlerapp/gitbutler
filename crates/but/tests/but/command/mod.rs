@@ -38,6 +38,7 @@ mod pr;
 mod pull;
 mod push;
 mod resolve;
+mod revert;
 mod reword;
 mod reword2;
 mod sha256;

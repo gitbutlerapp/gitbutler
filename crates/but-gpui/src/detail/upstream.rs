@@ -26,7 +26,7 @@ use crate::app::{CopyCommitId, OpenPullRequest};
 use crate::backend::upstream::{self, ACTIVITY_DAYS, Overview, PathQuery, Person, TargetCommit};
 use crate::backend::{self, Checkout, CommitId, DiffSource, Forge};
 use crate::clipboard;
-use crate::edits::CherryPick;
+use crate::edits::{CherryPick, Revert};
 use crate::overlays::{MenuItem, has_keys};
 use crate::state::{Pane, Part, ProjectId, ProjectTab, Selection};
 use crate::theme::{Hue, Theme};
@@ -1603,7 +1603,7 @@ impl Detail {
     /// applies to it there: its merged commits shown or hidden, its pull request opened and
     /// its ID copied, as for a branch's. Only one the workspace doesn't have yet is
     /// cherry-picked into a branch, as the others are already under every branch, and not a
-    /// merge.
+    /// merge. The others can be reverted, a merge with all it brought in.
     fn target_commit_menu(
         &mut self,
         project: &ProjectId,
@@ -1635,7 +1635,8 @@ impl Detail {
     }
 
     /// Register what's done to the target's commit picked on the project's page, from the
-    /// list or its header: copying its ID, and copying one coming in into the workspace.
+    /// list or its header: copying its ID, copying one coming in into the workspace, and
+    /// reverting one the workspace has.
     pub(super) fn upstream_page_actions(
         &self,
         el: gpui::Stateful<gpui::Div>,
@@ -1648,9 +1649,16 @@ impl Detail {
             return el;
         };
         let incoming = id == commit.id && commit.incoming && !commit.merge;
+        let landed = !commit.incoming;
         let title: SharedString = commit.title.clone().into();
+        let reverted = project.clone();
         let el = clipboard::copy_on::<CopyCommitId>(el, &self.store, id.0.to_string());
-        el.when(incoming, |el| {
+        el.when(landed, |el| {
+            el.on_action(cx.listener(move |this, _: &Revert, _, cx| {
+                (this.store).update(cx, |store, cx| store.revert(&reverted, id, cx))
+            }))
+        })
+        .when(incoming, |el| {
             el.on_action(cx.listener(move |this, _: &CherryPick, window, cx| {
                 let (project, copies) = (project.clone(), [(id, title.clone())].into());
                 this.app.update_later(window, cx, move |app, window, cx| {
@@ -1718,6 +1726,7 @@ impl Detail {
         }
         items.extend([
             MenuItem::command(&CherryPick, cx),
+            MenuItem::command(&Revert, cx),
             MenuItem::command(&OpenPullRequest, cx),
             MenuItem::command(&CopyCommitId, cx).separated(),
         ]);

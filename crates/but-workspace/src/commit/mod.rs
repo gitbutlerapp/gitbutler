@@ -135,6 +135,8 @@ pub mod move_commit;
 pub use move_commit::move_commits;
 pub mod cherry_pick;
 pub use cherry_pick::cherry_pick_commits;
+pub mod revert_commits;
+pub use revert_commits::revert_commits;
 pub mod discard_commit;
 pub use discard_commit::discard_commits;
 pub mod squash_commits;
