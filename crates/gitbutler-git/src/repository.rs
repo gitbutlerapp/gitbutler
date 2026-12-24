@@ -541,6 +541,12 @@ fn fetch_refspecs(repo: &gix::Repository, remote: &str) -> gix::Result<Vec<Strin
     })
 }
 
+/// Whether Git itself refused a push, by the `stderr` it left. What the remote prints starts with
+/// `remote:`, and may be about a push of its own.
+fn refused_by_git(stderr: &str) -> bool {
+    (stderr.lines()).any(|line| line.trim_start().starts_with("! [rejected]"))
+}
+
 /// `stderr` of a refused push without the lines that give no reason, as the remote's URL.
 fn said_by_git(stderr: &str) -> String {
     stderr
@@ -625,7 +631,7 @@ where
 
     // Git itself refuses to replace commits on the remote that aren't known here, before it sends
     // anything. The remote has its own refusals, and pushing past the protection doesn't help there.
-    let refused_by_git = stderr.contains("! [rejected]");
+    let refused_by_git = refused_by_git(&stderr);
     if refused_by_git && force && force_push_protection {
         return Err(crate::Error::ForcePushProtection(base_error));
     }
@@ -733,6 +739,22 @@ mod tests {
             "error: remote unpack failed: unable to create temporary object directory\n\
              ! [remote rejected] HEAD -> main (unpacker error)",
             "only the first line says what is wrong"
+        );
+    }
+
+    #[test]
+    fn a_refusal_the_remote_prints_is_not_gits() {
+        assert!(
+            super::refused_by_git("To ../remote.git\n ! [rejected] main -> main (stale info)\n"),
+            "Git's own line"
+        );
+        assert!(
+            !super::refused_by_git(
+                "remote:  ! [rejected] main -> main (fetch first)\n\
+                 To ../remote.git\n \
+                 ! [remote rejected] main -> main (pre-receive hook declined)\n"
+            ),
+            "a hook on the remote pushed on to a mirror, which refused it"
         );
     }
 
