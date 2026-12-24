@@ -110,7 +110,7 @@ Rebasing applied branches onto the latest target IS `but pull` — never `move`,
 
 `but pull` only rebases onto the target. Commits someone pushed to your branch's remote show in `but status` under `(upstream: on <remote>/<branch>)`, above the branch's own commits; if status may be stale, run `but pull --check` to fetch.
 
-1. `but branch update <branch>`, once, on the branch they pushed to.
+1. `but branch update <branch>`, once, on the branch they pushed to. If it says the branch is already up to date, nothing changed; follow the hint it prints if you expected new commits.
 2. Then `but pull` if the target moved too. Update before pulling. If the branch was rebased since its last push (for example by an earlier `but pull`), the update leaves an empty `(no changes)` copy of a shared commit. On a single branch, `but discard` that copy by its `#N` ref. In a stack, `but undo` the update and tell the user, because the update can also move commits into the lower branch. Do not update a second time, even if `(upstream: …)` still lists commits, because a second update duplicates commits.
 
 ### Commit selected files or hunks
