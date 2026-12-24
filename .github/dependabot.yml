@@ -22,9 +22,11 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # The Svelte apps are being retired. Without update-types, these rules also
+      # stop security updates. Only the Svelte packages use Storybook and Lexical.
+      - dependency-name: "*svelte*"
+      - dependency-name: "*storybook*"
       - dependency-name: "*lexical*"
-        # Lexical must match svelte-lexical, updating manually.
-        update-types: ["version-update:semver-minor"]
     groups:
       npm-updates:
         update-types: [minor, patch]
