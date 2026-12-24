@@ -14,7 +14,7 @@ use crate::state::{ProjectId, Section, Selection};
 use crate::theme::Theme;
 
 /// Where a step of the keys lands.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Step {
     /// The item at this index of those listed.
     Item(usize),
@@ -102,6 +102,8 @@ pub(super) struct Stops {
     pub(super) on_bar: bool,
     /// Across the top, the tab the rows hang from, above them.
     pub(super) tab: bool,
+    /// What heads the box outlined for a selection whose row is hidden.
+    pub(super) head: Option<Step>,
 }
 
 /// Where a step of `delta` goes from item `at` of `items`, or from what else `stops` has the keys
@@ -110,12 +112,21 @@ pub(super) struct Stops {
 /// than picking the row again, which would take its page back to how it opens on every repeat
 /// of a held key. Under a tab, off the list is on the tab, the top, so from there it's down
 /// into the rows only, and a step up from the first row goes back to it, though not one to the
-/// first row, which is there already.
+/// first row, which is there already. With the selection's row hidden, a step either way goes to
+/// what heads its box first.
 pub(super) fn step_to(at: Option<usize>, items: usize, stops: Stops, delta: isize) -> Option<Step> {
-    let Stops { bar, on_bar, tab } = stops;
+    let Stops {
+        bar,
+        on_bar,
+        tab,
+        head,
+    } = stops;
     let count = (items + usize::from(bar.is_some())) as isize;
     if count == 0 {
         return None;
+    }
+    if at.is_none() && head.is_some() && delta.abs() == 1 {
+        return head;
     }
     let from = match (bar.filter(|_| on_bar), at) {
         (Some(bar), _) => bar as isize,
@@ -186,6 +197,15 @@ impl Navigator {
                 .len(),
         });
         let tab = self.scope.is_some();
+        // What heads the box outlined for a hidden row: its project's, or the folded drawer's bar.
+        let hidden = (current.as_ref()).filter(|_| at.is_none() && !self.off_rows());
+        let head = hidden.and_then(|selection| {
+            let project = Selection::Project(selection.project().clone());
+            let row = items.iter().position(|item| **item == project);
+            let on_drawer = || bar.is_some() && self.card_with_keys(cx).is_none();
+            row.map(Step::Item)
+                .or_else(|| on_drawer().then_some(Step::Bar))
+        });
         let next = match step_to(
             at,
             items.len(),
@@ -193,6 +213,7 @@ impl Navigator {
                 bar,
                 on_bar: self.off_row == Some(OffRow::DrawerBar),
                 tab,
+                head,
             },
             delta,
         ) {
@@ -599,6 +620,7 @@ mod tests {
         bar: None,
         on_bar: false,
         tab: false,
+        head: None,
     };
     const UNDER_TAB: Stops = Stops { tab: true, ..PLAIN };
 
@@ -716,6 +738,33 @@ mod tests {
             "and forward, at the top"
         );
         assert_eq!(step_to(None, 3, PLAIN, 1), Some(Step::Item(0)));
+    }
+
+    #[test]
+    fn a_step_from_a_hidden_row_goes_to_what_heads_its_box() {
+        for head in [Step::Item(2), Step::Bar] {
+            let stops = Stops {
+                head: Some(head),
+                ..bar(4)
+            };
+            for delta in [1, -1] {
+                assert_eq!(
+                    step_to(None, 4, stops, delta),
+                    Some(head),
+                    "the outline's on that box, not at the list's ends"
+                );
+            }
+            assert_eq!(
+                step_to(None, 4, stops, isize::MIN / 2),
+                Some(Step::Item(0)),
+                "selecting the first still goes to the top"
+            );
+            assert_eq!(
+                step_to(Some(0), 4, stops, 1),
+                Some(Step::Item(1)),
+                "a row that's listed is stepped from itself"
+            );
+        }
     }
 
     #[test]

@@ -2635,7 +2635,7 @@ impl Navigator {
             // Held and edged as the list draws them, which the card doesn't.
             held_card: None,
             focused_card: RefCell::new(None),
-            focused_drawer_card: RefCell::new(None),
+            drawer_focused: Cell::new(false),
             held_worktree: None,
             from: HashMap::new(),
         };

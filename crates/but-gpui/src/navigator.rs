@@ -2666,7 +2666,7 @@ impl Navigator {
 
     /// The hidden projects' card, as but-ui-react's: its bar heading it in the card's padding,
     /// then its projects as far as it's open, each ruled off from what's above it across the card.
-    /// Edged as the cards are while the selection's in it and the navigator has the keys.
+    /// Edged as the cards are while it's the one with the keys: see [`Self::find_focused_card`].
     fn drawer_card(&self, alone: bool, theme: &Theme, cx: &Context<Self>) -> Div {
         let rows = list(
             self.drawer_list.clone(),
@@ -2675,7 +2675,7 @@ impl Navigator {
         .size_full();
         let scroll = Scroll::List(self.drawer_list.clone());
         let closing = self.folds.closing(&Fold::Drawer);
-        let focused = self.built.focused_drawer_card.borrow().is_some();
+        let focused = self.built.drawer_focused.get();
         v_flex()
             .relative()
             .size_full()
@@ -2855,32 +2855,41 @@ impl Navigator {
         }
     }
 
-    /// Whether the list is outlined as what has the keys: not while its filter or the drawer's
-    /// bar has them, which show it themselves.
+    /// Whether a card in the list is outlined as what has the keys: not while its filter or the
+    /// drawer's bar has them, which show it themselves.
     fn outlined(&self, cx: &App) -> bool {
         self.store.read(cx).prefs.shows(Part::FocusOutline) && self.keys.on_row_of(&self.list())
     }
 
-    /// Note the card the selection's in while the navigator is [`Self::outlined`], among the
-    /// cards or in the drawer, for its rows to edge it as the tile with the keys is.
+    /// Note the card to edge as the tile with the keys is while the navigator is
+    /// [`Self::outlined`]: one among the cards, else the drawer's.
     fn find_focused_card(&self, cx: &App) {
-        let selection = (self.store.read(cx).selected_row()).filter(|_| self.outlined(cx));
-        *self.built.focused_card.borrow_mut() =
-            (selection.as_ref()).and_then(|s| card_of(&self.built.rows, s));
-        *self.built.focused_drawer_card.borrow_mut() =
-            (selection.as_ref()).and_then(|s| card_of(&self.built.drawer.rows, s));
+        let outlined = self.outlined(cx);
+        let card = outlined.then(|| self.card_with_keys(cx)).flatten();
+        self.built.drawer_focused.set(outlined && card.is_none());
+        *self.built.focused_card.borrow_mut() = card;
     }
 
-    /// The line over the edge of the list while no card in it can be edged for the keys, as
-    /// when the filter hides the selection.
-    fn list_edge(&self, theme: &Theme, cx: &App) -> Option<Div> {
-        let card = self.built.focused_card.borrow().is_some()
-            || self.built.focused_drawer_card.borrow().is_some();
-        (self.outlined(cx) && !card).then(|| {
-            (div().absolute().inset_0().top(dp(HEADER_HEIGHT)))
-                .border_1()
-                .border_color(theme.focus_edge())
-        })
+    /// The rows of the card with the selection's row, or with that folded away or filtered out,
+    /// its project's, else the first, where ↓ starts. None when that's the drawer's.
+    fn card_with_keys(&self, cx: &App) -> Option<std::ops::Range<usize>> {
+        let store = self.store.read(cx);
+        let (rows, hidden) = (&self.built.rows, &self.built.drawer.rows);
+        let selection = store.selected_row();
+        let project = (selection.as_ref()).map(|s| Selection::Project(s.project().clone()));
+        for item in [&selection, &project].into_iter().flatten() {
+            let card = card_of(rows, item);
+            if card.is_some() || card_of(hidden, item).is_some() {
+                return card;
+            }
+        }
+        // Folded, the drawer lists none of its projects. Under the filter it lists what matches.
+        let folded_away = !self.filtering(cx)
+            && (selection.as_ref())
+                .and_then(|s| store.project(s.project()))
+                .is_some_and(|entry| !entry.expanded);
+        let gap = rows.iter().position(|row| matches!(row, Row::Gap));
+        (!folded_away && !rows.is_empty()).then(|| 0..gap.unwrap_or(rows.len()))
     }
 
     /// How far row `ix` is drawn from where it's laid out in this frame: as far as a reorder
@@ -5092,7 +5101,6 @@ impl Render for Navigator {
                     )
                 }
             })
-            .children(self.list_edge(&theme, cx))
             .children(self.travelling(cx))
         // A card out over the detail goes back once the pointer leaves it, so it's resized
         // only beside the detail, once it's all there.
@@ -5137,10 +5145,13 @@ fn part_ends(rows: &[Row], ix: usize) -> (bool, bool) {
 }
 
 /// The rows of the card in `rows` that `selection` is a row of: those between the gaps round it.
+/// A terminal's row is found by its id, as one being moved is listed in the project it'd land in.
 fn card_of(rows: &[Row], selection: &Selection) -> Option<std::ops::Range<usize>> {
-    let at = rows
-        .iter()
-        .position(|row| matches!(row, Row::Item(item) if item == selection))?;
+    let shows = |item: &Selection| match (item, selection) {
+        (Selection::Terminal(_, id), Selection::Terminal(_, selected)) => id == selected,
+        _ => item == selection,
+    };
+    let at = (rows.iter()).position(|row| matches!(row, Row::Item(item) if shows(item)))?;
     let gap = |ix: &usize| matches!(rows.get(*ix), Some(Row::Gap));
     let start = (0..at).rev().find(gap).map_or(0, |ix| ix + 1);
     let end = (at..rows.len()).find(gap).unwrap_or(rows.len());
@@ -5174,7 +5185,26 @@ fn row_guides<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::past_last_row;
+    use super::{Row, card_of, past_last_row};
+    use crate::state::{ProjectId, Selection};
+    use crate::terminal::TerminalId;
+
+    #[test]
+    fn a_terminal_moving_to_another_project_is_in_that_ones_card() {
+        let project = |id: &str| Row::Item(Selection::Project(ProjectId::from(id)));
+        let terminal = |id: &str| Selection::Terminal(ProjectId::from(id), TerminalId(1));
+        let rows = [
+            project("p"),
+            Row::Gap,
+            project("q"),
+            Row::Item(terminal("q")),
+        ];
+        assert_eq!(
+            card_of(&rows, &terminal("p")),
+            Some(2..4),
+            "it's still selected as p's until it lands"
+        );
+    }
 
     #[test]
     fn a_card_moving_whole_keeps_its_edge_on_its_last_row() {
