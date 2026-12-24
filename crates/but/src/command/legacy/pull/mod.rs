@@ -246,7 +246,7 @@ async fn handle_check(
         writeln!(progress, "Fetching from upstream remotes...")?;
     }
 
-    let base_branch = fetch_base_branch(ctx, has_upstream, "auto")?;
+    let base_branch = fetch_base_branch(ctx, has_upstream, "pull")?;
     let incoming = incoming_commits(ctx, &base_branch)?;
 
     let current_head_info = but_api::legacy::workspace::head_info(ctx)?;

@@ -820,7 +820,7 @@ pub(super) fn push(
     // the commit rewritten here, or has commits that weren't shown.
     if let Some(shown) = drops.filter(|_| needs_force(&info, branch)) {
         let tips = remote_tips(&ctx, &info, branch)?;
-        fetch(path)?;
+        fetch(path, "fetch")?;
         // Opened again after the fetch, so the remote's tips are read as it left them.
         ctx = open(path)?;
         info = but_api::legacy::workspace::head_info(&ctx)?;
@@ -1349,13 +1349,14 @@ pub(super) fn newly_conflicted(
         .collect()
 }
 
-/// Fetch from the project's remotes. `false` when it has none to fetch from.
-pub fn fetch(path: &Path) -> Result<bool> {
+/// Fetch from the project's remotes, for `"auto"` as the `action` only from the ones in use, as
+/// nobody asked for it. `false` when it has none to fetch from.
+pub fn fetch(path: &Path, action: &str) -> Result<bool> {
     let mut ctx = open(path)?;
     if ctx.repo.get()?.remote_names().is_empty() {
         return Ok(false);
     }
-    but_api::workspace::workspace_fetch_from_remotes(&mut ctx, Some("fetch".into()))
+    but_api::workspace::workspace_fetch_from_remotes(&mut ctx, Some(action.into()))
         .map_err(remote_failure)?;
     Ok(true)
 }
@@ -1368,7 +1369,7 @@ impl Intent for Fetch {
     type Done = Result<bool>;
 
     fn apply(self, run: &mut Run) -> Result<Result<bool>> {
-        Ok(fetch(run.path()))
+        Ok(fetch(run.path(), "fetch"))
     }
 
     fn kind(&self) -> OpKind {
