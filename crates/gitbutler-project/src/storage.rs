@@ -4,7 +4,10 @@ use anyhow::{Context as _, Result};
 use but_core::sync::LockFile;
 use serde::Deserialize;
 
-use crate::{ApiProject, FetchResult, Project, ProjectHandleOrLegacyProjectId};
+use crate::{
+    ApiProject, FetchResult, Project, ProjectHandleOrLegacyProjectId,
+    controller::find_existing_project_by_git_dir,
+};
 
 const PROJECTS_FILE: &str = "projects.json";
 
@@ -126,15 +129,15 @@ impl Storage {
     ///
     /// Changes go ahead without it if the filesystem can't provide it.
     fn lock(&self) -> Option<LockFile> {
-        let lock = || -> Result<LockFile> {
-            std::fs::create_dir_all(&self.data_dir)?;
-            let mut lock = LockFile::open(self.data_dir.join("projects.lock"))?;
-            lock.lock()?;
-            Ok(lock)
-        };
-        lock()
+        self.open_lock()
+            .and_then(|mut lock| Ok(lock.lock().map(|()| lock)?))
             .inspect_err(|err| tracing::warn!(?err, "Changing projects without a lock"))
             .ok()
+    }
+
+    fn open_lock(&self) -> Result<LockFile> {
+        std::fs::create_dir_all(&self.data_dir)?;
+        Ok(LockFile::open(self.data_dir.join("projects.lock"))?)
     }
 
     fn write(&self, projects: &[Project]) -> Result<()> {
@@ -200,6 +203,14 @@ impl Storage {
             preferred_forge_user,
         }: UpdateRequest,
     ) -> Result<Project> {
+        // Open the repository first, as a slow drive would keep everyone else waiting for the lock.
+        let relocated = path
+            .map(|path| -> Result<_> {
+                let mut project = Project::default_with_id(id.clone());
+                project.set_worktree_dir(path)?;
+                Ok(project)
+            })
+            .transpose()?;
         let _lock = self.lock();
         let mut projects = self.list()?;
         let project = projects
@@ -219,8 +230,9 @@ impl Storage {
             project.git_dir = path;
         }
 
-        if let Some(repo_path) = path {
-            project.set_worktree_dir(repo_path)?;
+        if let Some(relocated) = relocated {
+            project.worktree_dir = relocated.worktree_dir;
+            project.git_dir = relocated.git_dir;
         }
 
         if let Some(api) = api {
@@ -276,25 +288,43 @@ impl Storage {
         Ok(projects.iter().find(|p| p.id == id).unwrap().clone())
     }
 
-    /// Remove the projects that `keep` returns `false` for, without writing if there are none.
-    pub fn retain(&self, keep: impl Fn(&Project) -> bool) -> Result<()> {
-        if self.list()?.iter().all(&keep) {
-            return Ok(());
-        }
+    /// Remove the first project with `id`. Others can have it too: the same one stored twice, or
+    /// a new one at the old path of one that was relocated, which keeps its ID.
+    pub fn purge(&self, id: &ProjectHandleOrLegacyProjectId) -> Result<()> {
         let _lock = self.lock();
         let mut projects = self.list()?;
-        projects.retain(keep);
+        if let Some(index) = projects.iter().position(|p| p.id == *id) {
+            projects.remove(index);
+            self.write(&projects)?;
+        }
+        Ok(())
+    }
+
+    /// Remove the projects that are `gone`, unless others are being changed right now, as this
+    /// can wait for the next time.
+    pub fn forget(&self, gone: impl Fn(&Project) -> bool) -> Result<()> {
+        if !self.list()?.iter().any(&gone) {
+            return Ok(());
+        }
+        let mut lock = self.open_lock()?;
+        if !lock.try_lock()? {
+            return Ok(());
+        }
+        let mut projects = self.list()?;
+        projects.retain(|p| !gone(p));
         self.write(&projects)
     }
 
-    /// Add `project`, unless someone else did since the caller looked for it.
-    pub fn add(&self, project: &Project) -> Result<()> {
+    /// Add `project`, or return the one of the same repository if someone else added it since
+    /// the caller looked for it.
+    pub fn add(&self, project: &Project) -> Result<Option<Project>> {
         let _lock = self.lock();
         let mut projects = self.list()?;
-        if projects.iter().any(|p| p.git_dir == project.git_dir) {
-            return Ok(());
+        let existing = find_existing_project_by_git_dir(&projects, &project.git_dir)?;
+        if existing.is_none() {
+            projects.push(project.clone());
+            self.write(&projects)?;
         }
-        projects.push(project.clone());
-        self.write(&projects)
+        Ok(existing)
     }
 }

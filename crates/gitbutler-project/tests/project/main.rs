@@ -95,7 +95,7 @@ mod add {
         let data_dir = support::data_dir();
         let add = |path: &Path| gitbutler_project::add_at_app_data_dir(data_dir.path(), path);
         let (repo, elsewhere) = (support::TestProject::default(), tempfile::tempdir()?);
-        add(repo.path())?.unwrap_project();
+        let id = add(repo.path())?.unwrap_project().id;
 
         // Relocating keeps the ID, which was made from the old path.
         let moved = elsewhere.path().canonicalize()?.join("moved");
@@ -110,6 +110,10 @@ mod add {
         add(repo.path())?.unwrap_project();
         let all: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(&projects)?)?;
         assert_eq!(all.len(), 2, "the new repository is a project of its own");
+
+        gitbutler_project::delete_with_path(data_dir.path(), id)?;
+        let left: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(&projects)?)?;
+        assert_eq!(left, all[1..], "removing one leaves the other one alone");
         Ok(())
     }
 
@@ -444,6 +448,25 @@ mod delete {
             gb_dir.exists(),
             "the other project still uses its operations history and branches"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn keeps_the_other_copy_of_a_project_stored_twice() -> anyhow::Result<()> {
+        let data_dir = support::data_dir();
+        let repo = support::TestProject::default();
+        let project =
+            gitbutler_project::add_at_app_data_dir(data_dir.path(), repo.path())?.unwrap_project();
+        let gb_dir = project.open_isolated_repo()?.gitbutler_storage_path()?;
+        // Two commands run at once in a new repository could add it twice.
+        let projects = data_dir.path().join("projects.json");
+        let one: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(&projects)?)?;
+        std::fs::write(&projects, serde_json::to_vec(&[&one[0], &one[0]])?)?;
+
+        gitbutler_project::delete_with_path(data_dir.path(), project.id)?;
+        let left: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(&projects)?)?;
+        assert_eq!(left, one, "removing the surplus copy leaves the project");
+        assert!(gb_dir.exists(), "and what GitButler keeps for it");
         Ok(())
     }
 
