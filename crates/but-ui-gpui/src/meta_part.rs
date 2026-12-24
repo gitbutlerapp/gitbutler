@@ -53,13 +53,19 @@ pub fn meta_words(words: impl IntoElement) -> Div {
         .child(words)
 }
 
+/// Split `path` before its last path segment so the head truncates first and the last folder
+/// stays whole on both Unix and Windows paths.
+fn split_path(path: &str) -> (&str, &str) {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    let at = trimmed.rfind(['/', '\\']).unwrap_or(0);
+    path.split_at(at)
+}
+
 /// A folder's path as a meta part, as React's `MetaPart` with `cut="middle"`: short of room its
 /// head gives way, and its last folder stays whole.
 pub fn meta_path(path: impl Into<SharedString>, theme: &Theme) -> Div {
     let path: SharedString = path.into();
-    let trimmed = path.trim_end_matches('/');
-    let at = trimmed.rfind('/').unwrap_or(0);
-    let (head, tail) = path.split_at(at);
+    let (head, tail) = split_path(&path);
     meta_part(Icon::Folder, MetaPartTone::Neutral, theme)
         .min_w_0()
         .child(
@@ -68,4 +74,33 @@ pub fn meta_path(path: impl Into<SharedString>, theme: &Theme) -> Div {
                 .child(meta_words(head.to_owned()))
                 .child(div().flex_none().child(tail.to_owned())),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_path;
+
+    #[test]
+    fn split_path_keeps_the_last_folder_on_unix_and_windows() {
+        assert_eq!(
+            split_path("~/Documents/GitHub/gitbutler"),
+            ("~/Documents/GitHub", "/gitbutler")
+        );
+        assert_eq!(split_path("/a/b/c/"), ("/a/b", "/c/"));
+        assert_eq!(
+            split_path(r"C:\Users\alice\Documents\GitHub\gitbutler"),
+            (r"C:\Users\alice\Documents\GitHub", r"\gitbutler")
+        );
+        assert_eq!(
+            split_path(r"C:\Users\alice\gitbutler\"),
+            (r"C:\Users\alice", r"\gitbutler\")
+        );
+        assert_eq!(
+            split_path(r"C:/Users\alice/gitbutler"),
+            (r"C:/Users\alice", "/gitbutler")
+        );
+        assert_eq!(split_path("repo"), ("", "repo"));
+        assert_eq!(split_path("/"), ("", "/"));
+        assert_eq!(split_path(r"C:\"), ("", r"C:\"));
+    }
 }
