@@ -140,6 +140,8 @@ icons! {
     SplitRight => "split-right",
     Sidebar => "sidebar",
     SidebarFiles => "sidebar-files",
+    SidebarHidden => "sidebar-hidden",
+    SidebarOnly => "sidebar-only",
     SidebarPreviewPane => "sidebar-preview-pane",
     SidebarTop => "sidebar-top",
     Spinner => "spinner",
