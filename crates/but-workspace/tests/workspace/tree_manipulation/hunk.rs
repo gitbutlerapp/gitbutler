@@ -79,9 +79,13 @@ D  to-be-deleted-in-index
             CONTEXT_LINES,
         )
         .unwrap_err();
-        assert!(err.to_string().starts_with(
-            "Deletions or additions aren't well-defined for hunk-based operations - use the whole-file mode instead"
-        ),);
+        assert_eq!(
+            format!("{err:#}"),
+            format!(
+                "Could not discard '{file_name}': Deletions or additions aren't well-defined for hunk-based operations - use the whole-file mode instead"
+            ),
+            "the error names the file, as others may be discarded with it"
+        );
     }
     Ok(())
 }
