@@ -122,18 +122,27 @@ export const ViewOptions = meta.story({
 
 type Layout = "both" | "sidebar" | "preview" | "top";
 
-/** The layout's glyph, on the control while the window is in it and on its row of the menu. */
+/** What the window looks like in each layout, on its row of the menu. */
 const layoutGlyph: Record<Layout, IconName> = {
 	both: "sidebar-preview-pane",
-	sidebar: "sidebar",
+	sidebar: "sidebar-only",
 	preview: "preview-pane",
 	top: "sidebar-top",
 };
 
+/** The control's own glyph: the sidebar's line, cut short while it's hidden. */
+const toggleGlyph: Record<Layout, IconName> = {
+	both: "sidebar",
+	sidebar: "sidebar",
+	preview: "sidebar-hidden",
+	top: "sidebar-top",
+};
+
 /**
- * The window's panels, at the start of the location bar: the glyph, the layout the window is in,
- * shows or hides the sidebar, and its ⌃⌄ picks a layout. The sidebar and the preview can't both go, so the layouts are a choice of one;
- * the sidebar across the top is a fourth, apart from the three it replaces.
+ * The window's panels, at the start of the location bar: the glyph, whether the sidebar shows,
+ * shows or hides it, and its ⌃⌄ picks a layout. The sidebar and the preview can't both go, so the
+ * layouts are a choice of one; the sidebar across the top is a fourth, apart from the three it
+ * replaces.
  */
 const PanelLayoutMenu: FC<MenuProps> = (props) => {
 	const [layout, setLayout] = useState<Layout>("both");
@@ -150,7 +159,7 @@ const PanelLayoutMenu: FC<MenuProps> = (props) => {
 					disabled={layout === "top"}
 					onClick={() => setLayout(sidebarShown ? "preview" : "both")}
 				>
-					<Icon name={layoutGlyph[layout]} />
+					<Icon name={toggleGlyph[layout]} />
 				</Button>
 			</Tooltip>
 			<Menu {...props} aria-label="Layout" trigger={<CrumbMenuButton aria-label="Layout" />}>
