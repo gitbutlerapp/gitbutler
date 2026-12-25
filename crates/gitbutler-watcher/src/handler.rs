@@ -1,20 +1,13 @@
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::PathBuf, sync::Arc};
 
 use anyhow::{Context as _, Result};
 use but_core::{TreeChange, sync::RepoExclusive};
 use but_ctx::{Context, ProjectHandleOrLegacyProjectId};
 use but_db::HunkAssignmentsHandleMut;
+use but_filemonitor::{Checkout, Event};
 use but_hunk_assignment::HunkAssignment;
 use but_hunk_dependency::ui::hunk_dependencies_for_workspace_changes_by_worktree_dir;
-use but_project_handle::{REFRESH_SENTINEL_PATH, process_sentinel_token};
 use but_settings::{AppSettings, AppSettingsWithDiskSync};
-use gitbutler_filemonitor::{
-    Checkout, FETCH_HEAD, HEAD, HEAD_ACTIVITY, INDEX, InternalEvent, LINKED_WORKTREE_GITDIR,
-    LINKED_WORKTREES_DIR, LOCAL_REFS_DIR, REMOTE_REFS_DIR,
-};
 use gitbutler_operating_modes::operating_mode;
 use gix::bstr::{BStr, ByteSlice as _};
 use tracing::instrument;
@@ -44,54 +37,56 @@ impl Handler {
     }
 
     /// Handle the events that come in from the filesystem, or the public API.
-    #[instrument(skip(self, app_settings), fields(event = %event), err(Debug))]
+    #[instrument(skip(self, app_settings), err(Debug))]
     pub(super) fn handle(
         &self,
-        event: InternalEvent,
+        project_id: ProjectHandleOrLegacyProjectId,
+        event: Event,
         app_settings: AppSettingsWithDiskSync,
     ) -> Result<()> {
         match event {
-            InternalEvent::ProjectFilesChange(project_id, Checkout::Main, paths) => {
+            Event::Worktree(Checkout::Main, paths) => {
                 let mut ctx =
                     self.open_command_context(project_id.clone(), app_settings.get()?.clone())?;
                 let mut guard = ctx.exclusive_worktree_access();
                 self.project_files_change(project_id, paths, &mut ctx, guard.write_permission())
             }
 
-            InternalEvent::ProjectFilesChange(project_id, Checkout::Linked(worktree), paths) => {
-                self.emit_linked_worktree_changes(
+            Event::Worktree(Checkout::Linked(worktree), paths) => self
+                .emit_linked_worktree_changes(
                     project_id,
                     worktree.as_bstr(),
                     paths,
                     app_settings.get()?.clone(),
-                )
-            }
+                ),
 
-            InternalEvent::GitFilesChange(project_id, Checkout::Main, paths) => {
-                let mut ctx =
-                    self.open_command_context(project_id.clone(), app_settings.get()?.clone())?;
-                let mut guard = ctx.exclusive_worktree_access();
-                self.git_files_change(project_id, paths, &mut ctx, guard.write_permission())
-                    .context("failed to handle git file change event")
-            }
-
-            InternalEvent::GitFilesChange(project_id, Checkout::Linked(worktree), paths) => {
-                if paths.iter().any(|path| {
-                    [HEAD, HEAD_ACTIVITY, LINKED_WORKTREE_GITDIR]
-                        .iter()
-                        .any(|file| path == Path::new(file))
-                }) {
-                    self.emit_app_event(Change::WorkspaceActivity {
+            Event::Git(changes) => {
+                if changes.fetch {
+                    self.emit_app_event(Change::GitFetch(project_id.clone()))?;
+                }
+                if changes.head {
+                    let ctx =
+                        self.open_command_context(project_id.clone(), app_settings.get()?.clone())?;
+                    let guard = ctx.shared_worktree_access();
+                    let head = ctx
+                        .repo
+                        .get()?
+                        .head_name()?
+                        .map(|name| name.as_bstr().to_str_lossy().into_owned());
+                    self.emit_app_event(Change::GitHead {
                         project_id: project_id.clone(),
+                        head,
+                        operating_mode: operating_mode(&ctx, guard.read_permission())?,
                     })?;
                 }
-                if paths.iter().any(|path| path == Path::new(INDEX)) {
-                    self.emit_linked_worktree_changes(
-                        project_id,
-                        worktree.as_bstr(),
-                        Vec::new(),
-                        app_settings.get()?.clone(),
-                    )?;
+                if let Some(id) = changes.head_commit {
+                    self.emit_app_event(Change::GitActivity {
+                        project_id: project_id.clone(),
+                        head_sha: id.to_string(),
+                    })?;
+                }
+                if changes.workspace {
+                    self.emit_app_event(Change::WorkspaceActivity { project_id })?;
                 }
                 Ok(())
             }
@@ -207,104 +202,6 @@ impl Handler {
             changed_paths: Arc::from(paths),
         })
     }
-
-    pub fn git_files_change(
-        &self,
-        project_id: ProjectHandleOrLegacyProjectId,
-        paths: Vec<PathBuf>,
-        ctx: &mut Context,
-        perm: &mut RepoExclusive,
-    ) -> Result<()> {
-        let (head_ref_name, head_sha) = head_info(ctx)?;
-        let mut saw_workspace_activity = false;
-        for path in paths {
-            // Paths come with the platform's separators, but the names they are matched against use `/`.
-            let Ok(file_name) = gix::path::into_bstr(&path) else {
-                continue;
-            };
-            let file_name = gix::path::to_unix_separators_on_windows(file_name);
-            let Ok(file_name) = file_name.to_str() else {
-                continue;
-            };
-            match file_name {
-                FETCH_HEAD => {
-                    self.emit_app_event(Change::GitFetch(project_id.clone()))?;
-                }
-                // Watch all local branches. HEAD ref changes affect the current
-                // commit, while other branch refs can change workspace topology.
-                _ if file_name.starts_with(LOCAL_REFS_DIR) && !file_name.ends_with(".lock") => {
-                    if file_name == head_ref_name {
-                        self.emit_app_event(Change::GitActivity {
-                            project_id: project_id.clone(),
-                            head_sha: head_sha.clone(),
-                        })?;
-                    } else {
-                        saw_workspace_activity = true;
-                    }
-                }
-                // Remote-ref updates, linked worktrees coming or going and the refresh
-                // sentinel all mean "re-read workspace state"; coalesce into one emission
-                // after the loop.
-                _ if file_name.starts_with(REMOTE_REFS_DIR)
-                    || path.starts_with(LINKED_WORKTREES_DIR) =>
-                {
-                    saw_workspace_activity = true;
-                }
-                REFRESH_SENTINEL_PATH => {
-                    // Skip the echo of our own write (its pid is already handled
-                    // in-process); a different pid, or a read error, means refresh.
-                    let sentinel = ctx.repo.get()?.path().join(&path);
-                    let wrote_by_us = std::fs::read_to_string(sentinel)
-                        .map(|content| content.trim() == process_sentinel_token())
-                        .unwrap_or(false);
-                    if !wrote_by_us {
-                        saw_workspace_activity = true;
-                    }
-                }
-                HEAD_ACTIVITY => {
-                    self.emit_app_event(Change::GitActivity {
-                        project_id: project_id.clone(),
-                        head_sha: head_sha.clone(),
-                    })?;
-                }
-                INDEX => {
-                    let _ = self.emit_worktree_changes(project_id.clone(), ctx, perm, Vec::new());
-                }
-                HEAD => {
-                    let repo = ctx.repo.get()?;
-                    let head_ref = repo.head().context("failed to get head")?;
-                    let head = head_ref
-                        .referent_name()
-                        .map(|name| name.as_bstr().to_str_lossy().into_owned());
-                    self.emit_app_event(Change::GitHead {
-                        project_id: project_id.clone(),
-                        head,
-                        operating_mode: operating_mode(ctx, perm.read_permission())?,
-                    })?;
-                }
-                _ => { /* Ignore other files */ }
-            }
-        }
-        if saw_workspace_activity {
-            self.emit_app_event(Change::WorkspaceActivity { project_id })?;
-        }
-        Ok(())
-    }
-}
-
-fn head_info(ctx: &mut Context) -> Result<(String, String)> {
-    let repo = &*ctx.repo.get()?;
-    let mut head_ref = repo.head().context("failed to get head")?;
-    let head_name = head_ref
-        .referent_name()
-        .map(|name| name.as_bstr().to_str_lossy().into_owned())
-        .unwrap_or_default();
-    let head_sha = head_ref
-        .peel_to_commit()
-        .context("failed to get head commit")?
-        .id
-        .to_string();
-    Ok((head_name, head_sha))
 }
 
 fn assignments_and_errors(

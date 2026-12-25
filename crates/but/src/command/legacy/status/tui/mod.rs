@@ -402,17 +402,12 @@ fn mouse_is_over_details(app: &App, terminal_area: Rect, column: u16, row: u16) 
 
 fn start_watcher(ctx: &mut Context, tx: Sender<Message>) -> anyhow::Result<Sender<()>> {
     let project_id = ctx.legacy_project.id.clone();
-    let workdir = ctx.workdir_or_fail()?;
     let events_tx = tx.clone();
 
     let runtime = tokio::runtime::Handle::current();
     let (stop_tx, stop_rx) = std::sync::mpsc::channel();
 
     let app_settings = app_settings_sync()?;
-    let watch_mode = gitbutler_watcher::WatchMode::from_env_or_settings(
-        &app_settings.get()?.feature_flags.watch_mode,
-        |key| std::env::var(key).ok(),
-    );
 
     std::thread::Builder::new()
         .name("tui-watcher-setup".into())
@@ -425,14 +420,8 @@ fn start_watcher(ctx: &mut Context, tx: Sender<Message>) -> anyhow::Result<Sende
                 Ok(())
             });
 
-            match gitbutler_watcher::watch_in_background(
-                handler,
-                workdir,
-                project_id,
-                app_settings,
-                watch_mode,
-            )
-            .context("failed to start watcher in background")
+            match gitbutler_watcher::watch_in_background(handler, project_id, app_settings)
+                .context("failed to start watcher in background")
             {
                 Ok(_watcher) => {
                     // Immediately refresh as we might have missed events during watcher startup

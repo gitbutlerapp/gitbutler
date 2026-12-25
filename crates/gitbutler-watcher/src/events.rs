@@ -30,9 +30,8 @@ pub enum Change {
     WorktreeChanges {
         project_id: ProjectHandleOrLegacyProjectId,
         changes: but_hunk_assignment::WorktreeChanges,
-        /// The paths of the files that changed.
-        ///
-        /// This will be empty if the index changed.
+        /// Checkout-relative paths whose contents or descendants may have changed.
+        /// An empty list means the affected paths are unknown.
         changed_paths: Arc<[PathBuf]>,
     },
     /// Emitted after the files or the index of a linked worktree change. Carries its freshly
@@ -42,9 +41,8 @@ pub enum Change {
         /// The name of the linked worktree, i.e. its directory name under `$GIT_COMMON_DIR/worktrees/`.
         worktree: String,
         changes: but_hunk_assignment::WorktreeChanges,
-        /// The paths of the files that changed.
-        ///
-        /// This will be empty if the index changed.
+        /// Checkout-relative paths whose contents or descendants may have changed.
+        /// An empty list means the affected paths are unknown.
         changed_paths: Arc<[PathBuf]>,
     },
 }
