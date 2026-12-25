@@ -33,7 +33,6 @@ pub(super) const EXAMPLES: [Example; 3] = [
                     .items_center()
                     .px(dp(12.))
                     .text_14()
-                    .semibold()
                     .child(empty("Commit summary")),
                 div()
                     .h(dp(120.))

@@ -123,7 +123,7 @@ export const CommitBox: FC<CommitBoxProps> = ({
 				<div className={styles.summaryRow}>
 					<input
 						ref={summaryRef}
-						className={classes("text-14 text-semibold", styles.summary)}
+						className={classes("text-14", styles.summary)}
 						aria-label="Commit summary"
 						placeholder="Commit summary"
 						value={summary}

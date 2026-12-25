@@ -142,7 +142,6 @@ impl Render for MessageEditor {
                     .py_0()
                     .pr(dp(44.))
                     .text_14()
-                    .semibold()
             })
             .on_action(cx.listener(|this, _: &ToBody, window, cx| {
                 window.focus(&this.body.focus_handle(cx), cx)
