@@ -1654,6 +1654,8 @@ mod lane_tests {
             );
             // `top`, checked out in wt-top, names an empty segment in that lane, which leaves
             // its commit in the stack unnamed, and wt-top resting on it.
+            // wt-stacked, still on the commit of `wt` it was started from, has that commit, and
+            // the newer one of `wt` rests on it.
             // agent2, started from the target's commit agent1 runs down through, rests on agent1.
             snapbox::assert_data_eq!(
                 describe(&workspace)
@@ -1666,8 +1668,8 @@ Main: [Unnamed branch, middle, bottom]
 Main: [beside]
 agent1: [agent1 (checked out)]
 agent2: [agent2 (checked out)] rests on agent1~2
-wt: [wt (checked out), t-branch-1] rests on middle
-wt-stacked: [wt-stacked (checked out)] rests on t-branch-1
+wt: [wt (checked out), t-branch-1] rests on wt-stacked
+wt-stacked: [wt-stacked (checked out)] rests on middle
 wt-top: [top (checked out)] rests on Unnamed branch
 agent2: [agent2 (checked out)]
 agent1: [agent1 (checked out)] from agent1~2

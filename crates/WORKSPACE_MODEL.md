@@ -134,6 +134,14 @@ If code needs graph topology or accurate relationships, go back to `but_graph::G
 
 The selected cutoff can exist without a projected target reference. The projection's `lower_bound` describes the common base shown in the UI and can differ from the cutoff. Local-target ahead counts and incoming upstream commits also measure different things; do not substitute one for the other.
 
+### Linked worktree lanes
+
+The projection gives each active linked worktree a lane of its own, beside the workspace stacks.
+
+A commit belongs to one lane: a workspace stack's, or that of the first linked worktree to reach it. Worktrees are taken in name order, but one stacked on a branch another worktree has checked out comes after that worktree, so each branch keeps its own commits and the lane on top rests on it.
+
+`but-graph` reads a linked worktree's branch stack order back when it forks the worktree's checked-out branch out of the lanes: the branches the order puts at one commit become a chain of empty segments resting on that commit, and the worktree's first-parent path into the commit runs through them. They never own commits. The order only claims what the editor would give the worktree: branches on the worktree's own first-parent path that no checkout has checked out and that the entrypoint's metadata doesn't stack. A stale order thus can't take a branch from another lane, and the workspace stacks stay as they are.
+
 ## Rebase and mutations
 
 Treat the old rebase engine (`but_rebase::Rebase`) as legacy. It is linear: base plus ordered rebase steps. That assumes a meaningful contiguous range, which breaks down for graph-shaped histories, merge commits, normal Git branches, and single-branch mode.
@@ -150,8 +158,6 @@ Important graph editor concepts:
 Materializing also records how local branches stack, read off the step graph by `SuccessfulRebase::branch_stacks()`: the workspace stacks when `HEAD` is on the workspace reference above a workspace commit, and the branch stack order of `HEAD` otherwise and of every linked worktree. `overlayed_graph()` previews with the same stacks. A branch a linked worktree has checked out stacks with that worktree, and the workspace stacks are rebuilt rather than reconciled, keeping only a stack's id and position. An operation that needs something else in metadata still writes it after materializing.
 
 Materializing moves `HEAD` and every active linked worktree off a branch the edit deletes. A branch any other worktree has checked out can't be deleted, so materializing refuses the whole edit.
-
-`but-graph` reads a linked worktree's branch stack order back when it forks the worktree's checked-out branch out of the lanes: the branches the order puts at one commit become a chain of empty segments resting on that commit, and the worktree's first-parent path into the commit runs through them. They never own commits. The order only claims what the editor would give the worktree: branches on the worktree's own first-parent path that no checkout has checked out and that the entrypoint's metadata doesn't stack. A stale order thus can't take a branch from another lane, and the workspace stacks stay as they are.
 
 The graph editor is not merely “a rebase command.” It is the in-memory graph mutation layer for history and ref-placement rewrites. It is currently created from a mutable workspace projection, so projection may be involved in editor setup even when the mutation decision should be graph-shaped.
 
