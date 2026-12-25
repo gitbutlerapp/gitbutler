@@ -1,13 +1,13 @@
 //! File watching, so the UI follows changes made by editors, agents and other GitButler clients.
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
+use but_filemonitor::{Checkout, Event, FileMonitorHandle};
 
-use super::settings::app_settings;
 use super::{Project, open, runtime};
 
 /// Keeps a project's watcher alive; dropping it stops watching.
 pub struct Watcher {
-    _monitor: gitbutler_filemonitor::FileMonitorHandle,
+    _monitor: FileMonitorHandle,
 }
 
 /// Call `on_change` whenever files change in `project`'s worktree or git directory, with
@@ -23,29 +23,15 @@ pub fn watch(
     project: &Project,
     on_change: impl Fn(bool, super::Checkout, Vec<std::sync::Arc<str>>) + Send + Sync + 'static,
 ) -> Result<Watcher> {
-    let settings = app_settings()?;
-    let watch_mode = gitbutler_filemonitor::WatchMode::from_env_or_settings(
-        &settings.get()?.feature_flags.watch_mode,
-        |key| std::env::var(key).ok(),
-    );
-    let worktree = open(&project.path)?.workdir_or_fail()?;
-    let path = project.path.clone();
-    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let ctx = open(&project.path)?;
     let _tokio = runtime().enter();
-    let monitor = gitbutler_filemonitor::spawn(
-        project.id.parse().context("Invalid project id")?,
-        &worktree,
-        move || linked_worktrees(&path),
-        events,
-        watch_mode,
-    )?;
+    let (monitor, mut received) = but_filemonitor::spawn(&ctx)?;
     // Ends when the monitor is dropped, with the sender it holds.
     runtime().spawn(async move {
-        use gitbutler_filemonitor::{Checkout, InternalEvent};
         while let Some(event) = received.recv().await {
             let (git, checkout, paths) = match event {
-                InternalEvent::GitFilesChange(_, checkout, _) => (true, checkout, Vec::new()),
-                InternalEvent::ProjectFilesChange(_, checkout, paths) => (false, checkout, paths),
+                Event::Git(_) => (true, Checkout::Main, Vec::new()),
+                Event::Worktree(checkout, paths) => (false, checkout, paths),
             };
             let paths = (paths.iter())
                 .map(|path| path.to_string_lossy().into())
@@ -58,15 +44,4 @@ pub fn watch(
         }
     });
     Ok(Watcher { _monitor: monitor })
-}
-
-/// The linked worktrees to watch too, when GitButler's worktree support is on.
-fn linked_worktrees(path: &std::path::Path) -> Result<Vec<gitbutler_filemonitor::LinkedWorktree>> {
-    Ok((open(path)?.worktrees_with_state()?.into_iter())
-        .filter(|worktree| !worktree.archived)
-        .map(|worktree| gitbutler_filemonitor::LinkedWorktree {
-            name: worktree.name,
-            workdir: worktree.path,
-        })
-        .collect())
 }
