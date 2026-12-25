@@ -1151,7 +1151,9 @@ fn pull_ignores_unreachable_unrelated_remote() {
 #[test]
 fn pull_check_fetches_a_remote_added_just_now() {
     let env = single_branch_integration_scenario();
-    env.invoke_bash("git clone -q --bare . ../alice.git && git remote add alice ../alice.git");
+    env.invoke_bash(
+        "git clone -q --bare . .git/alice.git && git remote add alice \"$PWD/.git/alice.git\"",
+    );
 
     env.but("pull --check").assert().success();
 
