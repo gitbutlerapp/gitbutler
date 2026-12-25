@@ -1,6 +1,8 @@
 //! Terminals opened on a worktree: the user's shell on a pseudo-terminal, emulated by
 //! libghostty-vt and drawn where the detail goes. They end with the app.
 
+mod input;
+
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -24,6 +26,8 @@ use gpui::{
     StrikethroughStyle, Task, TextAlign, TextRun, UnderlineStyle, WeakEntity, Window, actions,
     canvas, div, prelude::*,
 };
+
+use input::{Pending, TerminalInputHandler};
 
 use crate::clipboard;
 use crate::state::Store;
@@ -74,6 +78,8 @@ pub struct Terminal {
     /// Pixels scrolled that don't make a whole line yet.
     scrolled: Pixels,
     grid: Rc<Cell<Grid>>,
+    /// Last painted IME anchor, to invalidate native candidate geometry when it moves.
+    ime_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     held: Option<Held>,
     /// The link under the pointer while ⌘ is held, ⌃ off macOS, underlined for a click to open.
     link: Option<Arc<str>>,
@@ -88,6 +94,7 @@ pub struct Terminal {
     /// The textures of the images the last frame drawn showed (kitty graphics), by their
     /// generation, which changes with their pixels.
     textures: HashMap<u64, Arc<RenderImage>>,
+    pending: Pending,
     focus: FocusHandle,
     store: WeakEntity<Store>,
     _updates: Task<()>,
@@ -183,6 +190,7 @@ impl Terminal {
             colors,
             scrolled: fixed(0.),
             grid: Rc::new(Cell::new(Grid::opening(size))),
+            ime_bounds: Rc::new(Cell::new(None)),
             held: None,
             link: None,
             autoscrolling: None,
@@ -190,6 +198,7 @@ impl Terminal {
             wanted: size,
             resizing: None,
             textures: HashMap::new(),
+            pending: Pending::default(),
             focus: cx.focus_handle(),
             store,
             // The emulator reads the shell on a thread of its own, as Ghostty does, so a program
@@ -233,6 +242,8 @@ impl Terminal {
             // Its pointer listeners go with it, so no release would end a press it holds.
             self.held = None;
             self.autoscrolling = None;
+            self.ime_bounds.set(None);
+            self.pending = Pending::None;
         }
     }
 
@@ -341,6 +352,9 @@ impl Terminal {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending.defer(event) {
+            return;
+        }
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         // ⌘ chords stay the app's, but for copying, selecting all and pasting and, as Ghostty
@@ -673,6 +687,9 @@ impl Render for Terminal {
         let scale = window.scale_factor();
         let cell_height = ((ascent + descent) * scale).round() / scale;
         let focused = self.focus.is_focused(window);
+        if !focused {
+            self.pending = Pending::None;
+        }
         // GPUI draws the window again as focus moves and as it comes in front or goes behind.
         self.tty.set_focused(focused && window.is_window_active());
         // Given the keys, a result it showed is no news.
@@ -689,12 +706,32 @@ impl Render for Terminal {
         let this = cx.entity().downgrade();
         let measured = Rc::new(Cell::new(self.wanted));
         let drawn = self.grid.clone();
+        let ime_bounds = self.ime_bounds.clone();
         let pointer = this.clone();
         let (background, foreground) = (hsla(frame.background), hsla(frame.foreground));
         let cursor_color = hsla(frame.cursor_color);
         // A bar or underline is a device pixel thick, as Ghostty's.
         let thickness = fixed(1.) / scale;
-        let cursor = frame.cursor.as_ref().map(|cursor| {
+        let preedit = self.pending.marked().map(|text| {
+            text_system.shape_line(
+                text.clone(),
+                font_size,
+                &[TextRun {
+                    len: text.len(),
+                    font: font.clone(),
+                    color: foreground,
+                    underline: Some(UnderlineStyle {
+                        thickness,
+                        color: Some(foreground),
+                        wavy: false,
+                    }),
+                    ..Default::default()
+                }],
+                None,
+            )
+        });
+        let cursor = frame.cursor.as_ref().filter(|_| preedit.is_none());
+        let cursor = cursor.map(|cursor| {
             let at = div()
                 .absolute()
                 .left(cell_width * f32::from(cursor.x))
@@ -723,6 +760,8 @@ impl Render for Terminal {
             }
         });
         let mut cursor = div().size_full().children(cursor).into_any_element();
+        let input = cx.entity();
+        let focus = self.focus.clone();
         let grid = canvas(
             move |bounds, window, cx| {
                 // Cells in device pixels, as Ghostty tells programs. Programs that show images,
@@ -749,6 +788,19 @@ impl Render for Terminal {
                 (hitbox, placed, cursor)
             },
             move |_, (hitbox, grid, mut cursor), window, cx| {
+                let anchor = frame.cursor_position.filter(|_| focused).map(|(x, y)| {
+                    Bounds::new(
+                        grid.origin
+                            + gpui::point(
+                                grid.cell.width * f32::from(x),
+                                grid.cell.height * f32::from(y),
+                            ),
+                        grid.cell,
+                    )
+                });
+                if ime_bounds.replace(anchor) != anchor && focused {
+                    window.invalidate_character_coordinates();
+                }
                 let link = link.as_deref();
                 // In layers, as Ghostty draws them.
                 paint_images(&images, ImageLayer::BelowBackground, grid, window);
@@ -758,6 +810,35 @@ impl Render for Terminal {
                 // The cursor goes with the text, as in Ghostty, so an image over its cell hides it.
                 cursor.paint(window, cx);
                 paint_images(&images, ImageLayer::AboveText, grid, window);
+                // Long pre-edit is clipped here; wrapping is outside this terminal input model.
+                if let Some((line, at)) = preedit.as_ref().zip(anchor) {
+                    // Shaping can put a nominally two-cell run a fraction past its edge.
+                    let cells = (line.width / grid.cell.width).round().max(1.) as u16;
+                    let columns = frame.preedit_columns(cells);
+                    let width = grid.cell.width * f32::from(columns);
+                    window.paint_quad(gpui::fill(
+                        Bounds::new(at.origin, gpui::size(width, grid.cell.height)),
+                        background,
+                    ));
+                    line.paint(
+                        at.origin,
+                        grid.cell.height,
+                        TextAlign::Left,
+                        None,
+                        window,
+                        cx,
+                    )
+                    .ok();
+                }
+                window.handle_input(
+                    &focus,
+                    TerminalInputHandler {
+                        terminal: input,
+                        cursor_bounds: anchor,
+                        line: preedit.map(Box::new),
+                    },
+                    cx,
+                );
                 window.on_mouse_event({
                     let this = pointer.clone();
                     move |event: &MouseMoveEvent, phase, window, cx| {
@@ -788,6 +869,7 @@ impl Render for Terminal {
                 terminal.typed(cx);
             }))
             .on_key_down(cx.listener(Self::key_down))
+            .on_key_up(cx.listener(|this, _, _, _| this.pending.forget_key()))
             .on_any_mouse_down(cx.listener(Self::mouse_down))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .on_drop(cx.listener(Self::dropped))
@@ -1502,6 +1584,7 @@ mod tests {
             (row.runs).push(Run {
                 text: start..row.text.len(),
                 columns: column..column + columns,
+                wide: false,
                 style,
                 link: None,
             });

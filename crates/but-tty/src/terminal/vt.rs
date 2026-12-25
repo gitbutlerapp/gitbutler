@@ -59,6 +59,8 @@ pub struct Run {
     pub text: Range<usize>,
     /// The column it starts at, and those it takes.
     pub columns: Range<u16>,
+    /// Whether this run is a single double-width character.
+    pub wide: bool,
     pub style: Style,
     /// What its cells link to, as the program running set it (OSC 8).
     pub link: Option<Arc<str>>,
@@ -81,11 +83,29 @@ pub struct Cursor {
 pub struct Frame {
     pub rows: Vec<Arc<Row>>,
     pub cursor: Option<Cursor>,
+    /// The insertion cell in the viewport, even when a program hides the cursor.
+    pub cursor_position: Option<(u16, u16)>,
     pub background: RgbColor,
     pub foreground: RgbColor,
     pub cursor_color: RgbColor,
     /// The images in view. Each layer's, in the order they're listed, are drawn bottom first.
     pub images: Vec<Placement>,
+}
+
+impl Frame {
+    /// Extend the background if the preedit would leave half a character showing.
+    pub fn preedit_columns(&self, columns: u16) -> u16 {
+        let Some((x, y)) = self.cursor_position else {
+            return columns;
+        };
+        let end = x.saturating_add(columns);
+        let splits_wide = self.rows.get(usize::from(y)).is_some_and(|row| {
+            row.runs
+                .iter()
+                .any(|run| run.wide && run.columns.start < end && end < run.columns.end)
+        });
+        columns.saturating_add(u16::from(splits_wide))
+    }
 }
 
 /// An image a program sent with the kitty graphics protocol, as pi shows a picture it read.
@@ -866,6 +886,7 @@ impl Drawer {
         let cursor = position.filter(|_| state.visible);
         let cursor_style = state.visual_style;
         let mut frame = Frame {
+            cursor_position: position,
             background: colors.background,
             foreground: colors.foreground,
             cursor_color: colors.cursor.unwrap_or(colors.foreground),
@@ -878,8 +899,8 @@ impl Drawer {
         let full =
             std::mem::take(&mut self.redraw_all) || recoloured || snapshot.dirty()? == Dirty::Full;
         // Nor does the cursor moving, or the program reshaping it.
-        let cursor_changed = cursor.map(|(x, y)| (x, y, cursor_style))
-            != (last.cursor.as_ref()).map(|cursor| (cursor.x, cursor.y, cursor.style));
+        let cursor_changed = position != last.cursor_position
+            || cursor.map(|_| cursor_style) != last.cursor.as_ref().map(|c| c.style);
         // Nor does an image being placed or moved.
         let images_now = ImagesRead {
             placements: snapshot.image_placements_generation()?,
@@ -930,7 +951,6 @@ impl Drawer {
             let linking = row.raw_row()?.has_hyperlink()?;
             let mut cells = self.cells.update(row)?;
             let mut x = 0;
-            let mut after_wide = false;
             while let Some(cell) = cells.next() {
                 let at = x;
                 x += 1;
@@ -998,18 +1018,18 @@ impl Drawer {
                 let end = (drawn.text.len(), at + width);
                 match drawn.runs.last_mut() {
                     Some(last)
-                        if last.style == style && last.link == link && !wide && !after_wide =>
+                        if last.style == style && last.link == link && !wide && !last.wide =>
                     {
                         (last.text.end, last.columns.end) = end;
                     }
                     _ => drawn.runs.push(Run {
                         text: start..end.0,
                         columns: at..end.1,
+                        wide,
                         style,
                         link,
                     }),
                 }
-                after_wide = wide;
             }
             row.set_dirty(false)?;
             let drawn = Arc::new(drawn);
@@ -1946,6 +1966,7 @@ mod tests {
         ] {
             vt.write(format!("\x1b[{column}G").as_bytes());
             let frame = vt.frame(&Colors::default()).unwrap();
+            assert_eq!(frame.cursor_position, Some((x, 0)));
             assert_eq!(
                 frame
                     .cursor
@@ -1955,6 +1976,45 @@ mod tests {
                 "cursor at column {column}"
             );
         }
+    }
+
+    #[test]
+    fn the_input_position_follows_a_hidden_cursor_across_wide_cells() {
+        let mut vt = Vt::new(SIZE).unwrap();
+        vt.write("a哈b\x1b[?25l".as_bytes());
+        for (column, x) in [(1, 0), (3, 1), (4, 3)] {
+            vt.write(format!("\x1b[{column}G").as_bytes());
+            let frame = vt.frame(&Colors::default()).unwrap();
+            assert!(frame.cursor.is_none());
+            assert_eq!(frame.cursor_position, Some((x, 0)));
+        }
+    }
+
+    #[test]
+    fn a_preedit_covers_whole_characters_at_its_right_edge() {
+        let mut vt = Vt::new(SIZE).unwrap();
+        vt.write("ab哈🙂cd\r".as_bytes());
+        let frame = vt.frame(&Colors::default()).unwrap();
+        for (typed, covered) in [(1, 1), (2, 2), (3, 4), (4, 4), (5, 6), (7, 7)] {
+            assert_eq!(frame.preedit_columns(typed), covered);
+        }
+    }
+
+    #[test]
+    fn preparing_to_type_reveals_the_input_cell_and_clears_the_selection() {
+        let mut vt = Vt::new(SIZE).unwrap();
+        vt.write(&b"history\r\n".repeat(50));
+        vt.scroll(50., mouse::Position { x: 0., y: 0. }, Mods::empty());
+        vt.select_all();
+        assert!(vt.selected().is_some());
+        assert_eq!(vt.frame(&Colors::default()).unwrap().cursor_position, None);
+
+        vt.typed();
+        assert_eq!(vt.selected(), None);
+        assert_eq!(
+            vt.frame(&Colors::default()).unwrap().cursor_position,
+            Some((0, SIZE.rows - 1))
+        );
     }
 
     #[test]

@@ -199,6 +199,12 @@ impl Terminal {
         self.run(move |emulator| emulator.input(&bytes));
     }
 
+    /// Shows the insertion point and drops the selection before IME composition, without
+    /// sending any text to the shell or closing an exited command.
+    pub fn prepare_input(&mut self) {
+        self.run(|emulator| emulator.vt.typed());
+    }
+
     /// `key` pressed, typing `text`, as the key `unshifted` would without shift.
     pub fn key(&mut self, key: Key, mods: Mods, text: Option<String>, unshifted: Option<char>) {
         self.run(move |emulator| {
