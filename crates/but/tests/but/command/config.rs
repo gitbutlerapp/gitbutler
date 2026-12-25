@@ -207,6 +207,141 @@ Hint: Run `but config target <remote>/<branch>` to configure one
     env.but("status").assert().success();
 }
 
+/// A clone in `repo` of `remote.git`, where `main` is named `renamed_to` since. The remote's other
+/// branches are `others`.
+fn clone_with_renamed_main(renamed_to: &str, others: &[&str]) -> Sandbox {
+    let env = Sandbox::empty();
+    env.invoke_bash(
+        "git init -b main seed\n\
+         git -C seed commit --allow-empty -m init\n\
+         git clone --bare seed remote.git\n\
+         git clone remote.git repo",
+    );
+    for other in others {
+        env.invoke_git(&format!("-C remote.git branch {other} main"));
+    }
+    env.invoke_git(&format!("-C remote.git branch -m main {renamed_to}"));
+    env.invoke_git("-C repo fetch --prune");
+    // Fetching leaves it like this, but newer Git versions point it at the new name.
+    env.invoke_git("-C repo symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main");
+    env
+}
+
+#[test]
+fn target_renamed_on_the_remote_hints_at_its_new_name() {
+    let env = clone_with_renamed_main("trunk", &[]);
+    for command in ["status", "status --json", "config target main"] {
+        env.but(format!("-C repo {command}"))
+            .allow_json()
+            .assert()
+            .failure()
+            .stdout_eq(str![])
+            .stderr_eq(str![[r#"
+Error: cutoff reference 'refs/remotes/origin/main' not found
+
+Hint: The remote may have renamed that branch. Run `but config target origin/trunk` to use the one it has now
+
+"#]]);
+    }
+
+    // run the command the hint suggests
+    env.but("-C repo config target origin/trunk")
+        .assert()
+        .success();
+    for command in ["status", "pull", "push"] {
+        env.but(format!("-C repo {command}")).assert().success();
+    }
+}
+
+#[test]
+fn target_renamed_on_the_remote_to_a_default_name_is_found_among_others() {
+    let env = clone_with_renamed_main("master", &["feature"]);
+    env.but("-C repo status")
+        .assert()
+        .failure()
+        .stderr_eq(str![[r#"
+Error: cutoff reference 'refs/remotes/origin/main' not found
+
+Hint: The remote may have renamed that branch. Run `but config target origin/master` to use the one it has now
+
+"#]]);
+}
+
+#[test]
+fn target_missing_on_the_remote_hints_to_choose_when_its_new_name_is_unclear() {
+    for (others, change) in [
+        (&["feature"][..], ""),
+        // Without the remote's `HEAD`, it may never have had `main`, and its only branch may be one
+        // to merge into `main`.
+        (&[], "git symbolic-ref --delete refs/remotes/origin/HEAD"),
+        // `config target` would refuse a branch without common history.
+        (
+            &[],
+            "git update-ref refs/remotes/origin/trunk $(git commit-tree -m unrelated HEAD^{tree})",
+        ),
+        // An unreadable branch doesn't hide the refusal.
+        (
+            &[],
+            "echo 1234567890123456789012345678901234567890 >.git/refs/remotes/origin/trunk",
+        ),
+    ] {
+        let env = clone_with_renamed_main("trunk", others);
+        env.invoke_bash(format!("cd repo\n{change}"));
+        env.but("-C repo status")
+            .assert()
+            .failure()
+            .stderr_eq(str![[r#"
+Error: cutoff reference 'refs/remotes/origin/main' not found
+
+Hint: If the remote renamed that branch, run `but config target <remote>/<branch>` with the `HEAD branch` that `git remote show <remote>` prints. If it never had the branch, publish yours with `git push`
+
+"#]]);
+    }
+}
+
+#[test]
+fn target_in_an_empty_clone_hints_at_the_local_branch() {
+    let env = Sandbox::empty();
+    env.invoke_bash(
+        "git init --bare -b trunk remote.git\n\
+         git clone remote.git repo\n\
+         git -C repo commit --allow-empty -m first\n\
+         git -C repo branch feature",
+    );
+    for command in ["status", "status --json"] {
+        env.but(format!("-C repo {command}"))
+            .allow_json()
+            .assert()
+            .failure()
+            .stdout_eq(str![])
+            .stderr_eq(str![[r#"
+Error: No target branch is configured and none could be inferred
+
+Hint: Run `but config target trunk` to configure one
+
+"#]]);
+    }
+
+    // If several track the remote, any of them could be the target.
+    env.invoke_git("-C repo config branch.feature.remote origin");
+    env.but("-C repo status")
+        .assert()
+        .failure()
+        .stderr_eq(str![[r#"
+Error: No target branch is configured and none could be inferred
+
+Hint: Run `but config target <branch>` to configure one
+
+"#]]);
+    env.invoke_git("-C repo config --unset branch.feature.remote");
+
+    // run the command the first hint suggests
+    env.but("-C repo config target trunk").assert().success();
+    for command in ["status", "push", "pull"] {
+        env.but(format!("-C repo {command}")).assert().success();
+    }
+}
+
 #[test]
 fn target_remote_head_without_tracking_branch_hints_to_choose_one() {
     let env = Sandbox::open_with_default_settings("repo-with-remote-and-head");
