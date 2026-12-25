@@ -45,6 +45,8 @@ pub mod branch;
 mod changeset;
 mod divergence;
 pub use but_core::branch::resolve_tracking_branch_ref_name;
+mod garbage_collect;
+pub use garbage_collect::garbage_collect;
 mod graph_manipulation;
 
 pub mod commit;

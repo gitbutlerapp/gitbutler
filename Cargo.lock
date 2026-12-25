@@ -1336,7 +1336,6 @@ dependencies = [
  "but-hunk-assignment",
  "but-hunk-dependency",
  "but-llm",
- "but-meta",
  "but-oplog",
  "but-path",
  "but-project-handle",
@@ -1964,14 +1963,6 @@ dependencies = [
 [[package]]
 name = "but-meta"
 version = "0.0.0"
-dependencies = [
- "anyhow",
- "but-core",
- "but-db",
- "but-meta",
- "but-testsupport",
- "gix",
-]
 
 [[package]]
 name = "but-oplog"
@@ -2272,7 +2263,6 @@ dependencies = [
  "but-error",
  "but-gerrit",
  "but-graph",
- "but-meta",
  "but-rebase",
  "but-schemars",
  "but-serde",

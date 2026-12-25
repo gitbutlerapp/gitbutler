@@ -5,13 +5,13 @@ use but_db::{DbHandle, VirtualBranchesSnapshot};
 
 #[test]
 fn garbage_collect_removes_outside_workspace_stack_at_target() -> anyhow::Result<()> {
-    let repo = but_testsupport::read_only_in_memory_scenario("dlib-standin")?;
+    let repo = but_testsupport::read_only_in_memory_scenario("single-branch-three-branch-stack")?;
     let target = repo.head_id()?.detach();
     let mut db = db_with_stacks(&[
         ("kept", target, WorkspaceCommitRelation::Merged),
         ("collected", target, WorkspaceCommitRelation::Outside),
     ])?;
-    but_meta::garbage_collect(&repo, &project_meta(target), &mut db)?;
+    but_workspace::garbage_collect(&repo, &project_meta(target), &mut db)?;
     assert!(
         db.meta()
             .branch_opt("refs/heads/kept".try_into()?)?
@@ -29,57 +29,55 @@ fn garbage_collect_removes_outside_workspace_stack_at_target() -> anyhow::Result
 
 #[test]
 fn garbage_collect_keeps_unintegrated_lower_branch_after_tip_deletion() -> anyhow::Result<()> {
-    let (repo, _tmp) = but_testsupport::writable_scenario("ws/multi-lane-with-shared-segment");
+    let (repo, _tmp) = but_testsupport::writable_scenario("single-branch-three-branch-stack");
     let target = repo.rev_parse_single("refs/heads/main")?.detach();
-    let lower = repo.rev_parse_single("refs/heads/C")?.detach();
+    let lower = repo.rev_parse_single("refs/heads/A")?.detach();
     let mut db = DbHandle::new_at_path(":memory:")?;
     let mut workspace = db.meta().workspace()?;
     workspace.stacks.push(WorkspaceStack {
         id: StackId::generate(),
         branches: vec![
             WorkspaceStackBranch {
-                ref_name: "refs/heads/D".try_into()?,
+                ref_name: "refs/heads/B".try_into()?,
                 archived: false,
             },
             WorkspaceStackBranch {
-                ref_name: "refs/heads/C".try_into()?,
+                ref_name: "refs/heads/A".try_into()?,
                 archived: false,
             },
         ],
         workspacecommit_relation: WorkspaceCommitRelation::Outside,
     });
     db.meta_mut()?.set_workspace(&workspace)?;
-    repo.find_reference("refs/heads/D")?.delete()?;
+    repo.find_reference("refs/heads/B")?.delete()?;
 
-    but_meta::garbage_collect(&repo, &project_meta(target), &mut db)?;
+    but_workspace::garbage_collect(&repo, &project_meta(target), &mut db)?;
     assert_eq!(
         db.meta().workspace()?.stacks,
         workspace.stacks,
-        "C still has unintegrated commits even though D is gone and neither head has a stored OID"
+        "A still has unintegrated commits even though B is gone and neither head has a stored OID"
     );
 
-    but_meta::garbage_collect(&repo, &project_meta(lower), &mut db)?;
+    but_workspace::garbage_collect(&repo, &project_meta(lower), &mut db)?;
     assert!(
         db.meta().workspace()?.stacks.is_empty(),
-        "once C is integrated the missing tip no longer leaves a useful stack"
+        "once A is integrated the missing tip no longer leaves a useful stack"
     );
     Ok(())
 }
 
 #[test]
 fn garbage_collect_uses_legacy_oid_only_without_a_ref() -> anyhow::Result<()> {
-    let repo = but_testsupport::read_only_in_memory_scenario("dlib-standin")?;
-    let target = repo.rev_parse_single("refs/heads/confidence")?.detach();
+    let repo = but_testsupport::read_only_in_memory_scenario("single-branch-three-branch-stack")?;
+    let target = repo.rev_parse_single("refs/heads/B")?.detach();
     let ahead = repo.head_id()?.detach();
     let mut db = db_with_stacks(&[
-        ("confidence", ahead, WorkspaceCommitRelation::Outside),
+        ("B", ahead, WorkspaceCommitRelation::Outside),
         ("deleted", ahead, WorkspaceCommitRelation::Outside),
     ])?;
-    but_meta::garbage_collect(&repo, &project_meta(target), &mut db)?;
+    but_workspace::garbage_collect(&repo, &project_meta(target), &mut db)?;
     assert!(
-        db.meta()
-            .branch_opt("refs/heads/confidence".try_into()?)?
-            .is_none(),
+        db.meta().branch_opt("refs/heads/B".try_into()?)?.is_none(),
         "the live ref at the target overrides the stale stored commit"
     );
     assert!(
@@ -93,11 +91,11 @@ fn garbage_collect_uses_legacy_oid_only_without_a_ref() -> anyhow::Result<()> {
 
 #[test]
 fn garbage_collect_removes_outside_workspace_stack_with_missing_head() -> anyhow::Result<()> {
-    let repo = but_testsupport::read_only_in_memory_scenario("dlib-standin")?;
+    let repo = but_testsupport::read_only_in_memory_scenario("single-branch-three-branch-stack")?;
     let target = repo.head_id()?.detach();
     let missing_head = gix::ObjectId::from_hex(b"30696678319e0fa3a20e54f22d47fc8cf1ceaade")?;
     let mut db = db_with_stacks(&[("missing", missing_head, WorkspaceCommitRelation::Outside)])?;
-    but_meta::garbage_collect(&repo, &project_meta(target), &mut db)?;
+    but_workspace::garbage_collect(&repo, &project_meta(target), &mut db)?;
     assert!(
         db.virtual_branches()
             .get_snapshot()?
@@ -111,7 +109,7 @@ fn garbage_collect_removes_outside_workspace_stack_with_missing_head() -> anyhow
 
 #[test]
 fn garbage_collect_removes_outside_workspace_stack_with_broken_ref() -> anyhow::Result<()> {
-    let (mut repo, _tmp) = but_testsupport::writable_scenario("dlib-standin");
+    let (mut repo, _tmp) = but_testsupport::writable_scenario("single-branch-three-branch-stack");
     let target = repo.head_id()?.detach();
     let missing_head = gix::ObjectId::from_hex(b"30696678319e0fa3a20e54f22d47fc8cf1ceaade")?;
     repo.reference(
@@ -122,7 +120,7 @@ fn garbage_collect_removes_outside_workspace_stack_with_broken_ref() -> anyhow::
     )?;
     repo.reload()?;
     let mut db = db_with_stacks(&[("missing", target, WorkspaceCommitRelation::Outside)])?;
-    but_meta::garbage_collect(&repo, &project_meta(target), &mut db)?;
+    but_workspace::garbage_collect(&repo, &project_meta(target), &mut db)?;
     assert!(
         db.virtual_branches()
             .get_snapshot()?
