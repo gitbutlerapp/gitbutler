@@ -154,6 +154,29 @@ fn infers_symbolic_remote_head_first() -> anyhow::Result<()> {
 }
 
 #[test]
+fn a_remote_in_workspace_mode_falls_back_to_main() -> anyhow::Result<()> {
+    let (mut repo, _tmp) = scenario();
+    create_remote_branch(&repo, "refs/remotes/origin/gitbutler/workspace")?;
+    set_remote_head(&repo, "refs/remotes/origin/gitbutler/workspace")?;
+    create_remote_branch(&repo, "refs/heads/gitbutler/workspace")?;
+    {
+        let mut config = repo.config_snapshot_mut();
+        config.set_raw_value("branch.gitbutler/workspace.remote", "origin")?;
+        config.set_raw_value(
+            "branch.gitbutler/workspace.merge",
+            "refs/heads/gitbutler/workspace",
+        )?;
+    }
+
+    assert_eq!(
+        inferred_target(&repo)?,
+        Some("refs/heads/main".into()),
+        "the workspace branch can't be a target, so it must not be inferred as one"
+    );
+    Ok(())
+}
+
+#[test]
 fn malformed_remote_head_falls_back_to_main() -> anyhow::Result<()> {
     let (repo, _tmp) = scenario();
     create_remote_branch(&repo, "refs/remotes/fork/trunk")?;

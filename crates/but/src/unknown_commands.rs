@@ -45,10 +45,6 @@ const NOTES: &[(&str, &str)] = &[
     ("branch switch", SWITCH),
     ("checkout", SWITCH),
     (
-        "clone",
-        "Clone with `git clone <url>`, then use `but` in the new folder.",
-    ),
-    (
         "log",
         "`but status` lists the commits on applied branches, `but branch show <branch>` the \
          commits of one branch, and `but show <commit>` a single commit. For older history, use \

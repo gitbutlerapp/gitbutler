@@ -15,6 +15,7 @@ use crate::args::atoms::CliIdArg;
 use crate::utils::envs;
 
 pub mod atoms;
+pub mod clone;
 pub mod init;
 
 #[derive(Debug, clap::Parser)]
@@ -184,6 +185,9 @@ impl HelpTopic {
 pub enum Subcommands {
     #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
     Init(init::Platform),
+
+    #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
+    Clone(clone::Platform),
 
     /// Show an overview of the workspace state.
     ///
@@ -1146,6 +1150,7 @@ fn gui_places_help() -> String {
 /// commands whose grammar most often trips people up.
 pub(crate) fn error_examples(subcommand: &str) -> Option<&'static str> {
     Some(match subcommand {
+        "clone" => clone::ERROR_EXAMPLES,
         "commit" => commit::ERROR_EXAMPLES,
         "amend" => amend::ERROR_EXAMPLES,
         "diff" => diff::ERROR_EXAMPLES,

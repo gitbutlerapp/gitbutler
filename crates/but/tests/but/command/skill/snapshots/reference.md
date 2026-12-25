@@ -290,6 +290,11 @@ Configure the template to use for review descriptions
 Create an empty Git repository in the current directory
 - `--commit` Also create an initial empty commit
 
+### but clone <REPOSITORY> [DIRECTORY]
+Clone a Git repository and set it up as a GitButler project
+- `<REPOSITORY>` The URL or local path of the repository to clone
+- `[DIRECTORY]` The directory to clone into, which must be empty or not exist yet. Named after the repository if omitted
+
 ### but update check
 Check if a new version of the GitButler CLI is available
 

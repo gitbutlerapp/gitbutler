@@ -4,6 +4,7 @@ pub mod legacy;
 pub mod agent;
 pub mod alias;
 pub mod branch;
+pub mod clone;
 pub mod comment;
 pub mod completions;
 pub mod config;

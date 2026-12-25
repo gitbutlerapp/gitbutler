@@ -17,13 +17,13 @@ mod repository;
 
 #[cfg(feature = "tokio")]
 pub use self::context::{
-    GitContextExt, PushResult, fetch_with_askpass, is_remote_rejection, prune_with_askpass,
-    push_with_askpass, remote_failure_reason,
+    GitContextExt, PushResult, fetch_with_askpass, git_failure, is_remote_rejection,
+    prune_with_askpass, push_with_askpass, remote_failure_reason,
 };
 #[cfg(feature = "tokio")]
 pub use self::executor::tokio;
 pub use self::{
     error::Error,
     refspec::{Error as RefSpecError, RefSpec},
-    repository::{clone, fetch, prune, push},
+    repository::{clone, clone_directory_name, fetch, prune, push},
 };

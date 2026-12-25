@@ -70,6 +70,7 @@ impl Subcommands {
             Subcommands::Onboarding => Onboarding,
             Subcommands::Setup { .. } => Setup,
             Subcommands::Init(_) => Init,
+            Subcommands::Clone(_) => Clone,
             Subcommands::AgentLog { .. } => AgentLog,
             Subcommands::Status { .. } => Status,
             Subcommands::Tui { .. } => Tui,

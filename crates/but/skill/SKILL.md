@@ -67,6 +67,7 @@ The first token on each `but diff` / `but status` line is that line's ID. When a
 
 ## Command Patterns
 
+- Clone a repository: `but clone <url> [<directory>]`. Prints the directory and makes the remote's default branch the target. To continue a branch of the remote, run `but -C <directory> apply <branch>` afterwards. For other options, such as `--depth`, use `git clone`; `but` works in any clone.
 - Initialize a Git repository: `but init` (current directory) or `but -C <path> init`. Non-interactive; creates no commits, remotes, or GitButler workspace. Existing repositories are left unchanged. In a repository with no commits, make the first commit with a bare `but commit -m "<msg>"`; `-b` is refused there.
 
 - Commit: `but commit -b <branch> -m "<msg>" <id> <id>` — `-b <branch>` creates the branch if it does not exist

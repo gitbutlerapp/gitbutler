@@ -1105,6 +1105,7 @@ mod json_flag {
             paths.join("\n"),
             snapbox::str![[r#"
 but init
+but clone
 but status
 but diff
 but show

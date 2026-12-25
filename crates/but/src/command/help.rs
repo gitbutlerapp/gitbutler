@@ -134,6 +134,7 @@ pub(crate) fn grouped_subcommands(cmd: &clap::Command) -> IndexMap<Group, Vec<&c
                 SubcommandDiscriminant::Redo => Group::OperationHistory,
 
                 SubcommandDiscriminant::Init => Group::OtherCommands,
+                SubcommandDiscriminant::Clone => Group::OtherCommands,
                 SubcommandDiscriminant::Gui => Group::OtherCommands,
                 SubcommandDiscriminant::Update => Group::OtherCommands,
                 SubcommandDiscriminant::Alias => Group::OtherCommands,
@@ -374,6 +375,7 @@ Server Interactions:
 
 Other Commands:
   init         Create an empty Git repository in the current directory
+  clone        Clone a Git repository and set it up as a GitButler project
   teardown     Exit GitButler mode and return to normal Git workflow
   gui          Open the GitButler GUI for the current project
   tui          Open a live terminal workspace for branches, commits, changes, …

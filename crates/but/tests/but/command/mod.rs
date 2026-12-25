@@ -9,6 +9,7 @@ mod alias;
 mod amend;
 mod branch;
 mod clean;
+mod clone;
 mod comment;
 mod commit;
 mod config;

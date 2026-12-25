@@ -53,13 +53,6 @@ pub fn pick_folder(
     })
 }
 
-/// The folder a clone of `url` goes in: the repository's name.
-fn clone_name(url: &str) -> Option<String> {
-    let name = url.trim().trim_end_matches('/').rsplit(['/', ':']).next()?;
-    let name = name.strip_suffix(".git").unwrap_or(name);
-    (!name.is_empty()).then(|| name.to_owned())
-}
-
 impl AppView {
     /// Ask for a repository's URL and where to put it, clone it there, and add it.
     pub fn clone_repository(
@@ -69,7 +62,8 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         let input = cx.new(|cx| TextInput::new("https://github.com/owner/repo.git", false, cx));
-        let check = |_: &AppView, url: &str, _: &gpui::App| match clone_name(url) {
+        let check = |_: &AppView, url: &str, _: &gpui::App| match backend::clone_directory_name(url)
+        {
             Some(_) => None,
             None => Some("Enter the repository's URL".into()),
         };
@@ -84,7 +78,7 @@ impl AppView {
             window,
             cx,
             |this, url, _, cx| {
-                let Some(name) = clone_name(&url) else {
+                let Some(name) = backend::clone_directory_name(&url).map(str::to_owned) else {
                     return;
                 };
                 let store = this.store.clone();
@@ -553,25 +547,5 @@ impl AppView {
             cx,
             Self::set_icon_picker_closed,
         ))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::clone_name;
-
-    #[test]
-    fn names_the_clone_after_the_repository() {
-        assert_eq!(
-            clone_name("https://github.com/gitbutlerapp/gitbutler.git").as_deref(),
-            Some("gitbutler"),
-            "https, .git dropped"
-        );
-        assert_eq!(
-            clone_name("git@github.com:owner/repo").as_deref(),
-            Some("repo"),
-            "ssh form"
-        );
-        assert_eq!(clone_name("  "), None, "nothing to name");
     }
 }
