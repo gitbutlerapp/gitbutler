@@ -3,7 +3,12 @@ use std::ffi::OsString;
 use std::fmt::Display;
 use std::panic::Location;
 
-use crate::theme::{self, Paint};
+use gix::bstr::ByteSlice as _;
+
+use crate::{
+    theme::{self, Paint},
+    utils::rejection::shell_quote,
+};
 
 /// Signifies that a command could not complete its intended action due to the user providing input
 /// that is somehow invalid.
@@ -214,6 +219,20 @@ where
                 "Check the remote's URL with `git remote -v`, your network connection and your \
                 credentials, then retry",
             ));
+        }
+        if let Some(missing) = error.downcast_ref::<but_workspace::init::MissingUpstreamError>() {
+            let hint = match &missing.replacement {
+                Some(branch) => format!(
+                    "The remote may have renamed that branch. Run `but config target {}` to use the \
+                     one it has now",
+                    shell_quote(&branch.shorten().to_str_lossy())
+                ),
+                None => "If the remote renamed that branch, run `but config target <remote>/<branch>` \
+                         with the `HEAD branch` that `git remote show <remote>` prints. If it never \
+                         had the branch, publish yours with `git push`"
+                    .to_owned(),
+            };
+            return CliError::BadInput(bad_input(missing.to_string()).hint(hint));
         }
         if let Some(unresolved) =
             error.downcast_ref::<but_core::ref_metadata::UnresolvedLegacyTargetRefError>()

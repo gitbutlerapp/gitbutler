@@ -4,12 +4,16 @@ use crate::theme::{self, Paint};
 use but_core::{WORKSPACE_REF_NAME, ref_metadata::LocalRefName, sync::LockScope};
 use but_ctx::Context;
 use command_group::AsyncCommandGroup;
+use gix::bstr::ByteSlice as _;
 
 use crate::{
     args::Args,
     command::worktree::archive::{self, ArchivalOperation},
     error::{BadInput, CliResult, bad_input},
-    utils::{OutputChannel, binary_path::current_exe_for_but_exec, change_source::InvokedFrom},
+    utils::{
+        OutputChannel, binary_path::current_exe_for_but_exec, change_source::InvokedFrom,
+        rejection::shell_quote,
+    },
 };
 
 #[derive(Default)]
@@ -244,9 +248,30 @@ fn require_target(ctx: &mut Context) -> CliResult<()> {
     }
     Err(
         bad_input("No target branch is configured and none could be inferred")
-            .hint("Run `but config target <remote>/<branch>` to configure one")
+            .hint(format!(
+                "Run `but config target {}` to configure one",
+                target_to_suggest(&*ctx.repo.get()?)?
+            ))
             .into(),
     )
+}
+
+/// What to pass to `but config target`. Without remote branches, as in a clone of an empty
+/// repository, only a local branch can be the target. `git clone` set up one to track the remote.
+fn target_to_suggest(repo: &gix::Repository) -> anyhow::Result<String> {
+    let references = repo.references()?;
+    if references.remote_branches()?.next().is_some() {
+        return Ok("<remote>/<branch>".into());
+    }
+    let mut tracking = (references.local_branches()?.filter_map(Result::ok)).filter(|branch| {
+        let name = branch.name().shorten();
+        repo.branch_remote_name(name, gix::remote::Direction::Fetch)
+            .is_some()
+    });
+    let cloned = tracking.next().filter(|_| tracking.next().is_none());
+    Ok(cloned.map_or("<branch>".into(), |branch| {
+        shell_quote(&branch.name().shorten().to_str_lossy()).into_owned()
+    }))
 }
 
 /// Return the target branch, choosing one if there is none yet, or `None` if none can be inferred.

@@ -16,6 +16,27 @@ use but_error::bail_precondition;
 
 const FALLBACK_TARGET_BRANCHES: &[&str] = &["main", "master"];
 
+/// The chosen target tracks a branch that its remote doesn't have, as when the remote renamed it.
+#[derive(Debug)]
+pub struct MissingUpstreamError {
+    /// The missing remote-tracking branch, such as `refs/remotes/origin/main`.
+    pub upstream: gix::refs::FullName,
+    /// The remote's branch to target instead, if its branches make that choice clear.
+    pub replacement: Option<gix::refs::FullName>,
+}
+
+impl std::fmt::Display for MissingUpstreamError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "The target branch tracks {}, which the remote doesn't have",
+            self.upstream.shorten()
+        )
+    }
+}
+
+impl std::error::Error for MissingUpstreamError {}
+
 /// Infer a default target branch without changing repository state.
 ///
 /// If the repository has an unambiguous default fetch remote, prefer the unique local branch
@@ -185,9 +206,9 @@ pub fn resolve_target_commit(
 /// changing metadata.
 /// Re-setting the same target preserves its stored cutoff. Without a stored cutoff, initialization
 /// uses the configured upstream tip, or the local tip if no upstream is configured. An unavailable
-/// upstream is an error, not a reason to use local history instead. The exception is a remote
-/// without branches, as in a clone of an empty repository: the cutoff is then the target's first
-/// commit.
+/// upstream is a [`MissingUpstreamError`], not a reason to use local history instead. The exception
+/// is a remote without branches, as in a clone of an empty repository: the cutoff is then the
+/// target's first commit.
 /// Changing targets retains the old cutoff if reachable from the new local target, otherwise it
 /// uses the merge-base with `HEAD`. A target that starts tracking an upstream here changes to the
 /// upstream's tip in the same way, so a cutoff past it, left by pulls onto a target that tracked
@@ -258,8 +279,16 @@ pub fn set_target_ref_and_init_project(
             merge_base_with_target(repo, head, target_head)?;
             if updated.target_commit_id.is_none()
                 && let Some(upstream) = updated.remote_target_ref(repo)?
-                && remote_is_empty(repo, upstream.as_ref())?
+                && repo.try_find_reference(upstream.as_ref())?.is_none()
             {
+                if !remote_is_empty(repo, upstream.as_ref())? {
+                    let replacement = replacement_for_upstream(repo, upstream.as_ref(), head);
+                    return Err(MissingUpstreamError {
+                        upstream,
+                        replacement,
+                    }
+                    .into());
+                }
                 first_commit(repo, target_head)?
             } else {
                 updated.resolve_target_commit(repo)?
@@ -309,6 +338,38 @@ pub fn remote_is_empty(repo: &gix::Repository, name: &gix::refs::FullNameRef) ->
         .references()?
         .prefixed(format!("refs/remotes/{remote}/").as_str())?
         .all(|branch| branch.is_ok_and(|branch| branch.name().as_bstr().ends_with(b"/HEAD"))))
+}
+
+/// The branch to target in place of the missing `upstream`: the one its remote's `HEAD` names,
+/// `main`, `master`, or its only one if `HEAD` still names `upstream`, which the remote then had.
+/// `None` if there is no such branch, or if it can't be the target as it shares no history with
+/// `head`. Lookup errors also give `None`, so they can't replace the error this is a hint for.
+fn replacement_for_upstream(
+    repo: &gix::Repository,
+    upstream: &gix::refs::FullNameRef,
+    head: gix::ObjectId,
+) -> Option<gix::refs::FullName> {
+    let (remote, _) = but_core::extract_remote_name_and_short_name(upstream, &repo.remote_names())?;
+    let prefix = format!("refs/remotes/{remote}/");
+    let find = |name: &str| repo.find_reference(format!("{prefix}{name}").as_str()).ok();
+
+    let remote_head = find("HEAD");
+    let had_upstream =
+        (remote_head.as_ref()).is_some_and(|head| head.target().try_name() == Some(upstream));
+    let only_branch = || {
+        let references = repo.references().ok()?;
+        let mut branches = (references.prefixed(prefix.as_str()).ok()?)
+            .filter_map(Result::ok)
+            .filter(|branch| !branch.name().as_bstr().ends_with(b"/HEAD"));
+        branches.next().filter(|_| branches.next().is_none())
+    };
+    let mut branch = remote_head
+        .and_then(|head| head.follow()?.ok())
+        .or_else(|| FALLBACK_TARGET_BRANCHES.iter().find_map(|name| find(name)))
+        .or_else(|| had_upstream.then(only_branch)?)?;
+    let tip = branch.peel_to_commit().ok()?.id;
+    repo.merge_base(head, tip).ok()??;
+    Some(branch.name().to_owned())
 }
 
 /// The commit that the first-parent history of `tip` starts with.
