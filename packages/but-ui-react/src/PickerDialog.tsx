@@ -123,9 +123,9 @@ const VirtualizedListArea = <T,>({
 		directDomUpdatesMode: "transform",
 		count: virtualRows.length,
 		getScrollElement: () => scrollElementRef.current,
-		// A heading is its 8px and 4px around one line of 12px type; a divided one adds the 5px
+		// A heading is its 8px and 4px around one line of 12px type; a divided one adds the 9px
 		// of divider and inset above. Measured after the first paint, so close is enough.
-		estimateSize: (index) => (virtualRows[index]?._tag === "Group" ? (index > 0 ? 31 : 26) : 28),
+		estimateSize: (index) => (virtualRows[index]?._tag === "Group" ? (index > 0 ? 35 : 26) : 28),
 		getItemKey: getVirtualRowKey,
 		rangeExtractor: rangeExtractorWithHighlighted,
 		// The list opens on a section heading, which carries the 8px a section puts above its

@@ -77,6 +77,8 @@ pub struct Derived {
     pub primary_checked_hover: Hsla,
     /// `foreground` at 60%: a key's letter, as but-ui-react's `Kbd`.
     pub kbd_foreground: Hsla,
+    /// `foreground` at 30%: a menu row's shortcut, as but-ui-react's `PopupItem`.
+    pub menu_shortcut: Hsla,
     /// `subtle-foreground` at 10%: a key's ground, as `Kbd`.
     pub kbd_ground: Hsla,
     /// `foreground` at 16%: the ring round a key, as `Kbd`.
@@ -188,6 +190,7 @@ impl Derived {
             muted_hover: color(mix(rgb_hex(c.muted), rgb_hex(c.muted_nested), 0.5)),
             primary_checked_hover: primary_checked_hover(c),
             kbd_foreground: c.foreground.opacity(0.6),
+            menu_shortcut: c.foreground.opacity(0.3),
             kbd_ground: c.subtle_foreground.opacity(0.1),
             kbd_ring: c.foreground.opacity(0.16),
             crumb_hover: color(mix(rgb_hex(c.muted_foreground), rgb_hex(c.foreground), 0.5)),
