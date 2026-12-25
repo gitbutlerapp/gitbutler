@@ -8,7 +8,7 @@ use std::str::FromStr as _;
 
 use anyhow::{Context as _, Result};
 use bstr::{BStr, BString, ByteSlice, ByteVec};
-use but_core::extract_remote_name_and_short_name;
+use but_core::{RepositoryExt as _, extract_remote_name_and_short_name, ref_metadata::ProjectMeta};
 use but_db::DbHandle;
 pub use gitbutler_git::is_remote_rejection;
 use gitbutler_git::{PushResult, push_with_askpass};
@@ -45,7 +45,63 @@ impl PrePushHookFailed {
     }
 }
 
+/// The local target branch while the remote it tracks doesn't have it, as after the first commit in
+/// a clone of an empty repository.
+pub struct UnpublishedTarget {
+    /// The local target branch, such as `refs/heads/main`.
+    pub branch: gix::refs::FullName,
+    /// The commit the branch points to.
+    pub tip: gix::ObjectId,
+    /// The remote-tracking branch that a push creates, such as `refs/remotes/origin/main`.
+    pub upstream: gix::refs::FullName,
+    /// The name of the remote.
+    pub remote: String,
+    /// The tips of the remote's branches as of the last fetch, none if the remote is empty.
+    pub remote_tips: Vec<gix::ObjectId>,
+}
+
+impl UnpublishedTarget {
+    /// Return `None` if the target is on its remote or tracks none, and with Gerrit, which only
+    /// takes changes for a branch it already has.
+    pub fn find(repo: &gix::Repository, project_meta: &ProjectMeta) -> Result<Option<Self>> {
+        if let Some(target) = &project_meta.target_ref
+            && let Some(upstream) = project_meta.remote_target_ref(repo)?
+            && repo.try_find_reference(upstream.as_ref())?.is_none()
+            && let Some(mut branch) = repo.try_find_reference(target.as_local_full_name_ref())?
+            && let Some((remote, _)) =
+                extract_remote_name_and_short_name(upstream.as_ref(), &repo.remote_names())
+            && !repo.git_settings()?.gitbutler_gerrit_mode.unwrap_or(false)
+        {
+            let remote_tips = repo
+                .references()?
+                .prefixed(format!("refs/remotes/{remote}/").as_str())?
+                .filter_map(|reference| Some(reference.ok()?.peel_to_commit().ok()?.id))
+                .collect();
+            return Ok(Some(Self {
+                tip: branch.peel_to_commit()?.id,
+                branch: branch.name().to_owned(),
+                upstream,
+                remote,
+                remote_tips,
+            }));
+        }
+        Ok(None)
+    }
+
+    /// The commits of the target that the remote doesn't have, starting at the tip.
+    pub fn commits(&self, repo: &gix::Repository) -> Result<Vec<gix::ObjectId>> {
+        repo.rev_walk([self.tip])
+            .with_hidden(self.remote_tips.iter().copied())
+            .all()?
+            .map(|info| Ok(info?.id))
+            .collect()
+    }
+}
+
 /// Push a given branch and its ancestors.
+///
+/// The target branch is in no lane, but can be pushed while it is an [`UnpublishedTarget`]. That
+/// push is never forced, as it must not replace a branch that the remote got in the meantime.
 ///
 /// Refuses before pushing anything when that would publish GitButler's workspace commit.
 #[allow(clippy::too_many_arguments)]
@@ -64,7 +120,19 @@ pub fn workspace_branch_and_ancestors_push(
     push_opts: Vec<but_gerrit::PushFlag>,
 ) -> Result<PushResult> {
     let graph = &ws.graph;
-    if pushes_workspace_commit(repo, ref_info, branch) {
+    let unpublished_target = UnpublishedTarget::find(repo, &graph.project_meta)?;
+    // A lane with commits of the target pushes it like any other branch.
+    let target_to_push = unpublished_target.as_ref().filter(|target| {
+        target.branch.as_ref() == branch
+            && branch_and_ancestor_segments(ref_info, branch)
+                .first()
+                .is_none_or(|(_, segment)| segment.commits.is_empty())
+    });
+    let target_commits = match target_to_push {
+        Some(target) => target.commits(repo)?,
+        None => Vec::new(),
+    };
+    if pushes_workspace_commit(repo, ref_info, branch, &target_commits) {
         anyhow::bail!(
             "{} is built on GitButler's workspace commit, which merges every applied branch, so \
              pushing it would publish all of them. Rebase its own commits onto the target branch \
@@ -96,15 +164,23 @@ pub fn workspace_branch_and_ancestors_push(
         branch_sha_updates: vec![],
     };
 
-    for (segment, ref_name) in branches_to_push(ref_info, branch).rev() {
-        let Some(local_sha) = graph.tip_skip_empty(segment.id) else {
-            continue;
-        };
+    let mut to_push = Vec::new();
+    if let Some(target) = target_to_push {
+        to_push.push((None, branch, target.tip, target.upstream.clone()));
+    } else {
+        for (segment, ref_name) in branches_to_push(ref_info, branch).rev() {
+            let Some(local_sha) = graph.tip_skip_empty(segment.id) else {
+                continue;
+            };
+            let remote_refname = match &segment.remote_tracking_ref_name {
+                Some(r) => r.clone(),
+                None => format_remote_refname(ref_name, &push_remote)?,
+            };
+            to_push.push((Some(segment), ref_name, local_sha.id, remote_refname));
+        }
+    }
 
-        let remote_refname = match &segment.remote_tracking_ref_name {
-            Some(r) => r.clone(),
-            None => format_remote_refname(ref_name, &push_remote)?,
-        };
+    for (segment, ref_name, local_sha, remote_refname) in to_push {
         let (remote_name, remote_branch_name) =
             extract_remote_name_and_short_name(remote_refname.as_ref(), &remote_names)
                 .with_context(|| {
@@ -122,7 +198,7 @@ pub fn workspace_branch_and_ancestors_push(
                 repo,
                 &remote_name,
                 &remote_url.to_bstring().to_str_lossy(),
-                local_sha.id,
+                local_sha,
                 &RemoteRefname::from_str(&remote_refname.as_bstr().to_str_lossy())?,
                 run_husky_hooks,
             )? {
@@ -135,15 +211,18 @@ pub fn workspace_branch_and_ancestors_push(
 
         let gerrit_push_args = gerrit_push_args(
             gerrit_mode,
-            local_sha.id,
+            local_sha,
             target_branch_name.as_ref().map(|name| name.as_bstr()),
             &push_opts,
         )?;
         let push_output = push_with_askpass(
             repo,
-            local_sha.id,
+            local_sha,
             remote_refname.as_ref(),
-            with_force,
+            with_force
+                && unpublished_target
+                    .as_ref()
+                    .is_none_or(|target| target.upstream != remote_refname),
             force_push_protection && !skip_force_push_protection,
             gerrit_push_args.refspec,
             // Historically we have tried to pass a stackId to the frontend when
@@ -153,7 +232,9 @@ pub fn workspace_branch_and_ancestors_push(
             gerrit_push_args.push_opts,
         )?;
 
-        maybe_record_gerrit_push_metadata(repo, db, gerrit_mode, segment, &push_output)?;
+        if let Some(segment) = segment {
+            maybe_record_gerrit_push_metadata(repo, db, gerrit_mode, segment, &push_output)?;
+        }
         if !gerrit_mode {
             track_pushed_branch(repo, ref_name, remote_refname.as_ref());
         }
@@ -166,7 +247,7 @@ pub fn workspace_branch_and_ancestors_push(
         result.branch_sha_updates.push((
             branch_name,
             before_sha.to_string(),
-            local_sha.id.to_string(),
+            local_sha.to_string(),
         ));
     }
 
@@ -219,8 +300,8 @@ pub fn branch_and_ancestor_segments<'a>(
 /// order, each with the local branch naming it: those not integrated and not already current on
 /// the remote.
 ///
-/// [`workspace_branch_and_ancestors_push()`] pushes exactly these, so a preview of the push must
-/// list them too.
+/// [`workspace_branch_and_ancestors_push()`] pushes exactly these, besides an
+/// [`UnpublishedTarget`], so a preview of the push must list them too.
 pub fn branches_to_push<'a>(
     ref_info: &'a RefInfo,
     branch: &gix::refs::FullNameRef,
@@ -249,6 +330,7 @@ fn pushes_workspace_commit(
     repo: &gix::Repository,
     ref_info: &RefInfo,
     branch: &gix::refs::FullNameRef,
+    target_commits: &[gix::ObjectId],
 ) -> bool {
     let managed = |id: gix::ObjectId| {
         WorkspaceCommit::from_id(id.attach(repo)).is_ok_and(|commit| commit.is_managed())
@@ -260,6 +342,7 @@ fn pushes_workspace_commit(
         .flat_map(|segment| &segment.commits)
         .filter(|c| !matches!(c.relation, LocalCommitRelation::LocalAndRemote(remote) if remote == c.id));
     unpushed.any(|c| managed(c.id))
+        || target_commits.iter().copied().any(managed)
         || chain
             .iter()
             .any(|(lane, _)| lane.rests_on.is_some_and(managed))

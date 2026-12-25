@@ -203,7 +203,7 @@ impl CliOutputHuman for CloneOutcome {
             None if is_empty => {
                 writeln!(out, "Cloned an empty repository into {path}")?;
                 "add files there and run `but commit -m <message>` to create the first commit. Then \
-                publish it with `git push`, as `but push` leaves out the target branch"
+                run `but push` to publish it"
             }
             None => {
                 writeln!(

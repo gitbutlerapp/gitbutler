@@ -80,13 +80,13 @@ fn an_empty_repository_is_ready_for_its_first_commit() {
         .stdout_eq(snapbox::str![[r#"
 Cloned an empty repository into [..]/empty
 
-Hint: add files there and run `but commit -m <message>` to create the first commit. Then publish it with `git push`, as `but push` leaves out the target branch
+Hint: add files there and run `but commit -m <message>` to create the first commit. Then run `but push` to publish it
 
 "#]])
         .stderr_eq(snapbox::str![]);
     env.file("empty/file", "content\n");
     env.but("-C empty commit -m first").assert().success();
-    env.invoke_git("-C empty push");
+    env.but("-C empty push").assert().success();
     env.invoke_git("-C empty.git rev-parse main");
 }
 
