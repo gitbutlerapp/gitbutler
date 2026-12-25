@@ -27,11 +27,14 @@ impl Context {
     /// Must not be called while a database handle is borrowed.
     pub fn set_worktree_archived(&self, name: &gix::bstr::BStr, archived: bool) -> Result<()> {
         self.worktrees_with_state()?;
-        let mut db = self.db.get_cache_mut()?;
-        db.worktree_meta_mut().upsert(but_db::WorktreeMeta {
-            name: name.to_vec(),
-            archived,
-        })?;
+        if self
+            .db
+            .get_cache_mut()?
+            .worktree_meta_mut()
+            .set_archived(name, archived)?
+        {
+            but_project_handle::ProjectSignal::Worktrees.write(&self.project_data_dir);
+        }
         Ok(())
     }
 }

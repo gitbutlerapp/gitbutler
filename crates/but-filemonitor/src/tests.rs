@@ -4,6 +4,7 @@ use gix::notify::WorktreeChanges;
 
 use super::*;
 use crate::Request;
+use but_project_handle::ProjectSignal;
 
 #[test]
 fn refresh_updates_active_worktrees_and_distinguishes_external_writes() -> Result<()> {
@@ -29,20 +30,20 @@ fn refresh_updates_active_worktrees_and_distinguishes_external_writes() -> Resul
             changes,
             ..Default::default()
         };
-        let sentinel_change = || Outcome {
-            additional_invalidations: vec![REFRESH],
+        let signal = |id| Outcome {
+            additional_invalidations: vec![id],
             ..Default::default()
         };
         invoke_bash_at_dir("git worktree add ../linked", &main);
         let sentinel = ctx
             .project_data_dir
-            .join(but_project_handle::REFRESH_SENTINEL_FILE);
+            .join(ProjectSignal::Workspace.file_name());
         fs::write(&sentinel, "external1")?;
         monitor.state.service(
             &mut monitor.repository,
             Some(Request::ReconcileSubscriptions),
         );
-        state.publish(&monitor.repository, sentinel_change());
+        state.publish(&monitor.repository, signal(WORKSPACE));
         let registration = monitor
             .repository
             .layout()
@@ -67,8 +68,26 @@ fn refresh_updates_active_worktrees_and_distinguishes_external_writes() -> Resul
             .write(true)
             .open(&sentinel)?
             .set_modified(modified)?;
-        state.publish(&monitor.repository, sentinel_change());
+        state.publish(&monitor.repository, signal(WORKSPACE));
         assert!(matches!(events.try_recv()?, Event::Git(git) if git.workspace));
+        for id in [COMMENTS, EDIT_MODE, FORGE] {
+            state.publish(&monitor.repository, signal(id));
+            assert!(
+                matches!(events.try_recv()?, Event::Git(git) if git.workspace && git.forge == (id == FORGE) && git.head == (id == EDIT_MODE)),
+                "only edit metadata reloads the mode and only a forge change requests a live review listing"
+            );
+        }
+        state.publish(
+            &monitor.repository,
+            outcome(Changes {
+                configuration: true,
+                ..Default::default()
+            }),
+        );
+        assert!(
+            matches!(events.try_recv()?, Event::Git(git) if git.workspace),
+            "configuration alone invalidates workspace metadata"
+        );
 
         state.publish(
             &monitor.repository,
@@ -97,12 +116,12 @@ fn refresh_updates_active_worktrees_and_distinguishes_external_writes() -> Resul
         assert_eq!(git.head_commit, Some(gix::open(&main)?.head_id()?.detach()));
 
         ctx.set_worktree_archived("linked".into(), true)?;
-        but_project_handle::write_refresh_sentinel(&ctx.project_data_dir);
+
         monitor.state.service(
             &mut monitor.repository,
             Some(Request::ReconcileSubscriptions),
         );
-        state.publish(&monitor.repository, sentinel_change());
+        state.publish(&monitor.repository, signal(WORKTREES));
         assert_eq!(
             monitor.repository.options().worktree_filter.as_deref(),
             Some([].as_slice())
@@ -110,6 +129,17 @@ fn refresh_updates_active_worktrees_and_distinguishes_external_writes() -> Resul
         assert!(
             events.is_empty(),
             "own sentinel writes only update subscriptions"
+        );
+        state.publish(
+            &monitor.repository,
+            Outcome {
+                additional_invalidations: vec![WORKSPACE, WORKTREES],
+                ..Default::default()
+            },
+        );
+        assert!(
+            matches!(events.try_recv()?, Event::Git(git) if git.workspace),
+            "an own archive change cannot mask simultaneous external metadata"
         );
         Ok(())
     })

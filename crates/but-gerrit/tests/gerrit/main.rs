@@ -1,4 +1,5 @@
 use but_gerrit::{parse::PushOutput, record_push_metadata};
+use but_project_handle::{ProjectSignal, process_sentinel_token};
 use snapbox::str;
 
 #[test]
@@ -31,9 +32,23 @@ fn record_push_metadata_fallback_url() -> anyhow::Result<()> {
     let ctx = but_ctx::Context::from_repo_for_testing(repo)?;
     let repo = ctx.repo.get()?;
     let mut db = ctx.db.get_cache_mut()?;
+    let signal = ctx
+        .project_data_dir
+        .join(ProjectSignal::Workspace.file_name());
+    assert!(
+        !signal.try_exists()?,
+        "opening the database does not signal a push"
+    );
     record_push_metadata(&repo, &mut db, candidate_ids, push_output)?;
+    assert_eq!(
+        std::fs::read_to_string(signal)?,
+        process_sentinel_token(),
+        "recording a Gerrit push notifies other clients without a tracking ref update"
+    );
 
-    let db = db.gerrit_metadata();
+    let reader = but_db::DbHandle::open_existing_read_only_in_directory(&ctx.project_data_dir)?
+        .expect("another client can open the project database");
+    let db = reader.gerrit_metadata();
     let meta = db
         .get(&change_id.to_string())?
         .expect("Metadata should be recorded");

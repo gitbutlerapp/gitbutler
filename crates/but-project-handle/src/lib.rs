@@ -16,7 +16,7 @@ pub use legacy_project_id::LegacyProjectId;
 
 pub use project_handle::{ProjectHandle, ProjectHandleOrLegacyProjectId};
 pub use storage_path::{
-    DEFAULT_STORAGE_DIR_NAME, REFRESH_SENTINEL_FILE, gitbutler_storage_path,
+    COMMENTS_FILE, DEFAULT_STORAGE_DIR_NAME, EDIT_MODE_FILE, ProjectSignal, gitbutler_storage_path,
     gitbutler_storage_path_for_channel, process_sentinel_token, storage_path_config_key,
-    storage_path_config_key_for_app_channel, write_refresh_sentinel,
+    storage_path_config_key_for_app_channel,
 };
