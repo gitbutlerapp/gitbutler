@@ -19,8 +19,8 @@ use super::keys::{List, NavigatorKeys};
 use super::rename::{on_terminal_name, terminal_name_input};
 use super::rows::CARD_PADDING;
 use super::{
-    CARD_BAR_HEIGHT, CARD_BAR_INSET, DRAWER_BLOCK, DRAWER_GAP, DRAWER_ROW, RowStyle, card_bar,
-    drawer_bar, status_mark,
+    CARD_BAR_HEIGHT, CARD_BAR_INSET, DRAWER_BLOCK, DRAWER_GAP, RowStyle, card_bar, drawer_bar,
+    status_mark,
 };
 use crate::app::{
     AppHandle, AppView, Cancel, Confirm, FocusNavigator, SelectNext, SelectPrevious, SplitBelow,
@@ -400,26 +400,26 @@ impl TerminalOverview {
 
     /// How tall it is folded to its bar at the navigator's foot, in design pixels: its hairline
     /// and the room over its row, the row, and the room under it, over the status bar's line.
-    pub fn folded_height() -> f32 {
-        1. + DRAWER_BLOCK + DRAWER_ROW + DRAWER_BLOCK
+    pub fn folded_height(cx: &App) -> f32 {
+        1. + DRAWER_BLOCK + Theme::get(cx).sizes.control + DRAWER_BLOCK
     }
 
     /// How tall it is open, with every row showing, as far as a fold moving shows them, in
     /// design pixels.
     pub fn height(&self, cx: &App) -> f32 {
         let in_tab = self.in_tab(cx);
+        let row = Theme::get(cx).sizes.control;
         // At the navigator's foot, a drawer: its hairline and the room over its row, the row,
         // and the room under it, then its card's edges, its card ending level with the detail's.
         // Under its tab, the bar and its card's.
         let bar = match in_tab {
             true => CARD_BAR_HEIGHT + CARD_BAR_INSET,
-            false => 1. + DRAWER_BLOCK + DRAWER_ROW + DRAWER_GAP + 2.,
+            false => 1. + DRAWER_BLOCK + row + DRAWER_GAP + 2.,
         };
         // None open, a card saying so, as tall as its padding and what it says.
         if self.items.is_empty() {
             return bar + EMPTY_CARD_PADDING.0 * 2. + EMPTY_TIDY_HEIGHT;
         }
-        let row = Theme::get(cx).sizes.control;
         let slot = |items: &[Item], ix| row + room_above(items, ix);
         let rows: f32 = match self.folds.any() {
             true => (0..self.items.len())
@@ -1039,7 +1039,7 @@ impl TerminalOverview {
         // folded, the room under its row. Under its tab, its rows go right under it.
         let bar = match in_tab {
             true => bar.mb_0(),
-            false => drawer_bar(bar).when(drawn_folded, |el| el.mb(dp(DRAWER_BLOCK))),
+            false => drawer_bar(bar, theme).when(drawn_folded, |el| el.mb(dp(DRAWER_BLOCK))),
         };
         // A drawer's buttons are regular, as but-ui-react's Drawer's; under its tab, small.
         let sized = |button: Button| match in_tab {
