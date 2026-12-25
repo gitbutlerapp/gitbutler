@@ -66,6 +66,20 @@ Error: Local Git configuration requires a git repository
 }
 
 #[test]
+fn version_without_dashes_prints_the_version() {
+    let env = Sandbox::empty();
+
+    env.but("version")
+        .assert()
+        .success()
+        .stderr_eq(str![])
+        .stdout_eq(str![[r#"
+but [..]
+
+"#]]);
+}
+
+#[test]
 fn can_invoke_alias() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
     env.setup_metadata(&["A"]);
