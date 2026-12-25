@@ -6,7 +6,6 @@ publish = false
 rust-version.workspace = true
 
 [lib]
-test = false
 doctest = false
 
 [dependencies]
@@ -17,9 +16,8 @@ but-graph.workspace = true
 but-settings.workspace = true
 but-hunk-assignment.workspace = true
 but-hunk-dependency.workspace = true
-but-project-handle.workspace = true
 
-gitbutler-filemonitor.workspace = true
+but-filemonitor.workspace = true
 gitbutler-operating-modes.workspace = true
 
 gix.workspace = true
@@ -35,4 +33,3 @@ workspace = true
 [dev-dependencies]
 but-testsupport.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
