@@ -4,7 +4,9 @@ use anyhow::Context as _;
 use but_api::legacy::workspace::WorkspaceBranchAndAncestorsPushOutcome;
 use but_core::{RepositoryExt, extract_remote_name_and_short_name, sync::RepoShared};
 use but_ctx::Context;
+use but_workspace::legacy::push::UnpublishedTarget;
 use gitbutler_git::PushResult;
+use gix::prelude::ObjectIdExt as _;
 use serde::Serialize;
 
 use crate::{
@@ -207,6 +209,7 @@ fn handle_dry_run(ctx: &mut Context, args: &Command, out: &mut OutputChannel) ->
 
     let branches_with_info = get_branches_with_unpushed_info(ctx)?;
 
+    let target;
     let mut refusals = std::collections::HashMap::new();
     let mut outcome: CliResult<()> = Ok(());
 
@@ -218,7 +221,12 @@ fn handle_dry_run(ctx: &mut Context, args: &Command, out: &mut OutputChannel) ->
         MergedUpstream::from_ctx(ctx, args.allow_merged)?
             .ensure_branch_not_merged(branch.as_ref())?;
         check_for_conflicted_commits(ctx, &branch_name)?;
-        let to_push = crate::legacy::workspace::branches_to_push(ctx, branch.as_ref())?;
+        target = unpublished_target(ctx, Some(&branch_name))?;
+        let to_push = if target.is_some() {
+            Vec::new()
+        } else {
+            crate::legacy::workspace::branches_to_push(ctx, branch.as_ref())?
+        };
 
         branches_with_info
             .into_iter()
@@ -229,14 +237,27 @@ fn handle_dry_run(ctx: &mut Context, args: &Command, out: &mut OutputChannel) ->
         // other lanes still go out. A refused push also leaves behind the branches it would have
         // taken along. Like that push, report everything first and then exit non-zero.
         let candidates = get_push_candidates(ctx)?;
+        target = unpublished_target(ctx, None)?;
         let attempted = candidates.len();
         let mut refused = 0;
         let mut clean = Vec::new();
+        let mut refused_target = None;
         for candidate in candidates {
-            match check_for_conflicted_commits(ctx, &candidate.branch_name) {
+            let is_target = |target: &&UnpublishedTarget| {
+                target.branch.shorten() == candidate.branch_name.as_str()
+            };
+            let target = target.as_ref().filter(is_target);
+            let check = match refused_target {
+                Some(refused) => Err(waits_for_target(refused)),
+                None => check_for_conflicted_commits(ctx, &candidate.branch_name),
+            };
+            match check {
+                // The target is pushed alone.
+                Ok(()) if target.is_some() => {}
                 Ok(()) => clean.push(candidate.branch_name),
                 Err(refusal @ CliError::BadInput(_)) => {
                     refused += 1;
+                    refused_target = refused_target.or(target);
                     for beneath in candidate.includes {
                         let note = format!(
                             "Would not be pushed, because the push of '{}' would be refused.",
@@ -270,14 +291,17 @@ fn handle_dry_run(ctx: &mut Context, args: &Command, out: &mut OutputChannel) ->
             .collect()
     };
 
-    if branches_to_show.is_empty() {
+    let target = target
+        .map(|target| dry_run_target(ctx, target, &refusals))
+        .transpose()?;
+    let mut dry_run_infos = Vec::from_iter(target);
+
+    if branches_to_show.is_empty() && dry_run_infos.is_empty() {
         return out.print_cli_output(DryRunOutcome {
             branches: Vec::new(),
             refused: false,
         });
     }
-
-    let mut dry_run_infos = Vec::new();
 
     let lanes = crate::legacy::workspace::applied_lanes_with_expensive_commit_info(ctx)?;
 
@@ -687,6 +711,37 @@ fn dry_run_commit(
     }
 }
 
+fn dry_run_target(
+    ctx: &Context,
+    target: UnpublishedTarget,
+    refusals: &std::collections::HashMap<String, String>,
+) -> anyhow::Result<DryRunBranchInfo> {
+    let repo = ctx.repo.get()?.clone().for_commit_shortening();
+    let ids = target.commits(&repo)?;
+    let mut commits = Vec::new();
+    // Limit to first 10 commits for display
+    for &id in ids.iter().take(10) {
+        let message = repo.find_commit(id)?.message_raw()?.to_owned();
+        commits.push(dry_run_commit(&repo, id, &message));
+    }
+    let branch_name = target.branch.shorten().to_string();
+    let warning = refusals.get(&branch_name).cloned();
+    Ok(DryRunBranchInfo {
+        stack_name: branch_name.clone(),
+        branch_name,
+        unpushed_commits: ids.len(),
+        commits,
+        upstream_commits: Vec::new(),
+        requires_force: false,
+        refused: warning.is_some(),
+        warning,
+        stacked_on: None,
+        remote_branch: target.upstream.shorten().to_string(),
+        remote: target.remote,
+        remote_ref: target.upstream,
+    })
+}
+
 fn dry_run_remote_ref(branch_name: &str, remote: &str) -> anyhow::Result<gix::refs::FullName> {
     Ok(format!("refs/remotes/{remote}/{branch_name}").try_into()?)
 }
@@ -862,7 +917,21 @@ async fn push_single_branch_impl(
     let gerrit_flags = get_gerrit_flags(args, branch_name, gerrit_mode)?;
 
     let branch = gix::refs::Category::LocalBranch.to_full_name(branch_name)?;
-    Ok(
+    let result = if unpublished_target(ctx, Some(branch_name))?.is_some() {
+        // The target is in no lane and has no review to sync.
+        but_api::legacy::workspace::workspace_branch_and_ancestors_push_only(
+            ctx,
+            args.with_force,
+            args.skip_force_push_protection,
+            branch.as_ref(),
+            !args.no_hooks,
+            gerrit_flags,
+        )
+        .map(|push| WorkspaceBranchAndAncestorsPushOutcome {
+            push,
+            review_sync: but_forge::ReviewSyncOutcome::NotNeeded,
+        })
+    } else {
         but_api::legacy::workspace::workspace_branch_and_ancestors_push(
             ctx.to_sync(),
             args.with_force,
@@ -871,8 +940,25 @@ async fn push_single_branch_impl(
             !args.no_hooks,
             gerrit_flags,
         )
-        .await?,
-    )
+        .await
+    };
+    // Every push but that of an unpublished target is forced.
+    if let Err(err) = &result
+        && err.downcast_ref() == Some(&but_error::Code::GitNonFastForward)
+        && let Some(target) = ctx.project_meta()?.target_ref
+    {
+        let target = target.shorten();
+        return Err(bad_input(format!(
+            "The remote already has a branch '{target}' with commits you don't have."
+        ))
+        // `but pull` doesn't keep the commits of both if they have no commit in common.
+        .hint(format!(
+            "To put your commits on top of them, run `but switch {target}`, then \
+             `git pull --rebase`, then `but push`"
+        ))
+        .into());
+    }
+    Ok(result?)
 }
 
 /// Errors if any attempted branch failed to push, so the process exits
@@ -904,6 +990,7 @@ async fn push_all_branches(
     let mut pushed_results = Vec::new();
     let mut failed_branches = Vec::new();
     let mut only_refusals = true;
+    let mut failed_target = None;
 
     for candidate in branches_to_push {
         let branch_name = candidate.branch_name;
@@ -915,7 +1002,11 @@ async fn push_all_branches(
             t.important.paint(&branch_name)
         )?;
 
-        match push_single_branch_impl(ctx, &branch_name, args, gerrit_mode).await {
+        let result = match &failed_target {
+            Some(target) => Err(waits_for_target(target)),
+            None => push_single_branch_impl(ctx, &branch_name, args, gerrit_mode).await,
+        };
+        match result {
             Ok(result) => {
                 total_commits_pushed += unpushed_count;
                 writeln!(
@@ -928,6 +1019,7 @@ async fn push_all_branches(
                 pushed_results.push(result);
             }
             Err(e) => {
+                failed_target = unpublished_target(ctx, None)?;
                 only_refusals &= matches!(e, CliError::BadInput(_));
                 let error = plain_text_error(&e);
                 writeln!(progress, "{} {}", t.sym().error, t.error.paint(&error))?;
@@ -1191,12 +1283,32 @@ struct PushCandidate {
     includes: Vec<String>,
 }
 
+/// Why a bare push stops once the target branch can't be published: a forge makes the first branch it
+/// gets the default one, and with another branch on the remote, the next push leaves out the target.
+fn waits_for_target(target: &UnpublishedTarget) -> CliError {
+    bad_input(format!(
+        "'{}' has to be published first.",
+        target.branch.shorten()
+    ))
+    .into()
+}
+
 /// Returns one push candidate per lane that has unpushed commits. Lanes come stacks first,
 /// then worktrees in tip order, so whatever a worktree rests on is pushed before it.
+///
+/// While the remote is empty, a target branch in no lane comes before them, as a forge makes the
+/// first branch it gets the default one.
 fn get_push_candidates(ctx: &Context) -> anyhow::Result<Vec<PushCandidate>> {
     let lanes = crate::legacy::workspace::applied_lanes_with_expensive_commit_info(ctx)?;
 
     let mut candidates = Vec::new();
+    if let Some(target) = unpublished_target(ctx, None)? {
+        candidates.push(PushCandidate {
+            branch_name: target.branch.shorten().to_string(),
+            unpushed_commits: target.commits(&*ctx.repo.get()?)?.len(),
+            includes: Vec::new(),
+        });
+    }
     for stack in &lanes {
         // Branches are ordered topmost-first; the first one with unpushed
         // commits is the candidate, everything below it comes along.
@@ -1219,6 +1331,30 @@ fn get_push_candidates(ctx: &Context) -> anyhow::Result<Vec<PushCandidate>> {
         }
     }
     Ok(candidates)
+}
+
+/// The target branch if pushing `branch_name`, or everything for `None`, publishes it to a remote
+/// that doesn't have it. A lane with commits of the target pushes it like any other branch.
+fn unpublished_target(
+    ctx: &Context,
+    branch_name: Option<&str>,
+) -> anyhow::Result<Option<UnpublishedTarget>> {
+    let Some(target) = UnpublishedTarget::find(&*ctx.repo.get()?, &ctx.project_meta()?)? else {
+        return Ok(None);
+    };
+    let is_pushed = match branch_name {
+        Some(name) => target.branch.shorten() == name,
+        // On a remote with other branches, someone may have renamed or deleted it.
+        None => target.remote_tips.is_empty(),
+    };
+    if !is_pushed {
+        return Ok(None);
+    }
+    let is_in_lane = crate::legacy::workspace::applied_lanes(ctx)?
+        .iter()
+        .flat_map(|lane| &lane.branches)
+        .any(|branch| branch.reference == target.branch && !branch.commits.is_empty());
+    Ok((!is_in_lane).then_some(target))
 }
 
 fn branch_unpushed_count(branch: &crate::legacy::workspace::HeadInfoBranch) -> usize {
@@ -1330,7 +1466,22 @@ fn resolve_branch_name(ctx: &mut Context, id_map: &IdMap, branch_id: &str) -> Cl
     if cli_ids.is_empty() {
         // If no CliId matches, treat as literal branch name but validate it exists
         let available_branches = get_available_branch_names(ctx)?;
-        if !available_branches.contains(&branch_id.to_string()) {
+        if !available_branches.contains(&branch_id.to_string())
+            && unpublished_target(ctx, Some(branch_id))?.is_none()
+        {
+            if ctx
+                .project_meta()?
+                .target_ref
+                .is_some_and(|target| target.shorten() == branch_id)
+            {
+                return Err(bad_input(format!(
+                    "Cannot push '{branch_id}': it is the workspace target branch."
+                ))
+                .hint(format!(
+                    "Push a feature branch instead, or merge one into '{branch_id}' with `but merge <branch>`"
+                ))
+                .into());
+            }
             return Err(bad_input(format!(
                 "Branch '{}' not found. Available branches:\n{}",
                 branch_id,
@@ -1471,20 +1622,25 @@ fn gerrit_review_ref(
 /// commits are found.
 fn check_for_conflicted_commits(ctx: &Context, branch_name: &str) -> CliResult<()> {
     let branch = gix::refs::Category::LocalBranch.to_full_name(branch_name)?;
-    let Some(commits) =
-        crate::legacy::workspace::push_scope_with_expensive_commit_info(ctx, branch.as_ref())?
-    else {
-        return Err(anyhow::anyhow!(
-            "Branch '{branch_name}' not found when checking for conflicts"
-        )
-        .into());
-    };
-
-    let conflicted: Vec<gix::ObjectId> = commits
-        .iter()
-        .filter(|c| c.has_conflicts)
-        .map(|c| c.id)
-        .collect();
+    let mut conflicted = Vec::new();
+    let mut switch = String::new();
+    if let Some(target) = unpublished_target(ctx, Some(branch_name))? {
+        let repo = ctx.repo.get()?;
+        for id in target.commits(&repo)? {
+            if but_core::Commit::from_id(id.attach(&repo))?.is_conflicted() {
+                conflicted.push(id);
+            }
+        }
+        // Only the commits of lanes can be resolved.
+        switch = format!("`but switch {branch_name}`, then ");
+    } else {
+        let commits =
+            crate::legacy::workspace::push_scope_with_expensive_commit_info(ctx, branch.as_ref())?
+                .with_context(|| {
+                    format!("Branch '{branch_name}' not found when checking for conflicts")
+                })?;
+        conflicted.extend(commits.iter().filter(|c| c.has_conflicts).map(|c| c.id));
+    }
     if conflicted.is_empty() {
         return Ok(());
     }
@@ -1518,7 +1674,7 @@ fn check_for_conflicted_commits(ctx: &Context, branch_name: &str) -> CliResult<(
     // Unlike `but resolve <commit>`, this works with a branch checked out and on a worktree's
     // branch too.
     .hint(format!(
-        "Start resolving with `but resolve conflicts {oldest}`, then push again"
+        "Start resolving with {switch}`but resolve conflicts {oldest}`, then push again"
     ))
     .into())
 }

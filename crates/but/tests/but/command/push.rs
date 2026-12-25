@@ -932,3 +932,204 @@ Error: No push remote configured
 
 "#]]);
 }
+
+/// A clone of an empty repository with a first commit on `main`.
+fn clone_of_empty_repo_with_commit() -> Sandbox {
+    let env = Sandbox::empty();
+    let remote = shell_quote_path(&env.app_data_dir().join("empty.git"));
+    env.invoke_bash(format!(
+        "git init -q --bare -b main {remote} && git clone -q {remote} . 2>/dev/null"
+    ));
+    env.file("first.txt", "content\n");
+    env.but("commit -m first").assert().success();
+    env
+}
+
+#[test]
+fn bare_push_publishes_the_target_branch_to_an_empty_remote() {
+    let env = clone_of_empty_repo_with_commit();
+
+    env.but("push --dry-run")
+        .assert()
+        .success()
+        .stdout_eq(str![[r#"
+
+Dry run: Showing what would be pushed
+
+
+   Branch: main
+    → Would push to: origin/main
+    Commits: 1 unpushed commit
+
+      [..] first
+
+
+Summary: Would push 1 commit across 1 branch
+
+Run without --dry-run to push these changes.
+
+"#]]);
+    env.but("push --json")
+        .assert()
+        .success()
+        .stdout_eq(str![[r#"
+{
+  "pushed": [
+    {
+      "remote": "origin",
+      "branchToRemote": [
+        [
+          "main",
+          "refs/remotes/origin/main",
+          "main"
+        ]
+      ],
+...
+  "failed": []
+}
+
+"#]]);
+    env.but("push").assert().success().stdout_eq(str![[r#"
+No branches have unpushed commits.
+
+"#]]);
+
+    // Naming it again must not suggest `but apply main`, which refuses the target branch too.
+    env.but("push main").assert().failure().stderr_eq(str![[r#"
+Error: Cannot push 'main': it is the workspace target branch.
+
+Hint: Push a feature branch instead, or merge one into 'main' with `but merge <branch>`
+
+"#]]);
+}
+
+#[test]
+fn bare_push_to_an_empty_remote_sends_the_target_branch_first() {
+    for main_in_worktree in [false, true] {
+        let env = clone_of_empty_repo_with_commit();
+        env.file("second.txt", "content\n");
+        env.but("commit -b feature -m second").assert().success();
+        if main_in_worktree {
+            env.invoke_git("worktree add -q .git/main-worktree main");
+            env.invoke_git("-C .git/main-worktree merge -q --ff-only feature");
+        }
+
+        env.but("push").assert().success().stdout_eq(str![[r#"
+
+✓ Successfully pushed [..] commits
+
+  main -> origin/main ((new branch) -> [..])
+  feature -> origin/feature ((new branch) -> [..])
+
+"#]]);
+    }
+}
+
+#[test]
+fn a_target_branch_missing_on_a_remote_with_branches_is_only_pushed_by_name() {
+    let env = clone_of_empty_repo_with_commit();
+    env.file("second.txt", "content\n");
+    env.but("commit -b feature -m second").assert().success();
+    env.but("push feature").assert().success();
+
+    // Someone may have renamed the branch on the remote, so this doesn't bring it back unasked.
+    for command in ["push", "push --dry-run"] {
+        env.but(command).assert().success().stdout_eq(str![[r#"
+No branches have unpushed commits.
+
+"#]]);
+    }
+    env.but("push main").assert().success().stdout_eq(str![[r#"
+
+✓ Push completed successfully
+
+  main -> origin/main ((new branch) -> [..])
+
+"#]]);
+}
+
+#[test]
+fn publishing_the_target_branch_never_replaces_one_on_the_remote() {
+    let env = clone_of_empty_repo_with_commit();
+    env.invoke_bash(
+        r#"cd "$(git remote get-url origin)"
+        git update-ref refs/heads/main "$(git commit-tree -m theirs "$(git mktree </dev/null)")""#,
+    );
+
+    let refusal = str![[r#"
+Error: The remote already has a branch 'main' with commits you don't have.
+
+Hint: To put your commits on top of them, run `but switch main`, then `git pull --rebase`, then `but push`
+
+"#]];
+    env.but("push main")
+        .assert()
+        .failure()
+        .stderr_eq(refusal.clone());
+
+    // The second commit puts the branch in a lane, whose pushes are otherwise forced.
+    env.but("switch main").assert().success();
+    env.invoke_git("commit -q --allow-empty -m second");
+    env.but("push main").assert().failure().stderr_eq(refusal);
+
+    env.invoke_git("pull -q --rebase");
+    env.but("push").assert().success();
+    assert_eq!(
+        env.invoke_git("log --format=%s origin/main"),
+        "second\nfirst\ntheirs",
+        "the commit that was on the remote first is still there"
+    );
+}
+
+#[test]
+fn a_target_branch_with_the_workspace_commit_is_not_published() {
+    let env = clone_of_empty_repo_with_commit();
+    for branch in ["one", "two"] {
+        env.but(format!("branch new {branch}")).assert().success();
+        env.but(format!("apply {branch}")).assert().success();
+    }
+    env.invoke_git("branch -f main gitbutler/workspace");
+
+    env.but("push main").assert().failure().stderr_eq(str![[r#"
+Error: main is built on GitButler's workspace commit, [..]
+
+"#]]);
+}
+
+#[test]
+fn a_target_branch_with_conflicted_commits_is_not_published() {
+    let env = clone_of_empty_repo_with_commit();
+    env.invoke_bash(
+        r#"git branch other
+        for content in a b c; do echo $content >first.txt; git commit -qam $content; done"#,
+    );
+    let [last, first] = ["main", "main~2"].map(|rev| env.invoke_git(&format!("rev-parse {rev}")));
+    env.but(format!("move {last} --below {first}"))
+        .assert()
+        .success();
+    // This takes the branch out of the lanes.
+    env.but("switch other").assert().success();
+    env.file("second.txt", "content\n");
+    env.but("commit -b other -m second").assert().success();
+
+    // Nothing else goes out, as it would become the default branch.
+    env.but("push").assert().failure().stdout_eq(str![[r#"
+
+
+✗ Failed to push 2 branches:
+    main - Cannot push branch 'main': the push would include 1 conflicted commit.
+Conflicted commits: [..]
+
+Hint: Start resolving with `but switch main`, then `but resolve conflicts [..]`, then push again
+    other - 'main' has to be published first.
+
+"#]]);
+    env.but("push --dry-run")
+        .assert()
+        .failure()
+        .stderr_eq(str![[r#"
+Error: would refuse to push 2 of 2 branches
+
+"#]]);
+    env.but("push other").assert().success();
+}
