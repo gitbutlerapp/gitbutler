@@ -149,7 +149,6 @@ fn resolve_branch(
             ))
             .into());
     }
-    but_core::branch::refuse_colliding_refname(repo, local.as_ref(), None)?;
     Ok(SwitchOperation::RemoteBranch { remote, local })
 }
 

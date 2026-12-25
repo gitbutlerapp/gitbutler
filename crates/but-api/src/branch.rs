@@ -1232,7 +1232,7 @@ pub fn branch_rename_with_perm(
 /// symbolically at `branch`. The branch is either an existing full local branch
 /// name under `refs/heads/`, or a remote-tracking branch under `refs/remotes/`,
 /// in which case its local tracking branch is checked out, created at the
-/// remote-tracking commit first if it doesn't exist yet.
+/// remote-tracking commit if it doesn't exist yet.
 #[but_api(try_from = json::BranchCheckoutResult)]
 #[instrument(err(Debug))]
 pub fn branch_checkout(
@@ -1272,27 +1272,41 @@ pub fn branch_checkout_with_perm(
 /// See [`branch_checkout()`] for the accepted branch names.
 pub fn branch_checkout_with_perm_only(
     ctx: &mut but_ctx::Context,
-    reference_name: gix::refs::FullName,
+    branch: gix::refs::FullName,
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<BranchCheckoutResult> {
     {
         let repo = ctx.repo.get()?;
-        let reference_name = match reference_name.category() {
-            Some(gix::refs::Category::LocalBranch) => reference_name,
+        let reference_name = match branch.category() {
+            Some(gix::refs::Category::LocalBranch) => branch.clone(),
             Some(gix::refs::Category::RemoteBranch) => {
-                but_workspace::branch::local_tracking_branch(&repo, reference_name.as_ref())?
+                but_workspace::branch::local_tracking_branch_name(&repo, branch.as_ref())?
             }
             _ => bail!(
                 "Can only check out local branches under refs/heads or remote-tracking branches under refs/remotes, got '{}'",
-                reference_name.as_bstr()
+                branch.as_bstr()
             ),
+        };
+        let is_new =
+            reference_name != branch && repo.try_find_reference(&reference_name)?.is_none();
+        // Prepared before any file changes, in case the configuration is locked.
+        let tracking_config = if is_new {
+            but_core::branch::refuse_colliding_refname(&repo, reference_name.as_ref(), None)?;
+            let (config, _) = but_workspace::branch::setup_local_tracking_configuration(
+                &repo,
+                reference_name.as_ref(),
+                branch.as_ref(),
+            )?;
+            Some(config)
+        } else {
+            None
         };
         let current_head = repo
             .head_id()
             .context("Cannot check out a branch while HEAD is unborn")?
             .detach();
         let mut reference = repo
-            .find_reference(reference_name.as_ref())
+            .find_reference(if is_new { &branch } else { &reference_name })
             .with_context(|| format!("Could not find ref '{}'", reference_name.as_bstr()))?;
         let target = reference
             .peel_to_id()
@@ -1319,6 +1333,17 @@ pub fn branch_checkout_with_perm_only(
                 reference_name.as_bstr()
             )
         })?;
+        // Like Git, only now, so that a refused checkout leaves no new branch behind.
+        if let Some(config) = tracking_config {
+            // At `target`, as a fetch can have moved the remote's branch since.
+            repo.reference(
+                reference_name.as_ref(),
+                target,
+                gix::refs::transaction::PreviousValue::MustNotExist,
+                format!("GitButler creates local tracking for {}", branch.as_bstr()),
+            )?;
+            config.commit()?;
+        }
         update_head_reference(
             &repo,
             gix::refs::Target::Symbolic(reference_name.clone()),

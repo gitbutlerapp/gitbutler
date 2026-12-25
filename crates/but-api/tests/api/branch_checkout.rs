@@ -56,6 +56,47 @@ fn checkout_remote_ref_creates_local_tracking_branch() -> anyhow::Result<()> {
 }
 
 #[test]
+fn refused_checkout_of_remote_ref_creates_no_local_branch() -> anyhow::Result<()> {
+    let (repo, tmp) = repo_with_feature_branch()?;
+    git_at_dir(tmp.path())
+        .args([
+            "update-ref",
+            "refs/remotes/origin/topic",
+            "refs/heads/feature",
+        ])
+        .run();
+    let file = tmp.path().join("file.txt");
+    std::fs::write(&file, "uncommitted\n")?;
+    let mut ctx = but_ctx::Context::from_repo_for_testing(repo)?.with_memory_app_cache();
+    let branch = gix::refs::FullName::try_from("refs/remotes/origin/topic")?;
+
+    but_api::branch::branch_checkout(&mut ctx, branch.clone())
+        .expect_err("the checkout would overwrite uncommitted changes");
+    assert!(
+        (ctx.repo.get()?.try_find_reference("refs/heads/topic")?).is_none(),
+        "the branch is only created once its files are checked out"
+    );
+
+    std::fs::write(&file, "two\n")?;
+    let lock = tmp.path().join(".git/config.lock");
+    std::fs::write(&lock, "")?;
+    but_api::branch::branch_checkout(&mut ctx, branch.clone())
+        .expect_err("the branch's tracking configuration can't be written");
+    assert_eq!(
+        std::fs::read_to_string(&file)?,
+        "two\n",
+        "no file changes when the branch can't be created"
+    );
+
+    std::fs::remove_file(lock)?;
+    but_api::branch::branch_checkout(&mut ctx, branch)?;
+    let head_name = ctx.repo.get()?.head_name()?;
+    assert_eq!(head_name.expect("HEAD is symbolic"), "refs/heads/topic");
+
+    Ok(())
+}
+
+#[test]
 fn checkout_remote_ref_switches_to_existing_local_tracking_branch() -> anyhow::Result<()> {
     let (repo, _tmp) = repo_with_feature_branch()?;
     let main_commit_id = repo.rev_parse_single("refs/heads/main")?.detach();
