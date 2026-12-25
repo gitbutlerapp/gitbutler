@@ -362,10 +362,9 @@ fn remote_branch_short_name_requires_disambiguation_across_multiple_remotes() {
         .assert()
         .failure()
         .stderr_eq(str![[r#"
-Error: Failed to apply branch
+Error: Several remotes have a branch 'remote-feature': origin/remote-feature, upstream/remote-feature
 
-Caused by:
-    The ref partially named "remote-feature" could not be found[..]
+Hint: Include the remote's name, such as 'origin/remote-feature'
 
 "#]])
         .stdout_eq(str![""]);
@@ -431,39 +430,23 @@ fn concurrent_apply_of_independent_branches_succeeds() {
 #[test]
 fn nonexistent_branch() {
     let env = Sandbox::open_or_init_scenario_with_target_and_default_settings("one-stack");
+    env.invoke_git("tag a-tag");
 
-    // Try to apply a branch that doesn't exist
-    env.but("apply nonexistent-branch")
-        .assert()
-        .failure()
-        .stderr_eq(str![[r#"
-Error: Failed to apply branch
+    // The last two are no branch names: one is a tag's, and no reference can have the other.
+    for name in ["nonexistent-branch", "a-tag", "a..b"] {
+        env.but("apply --json")
+            .arg(name)
+            .allow_json()
+            .assert()
+            .failure()
+            .stdout_eq(str![])
+            .stderr_eq(format!(
+                "Error: Could not find branch: '{name}'
 
-Caused by:
-    The ref partially named "nonexistent-branch" could not be found[..]
-
-"#]])
-        .stdout_eq(str![""]);
-}
-
-#[test]
-fn nonexistent_branch_with_json() {
-    let env = Sandbox::open_or_init_scenario_with_target_and_default_settings("one-stack");
-
-    // Try to apply a branch that doesn't exist with JSON output
-    env.but("apply --json nonexistent-branch")
-        .allow_json()
-        .assert()
-        .failure()
-        .stderr_eq(str![[r#"
-Error: Failed to apply branch
-
-Caused by:
-    The ref partially named "nonexistent-branch" could not be found[..]
-
-"#]]);
-    // Note: Currently the apply function doesn't output anything with JSON when branch not found
-    // This might be improved to output an error in JSON format
+Hint: Run `but branch list` to see the branches, or `but pull --check` first to fetch new ones from the remote
+"
+            ));
+    }
 }
 
 #[test]

@@ -4,7 +4,9 @@
 
 use crate::args::atoms::CliIdArg;
 
-/// Switch to a local branch or the GitButler workspace.
+/// Switch to a branch or the GitButler workspace.
+///
+/// Switching to a branch that only a remote has creates a local branch that tracks it.
 ///
 /// Runs Git's `post-checkout` hooks after a successful switch. Hook failure
 /// reports an error but leaves the checkout in place.

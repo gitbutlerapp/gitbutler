@@ -10,7 +10,7 @@ use nonempty::NonEmpty;
 use ratatui::prelude::{Line, Span, Style, Text};
 
 use crate::{
-    CliId,
+    CliId, CliResultExt as _,
     args::atoms::BranchArg,
     command::legacy::{
         apply::{self, ApplyOperation, ApplyOutcome},
@@ -418,7 +418,9 @@ impl App {
         let picker = FuzzyPicker::new(items, self.theme, |item, ctx, messages| {
             let branch = {
                 let repo = ctx.repo.get()?;
-                BranchArg(item.name.clone()).resolve_legacy_top_level_apply_branch_name(&repo)?
+                BranchArg(item.name.clone())
+                    .resolve_local_or_remote_branch(&repo)
+                    .into_internal_error()?
             };
 
             let mut guard = ctx.exclusive_worktree_access();

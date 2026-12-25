@@ -120,6 +120,8 @@ fn switches_to_existing_branch_by_full_ref() {
     env.setup_metadata(&["A"]);
 
     assert_workspace_status(&env);
+    // A slip like `git branch refs/heads/A` makes such a branch, which must not be taken for `A`.
+    env.invoke_git("update-ref refs/heads/refs/heads/A main");
 
     env.but("switch refs/heads/A")
         .assert()
@@ -354,18 +356,134 @@ For more information, try '--help'.
 }
 
 #[test]
-fn rejects_remote_branch() {
+fn switches_to_a_branch_only_a_remote_has() {
+    // Git allows this name, and unlike `origin/HEAD` it's a branch.
+    for name in ["feature/HEAD", "origin/feature/HEAD"] {
+        let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+        env.setup_metadata(&["A"]);
+        env.invoke_git("update-ref refs/remotes/origin/feature/HEAD A");
+        // A tag doesn't hide the branch.
+        env.invoke_git(&format!("tag {name} main"));
+
+        env.but(format!("switch {name}"))
+            .assert()
+            .success()
+            .stderr_eq(str![])
+            .stdout_eq(str![[r#"
+Switched to branch 'feature/HEAD'
+
+"#]]);
+
+        assert_eq!(
+            env.invoke_git("rev-parse --symbolic-full-name HEAD @{upstream}"),
+            "refs/heads/feature/HEAD\nrefs/remotes/origin/feature/HEAD",
+            "`{name}` creates a local branch that tracks the remote's"
+        );
+    }
+}
+
+#[test]
+fn local_branch_goes_before_cli_id_and_that_before_a_remote_branch() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
     env.setup_metadata(&["A"]);
+    assert_workspace_status(&env);
+    env.invoke_git("update-ref refs/remotes/origin/g0 main");
 
-    env.but("switch origin/main")
+    env.but("switch g0").assert().success();
+    assert_eq!(env.invoke_git("symbolic-ref HEAD"), "refs/heads/A");
+
+    env.invoke_git("branch g0 main");
+    env.but("switch g0").assert().success();
+    assert_eq!(env.invoke_git("symbolic-ref HEAD"), "refs/heads/g0");
+}
+
+#[test]
+fn a_branch_of_several_remotes_needs_the_remote_name() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+    env.invoke_git("remote add upstream .");
+    env.invoke_git("update-ref refs/remotes/origin/remote-feature main");
+    env.invoke_git("update-ref refs/remotes/upstream/remote-feature A");
+
+    env.but("switch remote-feature")
         .assert()
         .failure()
         .stdout_eq(str![])
         .stderr_eq(str![[r#"
-Error: Can only use local branches, got 'origin/main'
+Error: Several remotes have a branch 'remote-feature': origin/remote-feature, upstream/remote-feature
+
+Hint: Include the remote's name, such as 'origin/remote-feature'
 
 "#]]);
+
+    env.but("switch upstream/remote-feature").assert().success();
+    assert_eq!(
+        env.invoke_git("rev-parse --symbolic-full-name HEAD @{upstream}"),
+        "refs/heads/remote-feature\nrefs/remotes/upstream/remote-feature"
+    );
+
+    // The local branch now has the commits of `upstream`.
+    env.but("switch origin/remote-feature")
+        .assert()
+        .failure()
+        .stdout_eq(str![])
+        .stderr_eq(str![[r#"
+Error: A local branch 'remote-feature' already exists
+
+Hint: Run `but switch remote-feature` to switch to it
+
+"#]]);
+}
+
+#[test]
+fn rejects_names_it_cannot_switch_to() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+    env.invoke_git("config --add remote.origin.fetch +refs/pull/*/head:refs/remotes/pr/*");
+    env.invoke_git("update-ref refs/remotes/pr/7 A");
+    env.invoke_git("update-ref refs/remotes/origin/A/nested A");
+    env.invoke_git("update-ref refs/remotes/origin/gitbutler/workspace A");
+    env.invoke_bash("echo no reference > .git/COMMIT_EDITMSG");
+    let before = env.invoke_git("for-each-ref");
+
+    let not_found = "\nHint: Run `but branch list` to see the branches, or `but pull --check` first to fetch new ones from the remote\n";
+    for (name, error, hint) in [
+        (
+            "origin/nope",
+            "Could not find branch: 'origin/nope'",
+            not_found,
+        ),
+        // Each remote has a reference of this name.
+        ("HEAD", "Could not find branch: 'HEAD'", not_found),
+        // Git takes an all-caps name for a file in `.git`.
+        (
+            "COMMIT_EDITMSG",
+            "Could not find branch: 'COMMIT_EDITMSG'",
+            not_found,
+        ),
+        (
+            "pr/7",
+            "Cannot create a local branch for 'pr/7'",
+            "\nHint: Run `but worktree new <branch> -A refs/remotes/pr/7` to start a branch from it\n",
+        ),
+        (
+            "origin/gitbutler/workspace",
+            "The branch name 'gitbutler/workspace' is reserved",
+            "\nHint: Run `but switch --workspace` to switch to your workspace\n",
+        ),
+        (
+            "A/nested",
+            "Branch name 'A/nested' collides with existing branch 'A'",
+            "",
+        ),
+    ] {
+        env.but(format!("switch {name}"))
+            .assert()
+            .failure()
+            .stdout_eq(str![])
+            .stderr_eq(format!("Error: {error}\n{hint}"));
+    }
+    assert_eq!(env.invoke_git("for-each-ref"), before);
 }
 
 #[test]
@@ -385,7 +503,7 @@ fn rejects_non_branch_cli_id() {
         .stderr_eq(str![[r#"
 Error: Could not find branch: 'tpm'
 
-Hint: Run `but status` for applicable targets.
+Hint: Run `but branch list` to see the branches, or `but pull --check` first to fetch new ones from the remote
 
 "#]]);
 }
