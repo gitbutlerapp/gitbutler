@@ -20,7 +20,8 @@ pub fn is_well_known_workspace_ref(ref_name: &gix::refs::FullNameRef) -> bool {
 }
 
 fn edit_mode_metadata_path(ctx: &Context) -> PathBuf {
-    ctx.project_data_dir().join("edit_mode_metadata.toml")
+    ctx.project_data_dir
+        .join(but_project_handle::EDIT_MODE_FILE)
 }
 
 #[doc(hidden)]

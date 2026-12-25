@@ -140,6 +140,38 @@ fn immediate() -> anyhow::Result<()> {
 }
 
 #[test]
+fn branch_order_savepoints_follow_the_outer_transaction() -> anyhow::Result<()> {
+    let (mut db, mut other, _tmp) = two_handles_same_db()?;
+    let order = db.branch_order_mut()?;
+    let empty = order.to_ref().get_snapshot()?;
+    assert!(
+        other.immediate_transaction_nonblocking()?.is_some(),
+        "reading through a standalone savepoint does not reserve the writer"
+    );
+    drop(order);
+
+    let mut tx = db.immediate_transaction()?;
+    let order = tx.branch_order_mut()?;
+    assert!(
+        other.immediate_transaction_nonblocking()?.is_none(),
+        "the outer transaction reserves the writer before reading the chain"
+    );
+    order.set_order(&["refs/heads/A".into()])?;
+    assert_ne!(
+        tx.branch_order().get_snapshot()?,
+        empty,
+        "the outer transaction sees the new order"
+    );
+    drop(tx);
+    assert_eq!(
+        other.branch_order().get_snapshot()?,
+        empty,
+        "releasing a nested savepoint must not commit its outer transaction"
+    );
+    Ok(())
+}
+
+#[test]
 fn deferred_savepoint_write_after_concurrent_commit_returns_busy_snapshot() -> anyhow::Result<()> {
     let (mut db1, mut db2, _tmp) = two_handles_same_db()?;
 

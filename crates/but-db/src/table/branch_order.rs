@@ -215,12 +215,15 @@ impl BranchOrderHandleMut<'_> {
         sp.commit()
     }
 
-    /// Replace the persisted chain containing `branches` with `branches` in tip-to-base order.
-    pub fn set_order(self, branches: &[String]) -> rusqlite::Result<()> {
+    /// Replace the persisted chain with `branches` in tip-to-base order, returning whether it changed.
+    ///
+    /// With concurrent writers, use [`DbHandle::immediate_transaction`] so another commit
+    /// can't invalidate the snapshot between reading the chain and writing its replacement.
+    pub fn set_order(self, branches: &[String]) -> rusqlite::Result<bool> {
         let sp = self.sp;
         if branches.is_empty() {
             sp.commit()?;
-            return Ok(());
+            return Ok(false);
         }
 
         let mut seen = BTreeSet::new();
@@ -235,6 +238,10 @@ impl BranchOrderHandleMut<'_> {
         for branch in branches {
             refs_to_replace.insert(branch.as_str().to_owned());
             if let Some(order) = order.order_for_reference(branch)? {
+                if order == branches {
+                    sp.commit()?;
+                    return Ok(false);
+                }
                 refs_to_replace.extend(order);
             }
         }
@@ -255,62 +262,70 @@ impl BranchOrderHandleMut<'_> {
         }
         drop(insert);
 
-        sp.commit()
+        sp.commit()?;
+        Ok(true)
     }
 
-    /// Remove `ref_name` from its chain, connecting its child directly to its parent if needed.
-    pub fn remove_reference(self, ref_name: &str) -> rusqlite::Result<()> {
-        let sp = self.sp;
-        remove_reference_in_savepoint(&sp, ref_name)?;
-        sp.commit()
+    /// Remove `ref_name`, splicing its chain if needed. Return whether the order changed.
+    pub fn remove_reference(self, ref_name: &str) -> rusqlite::Result<bool> {
+        let changed = remove_reference(&self.sp, ref_name)?;
+        self.sp.commit()?;
+        Ok(changed)
     }
 
-    pub fn remove_missing_references(self, existing_ref_names: &[String]) -> rusqlite::Result<()> {
-        let sp = self.sp;
+    /// Return whether pruning missing references changed any chain.
+    ///
+    /// With concurrent writers, use [`DbHandle::immediate_transaction`] to keep the
+    /// snapshot valid between listing references and pruning them.
+    pub fn remove_missing_references(
+        self,
+        existing_ref_names: &[String],
+    ) -> rusqlite::Result<bool> {
+        let order = self.to_ref();
         let existing = existing_ref_names
             .iter()
             .map(String::as_str)
             .collect::<BTreeSet<_>>();
-        let refs = BranchOrderHandle { conn: &sp }.all_references()?;
-        for ref_name in refs {
+        let mut changed = false;
+        for ref_name in order.all_references()? {
             if !existing.contains(ref_name.as_str()) {
-                remove_reference_in_savepoint(&sp, &ref_name)?;
+                changed |= remove_reference(order.conn, &ref_name)?;
             }
         }
-        sp.commit()
+        self.sp.commit()?;
+        Ok(changed)
     }
 }
 
-fn remove_reference_in_savepoint(
-    sp: &rusqlite::Savepoint<'_>,
-    ref_name: &str,
-) -> rusqlite::Result<()> {
-    let parent = BranchOrderHandle { conn: sp }.parent_of(ref_name)?;
-    let child = BranchOrderHandle { conn: sp }.child_of(ref_name)?;
-
-    sp.execute(
-        "DELETE FROM branch_order WHERE branch_ref_name = ?1",
-        [ref_name],
-    )?;
-    if let Some(child) = child.as_ref() {
-        sp.execute(
-            "UPDATE branch_order SET parent_ref_name = ?1 WHERE branch_ref_name = ?2",
-            rusqlite::params![parent, child],
-        )?;
-    }
-    let singleton = match (parent.as_deref(), child.as_deref()) {
+fn remove_reference(conn: &rusqlite::Connection, ref_name: &str) -> rusqlite::Result<bool> {
+    let deleted = conn
+        .query_row(
+            "DELETE FROM branch_order WHERE branch_ref_name = ?1 RETURNING parent_ref_name",
+            [ref_name],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?;
+    let parent = deleted.as_ref().and_then(Option::as_deref);
+    // A parent may be referenced by a child without having a row of its own.
+    let child = conn
+        .query_row(
+            "UPDATE branch_order SET parent_ref_name = ?1 WHERE parent_ref_name = ?2
+             RETURNING branch_ref_name",
+            (parent, ref_name),
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    let singleton = match (parent, child.as_deref()) {
         (Some(parent), None) => Some(parent),
         (None, Some(child)) => Some(child),
         _ => None,
     };
     if let Some(singleton) = singleton {
-        let order = BranchOrderHandle { conn: sp };
-        if order.parent_of(singleton)?.is_none() && order.child_of(singleton)?.is_none() {
-            sp.execute(
-                "DELETE FROM branch_order WHERE branch_ref_name = ?1",
-                [singleton],
-            )?;
-        }
+        conn.execute(
+            "DELETE FROM branch_order WHERE branch_ref_name = ?1 AND parent_ref_name IS NULL
+             AND NOT EXISTS (SELECT 1 FROM branch_order WHERE parent_ref_name = ?1)",
+            [singleton],
+        )?;
     }
-    Ok(())
+    Ok(deleted.is_some() || child.is_some())
 }

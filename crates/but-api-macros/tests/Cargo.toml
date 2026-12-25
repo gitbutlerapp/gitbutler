@@ -18,7 +18,6 @@ tauri = ["dep:tauri", "legacy"]
 but-api-macros = { path = ".." }
 but-error.workspace = true
 but-ctx.workspace = true
-but-project-handle.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -33,4 +32,4 @@ trybuild = "1.0.114"
 workspace = true
 
 [package.metadata.cargo-machete]
-ignored = ["futures", "tauri", "but-error", "but-project-handle"]
+ignored = ["futures", "tauri", "but-error"]

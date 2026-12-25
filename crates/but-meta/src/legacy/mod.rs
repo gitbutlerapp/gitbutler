@@ -18,6 +18,7 @@ use but_core::{
         ValueInfo, Workspace, WorkspaceCommitRelation, WorkspaceStack, WorkspaceStackBranch,
     },
 };
+use but_project_handle::ProjectSignal;
 use gix::refs::{FullName, FullNameRef};
 use itertools::Itertools;
 
@@ -746,14 +747,20 @@ impl RefMetadata for BranchOrderMetadata {
 
     fn set_workspace(&mut self, value: &Self::Handle<Workspace>) -> anyhow::Result<()> {
         self.legacy.set_workspace(value)?;
-        if !self.read_only {
+        if !self.read_only && !value.stacks.is_empty() {
+            let db = self
+                .db
+                .as_mut()
+                .context("BUG: writable branch-order metadata should have a database handle")?;
+            let mut tx = db.immediate_transaction()?;
+            let mut changed = false;
             for stack in &value.stacks {
-                let order = stack
-                    .branches
-                    .iter()
-                    .map(|branch| branch.ref_name.clone())
-                    .collect::<Vec<_>>();
-                self.set_branch_stack_order(&order)?;
+                let order = branch_names(stack.branches.iter().map(|branch| &branch.ref_name))?;
+                changed |= tx.branch_order_mut()?.set_order(&order)?;
+            }
+            tx.commit()?;
+            if changed {
+                ProjectSignal::Workspace.write(self.legacy.path());
             }
         }
         Ok(())
@@ -788,11 +795,13 @@ impl RefMetadata for BranchOrderMetadata {
             .db
             .as_mut()
             .context("BUG: writable branch-order metadata should have a database handle")?;
-        let branches = branches
-            .iter()
-            .map(|branch| branch.as_bstr().to_str().map(ToOwned::to_owned))
-            .collect::<Result<Vec<_>, _>>()?;
-        db.branch_order_mut()?.set_order(&branches)?;
+        let branches = branch_names(branches.iter())?;
+        let mut tx = db.immediate_transaction()?;
+        let changed = tx.branch_order_mut()?.set_order(&branches)?;
+        tx.commit()?;
+        if changed {
+            ProjectSignal::Workspace.write(self.legacy.path());
+        }
         Ok(())
     }
 
@@ -810,26 +819,38 @@ impl RefMetadata for BranchOrderMetadata {
         let Some(db) = self.db.as_mut() else {
             return Ok(());
         };
-        let existing_ref_names = existing_ref_names
-            .iter()
-            .map(|ref_name| ref_name.as_bstr().to_str().map(ToOwned::to_owned))
-            .collect::<Result<Vec<_>, _>>()?;
-        db.branch_order_mut()?
+        let existing_ref_names = branch_names(existing_ref_names.iter())?;
+        let mut tx = db.immediate_transaction()?;
+        let changed = tx
+            .branch_order_mut()?
             .remove_missing_references(&existing_ref_names)?;
+        tx.commit()?;
+        if changed {
+            ProjectSignal::Workspace.write(self.legacy.path());
+        }
         Ok(())
     }
 
     fn remove(&mut self, ref_name: &FullNameRef) -> anyhow::Result<bool> {
-        let removed_branch_order =
-            !self.read_only && self.db.is_some() && self.branch_stack_order(ref_name)?.is_some();
+        let mut removed_branch_order = false;
         if !self.read_only
             && let Some(db) = self.db.as_mut()
         {
-            db.branch_order_mut()?
+            removed_branch_order = db
+                .branch_order_mut()?
                 .remove_reference(ref_name.as_bstr().to_str()?)?;
+            if removed_branch_order {
+                ProjectSignal::Workspace.write(self.legacy.path());
+            }
         }
         Ok(self.legacy.remove(ref_name)? || removed_branch_order)
     }
+}
+
+fn branch_names<'a>(branches: impl Iterator<Item = &'a FullName>) -> anyhow::Result<Vec<String>> {
+    branches
+        .map(|branch| Ok(branch.as_bstr().to_str()?.to_owned()))
+        .collect()
 }
 
 impl VirtualBranchesMetadata {

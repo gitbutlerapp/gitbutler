@@ -38,6 +38,31 @@ fn upsert_and_get() -> anyhow::Result<()> {
 }
 
 #[test]
+fn set_archived_reports_only_changes_to_the_effective_state() -> anyhow::Result<()> {
+    let mut db = in_memory_db();
+    let mut meta = db.worktree_meta_mut();
+    let name = b"wt";
+    assert!(
+        !meta.set_archived(name, false)?,
+        "a worktree without a row is already active"
+    );
+    assert!(
+        meta.set_archived(name, true)?,
+        "first archive inserts a row"
+    );
+    assert!(!meta.set_archived(name, true)?, "already archived");
+    assert!(meta.set_archived(name, false)?, "unarchive changes the row");
+    assert_eq!(
+        meta.to_ref().get(name)?.map(|row| row.archived),
+        Some(false),
+        "unarchiving retains the explicit active state"
+    );
+    assert!(!meta.set_archived(name, false)?, "already active");
+    assert!(meta.set_archived(name, true)?, "re-archive updates the row");
+    Ok(())
+}
+
+#[test]
 fn delete() -> anyhow::Result<()> {
     let mut db = in_memory_db();
     db.worktree_meta_mut().upsert(WorktreeMeta {

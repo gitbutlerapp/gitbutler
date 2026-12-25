@@ -1011,7 +1011,7 @@ pub fn branch_create_with_perm(
 /// worktree access from `ctx` and records an oplog snapshot on success. For
 /// lower-level implementation details, see
 /// [`but_workspace::branch::name_segment()`].
-#[but_api(try_from = json::BranchCreateResult, refreshes)]
+#[but_api(try_from = json::BranchCreateResult)]
 #[instrument(err(Debug))]
 pub fn branch_name_segment(
     ctx: &mut but_ctx::Context,
@@ -1067,7 +1067,7 @@ pub fn branch_name_segment_with_perm(
 /// workspace with one lane checks out that lane, or with none the local target
 /// branch, and deletes the workspace reference. See
 /// [`but_transaction::Transaction::remove_reference()`].
-#[but_api(try_from = json::BranchRemoveResult, refreshes)]
+#[but_api(try_from = json::BranchRemoveResult)]
 #[instrument(err(Debug))]
 pub fn branch_remove(
     ctx: &mut but_ctx::Context,
@@ -1113,7 +1113,7 @@ pub fn branch_remove_with_perm(
 /// an oplog snapshot on success, and returns the post-operation workspace view.
 /// It requires no stack id and works in both managed and ad-hoc/single-branch
 /// workspaces.
-#[but_api(try_from = json::BranchRenameResult, refreshes)]
+#[but_api(try_from = json::BranchRenameResult)]
 #[instrument(err(Debug))]
 pub fn branch_rename(
     ctx: &mut but_ctx::Context,

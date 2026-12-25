@@ -217,7 +217,7 @@ pub fn list_comments(
     store: &CommentStore,
     context_lines: u32,
     now_ms: i64,
-) -> anyhow::Result<Listing> {
+) -> anyhow::Result<Vec<DiffComment>> {
     let all = store.read();
     let purge_cutoff_ms = now_ms - PURGE_ARCHIVED_AFTER_MS;
     let purge_needed = all.iter().any(|comment| {
@@ -271,7 +271,7 @@ pub fn list_comments(
             Outcome::Keep { drifted, .. } => *drifted,
             Outcome::Archive { .. } => true,
         });
-    let mut persisted_changes = false;
+
     let mut result = Vec::new();
     if needs_write {
         // Mutations are applied to the freshly re-read state inside the lock, field by field,
@@ -306,11 +306,8 @@ pub fn list_comments(
             comments.retain(|c| c.archived_at_ms.is_none_or(|at| at >= purge_cutoff_ms));
             Ok(())
         });
-        match persisted {
-            Ok(()) => persisted_changes = true,
-            Err(err) => {
-                tracing::warn!(%err, "could not persist re-anchored comments; returning them anyway");
-            }
+        if let Err(err) = persisted {
+            tracing::warn!(%err, "could not persist re-anchored comments; returning them anyway");
         }
     }
     for outcome in outcomes {
@@ -318,19 +315,7 @@ pub fn list_comments(
             result.push(comment);
         }
     }
-    Ok(Listing {
-        comments: result,
-        persisted_changes,
-    })
-}
-
-pub struct Listing {
-    /// The re-anchored, unarchived comments.
-    pub comments: Vec<DiffComment>,
-    /// Whether the listing wrote to the store (persisted drift, auto-archived comments, or
-    /// purged old archived rows). Callers that bridge processes can use this to notify other
-    /// consumers of the store.
-    pub persisted_changes: bool,
+    Ok(result)
 }
 
 /// Archive the comment with the given `id`, hiding it from all future listings.
