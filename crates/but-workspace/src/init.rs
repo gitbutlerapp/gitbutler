@@ -185,7 +185,9 @@ pub fn resolve_target_commit(
 /// changing metadata.
 /// Re-setting the same target preserves its stored cutoff. Without a stored cutoff, initialization
 /// uses the configured upstream tip, or the local tip if no upstream is configured. An unavailable
-/// upstream is an error, not a reason to use local history instead.
+/// upstream is an error, not a reason to use local history instead. The exception is a remote
+/// without branches, as in a clone of an empty repository: the cutoff is then the target's first
+/// commit.
 /// Changing targets retains the old cutoff if reachable from the new local target, otherwise it
 /// uses the merge-base with `HEAD`. A target that starts tracking an upstream here changes to the
 /// upstream's tip in the same way, so a cutoff past it, left by pulls onto a target that tracked
@@ -254,7 +256,14 @@ pub fn set_target_ref_and_init_project(
         }
         None => {
             merge_base_with_target(repo, head, target_head)?;
-            updated.resolve_target_commit(repo)?
+            if updated.target_commit_id.is_none()
+                && let Some(upstream) = updated.remote_target_ref(repo)?
+                && remote_is_empty(repo, upstream.as_ref())?
+            {
+                first_commit(repo, target_head)?
+            } else {
+                updated.resolve_target_commit(repo)?
+            }
         }
     };
 
@@ -286,6 +295,26 @@ pub fn set_target_ref_and_init_project(
     updated.target_commit_id = Some(target_sha);
     updated.persist(repo)?;
     Ok(())
+}
+
+/// Whether the remote that the remote-tracking branch `name` is of has no branches here, as before
+/// the first push to a new repository.
+pub fn remote_is_empty(repo: &gix::Repository, name: &gix::refs::FullNameRef) -> Result<bool> {
+    let Some((remote, _)) =
+        but_core::extract_remote_name_and_short_name(name, &repo.remote_names())
+    else {
+        return Ok(false);
+    };
+    Ok(repo
+        .references()?
+        .prefixed(format!("refs/remotes/{remote}/").as_str())?
+        .all(|branch| branch.is_ok_and(|branch| branch.name().as_bstr().ends_with(b"/HEAD"))))
+}
+
+/// The commit that the first-parent history of `tip` starts with.
+fn first_commit(repo: &gix::Repository, tip: gix::ObjectId) -> Result<gix::ObjectId> {
+    let first = repo.rev_walk([tip]).first_parent_only().all()?.last();
+    Ok(first.context("BUG: history includes its tip")??.id)
 }
 
 /// The upstream to make `target_ref` track if it tracks nothing: the branch named as it on the
@@ -427,9 +456,8 @@ pub fn publish_first_commit(
             && let Some(upstream) = project_meta.remote_target_ref(repo)?
             && repo.try_find_reference(upstream.as_ref())?.is_none()
         {
-            // Empty clones already configure an upstream, but its ref won't exist
-            // until the first push. Use this root commit as the explicit cutoff
-            // without removing upstream configuration or fabricating a remote ref.
+            // The upstream doesn't exist until the first push. Setting the target accepts that only
+            // while the remote is empty, so store the cutoff here for one with other branches.
             project_meta.target_commit_id = Some(commit);
             project_meta.persist(repo)?;
         }

@@ -3020,6 +3020,41 @@ To undo this operation:
 }
 
 #[test]
+fn pull_without_the_target_on_the_remote_names_the_next_command() {
+    let env = Sandbox::empty();
+    env.invoke_bash(
+        "git init --bare --initial-branch=main remote.git\n\
+         git clone remote.git repo\n\
+         git -C repo commit --allow-empty -m first",
+    );
+
+    for command in ["pull", "pull --check", "pull --json"] {
+        env.but(format!("-C repo {command}"))
+            .assert()
+            .failure()
+            .stdout_eq(str![""])
+            .stderr_eq(str![[r#"
+Error: There is nothing to pull, as 'origin/main' doesn't exist.
+
+Hint: Run `but push` to publish your commits
+
+"#]]);
+    }
+
+    // With other branches there, the remote may have renamed the target.
+    env.invoke_git("-C repo push origin main:other");
+    env.but("-C repo pull")
+        .assert()
+        .failure()
+        .stderr_eq(str![[r#"
+Error: There is nothing to pull, as 'origin/main' doesn't exist.
+
+Hint: Run `but config target <remote>/<branch>` to choose a branch that the remote has, or `but push main` to publish 'main'
+
+"#]]);
+}
+
+#[test]
 fn pull_puts_local_commits_on_an_unrelated_upstream() {
     // Someone else was first to push to the empty repository this is a clone of.
     let on_main = clone_of_empty_repo_with_commit();

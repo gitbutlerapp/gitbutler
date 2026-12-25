@@ -482,7 +482,7 @@ fn target(
     let Some(tip) = ref_tip(&repo, source.as_ref()) else {
         // Its upstream went, as when the remote deleted or renamed it, unless the remote has
         // no branches at all, as a repository just made on a forge before its first push.
-        let lost = remote_has_branches(&repo, source.as_ref());
+        let lost = !but_workspace::init::remote_is_empty(&repo, source.as_ref())?;
         return Ok((None, lost.then(|| source.shorten().to_string())));
     };
     let target_commit = meta.resolve_target_commit(&repo)?;
@@ -722,25 +722,6 @@ pub(crate) fn target_source(
                 .to_owned(),
         ),
     }
-}
-
-/// Whether the remote that remote-tracking branch `name` is of has any branches here.
-fn remote_has_branches(repo: &gix::Repository, name: &gix::refs::FullNameRef) -> bool {
-    let Some((remote, _)) =
-        but_core::extract_remote_name_and_short_name(name, &repo.remote_names())
-    else {
-        return false;
-    };
-    let Ok(refs) = repo.references() else {
-        return false;
-    };
-    let prefix = format!("refs/remotes/{remote}/");
-    (refs
-        .prefixed(prefix.as_str())
-        .into_iter()
-        .flatten()
-        .flatten())
-    .any(|branch| !branch.name().as_bstr().ends_with(b"/HEAD"))
 }
 
 pub(crate) fn ref_tip(

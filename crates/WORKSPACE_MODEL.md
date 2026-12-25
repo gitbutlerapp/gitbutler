@@ -69,7 +69,7 @@ Select the effective cutoff in this order:
 
 Use `ProjectMeta::resolve_target_commit(&self, repo)` for this.
 
-A missing selected ref or object is an availability problem, not a reason to select a different cutoff. Reads leave an unset stored cutoff unset; initialization can record the effective cutoff. Graph and editor operations must resolve refs against their current graph or overlay.
+A missing selected ref or object is an availability problem, not a reason to select a different cutoff. Initialization makes one exception: while the upstream's remote has no branches, as in a clone of an empty repository, it records the local target's first commit. Reads leave an unset stored cutoff unset; initialization can record the effective cutoff. Graph and editor operations must resolve refs against their current graph or overlay.
 
 Treat target ref and target commit as **frame-of-reference metadata**, not automatically as mutation commands.
 
