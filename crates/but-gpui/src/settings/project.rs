@@ -48,7 +48,7 @@ impl SettingsView {
                     .await;
                 this.update(cx, |this, cx| {
                     this.store
-                        .update(cx, |store, cx| store.reload(&project, cx))
+                        .update(cx, |store, cx| store.preview_project(&project, cx))
                 })
                 .ok();
             }

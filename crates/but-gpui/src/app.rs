@@ -659,7 +659,7 @@ impl AppView {
                     show_cursor_again(window);
                     this.store.update(cx, |store, cx| {
                         store.load_projects(cx);
-                        store.recheck_folders(cx);
+                        store.recover_projects(cx);
                     });
                     crate::keymap::reload(cx);
                 } else {
