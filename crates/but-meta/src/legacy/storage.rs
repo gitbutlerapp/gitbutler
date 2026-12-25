@@ -22,14 +22,25 @@ pub fn read_virtual_branches(storage_dir: &Path) -> anyhow::Result<VirtualBranch
 
 /// Write virtual-branches metadata to the DB.
 pub fn write_virtual_branches(storage_dir: &Path, vb: &VirtualBranches) -> anyhow::Result<()> {
-    let mut db = db_handle_in(storage_dir)?;
-    let mut tx = db.immediate_transaction()?;
+    write_workspace_snapshot(storage_dir, &mut db_handle_in(storage_dir)?, vb, None)
+}
+
+/// Commit the workspace metadata together and notify once. Older oplog snapshots
+/// omit branch order, which leaves the current order intact.
+pub fn write_workspace_snapshot(
+    storage_dir: &Path,
+    db: &mut but_db::DbHandle,
+    vb: &VirtualBranches,
+    branch_order: Option<&but_db::BranchOrderSnapshot>,
+) -> anyhow::Result<()> {
     let snapshot = legacy_to_snapshot(vb)?;
-    persist_snapshot(&mut tx, snapshot)?;
+    let mut tx = db.immediate_transaction()?;
+    tx.virtual_branches_mut()?.replace_snapshot(&snapshot)?;
+    if let Some(order) = branch_order {
+        tx.branch_order_mut()?.replace_snapshot(order)?;
+    }
     tx.commit()?;
-    // The single choke point for metadata writes, so touching the sentinel here surfaces
-    // out-of-process writes.
-    but_project_handle::write_refresh_sentinel(storage_dir);
+    but_project_handle::ProjectSignal::Workspace.write(storage_dir);
     Ok(())
 }
 
@@ -37,14 +48,23 @@ fn read_or_init_vb_storage(
     storage_dir: &Path,
     tx: &mut but_db::Transaction<'_>,
 ) -> anyhow::Result<VirtualBranches> {
-    let snapshot = snapshot_state(storage_dir, tx)?.unwrap_or_default();
+    let snapshot = tx
+        .virtual_branches()
+        .get_snapshot()
+        .with_context(|| {
+            format!(
+                "Failed to read VB snapshot from DB in {}",
+                storage_dir.display()
+            )
+        })?
+        .unwrap_or_default();
     if snapshot.state.initialized {
         return snapshot_to_legacy(&snapshot);
     }
 
     let empty = VirtualBranches::default();
-    let db_snapshot = legacy_to_snapshot(&empty)?;
-    persist_snapshot(tx, db_snapshot)?;
+    tx.virtual_branches_mut()?
+        .replace_snapshot(&legacy_to_snapshot(&empty)?)?;
     Ok(empty)
 }
 
@@ -73,27 +93,6 @@ fn db_handle_in(storage_dir: &Path) -> anyhow::Result<but_db::DbHandle> {
             })
         }
     }
-}
-
-fn snapshot_state(
-    storage_dir: &Path,
-    tx: &but_db::Transaction<'_>,
-) -> anyhow::Result<Option<VirtualBranchesSnapshot>> {
-    tx.virtual_branches().get_snapshot().with_context(|| {
-        format!(
-            "Failed to read VB snapshot from DB in {}",
-            storage_dir.display()
-        )
-    })
-}
-
-/// We own `snapshot` to show it's not supposed to be used afterwards. When that changes, borrow it again.
-fn persist_snapshot(
-    tx: &mut but_db::Transaction<'_>,
-    snapshot: VirtualBranchesSnapshot,
-) -> anyhow::Result<()> {
-    tx.virtual_branches_mut()?.replace_snapshot(&snapshot)?;
-    Ok(())
 }
 
 fn legacy_to_snapshot(vb: &VirtualBranches) -> anyhow::Result<VirtualBranchesSnapshot> {

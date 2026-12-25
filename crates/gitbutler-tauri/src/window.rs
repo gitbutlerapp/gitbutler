@@ -43,9 +43,9 @@ pub(crate) mod state {
                             "headSha": head_sha,
                         }),
                     },
-                    Change::WorkspaceActivity { project_id } => ChangeForFrontend {
+                    Change::WorkspaceActivity { project_id, forge } => ChangeForFrontend {
                         name: format!("project://{project_id}/workspace-activity"),
-                        payload: serde_json::json!({}),
+                        payload: serde_json::json!({ "forge": forge }),
                     },
                     Change::WorktreeChanges {
                         project_id,

@@ -43,6 +43,38 @@ fn empty_snapshot_clears_all_rows() -> anyhow::Result<()> {
 }
 
 #[test]
+fn set_order_reports_only_changes_to_the_complete_chain() -> anyhow::Result<()> {
+    let mut db = in_memory_db();
+    let mut order = refs(["refs/heads/A", "refs/heads/B"]);
+    assert!(
+        !db.branch_order_mut()?.set_order(&[])?,
+        "an empty order is ignored"
+    );
+    assert!(
+        db.branch_order_mut()?.set_order(&order)?,
+        "the chain is new"
+    );
+    assert!(
+        !db.branch_order_mut()?.set_order(&order)?,
+        "the full chain already matches"
+    );
+    order.reverse();
+    assert!(
+        db.branch_order_mut()?.set_order(&order)?,
+        "the same branches in reverse order are a change"
+    );
+    assert!(
+        db.branch_order_mut()?.set_order(&order[..1])?,
+        "a matching prefix still drops the tail"
+    );
+    assert!(
+        !db.branch_order_mut()?.set_order(&order[..1])?,
+        "a persisted singleton is already ordered"
+    );
+    Ok(())
+}
+
+#[test]
 fn adding_branch_above_another_updates_order() -> anyhow::Result<()> {
     let mut db = in_memory_db();
     db.branch_order_mut()?
@@ -154,6 +186,30 @@ fn removing_reference_splices_chain() -> anyhow::Result<()> {
             .order_for_reference("refs/heads/B")?
             .is_none(),
         "the removed branch should no longer have order metadata"
+    );
+    Ok(())
+}
+
+#[test]
+fn removing_a_parent_without_its_own_row_reports_the_changed_child() -> anyhow::Result<()> {
+    let mut db = in_memory_db();
+    let mut snapshot = db.branch_order().get_snapshot()?;
+    snapshot.entries.push(but_db::BranchOrderEntry {
+        branch_ref_name: "refs/heads/A".into(),
+        parent_ref_name: Some("refs/heads/B".into()),
+    });
+    db.branch_order_mut()?.replace_snapshot(&snapshot)?;
+    assert!(
+        db.branch_order_mut()?.remove_reference("refs/heads/B")?,
+        "the child still referenced B even though no row was deleted for B"
+    );
+    assert!(
+        db.branch_order().get_snapshot()?.entries.is_empty(),
+        "the remaining singleton no longer needs order metadata"
+    );
+    assert!(
+        !db.branch_order_mut()?.remove_reference("refs/heads/B")?,
+        "there is no longer a row or child for B"
     );
     Ok(())
 }

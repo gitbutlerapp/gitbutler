@@ -195,11 +195,14 @@
 			}),
 			backend.listen(`project://${projectId}/worktree_changes`, invalidateDiffs),
 			backend.listen(`project://${projectId}/linked_worktree_changes`, invalidateDiffs),
-			// Activity that requires re-reading workspace state — emitted on
-			// remote-ref updates (push, external fetch), on external
-			// writes to `virtual_branches.toml` (e.g. by the `but` CLI)
-			// and when linked worktrees are added or removed.
-			backend.listen(`project://${projectId}/workspace-activity`, async () => {
+			// Ordinary Git and metadata changes only need local reads. A review mutation
+			// in another client warrants a live listing before the next scheduled poll.
+			backend.listen<{ forge: boolean }>(`project://${projectId}/workspace-activity`, async (e) => {
+				if (e.payload?.forge && canListReviews) {
+					void listingService.refresh(projectId).catch((error) => {
+						console.error("Failed to refresh forge listing:", error);
+					});
+				}
 				const { backendApi } = clientState;
 				clientState.dispatch(
 					backendApi.util.invalidateTags([

@@ -362,7 +362,7 @@ fn with_restore_failure(push_err: anyhow::Error, restore_err: &anyhow::Error) ->
 }
 
 /// Push a branch and any parent references that lie within the current workspace projection.
-#[but_api(json::PushResult, refreshes)]
+#[but_api(json::PushResult)]
 #[instrument(err(Debug))]
 pub async fn workspace_branch_and_ancestors_push(
     ctx: ThreadSafeContext,

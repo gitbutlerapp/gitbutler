@@ -111,29 +111,52 @@ fn validate_in_git_storage_path(
 /// Name of the default GitButler storage directory inside the git dir.
 pub const DEFAULT_STORAGE_DIR_NAME: &str = "gitbutler";
 
-/// Name of the refresh sentinel in the project storage directory.
-pub const REFRESH_SENTINEL_FILE: &str = "REFRESH";
+/// Application files observed directly in the project storage directory.
+pub const COMMENTS_FILE: &str = "comments.json";
+/// Metadata for the active edit-mode session.
+pub const EDIT_MODE_FILE: &str = "edit_mode_metadata.toml";
 
-/// Identity written into the refresh sentinel so a process can skip the write
-/// it caused (its own writes are already handled in-process) while still
-/// reacting to others — the `but` CLI, or a second GUI window.
-///
-/// A pid suffices: a recycled one can't be misread as ours, since we only
-/// compare right after the watcher fires on a fresh write.
+/// Changes without a reliably observable local file. SQLite WAL writes need not
+/// produce an event at commit time, and remote mutations need not touch Git at all.
+#[derive(Clone, Copy, Debug)]
+pub enum ProjectSignal {
+    /// Persisted workspace metadata or branch order.
+    Workspace,
+    /// The active set of linked worktrees changed without a Git registration change.
+    Worktrees,
+    /// A review changed on the forge.
+    Forge,
+}
+
+/// Identity written into project signals so a watcher can skip its own writes.
 pub fn process_sentinel_token() -> String {
     std::process::id().to_string()
 }
 
-/// Best-effort write of the refresh sentinel in `storage_dir`, the project's
-/// GitButler storage directory — how out-of-process writes (notably the `but`
-/// CLI) reach the watchers of the apps. Metadata writes and mutations declared
-/// `#[but_api(refreshes)]` call it. Contents are this process's
-/// [`process_sentinel_token`] so it can skip its own write. Errors are logged and
-/// swallowed, never failing the mutation.
-pub fn write_refresh_sentinel(storage_dir: &Path) {
-    let sentinel = storage_dir.join(REFRESH_SENTINEL_FILE);
-    if let Err(err) = std::fs::write(&sentinel, process_sentinel_token()) {
-        tracing::warn!(?sentinel, %err, "failed to touch refresh sentinel");
+impl ProjectSignal {
+    /// File in the configured project storage directory.
+    pub fn file_name(self) -> &'static str {
+        match self {
+            Self::Workspace => "WORKSPACE_CHANGED",
+            Self::Worktrees => "WORKTREES_CHANGED",
+            Self::Forge => "FORGE_CHANGED",
+        }
+    }
+
+    /// Notify watchers after a successful mutation. Never initialize project storage
+    /// or fail a completed operation just to deliver a notification.
+    pub fn write(self, storage_dir: &Path) {
+        let path = storage_dir.join(self.file_name());
+        let mut token = process_sentinel_token();
+        if matches!(self, Self::Forge) {
+            // Recovery and ancestor events can replay the path. Only a new token
+            // should cause another network request, even for the same writer.
+            token.push(':');
+            token.push_str(&uuid::Uuid::new_v4().to_string());
+        }
+        if let Err(err) = std::fs::write(&path, token) {
+            tracing::warn!(?path, %err, "failed to write project signal");
+        }
     }
 }
 

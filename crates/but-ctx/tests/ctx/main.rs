@@ -698,6 +698,34 @@ fn pruned_or_inaccessible_worktrees_are_adopted_but_not_returned() -> anyhow::Re
 }
 
 #[test]
+fn explicit_archive_changes_signal_even_for_unavailable_worktrees() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario_slow("worktree-seeding");
+    std::fs::remove_dir_all(repo.workdir().expect("fixture is non-bare").join("wt-a"))?;
+    let ctx = Context::from_repo_for_testing(repo)?;
+    let signal = ctx
+        .project_data_dir
+        .join(but_project_handle::ProjectSignal::Worktrees.file_name());
+
+    ctx.set_worktree_archived("wt-b".into(), true)?;
+    assert!(!signal.try_exists()?, "adoption already archived wt-b");
+    ctx.set_worktree_archived("unknown".into(), true)?;
+    std::fs::remove_file(&signal)?;
+    ctx.worktrees_with_state()?;
+    assert!(!signal.try_exists()?, "automatic cleanup stays silent");
+
+    ctx.set_worktree_archived("wt-a".into(), false)?;
+    assert_eq!(
+        std::fs::read_to_string(&signal)?,
+        but_project_handle::process_sentinel_token(),
+        "the monitor tracks registrations even when their checkout is unavailable"
+    );
+    std::fs::remove_file(&signal)?;
+    ctx.set_worktree_archived("wt-a".into(), false)?;
+    assert!(!signal.try_exists()?, "repeating unarchive is a no-op");
+    Ok(())
+}
+
+#[test]
 fn rows_of_worktrees_git_forgot_are_pruned_on_read() -> anyhow::Result<()> {
     let (repo, _tmp) = writable_scenario_slow("worktree-seeding");
     let workdir = repo.workdir().expect("fixture is non-bare").to_owned();

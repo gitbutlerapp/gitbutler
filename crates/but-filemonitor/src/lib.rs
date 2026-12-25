@@ -50,6 +50,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
+use but_project_handle::{COMMENTS_FILE, EDIT_MODE_FILE, ProjectSignal, process_sentinel_token};
 use gix::{
     notify::{
         Changes, InvalidationId, InvalidationPath, Outcome, RepositoryMonitor, plumbing::WatchPool,
@@ -65,8 +66,16 @@ mod events;
 
 pub use events::{Checkout, Event, FileMonitorHandle, GitChanges, spawn};
 
-/// GitButler metadata or the selection of active worktrees may have changed.
-pub const REFRESH: InvalidationId = InvalidationId(1);
+/// Workspace metadata or branch order in the project database.
+pub const WORKSPACE: InvalidationId = InvalidationId(1);
+/// Active linked worktrees in the project database.
+pub const WORKTREES: InvalidationId = InvalidationId(2);
+/// Diff comments in project storage.
+pub const COMMENTS: InvalidationId = InvalidationId(3);
+/// The edit-mode session in project storage.
+pub const EDIT_MODE: InvalidationId = InvalidationId(4);
+/// Another process changed reviews on the forge. Refresh the listing early.
+pub const FORGE: InvalidationId = InvalidationId(5);
 
 /// Work requested by the application. Dropping every sender stops the monitor.
 pub enum Request {
@@ -107,6 +116,7 @@ struct Project<F> {
     checkouts: HashSet<CheckoutId>,
     reconcile: bool,
     retry: Option<SubscriptionRetry>,
+    forge: ForgeSignal,
 }
 
 struct SubscriptionRetry {
@@ -140,6 +150,7 @@ where
             checkouts: HashSet::new(),
             reconcile: false,
             retry: None,
+            forge: ForgeSignal::default(),
         };
         Ok(Self { repository, state })
     }
@@ -257,7 +268,10 @@ where
         }
         self.reconcile |= outcome.changes.configuration
             || outcome.changes.layout
-            || outcome.additional_invalidations.contains(&REFRESH);
+            || outcome.additional_invalidations.contains(&WORKTREES);
+        if outcome.additional_invalidations.contains(&FORGE) && !self.forge.changed(repository) {
+            outcome.additional_invalidations.retain(|id| *id != FORGE);
+        }
         drop(removals);
 
         if let Some(Request::Snapshot {
@@ -357,12 +371,47 @@ async fn wait_until(deadline: Option<Instant>) {
     }
 }
 
+/// Unlike a local re-read, a forge request costs network access. Gix reports all
+/// dependencies on startup, reconfiguration and recovery, not just actual writes.
+#[derive(Default)]
+struct ForgeSignal {
+    path: PathBuf,
+    token: Option<String>,
+}
+
+impl ForgeSignal {
+    fn changed(&mut self, repository: &RepositoryMonitor) -> bool {
+        let Some(watch) = repository
+            .options()
+            .additional_paths
+            .iter()
+            .find(|watch| watch.id == FORGE)
+        else {
+            return false;
+        };
+        let token = std::fs::read_to_string(&watch.path).ok();
+        if self.path != watch.path {
+            self.path.clone_from(&watch.path);
+            self.token = token;
+            return false;
+        }
+        if self.token == token {
+            return false;
+        }
+        self.token = token;
+        self.token
+            .as_deref()
+            .and_then(|value| value.split_once(':'))
+            .is_some_and(|(pid, nonce)| !nonce.is_empty() && pid != process_sentinel_token())
+    }
+}
+
 fn repository_options(
     repo: &gix::Repository,
     mut worktree_filter: Option<Vec<PathBuf>>,
     options: gix::notify::Options,
 ) -> Result<gix::notify::Options> {
-    let sentinel = but_project_handle::REFRESH_SENTINEL_FILE;
+    let storage = but_project_handle::gitbutler_storage_path(repo)?;
     if let Some(paths) = &mut worktree_filter {
         paths.sort();
         paths.dedup();
@@ -370,11 +419,20 @@ fn repository_options(
     Ok(gix::notify::Options {
         all_worktrees: true,
         worktree_filter,
-        additional_paths: vec![InvalidationPath {
-            id: REFRESH,
-            path: but_project_handle::gitbutler_storage_path(repo)?.join(sentinel),
+        additional_paths: [
+            (WORKSPACE, ProjectSignal::Workspace.file_name()),
+            (WORKTREES, ProjectSignal::Worktrees.file_name()),
+            (COMMENTS, COMMENTS_FILE),
+            (EDIT_MODE, EDIT_MODE_FILE),
+            (FORGE, ProjectSignal::Forge.file_name()),
+        ]
+        .into_iter()
+        .map(|(id, name)| InvalidationPath {
+            id,
+            path: storage.join(name),
             changes: Changes::default(),
-        }],
+        })
+        .collect(),
         ..options
     })
 }

@@ -13,7 +13,9 @@ use gix::{
 };
 use tokio::sync::mpsc;
 
-use crate::{FileMonitor, REFRESH, Request, active_worktree_filter};
+use crate::{
+    COMMENTS, EDIT_MODE, FORGE, FileMonitor, Request, WORKSPACE, WORKTREES, active_worktree_filter,
+};
 
 /// The checkout whose state needs to be refreshed.
 #[derive(Debug)]
@@ -37,14 +39,16 @@ pub enum Event {
 /// Metadata invalidations used by the desktop clients and TUI.
 #[derive(Debug, Default)]
 pub struct GitChanges {
-    /// HEAD attached, detached, or switched branches in the primary checkout.
+    /// HEAD or its associated edit-mode metadata needs to be read again.
     pub head: bool,
     /// The new commit when the primary checkout's HEAD moved.
     pub head_commit: Option<gix::ObjectId>,
     /// A fetch wrote FETCH_HEAD in the primary checkout.
     pub fetch: bool,
-    /// Refs, Git operations, worktree registrations, or the GitButler refresh sentinel may have changed.
+    /// Refs, Git operations, worktree registrations or GitButler metadata may have changed.
     pub workspace: bool,
+    /// Another client changed reviews on the forge.
+    pub forge: bool,
 }
 
 /// Drop this handle to stop watching.
@@ -138,24 +142,36 @@ impl State {
                 Err(err) => tracing::debug!(%err, "could not resolve watched HEAD"),
             }
         }
-        git.workspace |= changes.operations || changes.layout;
-        // Equal-size writes can share an mtime. Only suppress our own refreshes.
-        if outcome.additional_invalidations.contains(&REFRESH)
-            && let Some(watch) = monitor
-                .options()
-                .additional_paths
-                .iter()
-                .find(|watch| watch.id == REFRESH)
-        {
-            git.workspace |= fs::read_to_string(&watch.path)
-                .map_or(true, |contents| contents.trim() != process_sentinel_token());
+        let ids = &outcome.additional_invalidations;
+        // The desktop receives the operating mode together with HEAD, but the
+        // session file may arrive in a different batch from the branch switch.
+        git.head |= ids.contains(&EDIT_MODE);
+        git.forge = ids.contains(&FORGE);
+        git.workspace |= changes.operations
+            || changes.layout
+            || changes.configuration
+            || git.forge
+            || ids.contains(&COMMENTS)
+            || ids.contains(&EDIT_MODE);
+        // Reconciliation has already seen our own archive changes. Only suppress
+        // the corresponding UI echo, never a simultaneous external invalidation.
+        if !git.workspace && !ids.is_empty() {
+            git.workspace = monitor.options().additional_paths.iter().any(|watch| {
+                matches!(watch.id, WORKSPACE | WORKTREES)
+                    && ids.contains(&watch.id)
+                    && fs::read_to_string(&watch.path)
+                        .map_or(true, |contents| contents.trim() != process_sentinel_token())
+            });
         }
         git.workspace |= outcome
             .other_worktrees
             .iter()
             .any(|worktree| match &worktree.kind {
                 WorktreeChange::Changed(changes) => {
-                    changes.references || changes.layout || changes.operations
+                    changes.references
+                        || changes.layout
+                        || changes.operations
+                        || changes.configuration
                 }
                 WorktreeChange::Added | WorktreeChange::Moved { .. } | WorktreeChange::Removed => {
                     true

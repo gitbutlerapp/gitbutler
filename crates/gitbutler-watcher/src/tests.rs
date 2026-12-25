@@ -18,15 +18,21 @@ fn repository_metadata_reaches_the_frontend() -> anyhow::Result<()> {
         let main = tmp.path().join("main");
         let id = gix::open(&main)?.head_id()?.detach();
         let (tx, rx) = mpsc::channel();
-        Handler::new(move |change| Ok(tx.send(change)?)).handle(
-            ProjectHandleOrLegacyProjectId::ProjectHandle(ProjectHandle::from_path(main)?),
+        let handler = Handler::new(move |change| Ok(tx.send(change)?));
+        let project =
+            ProjectHandleOrLegacyProjectId::ProjectHandle(ProjectHandle::from_path(main)?);
+        let settings =
+            AppSettingsWithDiskSync::new_with_customization(tmp.path().join("config"), None)?;
+        handler.handle(
+            project.clone(),
             Event::Git(GitChanges {
                 head: true,
                 head_commit: Some(id),
                 fetch: true,
                 workspace: true,
+                forge: false,
             }),
-            AppSettingsWithDiskSync::new_with_customization(tmp.path().join("config"), None)?,
+            settings.clone(),
         )?;
         let expected_sha = id.to_string();
         let events = rx.try_iter().collect::<Vec<_>>();
@@ -41,7 +47,25 @@ fn repository_metadata_reaches_the_frontend() -> anyhow::Result<()> {
         assert!(
             events
                 .iter()
-                .any(|e| matches!(e, Change::WorkspaceActivity { .. }))
+                .any(|e| matches!(e, Change::WorkspaceActivity { forge: false, .. })),
+            "ordinary workspace activity does not request a forge refresh"
+        );
+
+        handler.handle(
+            project,
+            Event::Git(GitChanges {
+                workspace: true,
+                forge: true,
+                ..Default::default()
+            }),
+            settings,
+        )?;
+        assert!(
+            matches!(
+                rx.try_recv()?,
+                Change::WorkspaceActivity { forge: true, .. }
+            ),
+            "external forge mutations request a live listing refresh with the workspace reload"
         );
         Ok(())
     })

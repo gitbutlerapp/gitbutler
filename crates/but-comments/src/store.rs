@@ -13,11 +13,10 @@ use std::io::Write as _;
 use std::path::PathBuf;
 
 use anyhow::Context as _;
+use but_project_handle::COMMENTS_FILE as FILE_NAME;
 use serde::{Deserialize, Serialize};
 
 use crate::DiffSide;
-
-const FILE_NAME: &str = "comments.json";
 const FILE_VERSION: u32 = 1;
 /// Writers hold the lock for milliseconds; a lock file older than this was left behind by a
 /// crashed process (`gix-lock` only cleans up on drop, not after SIGKILL) and would otherwise

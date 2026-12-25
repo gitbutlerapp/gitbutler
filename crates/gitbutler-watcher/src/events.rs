@@ -8,7 +8,7 @@ use gitbutler_operating_modes::OperatingMode;
 pub enum Change {
     /// Emitted when a fetch updates the repository's fetched state.
     GitFetch(ProjectHandleOrLegacyProjectId),
-    /// Emitted when HEAD changes its symbolic target or becomes attached or detached.
+    /// Emitted when HEAD or the associated edit-mode session may have changed.
     GitHead {
         project_id: ProjectHandleOrLegacyProjectId,
         /// The symbolic ref HEAD points at, or `None` when HEAD is detached.
@@ -24,6 +24,8 @@ pub enum Change {
     /// commits and branches compose the GitButler workspace.
     WorkspaceActivity {
         project_id: ProjectHandleOrLegacyProjectId,
+        /// An external forge mutation also warrants a live refresh of the review listing.
+        forge: bool,
     },
     /// Emitted after worktree files or the index change. Carries freshly computed file diffs
     /// together with hunk assignment and dependency information.

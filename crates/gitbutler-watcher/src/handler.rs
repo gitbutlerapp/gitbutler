@@ -86,7 +86,10 @@ impl Handler {
                     })?;
                 }
                 if changes.workspace {
-                    self.emit_app_event(Change::WorkspaceActivity { project_id })?;
+                    self.emit_app_event(Change::WorkspaceActivity {
+                        project_id,
+                        forge: changes.forge,
+                    })?;
                 }
                 Ok(())
             }

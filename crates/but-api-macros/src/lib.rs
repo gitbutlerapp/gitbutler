@@ -17,13 +17,6 @@ use syn::{FnArg, ItemFn, Pat, parse_macro_input};
 ///     - `Result<Vec<T>>` converts each `T` into `JSONReturnType`.
 ///     - Controls how the actual return value is fallibly converted for JSON serialization in `func_json` and `func_cmd`.
 ///
-/// * `refreshes`
-///     - Use it on a mutation like `but_api(refreshes)` whose effects other GitButler processes
-///       can't observe in the repository: forge, app, and config writes.
-///     - A successful call writes the project's refresh sentinel, so the watchers of other
-///       processes re-read the workspace. A failed call writes nothing.
-///     - The function must take a context, which locates the project's storage directory.
-///
 /// # Parameter Attributes
 ///
 /// Function parameters may use `#[but_api(TransportType)]` to keep the implementation
@@ -37,8 +30,6 @@ use syn::{FnArg, ItemFn, Pat, parse_macro_input};
 ///
 /// These permission-bearing variants are more composable for Rust callers because they reuse a
 /// caller-held lock instead of acquiring one themselves.
-///
-/// These can be combined with commas, e.g. `#[but_api(try_from = json::CommitDetails, refreshes)]`.
 ///
 /// # Generated Functions
 ///
@@ -74,24 +65,12 @@ pub fn but_api(attr: TokenStream, item: TokenStream) -> TokenStream {
         syn::ReturnType::Default => panic!("function must return a type"),
     });
 
-    let opts = if attr.is_empty() {
-        Options::default()
-    } else {
-        match syn::parse::Parser::parse(
-            |input: syn::parse::ParseStream| parse_options(input, result_container),
-            attr,
-        ) {
-            Ok(opts) => opts,
-            Err(err) => return err.into_compile_error().into(),
-        }
-    };
-
-    let sanitized_input_fn = match opts.refreshes {
-        Some(span) => match refresh_on_success(sanitized_input_fn, span) {
-            Ok(input_fn) => input_fn,
-            Err(err) => return err.into_compile_error().into(),
-        },
-        None => sanitized_input_fn,
+    let conversion = match syn::parse::Parser::parse(
+        |input: syn::parse::ParseStream| parse_conversion(input, result_container),
+        attr,
+    ) {
+        Ok(conversion) => conversion,
+        Err(err) => return err.into_compile_error().into(),
     };
 
     let wrapper_params = match build_wrapper_params(input.iter()) {
@@ -147,7 +126,7 @@ pub fn but_api(attr: TokenStream, item: TokenStream) -> TokenStream {
         container,
         json_ty,
         json_ty_rval,
-    }) = opts.result_conversion
+    }) = conversion
     {
         let convert = match mode {
             FromMode::From => match container {
@@ -244,51 +223,6 @@ pub fn but_api(attr: TokenStream, item: TokenStream) -> TokenStream {
     };
 
     expanded.into()
-}
-
-/// Wrap the body so a successful call writes the project's refresh sentinel,
-/// for the watchers of other processes. The storage directory comes from the
-/// context parameter, so an endpoint without one is an error at `span`.
-fn refresh_on_success(mut input_fn: ItemFn, span: proc_macro2::Span) -> syn::Result<ItemFn> {
-    let Some(ctx_ident) = input_fn.sig.inputs.iter().find_map(|arg| {
-        let FnArg::Typed(pat_ty) = arg else {
-            return None;
-        };
-        context_param_kind(&pat_ty.ty)?;
-        match &*pat_ty.pat {
-            Pat::Ident(pat) => Some(pat.ident.clone()),
-            _ => None,
-        }
-    }) else {
-        return Err(syn::Error::new(
-            span,
-            "`refreshes` needs a context parameter to find the project's storage directory",
-        ));
-    };
-    let syn::ReturnType::Type(_, output_ty) = &input_fn.sig.output else {
-        return Ok(input_fn);
-    };
-    let body = &input_fn.block;
-    // A closure or async block keeps `?` and `return` inside the body meaning
-    // what they did, with the fn's own return type.
-    let run_body = if input_fn.sig.asyncness.is_some() {
-        quote! { let __but_api_result: #output_ty = async move #body.await; }
-    } else {
-        quote! {
-            #[allow(clippy::redundant_closure_call)]
-            let __but_api_result = (move || -> #output_ty #body)();
-        }
-    };
-    let block: syn::Block = syn::parse_quote! {{
-        let __but_api_project_data_dir = #ctx_ident.project_data_dir.clone();
-        #run_body
-        if __but_api_result.is_ok() {
-            ::but_project_handle::write_refresh_sentinel(&__but_api_project_data_dir);
-        }
-        __but_api_result
-    }};
-    input_fn.block = Box::new(block);
-    Ok(input_fn)
 }
 
 struct WrapperParamsInfo {
@@ -841,16 +775,6 @@ enum FromMode {
     TryFrom,
 }
 
-#[derive(Default)]
-struct Options {
-    /// It's `None` if the result type converts to JSON naturally.
-    /// Otherwise, we convert to it.
-    result_conversion: Option<ResultConversion>,
-    /// Where `refreshes` was written, if it was: a successful call writes the
-    /// refresh sentinel.
-    refreshes: Option<proc_macro2::Span>,
-}
-
 struct ResultConversion {
     /// If the result type conversion is fallbile.
     mode: FromMode,
@@ -862,82 +786,42 @@ struct ResultConversion {
     json_ty_rval: syn::Type,
 }
 
-fn parse_options(
+fn parse_conversion(
     input: syn::parse::ParseStream,
     container: ResultContainer,
-) -> syn::Result<Options> {
-    let mut conversion_path: Option<(FromMode, syn::Path)> = None;
-    let mut refreshes: Option<proc_macro2::Span> = None;
-
-    while !input.is_empty() {
-        let is_refreshes = input.peek(syn::Ident)
-            && (input.peek2(syn::Token![,]) || input.peek2(syn::parse::End))
-            && input.fork().parse::<syn::Ident>()? == "refreshes";
-        if is_refreshes {
-            let ident: syn::Ident = input.parse()?;
-            if refreshes.is_some() {
-                return Err(syn::Error::new_spanned(
-                    &ident,
-                    "`refreshes` may be specified only once",
-                ));
-            }
-            refreshes = Some(ident.span());
-        } else if input.peek(syn::Ident) && input.peek2(syn::Token![=]) {
-            // try_from = Path
-            let ident: syn::Ident = input.parse()?;
-            if ident != "try_from" {
-                return Err(syn::Error::new_spanned(
-                    ident,
-                    "Expected `try_from = Type` or `refreshes`",
-                ));
-            }
-            input.parse::<syn::Token![=]>()?;
-            let path: syn::Path = input.parse()?;
-            if conversion_path.is_some() {
-                return Err(syn::Error::new_spanned(
-                    path,
-                    "Only one conversion type may be specified",
-                ));
-            }
-            conversion_path = Some((FromMode::TryFrom, path));
-        } else {
-            let path: syn::Path = input.parse()?;
-            if conversion_path.is_some() {
-                return Err(syn::Error::new_spanned(
-                    path,
-                    "Only one conversion type may be specified",
-                ));
-            }
-            conversion_path = Some((FromMode::From, path));
-        }
-
-        if !input.is_empty() {
-            input.parse::<syn::Token![,]>()?;
-        }
+) -> syn::Result<Option<ResultConversion>> {
+    if input.is_empty() {
+        return Ok(None);
     }
-
-    let result_conversion = conversion_path.map(|(mode, p)| {
-        let base_ty = syn::Type::Path(syn::TypePath {
-            qself: None,
-            path: p,
-        });
-        let json_ty_rval = match container {
-            ResultContainer::Value => base_ty.clone(),
-            ResultContainer::Option => syn::parse_quote! { Option<#base_ty> },
-            ResultContainer::Vec => syn::parse_quote! { Vec<#base_ty> },
-        };
-        ResultConversion {
-            mode,
-            container,
-            json_ty: base_ty,
-            json_ty_rval,
+    let mode = if input.peek(syn::Ident) && input.peek2(syn::Token![=]) {
+        let ident: syn::Ident = input.parse()?;
+        if ident != "try_from" {
+            return Err(syn::Error::new_spanned(ident, "Expected `try_from = Type`"));
         }
+        input.parse::<syn::Token![=]>()?;
+        FromMode::TryFrom
+    } else {
+        FromMode::From
+    };
+    let json_ty = syn::Type::Path(syn::TypePath {
+        qself: None,
+        path: input.parse()?,
     });
-
-    Ok(Options {
-        result_conversion,
-        refreshes,
-    })
+    input.parse::<Option<syn::Token![,]>>()?;
+    if !input.is_empty() {
+        return Err(input.error("Only one conversion type may be specified"));
+    }
+    let json_ty_rval = match container {
+        ResultContainer::Value => json_ty.clone(),
+        ResultContainer::Option => syn::parse_quote! { Option<#json_ty> },
+        ResultContainer::Vec => syn::parse_quote! { Vec<#json_ty> },
+    };
+    Ok(Some(ResultConversion {
+        mode,
+        container,
+        json_ty,
+        json_ty_rval,
+    }))
 }
 
 #[derive(Clone, Copy)]

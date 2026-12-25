@@ -138,7 +138,6 @@ impl Sandbox {
         if matches!(meta_mode, InitMetadata::Allow)
             && let Ok(commit_id) = repo.rev_parse_single("origin/main")
         {
-            let storage_path = repo.gitbutler_storage_path().unwrap();
             ProjectMeta {
                 target_ref: Some(
                     but_core::ref_metadata::LocalRefName::new(
@@ -151,7 +150,6 @@ impl Sandbox {
             }
             .persist(&repo)
             .unwrap();
-            let _ = std::fs::remove_file(storage_path.join("REFRESH"));
         }
         #[cfg(feature = "sandbox-but-api")]
         sandbox.set_default_settings();

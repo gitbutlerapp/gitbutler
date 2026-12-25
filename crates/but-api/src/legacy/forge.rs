@@ -10,6 +10,7 @@ use but_ctx::{Context, ThreadSafeContext};
 use but_forge::{
     ForgeName, ReviewTemplateFunctions, available_review_templates, get_review_template_functions,
 };
+use but_project_handle::ProjectSignal;
 use gitbutler_git::GitContextExt;
 use gitbutler_repo::{FileInfo, RepoCommands};
 use tracing::instrument;
@@ -1348,7 +1349,7 @@ pub fn new_review_target(ctx: &Context, branch: String) -> Result<String> {
     }
 }
 
-#[but_api(refreshes)]
+#[but_api]
 #[instrument(err(Debug))]
 pub async fn publish_review(
     ctx: ThreadSafeContext,
@@ -1452,8 +1453,7 @@ pub async fn publish_review_only(
             let _guard = ctx.exclusive_worktree_access();
             persist_review_association(&ctx, local_branch.as_ref(), review_number).ok();
         }
-        // Not an endpoint, so the batch path refreshes as `publish_review` declares.
-        but_project_handle::write_refresh_sentinel(&ctx.project_data_dir);
+        ProjectSignal::Forge.write(&ctx.project_data_dir);
     }
 
     Ok(review)
@@ -1487,13 +1487,14 @@ fn persist_review_association(
 }
 
 /// Merge a review on the forge.
-#[but_api(refreshes)]
+#[but_api]
 #[instrument(err(Debug))]
 pub async fn merge_review(
     ctx: ThreadSafeContext,
     review_id: usize,
     merge_method: Option<but_forge::ReviewMergeMethod>,
 ) -> Result<()> {
+    let project_data_dir = ctx.project_data_dir.clone();
     let (storage, forge_repo_info, preferred_forge_user) = forge_endpoint_context(ctx)?;
 
     but_forge::merge_review(
@@ -1503,12 +1504,14 @@ pub async fn merge_review(
         merge_method,
         &storage,
     )
-    .await
+    .await?;
+    ProjectSignal::Forge.write(&project_data_dir);
+    Ok(())
 }
 
 /// Enable or disable a review's auto-merge, merging by `merge_method`, or with `None` the
 /// way the forge offers the user first.
-#[but_api(refreshes)]
+#[but_api]
 #[instrument(err(Debug))]
 pub async fn set_review_auto_merge(
     ctx: ThreadSafeContext,
@@ -1516,6 +1519,7 @@ pub async fn set_review_auto_merge(
     enable: bool,
     merge_method: Option<but_forge::ReviewMergeMethod>,
 ) -> Result<()> {
+    let project_data_dir = ctx.project_data_dir.clone();
     let (storage, forge_repo_info, preferred_forge_user) = forge_endpoint_context(ctx)?;
 
     but_forge::set_review_auto_merge_state(
@@ -1526,17 +1530,20 @@ pub async fn set_review_auto_merge(
         merge_method,
         &storage,
     )
-    .await
+    .await?;
+    ProjectSignal::Forge.write(&project_data_dir);
+    Ok(())
 }
 
 /// Set a review to draft or ready-for-review
-#[but_api(refreshes)]
+#[but_api]
 #[instrument(err(Debug))]
 pub async fn set_review_draftiness(
     ctx: ThreadSafeContext,
     review_id: usize,
     draft: bool,
 ) -> Result<()> {
+    let project_data_dir = ctx.project_data_dir.clone();
     let (storage, forge_repo_info, preferred_forge_user) = {
         let ctx = ctx.into_thread_local();
         let project_meta = ctx.project_meta()?;
@@ -1560,12 +1567,14 @@ pub async fn set_review_draftiness(
         draft,
         &storage,
     )
-    .await
+    .await?;
+    ProjectSignal::Forge.write(&project_data_dir);
+    Ok(())
 }
 
 /// Update arbitrary fields of a single review (title, body, state, target base).
 /// Each `None` leaves that field unchanged on the forge.
-#[but_api(refreshes)]
+#[but_api]
 #[instrument(err(Debug))]
 pub async fn update_review(
     ctx: ThreadSafeContext,
@@ -1575,6 +1584,7 @@ pub async fn update_review(
     state: Option<but_forge::ReviewState>,
     target_base: Option<String>,
 ) -> Result<()> {
+    let project_data_dir = ctx.project_data_dir.clone();
     let (storage, forge_repo_info, preferred_forge_user) = forge_endpoint_context(ctx)?;
 
     let update_payload = but_forge::ReviewUpdatePayload::new(title, body, state, target_base);
@@ -1585,7 +1595,9 @@ pub async fn update_review(
         update_payload,
         &storage,
     )
-    .await
+    .await?;
+    ProjectSignal::Forge.write(&project_data_dir);
+    Ok(())
 }
 
 /// Update stacked reviews: description footers and, optionally, target branches.

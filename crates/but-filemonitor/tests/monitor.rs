@@ -11,6 +11,7 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use but_filemonitor::{FileMonitor, Request};
+use but_project_handle::ProjectSignal;
 use gix::notify::{
     Changes, CoverageStatus, Outcome, PathChange, PrimaryChange, Scope, WorktreeChange,
     WorktreeCoverage,
@@ -163,7 +164,7 @@ async fn native_file_exclusions_keep_tracked_invalidations() -> Result<()> {
 }
 
 #[tokio::test]
-async fn files_refresh_sentinel_and_idle_shutdown() -> Result<()> {
+async fn files_workspace_signal_and_idle_shutdown() -> Result<()> {
     // Cover both the missing default storage directory and a configured external directory.
     for external_storage in [false, true] {
         let tmp = tempfile::tempdir()?;
@@ -194,19 +195,25 @@ async fn files_refresh_sentinel_and_idle_shutdown() -> Result<()> {
         .await?;
 
         std::fs::create_dir_all(&storage)?;
-        std::fs::write(storage.join("REFRESH"), "another-process")?;
+        std::fs::write(
+            storage.join(ProjectSignal::Workspace.file_name()),
+            "another-process",
+        )?;
         expect_outcome(&mut events, |outcome| {
             outcome
                 .additional_invalidations
-                .contains(&but_filemonitor::REFRESH)
+                .contains(&but_filemonitor::WORKSPACE)
         })
         .await?;
         // Once the directory exists, the sentinel itself still triggers later refreshes.
-        std::fs::write(storage.join("REFRESH"), "another-process-again")?;
+        std::fs::write(
+            storage.join(ProjectSignal::Workspace.file_name()),
+            "another-process-again",
+        )?;
         expect_outcome(&mut events, |outcome| {
             outcome
                 .additional_invalidations
-                .contains(&but_filemonitor::REFRESH)
+                .contains(&but_filemonitor::WORKSPACE)
         })
         .await?;
 
@@ -221,7 +228,7 @@ async fn files_refresh_sentinel_and_idle_shutdown() -> Result<()> {
 }
 
 #[tokio::test]
-async fn refresh_sentinel_follows_live_storage_configuration() -> Result<()> {
+async fn workspace_signal_follows_live_storage_configuration() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let repo = repository(tmp.path())?;
     let default_storage = but_project_handle::gitbutler_storage_path(&repo)?;
@@ -259,29 +266,29 @@ async fn refresh_sentinel_follows_live_storage_configuration() -> Result<()> {
     );
     std::fs::create_dir_all(&storage)?;
     settle(&mut events).await;
-    let sentinel = storage.join("REFRESH");
+    let sentinel = storage.join(ProjectSignal::Workspace.file_name());
     std::fs::write(&sentinel, "after changing storage")?;
     expect_outcome(&mut events, |outcome| {
         outcome
             .additional_invalidations
-            .contains(&but_filemonitor::REFRESH)
+            .contains(&but_filemonitor::WORKSPACE)
     })
     .await
-    .context("REFRESH at the new external storage path")?;
+    .context("workspace signal at the new external storage path")?;
 
     // An external sentinel can also be published by replacing the file atomically.
     settle(&mut events).await;
-    let replacement = storage.join("REFRESH.next");
+    let replacement = sentinel.with_extension("next");
     std::fs::write(&replacement, "atomic refresh")?;
     settle(&mut events).await;
     std::fs::rename(&replacement, &sentinel)?;
     expect_outcome(&mut events, |outcome| {
         outcome
             .additional_invalidations
-            .contains(&but_filemonitor::REFRESH)
+            .contains(&but_filemonitor::WORKSPACE)
     })
     .await
-    .context("atomic replacement of the external REFRESH sentinel")?;
+    .context("atomic replacement of the external workspace signal")?;
 
     drop(control);
     tokio::time::timeout(Duration::from_secs(10), task).await???;
@@ -461,11 +468,14 @@ async fn full_status_refresh_preserves_watches_without_spurious_invalidations() 
 
     settle(&mut events).await;
     let before = snapshot(&control, &repo, false).await?.snapshot().id();
-    std::fs::write(storage.join("REFRESH"), "after refresh")?;
+    std::fs::write(
+        storage.join(ProjectSignal::Workspace.file_name()),
+        "after refresh",
+    )?;
     let signal = expect_outcome(&mut events, |outcome| {
         outcome
             .additional_invalidations
-            .contains(&but_filemonitor::REFRESH)
+            .contains(&but_filemonitor::WORKSPACE)
     })
     .await?;
     assert!(
@@ -487,6 +497,105 @@ async fn full_status_refresh_preserves_watches_without_spurious_invalidations() 
         events.is_closed(),
         "dropping the control sender shuts down the monitor"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_archive_signals_reselect_worktrees_and_only_new_external_reviews_request_network()
+-> Result<()> {
+    use but_filemonitor::{COMMENTS, EDIT_MODE, FORGE, WORKSPACE, WORKTREES};
+    use but_project_handle::{COMMENTS_FILE, EDIT_MODE_FILE};
+
+    let tmp = tempfile::tempdir()?;
+    let repo = repository(tmp.path())?;
+    let storage = but_project_handle::gitbutler_storage_path(&repo)?;
+    std::fs::create_dir_all(&storage)?;
+    let forge = storage.join(ProjectSignal::Forge.file_name());
+    std::fs::write(&forge, "0:old")?;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let selector_calls = calls.clone();
+    let mut monitor = FileMonitor::new(
+        &repo,
+        Default::default(),
+        |_| Ok(Default::default()),
+        move |_| {
+            selector_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(None)
+        },
+    )?;
+    assert!(
+        !monitor.start().additional_invalidations.contains(&FORGE),
+        "registration does not replay a past forge mutation"
+    );
+    let (control, requested) = mpsc::unbounded_channel();
+    let (events, mut received) = mpsc::unbounded_channel();
+    let task = tokio::spawn(monitor.run(
+        requested,
+        move |outcome| {
+            events.send(outcome).ok();
+        },
+        |_| {},
+    ));
+    settle(&mut received).await;
+    let initial = calls.load(Ordering::SeqCst);
+    for (file, id) in [
+        (COMMENTS_FILE, COMMENTS),
+        (EDIT_MODE_FILE, EDIT_MODE),
+        (ProjectSignal::Workspace.file_name(), WORKSPACE),
+    ] {
+        let lock = storage.join(format!("{file}.lock"));
+        std::fs::write(&lock, "new")?;
+        std::fs::rename(lock, storage.join(file))?;
+        let outcome = expect_outcome(&mut received, |outcome| {
+            outcome.additional_invalidations.contains(&id)
+        })
+        .await?;
+        assert_eq!(
+            outcome.additional_invalidations,
+            [id],
+            "atomic writes invalidate only their own dependency"
+        );
+        assert!(
+            outcome.changes.worktree.is_none() && !outcome.changes.index,
+            "metadata never invents checkout changes"
+        );
+    }
+    ProjectSignal::Forge.write(&storage);
+    // A subsequent ordered event lets us check that the previous write was suppressed.
+    std::fs::remove_file(storage.join(EDIT_MODE_FILE))?;
+    expect_outcome(&mut received, |outcome| {
+        assert!(
+            !outcome.additional_invalidations.contains(&FORGE),
+            "own writes do not request a poll"
+        );
+        outcome.additional_invalidations.contains(&EDIT_MODE)
+    })
+    .await?;
+    for nonce in ["0:first", "0:again"] {
+        std::fs::write(&forge, nonce)?;
+        expect_outcome(&mut received, |outcome| {
+            outcome.additional_invalidations.contains(&FORGE)
+        })
+        .await?;
+    }
+    std::fs::write(&forge, "0:again")?;
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        initial,
+        "other project data leaves subscriptions alone"
+    );
+    ProjectSignal::Worktrees.write(&storage);
+    expect_outcome(&mut received, |outcome| {
+        assert!(
+            !outcome.additional_invalidations.contains(&FORGE),
+            "the same token cannot cause a second poll"
+        );
+        outcome.additional_invalidations.contains(&WORKTREES)
+    })
+    .await?;
+    expect_outcome(&mut received, |_| calls.load(Ordering::SeqCst) > initial).await?;
+    drop(control);
+    tokio::time::timeout(Duration::from_secs(10), task).await???;
     Ok(())
 }
 
@@ -705,11 +814,14 @@ async fn primary_recovery_keeps_servicing_and_reacquires_open_pane_status() -> R
     settle(&mut events).await;
     let storage = but_project_handle::gitbutler_storage_path(&reopened)?;
     std::fs::create_dir_all(&storage)?;
-    std::fs::write(storage.join("REFRESH"), "another-process")?;
+    std::fs::write(
+        storage.join(ProjectSignal::Workspace.file_name()),
+        "another-process",
+    )?;
     expect_outcome(&mut events, |outcome| {
         outcome
             .additional_invalidations
-            .contains(&but_filemonitor::REFRESH)
+            .contains(&but_filemonitor::WORKSPACE)
     })
     .await
     .context("GitButler's refresh signal follows the relocated Git directory")?;

@@ -190,6 +190,10 @@ pub fn record_push_metadata(
     }
     trans.commit()?;
 
+    // Pushing to refs/for/* need not move a local tracking ref for other clients to observe.
+    if let Ok(storage) = but_project_handle::gitbutler_storage_path(repo) {
+        but_project_handle::ProjectSignal::Workspace.write(&storage);
+    }
     Ok(())
 }
 
