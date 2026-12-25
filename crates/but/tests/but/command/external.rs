@@ -92,6 +92,7 @@ Default aliases (overridable):
   wt       →  worktree
   b        →  branch
   sw       →  switch
+  version  →  --version
 
 "#]]);
 }

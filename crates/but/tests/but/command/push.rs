@@ -934,7 +934,7 @@ Error: No push remote configured
 }
 
 /// A clone of an empty repository with a first commit on `main`.
-fn clone_of_empty_repo_with_commit() -> Sandbox {
+pub(super) fn clone_of_empty_repo_with_commit() -> Sandbox {
     let env = Sandbox::empty();
     let remote = shell_quote_path(&env.app_data_dir().join("empty.git"));
     env.invoke_bash(format!(
@@ -943,6 +943,16 @@ fn clone_of_empty_repo_with_commit() -> Sandbox {
     env.file("first.txt", "content\n");
     env.but("commit -m first").assert().success();
     env
+}
+
+/// Make a commit without parents the remote's `main`, with `file` in it.
+pub(super) fn put_unrelated_main_on_remote(env: &Sandbox, file: &str) {
+    env.invoke_bash(format!(
+        r#"cd "$(git remote get-url origin)"
+        blob=$(echo theirs | git hash-object -w --stdin)
+        tree=$(printf '100644 blob %s\t{file}\n' "$blob" | git mktree)
+        git update-ref refs/heads/main "$(git commit-tree -m theirs "$tree")""#
+    ));
 }
 
 #[test]
@@ -1051,15 +1061,12 @@ No branches have unpushed commits.
 #[test]
 fn publishing_the_target_branch_never_replaces_one_on_the_remote() {
     let env = clone_of_empty_repo_with_commit();
-    env.invoke_bash(
-        r#"cd "$(git remote get-url origin)"
-        git update-ref refs/heads/main "$(git commit-tree -m theirs "$(git mktree </dev/null)")""#,
-    );
+    put_unrelated_main_on_remote(&env, "theirs.txt");
 
     let refusal = str![[r#"
 Error: The remote already has a branch 'main' with commits you don't have.
 
-Hint: To put your commits on top of them, run `but switch main`, then `git pull --rebase`, then `but push`
+Hint: To put your commits on top of them, run `but switch main`, then `but pull`, then `but push`
 
 "#]];
     env.but("push main")
@@ -1072,7 +1079,8 @@ Hint: To put your commits on top of them, run `but switch main`, then `git pull 
     env.invoke_git("commit -q --allow-empty -m second");
     env.but("push main").assert().failure().stderr_eq(refusal);
 
-    env.invoke_git("pull -q --rebase");
+    env.but("switch main").assert().success();
+    env.but("pull").assert().success();
     env.but("push").assert().success();
     assert_eq!(
         env.invoke_git("log --format=%s origin/main"),

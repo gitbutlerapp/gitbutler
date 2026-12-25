@@ -3518,7 +3518,7 @@ version = "0.20.0"
 source = "git+https://github.com/juanibiapina/deltoids?rev=8822bcd67b66c670cb89453563c1dc7b8cc4c1ed#8822bcd67b66c670cb89453563c1dc7b8cc4c1ed"
 dependencies = [
  "dirs 6.0.0",
- "gix-imara-diff 0.3.4 (registry+https://github.com/rust-lang/crates.io-index)",
+ "gix-imara-diff",
  "regex",
  "rustc-hash 2.1.2",
  "serde",
@@ -5347,7 +5347,7 @@ dependencies = [
  "gix-filter",
  "gix-fs",
  "gix-hash",
- "gix-imara-diff 0.3.4 (git+https://github.com/GitoxideLabs/gitoxide?rev=ca495a31e0f6bfbe76c3c31666058513c972d248)",
+ "gix-imara-diff",
  "gix-index",
  "gix-object",
  "gix-path 0.14.2",
@@ -5500,16 +5500,6 @@ dependencies = [
 [[package]]
 name = "gix-imara-diff"
 version = "0.3.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23347fa4a29a440eebf045d0bc21da465c0dc70434c2a4bcdfcc658f16c9e27e"
-dependencies = [
- "bstr",
- "hashbrown 0.17.2",
-]
-
-[[package]]
-name = "gix-imara-diff"
-version = "0.3.4"
 source = "git+https://github.com/GitoxideLabs/gitoxide?rev=ca495a31e0f6bfbe76c3c31666058513c972d248#ca495a31e0f6bfbe76c3c31666058513c972d248"
 dependencies = [
  "bstr",
@@ -5592,7 +5582,7 @@ dependencies = [
  "gix-filter",
  "gix-fs",
  "gix-hash",
- "gix-imara-diff 0.3.4 (git+https://github.com/GitoxideLabs/gitoxide?rev=ca495a31e0f6bfbe76c3c31666058513c972d248)",
+ "gix-imara-diff",
  "gix-index",
  "gix-object",
  "gix-path 0.14.2",

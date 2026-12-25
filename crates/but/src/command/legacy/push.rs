@@ -951,10 +951,9 @@ async fn push_single_branch_impl(
         return Err(bad_input(format!(
             "The remote already has a branch '{target}' with commits you don't have."
         ))
-        // `but pull` doesn't keep the commits of both if they have no commit in common.
         .hint(format!(
-            "To put your commits on top of them, run `but switch {target}`, then \
-             `git pull --rebase`, then `but push`"
+            "To put your commits on top of them, run `but switch {target}`, then `but pull`, \
+             then `but push`"
         ))
         .into());
     }
