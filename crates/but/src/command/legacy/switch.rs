@@ -17,12 +17,15 @@ use serde::Serialize;
 
 use crate::{
     CliResult, IdMap,
-    args::switch::Platform,
+    args::{
+        atoms::{BranchArg, CliIdArg},
+        switch::Platform,
+    },
     bad_input,
     theme::{self, Theme},
     utils::{
         CliOutput, CliOutputHuman, IntermediateChannel, WriteWithUtils, change_source::InvokedFrom,
-        time::format_relative_time,
+        rejection::shell_quote, time::format_relative_time,
     },
 };
 
@@ -66,8 +69,7 @@ fn resolve(
     if let Some(target) = target {
         let repo = ctx.repo.get()?;
         let id_map = IdMap::new_from_context(ctx, perm, Some(invoked_from))?;
-        let branch = target.resolve_existing_local_branch(&repo, &id_map)?;
-        Ok(SwitchOperation::Branch { branch })
+        resolve_branch(&target, &repo, &id_map)
     } else {
         let Some(mut input) = out.prepare_for_terminal_input() else {
             return Err(bad_input(
@@ -94,6 +96,60 @@ fn resolve(
             }
         })
     }
+}
+
+/// Resolve `target` as a local branch's name, then as a CLI ID, then as the name of a remote's
+/// branch that has no local one yet.
+fn resolve_branch(
+    target: &CliIdArg,
+    repo: &gix::Repository,
+    id_map: &IdMap,
+) -> CliResult<SwitchOperation> {
+    let named = BranchArg(target.0.clone()).resolve_local_or_remote_branch(repo);
+    if let Ok(branch) = &named
+        && branch.category() == Some(Category::LocalBranch)
+    {
+        let branch = branch.clone();
+        return Ok(SwitchOperation::Branch { branch });
+    }
+    // `but status` shows CLI IDs, so they go before a remote's branch that has the same name.
+    if let Some(applied) = target.try_resolve_branch(repo, id_map)? {
+        let branch = applied.resolve_existing_local_branch(repo)?;
+        return Ok(SwitchOperation::Branch { branch });
+    }
+
+    let remote = named?;
+    let local = match repo.upstream_branch_and_remote_for_tracking_branch(remote.as_ref()) {
+        Ok(Some((local, _))) if local.category() == Some(Category::LocalBranch) => local,
+        // Such as the head of a pull request.
+        _ => {
+            return Err(bad_input(format!(
+                "Cannot create a local branch for '{}'",
+                remote.shorten()
+            ))
+            .hint(format!(
+                "Run `but worktree new <branch> -A {}` to start a branch from it",
+                shell_quote(&remote.to_string())
+            ))
+            .into());
+        }
+    };
+    let name = local.shorten().to_string();
+    if but_core::branch::is_technical_branch_name(local.shorten()) {
+        return Err(bad_input(format!("The branch name '{name}' is reserved"))
+            .hint("Run `but switch --workspace` to switch to your workspace")
+            .into());
+    }
+    // Checkout would take the existing branch, which can have other commits than the remote's.
+    if repo.try_find_reference(local.as_ref())?.is_some() {
+        return Err(bad_input(format!("A local branch '{name}' already exists"))
+            .hint(format!(
+                "Run `but switch {}` to switch to it",
+                shell_quote(&name)
+            ))
+            .into());
+    }
+    Ok(SwitchOperation::RemoteBranch { remote, local })
 }
 
 pub fn run(
@@ -129,6 +185,11 @@ pub fn run(
 
             Ok(SwitchOutcome::Branch { branch })
         }
+        SwitchOperation::RemoteBranch { remote, local } => {
+            but_api::branch::branch_checkout_with_perm(ctx, remote, perm)?;
+
+            Ok(SwitchOutcome::Branch { branch: local })
+        }
     };
     let outcome = outcome?;
     if !matches!(outcome, SwitchOutcome::AlreadyOnWorkspace) {
@@ -150,7 +211,14 @@ pub fn run(
 
 pub enum SwitchOperation {
     Workspace,
-    Branch { branch: FullName },
+    Branch {
+        branch: FullName,
+    },
+    /// Create `local`, which tracks `remote`, and switch to it.
+    RemoteBranch {
+        remote: FullName,
+        local: FullName,
+    },
 }
 
 #[must_use]

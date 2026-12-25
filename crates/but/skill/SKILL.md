@@ -241,6 +241,7 @@ A wrong resolution is reverted with `but undo`.
 | `git log <branch> -- <path>` | `but log <branch> -- <path>`; `-n`, `--oneline`, `--stat` and `-p` work as in Git, but it stops at 20 commits unless given a range or `-n` |
 | `git add` + `git commit` | `but commit -b <branch> -m ... <ids>` |
 | `git checkout -b` + commit | `but commit -b <new-branch> -m ... <ids>` |
+| `git switch <branch>` | `but apply <branch>` to add it to the applied branches, or `but switch <branch>` to check out only that one; both also take a branch that only a remote has |
 | `git push` | `but push <branch-name>` |
 | `git rebase -i` | `but move`, `but squash`, `but reword` |
 | `git rebase --onto` | `but move <branch> --above <new-base>` |

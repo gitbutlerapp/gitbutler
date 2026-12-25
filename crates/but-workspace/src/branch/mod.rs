@@ -580,7 +580,7 @@ pub(crate) fn reprojected(
 /// Setup `local_tracking_ref` to track `remote_tracking_ref`, and prepare a locked configuration
 /// transaction with the branch configuration added.
 /// We also return the commit at which `local_tracking_ref` should be placed, which is assumed to not exist.
-pub(crate) fn setup_local_tracking_configuration(
+pub fn setup_local_tracking_configuration(
     repo: &gix::Repository,
     local_tracking_ref: &gix::refs::FullNameRef,
     remote_tracking_ref: &gix::refs::FullNameRef,
@@ -616,11 +616,8 @@ pub(crate) fn setup_local_tracking_configuration(
     Ok((config, remote_tracking_commit_id.into()))
 }
 
-/// Return the local tracking branch of `remote_tracking_ref`, creating it at the remote-tracking
-/// commit with tracking configuration if it doesn't exist yet, like `git checkout <name>` does.
-///
-/// An existing local tracking branch is returned as is, even if it diverged from the remote.
-pub fn local_tracking_branch(
+/// Return the name of the local tracking branch of `remote_tracking_ref`, which may not exist yet.
+pub fn local_tracking_branch_name(
     repo: &gix::Repository,
     remote_tracking_ref: &gix::refs::FullNameRef,
 ) -> anyhow::Result<gix::refs::FullName> {
@@ -639,6 +636,18 @@ pub fn local_tracking_branch(
             remote_tracking_ref.as_bstr()
         );
     };
+    Ok(local_tracking_ref)
+}
+
+/// Return the local tracking branch of `remote_tracking_ref`, creating it at the remote-tracking
+/// commit with tracking configuration if it doesn't exist yet, like `git checkout <name>` does.
+///
+/// An existing local tracking branch is returned as is, even if it diverged from the remote.
+pub fn local_tracking_branch(
+    repo: &gix::Repository,
+    remote_tracking_ref: &gix::refs::FullNameRef,
+) -> anyhow::Result<gix::refs::FullName> {
+    let local_tracking_ref = local_tracking_branch_name(repo, remote_tracking_ref)?;
     if repo
         .try_find_reference(local_tracking_ref.as_ref())?
         .is_some()

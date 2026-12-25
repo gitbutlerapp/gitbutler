@@ -944,10 +944,13 @@ pub(super) fn find_revision(
     revision: &CliIdArg,
     repo: &gix::Repository,
 ) -> Option<(gix::ObjectId, Option<FullName>)> {
+    let mut name = revision.0.clone();
     // `but branch list` leaves out the remote of a branch, so accept that like `but apply` does.
-    let name = BranchArg(revision.0.clone())
-        .resolve_legacy_top_level_apply_branch_name(repo)
-        .unwrap_or_else(|_| revision.0.clone());
+    if repo.try_find_reference(&name).is_ok_and(|it| it.is_none())
+        && let Ok(branch) = BranchArg(name.clone()).resolve_local_or_remote_branch(repo)
+    {
+        name = branch.to_string();
+    }
     let commit = repo.rev_parse_single(name.as_str()).ok()?;
     let commit = commit.object().ok()?.peel_to_commit().ok()?;
     let branch = repo
