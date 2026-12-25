@@ -56,7 +56,7 @@ the repository is in. The exception is edit mode (`but resolve <commit-id>`), wh
 
 ### Key Implications
 
-1. **No `git checkout`**: You don't switch between branches. All applied branches exist simultaneously in your workspace.
+1. **No `git checkout`**: You don't need to switch between branches. All applied branches exist simultaneously in your workspace.
 
 2. **The `gitbutler/workspace` branch**: With two or more stacks applied, or after `but apply` from the target branch, `HEAD` is this branch, a merge commit containing all applied stacks. Don't interact with it directly - use `but` commands.
 
