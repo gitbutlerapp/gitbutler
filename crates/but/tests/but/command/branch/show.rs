@@ -84,6 +84,17 @@ Branch: A (1 commits ahead)
     1 file changed, 1 insertion, 0 deletions
 
 "#]]);
+    env.but("show A")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+Branch: A
+
+Commits:
+  9477ae7 add A
+    2000-01-02 00:00:00 by author
+
+"#]]);
     env.but("show 9477ae7")
         .assert()
         .success()
@@ -186,6 +197,65 @@ Branch Summary:
 
   Files changed:
     file-first.txt (+1, -0)
+
+"#]]);
+}
+
+#[test]
+fn show_branch_without_shared_history() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+    // A shallow clone ends before the branch meets the target, and lacks the parent of its oldest commit.
+    env.invoke_bash(
+        r#"
+parent=$(git commit-tree -m 'not in the clone' $(git mktree </dev/null))
+git update-ref refs/heads/shallow $(git commit-tree -p $parent -m 'oldest commit' $(git ls-tree A -- A | git mktree))
+git rev-parse shallow >.git/shallow
+rm -f .git/objects/${parent:0:2}/${parent:2}
+"#,
+    );
+
+    // All of its commits are its own, and there is no base to show below them.
+    env.but("show shallow --verbose")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+Branch: shallow
+
+Commits:
+● 6c5d59a oldest commit
+│ 2000-01-02 00:00:00, [..] ago by author
+│
+│ Files changed:
+│ A A  (+1, -0)
+│
+│ 1 file changed, 1 insertion, 0 deletions
+
+──────────────────────────────────────────────────
+
+Branch Summary:
+  1 commit
+  1 file changed
+  1 insertion (+)
+  0 deletions (-)
+
+  Files changed:
+    A (+1, -0)
+
+"#]]);
+    env.but("show 6c5d59a")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+Commit:    6c5d59a1f78ef4301dcbc3e005602f5713ef1886
+Author:    author <author@example.com>
+Date:      2000-01-02 00:00:00 +0000 ([..] ago)
+Committer: committer <committer@example.com>
+
+oldest commit
+
+Files changed:
+  A A
 
 "#]]);
 }

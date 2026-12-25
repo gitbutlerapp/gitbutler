@@ -1,8 +1,7 @@
-use super::FileChange;
+use super::{FileChange, workspace_target};
 use anyhow::Result;
 use bstr::ByteSlice;
 use but_ctx::Context;
-use but_ctx::access::RepoShared;
 
 use crate::{
     CLI_DATE, CliId, CliResult, IdMap,
@@ -99,8 +98,7 @@ pub(crate) fn show_commit(
     let raw_commit = repo.find_commit(commit_id)?;
     let decoded = raw_commit.decode()?;
 
-    let parent_id = raw_commit.parent_ids().next().map(|id| id.detach());
-    let tree_changes = but_core::diff::TreeChanges::from_trees(&repo, parent_id, commit_id)?;
+    let tree_changes = commit_changes(&repo, commit_id)?;
 
     // Extract change-id if present (try both header names)
     let change_id = decoded
@@ -139,6 +137,20 @@ pub(crate) fn show_commit(
         changes,
         line_counts,
     }))
+}
+
+/// The changes a commit made to its first parent. A shallow clone doesn't have the parent of its
+/// oldest commit, which then adds all of its files, as in Git.
+fn commit_changes(
+    repo: &gix::Repository,
+    commit_id: gix::ObjectId,
+) -> Result<but_core::diff::TreeChanges> {
+    let commit = repo.find_commit(commit_id)?;
+    let parent = match commit.parent_ids().next() {
+        Some(parent) if repo.has_object(parent)? => Some(parent.detach()),
+        _ => None,
+    };
+    but_core::diff::TreeChanges::from_trees(repo, parent, commit_id)
 }
 
 #[must_use]
@@ -656,21 +668,22 @@ fn get_branch_commits(
             .change_id_ref(oid)
             .map(|change_id| change_id.padded_short_id())
     };
-    let Some(merge_base) = (match branch_base {
+    let merge_base = match branch_base {
         Some(base) => Some(base),
-        None => merge_base_with_target_commit(ctx, guard.read_permission(), branch_oid)?,
-    }) else {
-        tracing::warn!(
-            branch_name,
-            "Could not find merge base with target branch, which is unexpected"
-        );
-        return Ok((Vec::new(), None));
+        None => {
+            workspace_target::find_merge_base_with_target_with_perm(
+                ctx,
+                guard.read_permission(),
+                branch_oid,
+            )?
+            .0
+        }
     };
 
     let traversal = branch_oid
         .attach(&repo)
         .ancestors()
-        .with_hidden(Some(merge_base))
+        .with_hidden(merge_base)
         .all()?;
 
     let mut commits = Vec::new();
@@ -685,7 +698,7 @@ fn get_branch_commits(
         let message = super::commit_summary(&commit);
 
         let (files_changed, insertions, deletions, files) = if verbose {
-            let changes = but_core::diff::commit_changes(info.id())?;
+            let changes = commit_changes(&repo, info.id)?;
             let stats = changes.compute_line_stats(&repo)?;
             let file_changes = changes
                 .into_tree_changes()
@@ -719,7 +732,7 @@ fn get_branch_commits(
         });
     }
 
-    let base_commit_info = if verbose {
+    let base_commit_info = if let Some(merge_base) = merge_base.filter(|_| verbose) {
         let base_commit = repo.find_commit(merge_base)?;
         let base_commit = base_commit.decode()?;
         let base_author = base_commit.author()?;
@@ -744,17 +757,6 @@ fn get_branch_commits(
     };
 
     Ok((commits, base_commit_info))
-}
-
-fn merge_base_with_target_commit(
-    ctx: &Context,
-    perm: &RepoShared,
-    branch_oid: gix::ObjectId,
-) -> Result<Option<gix::ObjectId>> {
-    let (_, workspace, _) = ctx.workspace_and_db_with_perm(perm)?;
-    Ok(workspace
-        .merge_base_with_target_commit(branch_oid)
-        .map(|t| t.0))
 }
 
 fn format_timestamp(timestamp: i64) -> String {
