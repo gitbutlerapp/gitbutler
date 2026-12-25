@@ -16,6 +16,7 @@ pub mod diff;
 pub mod discard;
 pub mod forge;
 pub mod init;
+pub mod log;
 pub mod merge;
 pub mod r#move;
 pub mod oplog;

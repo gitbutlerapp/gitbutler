@@ -23,7 +23,7 @@ impl CommitArg {
     pub fn resolve(&self, repo: &gix::Repository) -> CliResult<gix::ObjectId> {
         let Ok(prefix) = gix::hash::Prefix::from_hex(&self.0) else {
             return Err(bad_input(format!("'{self}' is not a valid commit"))
-                .hint("Name each commit by its SHA, which `git log` shows, or by its CLI ID from `but status`")
+                .hint("Name each commit by its CLI ID or SHA, as `but log` shows it")
                 .into());
         };
         match repo.objects.lookup_prefix(prefix, None)? {

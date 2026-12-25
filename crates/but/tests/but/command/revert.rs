@@ -375,7 +375,7 @@ fn copes_with_habits_from_git_revert() {
         .stderr_eq(str![[r#"
 Error: 'HEAD~1' is not a valid commit
 
-Hint: Name each commit by its SHA, which `git log` shows, or by its CLI ID from `but status`
+Hint: Name each commit by its CLI ID or SHA, as `but log` shows it
 
 "#]]);
 

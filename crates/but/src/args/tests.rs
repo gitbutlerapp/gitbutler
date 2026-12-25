@@ -1109,6 +1109,7 @@ but clone
 but status
 but diff
 but show
+but log
 but commit
 but squash
 but move

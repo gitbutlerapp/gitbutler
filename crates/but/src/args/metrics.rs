@@ -18,6 +18,7 @@ pub enum CommandName {
     Diff,
     Edit,
     Show,
+    Log,
     Commit,
     Push,
     Reword,
