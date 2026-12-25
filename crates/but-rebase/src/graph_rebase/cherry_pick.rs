@@ -746,6 +746,9 @@ fn commit_from_conflicted_tree<'repo>(
     let conflicted_files_string = toml::to_string(&conflicted_files)?;
     let conflicted_files_blob = repo.write_blob(conflicted_files_string.as_bytes())?;
 
+    // Git knows the empty tree without an object, but diffing the commit made here needs one.
+    repo.write_object(gix::objs::Tree::empty())?;
+
     let mut tree = repo.find_tree(resolved_tree_id)?.edit()?;
 
     tree.upsert(

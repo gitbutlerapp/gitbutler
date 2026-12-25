@@ -63,7 +63,7 @@ mod upstream_integration;
 pub use upstream_integration::{
     BottomUpdate, BottomUpdateKind, IntegrateUpstreamOutcome, ReviewIntegrationHint,
     fast_forward_local_tracking_branch, integrate_upstream, integrate_upstream_with_hints,
-    local_tracking_branch_to_fast_forward,
+    local_tracking_branch_to_fast_forward, never_shared_history,
 };
 mod worktree;
 pub use worktree::{resolve_worktree_conflicts, worktree_conflicts_for_rebase};
