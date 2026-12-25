@@ -70,6 +70,8 @@ pub struct Run {
 pub struct Cursor {
     pub x: u16,
     pub y: u16,
+    /// Columns occupied by the character, starting at its leading cell.
+    pub width: u16,
     pub text: String,
     pub style: CursorVisualStyle,
 }
@@ -856,11 +858,13 @@ impl Drawer {
     ) -> libghostty_vt::error::Result<Arc<Frame>> {
         let snapshot = self.state.update(term)?;
         let colors = snapshot.colors()?;
-        let cursor = match snapshot.cursor_visible()? {
-            true => snapshot.cursor_viewport()?,
-            false => None,
-        };
-        let cursor_style = snapshot.cursor_visual_style()?;
+        let state = snapshot.cursor()?;
+        // Both cells of a wide character draw from the leading column.
+        let position = state
+            .viewport
+            .map(|c| (c.x.saturating_sub(u16::from(c.at_wide_tail)), c.y));
+        let cursor = position.filter(|_| state.visible);
+        let cursor_style = state.visual_style;
         let mut frame = Frame {
             background: colors.background,
             foreground: colors.foreground,
@@ -874,7 +878,7 @@ impl Drawer {
         let full =
             std::mem::take(&mut self.redraw_all) || recoloured || snapshot.dirty()? == Dirty::Full;
         // Nor does the cursor moving, or the program reshaping it.
-        let cursor_changed = cursor.map(|cursor| (cursor.x, cursor.y, cursor_style))
+        let cursor_changed = cursor.map(|(x, y)| (x, y, cursor_style))
             != (last.cursor.as_ref()).map(|cursor| (cursor.x, cursor.y, cursor.style));
         // Nor does an image being placed or moved.
         let images_now = ImagesRead {
@@ -912,7 +916,7 @@ impl Drawer {
         while let Some(row) = rows.next() {
             let id = row.id()?;
             // The cursor's row is drawn again for the text under it.
-            let cursor_here = cursor.is_some_and(|cursor| cursor.y == y);
+            let cursor_here = cursor.is_some_and(|(_, row)| row == y);
             let unchanged = !full && !cursor_here && !row.dirty()?;
             if let Some(drawn) = unchanged.then(|| self.drawn.get(&id)).flatten() {
                 drawn_now.insert(id, drawn.clone());
@@ -966,10 +970,12 @@ impl Drawer {
                     strikethrough: attributes.strikethrough,
                     faint: attributes.faint,
                 };
-                if cursor.is_some_and(|c| c.x == at && c.y == y) {
+                let width = if wide { 2 } else { 1 };
+                if cursor == Some((at, y)) {
                     frame.cursor = Some(Cursor {
                         x: at,
                         y,
+                        width,
                         text: cell_text.clone(),
                         style: cursor_style,
                     });
@@ -989,7 +995,7 @@ impl Drawer {
                 };
                 let start = drawn.text.len();
                 drawn.text.push_str(&cell_text);
-                let end = (drawn.text.len(), at + if wide { 2 } else { 1 });
+                let end = (drawn.text.len(), at + width);
                 match drawn.runs.last_mut() {
                     Some(last)
                         if last.style == style && last.link == link && !wide && !after_wide =>
@@ -1926,6 +1932,29 @@ mod tests {
             Some((0, 0)),
             "the cursor moving is drawn, though it marks no row"
         );
+    }
+
+    #[test]
+    fn the_cursor_covers_the_character_from_either_of_its_columns() {
+        let mut vt = Vt::new(SIZE).unwrap();
+        vt.write("a哈b🙂".as_bytes());
+        for (column, x, width, text) in [
+            (2, 1, 2, "哈"),
+            (3, 1, 2, "哈"),
+            (4, 3, 1, "b"),
+            (6, 4, 2, "🙂"),
+        ] {
+            vt.write(format!("\x1b[{column}G").as_bytes());
+            let frame = vt.frame(&Colors::default()).unwrap();
+            assert_eq!(
+                frame
+                    .cursor
+                    .as_ref()
+                    .map(|c| (c.x, c.width, c.text.as_str())),
+                Some((x, width, text)),
+                "cursor at column {column}"
+            );
+        }
     }
 
     #[test]

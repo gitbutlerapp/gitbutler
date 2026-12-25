@@ -12,8 +12,8 @@ use std::time::Duration;
 #[cfg(unix)]
 use but_tty::Detached;
 use but_tty::{
-    Colors, Cursor, CursorVisualStyle, Frame, Ghostty, Image, ImageLayer, Key, Mods, Placement,
-    RgbColor, Row, Run, Shell, Size, Status, Terminal as Tty, Underline, Updates, mouse,
+    Colors, CursorVisualStyle, Frame, Ghostty, Image, ImageLayer, Key, Mods, Placement, RgbColor,
+    Row, Run, Shell, Size, Status, Terminal as Tty, Underline, Updates, mouse,
 };
 use futures::StreamExt;
 use gpui::{
@@ -694,29 +694,32 @@ impl Render for Terminal {
         let cursor_color = hsla(frame.cursor_color);
         // A bar or underline is a device pixel thick, as Ghostty's.
         let thickness = fixed(1.) / scale;
-        let cursor = frame.cursor.clone().map(|Cursor { x, y, text, style }| {
+        let cursor = frame.cursor.as_ref().map(|cursor| {
             let at = div()
                 .absolute()
-                .left(cell_width * f32::from(x))
-                .top(cell_height * f32::from(y))
-                .w(cell_width)
+                .left(cell_width * f32::from(cursor.x))
+                .top(cell_height * f32::from(cursor.y))
+                .w(cell_width * f32::from(cursor.width))
                 .h(cell_height);
             // In the shape the program asks for, as nvim's bar in insert mode, but hollow while
             // unfocused whatever it is, as in Ghostty.
-            match style {
+            match cursor.style {
                 _ if !focused => at.border_1().border_color(cursor_color),
                 CursorVisualStyle::BlockHollow => at.border_1().border_color(cursor_color),
                 CursorVisualStyle::Bar => at.w(thickness).bg(cursor_color),
                 // Where the text's underline is drawn.
                 CursorVisualStyle::Underline => at
                     .top(
-                        cell_height * f32::from(y)
+                        cell_height * f32::from(cursor.y)
                             + gpui::underline_y_offset(cell_height, ascent, descent),
                     )
                     .h(thickness)
                     .bg(cursor_color),
                 // A block, as is the default, for a shape libghostty adds later.
-                _ => at.bg(cursor_color).text_color(background).child(text),
+                _ => at
+                    .bg(cursor_color)
+                    .text_color(background)
+                    .child(cursor.text.clone()),
             }
         });
         let mut cursor = div().size_full().children(cursor).into_any_element();
