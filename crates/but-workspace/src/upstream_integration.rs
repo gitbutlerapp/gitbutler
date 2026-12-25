@@ -149,6 +149,7 @@ struct Stack {
 /// ### Performing rebases
 /// - We identify edges between commits that are not `historically_integrated`
 ///   and those that are. These edges get replaced with edges to `target.ref`
+/// - A root commit of the local target that `target.ref` never had gets an edge to it.
 /// - We replace all steps marked as `content_integrated` that are not
 ///   `historically_integrated` with `None` steps.
 /// - Commits that aren't integrated stay, also when an integrated one is on top of them. Only an
@@ -217,6 +218,15 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
         .unwrap_or_else(|| local_target.to_owned());
     let target_ref_commit = repo.find_reference(target_ref.as_ref())?.peel_to_id()?;
     let local_target_ref = Some(local_target.to_owned());
+    // The commits beneath such a cutoff are local, but in no lane, so they would be lost.
+    if target_ref.as_ref() != local_target
+        && never_shared_history(repo, target_sha, target_ref.as_ref())?
+    {
+        bail!(
+            "'{}' shares no history with the commits here. Fetch, then update again.",
+            target_ref.shorten()
+        );
+    }
 
     let entrypoint = workspace.graph.entrypoint()?;
     let head_commit = entrypoint
@@ -626,11 +636,22 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
                 if attrs.historically_integrated {
                     continue;
                 };
+                let step = editor.lookup_step(*node)?;
                 if attrs.is_integrated() && !merges_to_keep.contains(node) {
                     editor.replace_with_none(*node)?;
                 }
 
-                for (parent, _) in editor.direct_parents(*node)? {
+                let parents = editor.direct_parents(*node)?;
+                // A root has no edge to replace. One that isn't and wasn't in the local target is
+                // unrelated to the target on purpose, like that of a `gh-pages` branch.
+                if parents.is_empty()
+                    && let Step::Pick(Pick { id: root, .. }) = step
+                    && never_shared_history(repo, root, target_ref.as_ref())?
+                    && !never_shared_history(repo, root, local_target)?
+                {
+                    editor.add_edge(*node, target_ref_selector, 0)?;
+                }
+                for (parent, _) in parents {
                     let Some(p_attrs) = stack.nodes.get(&parent) else {
                         edges_to_replace.insert((*node, parent));
                         continue;
@@ -714,6 +735,32 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
         project_meta,
         rebase,
     })
+}
+
+/// Whether `commit` has no commit in common with `upstream`, nor with where `upstream` was before,
+/// as far back as its reflog goes.
+///
+/// That's so for local commits if someone else's first commit got upstream before them. It isn't
+/// for history that was upstream until an unrelated one replaced it, as the reflog still has that.
+pub fn never_shared_history(
+    repo: &gix::Repository,
+    commit: gix::ObjectId,
+    upstream: &gix::refs::FullNameRef,
+) -> Result<bool> {
+    let mut upstream = repo.find_reference(upstream)?;
+    let tip = upstream.peel_to_id()?.detach();
+    // What a shallow clone leaves out can be what they share.
+    if repo.is_shallow()? || repo.merge_base(commit, tip)?.is_some() {
+        return Ok(false);
+    }
+    let mut tips = vec![tip];
+    let mut log = upstream.log_iter();
+    for line in log.rev()?.into_iter().flatten().flatten() {
+        if repo.try_find_header(line.previous_oid)?.is_some() {
+            tips.push(line.previous_oid);
+        }
+    }
+    Ok(repo.merge_bases_many(commit, &tips)?.is_empty())
 }
 
 #[allow(clippy::too_many_arguments)]

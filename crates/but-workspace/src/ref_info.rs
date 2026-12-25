@@ -772,7 +772,8 @@ impl RefInfo {
     }
 
     /// Whether updating the workspace onto `target_tip` would change anything: `target_commit`,
-    /// the stored one, isn't the tip, the local target can fast-forward to it, or `HEAD` lacks it.
+    /// the stored one, isn't the tip, the local target can fast-forward to it, `HEAD` lacks it, or
+    /// the local target is in a stack but has a history of its own.
     pub fn workspace_behind(
         &self,
         repo: &Repository,
@@ -784,7 +785,23 @@ impl RefInfo {
             || match repo.head_id() {
                 Ok(head) => !repo.is_ancestor(target_tip, head.detach())?,
                 Err(_) => false,
-            })
+            }
+            || self.has_unrelated_local_target(repo)?)
+    }
+
+    fn has_unrelated_local_target(&self, repo: &Repository) -> anyhow::Result<bool> {
+        let Some(upstream) = self.target_upstream.as_ref().map(|it| &it.ref_name) else {
+            return Ok(false);
+        };
+        let tracks_upstream =
+            |segment: &Segment| segment.remote_tracking_ref_name.as_ref() == Some(upstream);
+        let stack = (self.stacks.iter()).find(|stack| stack.segments.iter().any(tracks_upstream));
+        // The commits above can be related to the upstream, once it was merged into them.
+        let bottom =
+            stack.and_then(|stack| stack.segments.iter().rev().find_map(|s| s.commits.last()));
+        bottom.map_or(Ok(false), |commit| {
+            crate::upstream_integration::never_shared_history(repo, commit.id, upstream.as_ref())
+        })
     }
 
     /// The worktrees an update rebases onto `target_tip` that lack it.

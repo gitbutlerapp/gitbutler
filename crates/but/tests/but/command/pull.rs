@@ -1,7 +1,10 @@
 use snapbox::str;
 
 use crate::{
-    command::util::add_worktree_with_commit,
+    command::{
+        push::{clone_of_empty_repo_with_commit, put_unrelated_main_on_remote},
+        util::add_worktree_with_commit,
+    },
     utils::{CommandExt, Sandbox},
 };
 
@@ -3014,4 +3017,172 @@ To undo this operation:
             "{branch} catches up although the stored target already advanced"
         );
     }
+}
+
+#[test]
+fn pull_puts_local_commits_on_an_unrelated_upstream() {
+    // Someone else was first to push to the empty repository this is a clone of.
+    let on_main = clone_of_empty_repo_with_commit();
+    put_unrelated_main_on_remote(&on_main, "theirs.txt");
+
+    let on_branches = clone_of_empty_repo_with_commit();
+    on_branches.file("second.txt", "content\n");
+    on_branches
+        .but("commit -b feature -m second")
+        .assert()
+        .success();
+    on_branches.file("third.txt", "content\n");
+    on_branches
+        .but("commit -b other -m third")
+        .assert()
+        .success();
+    put_unrelated_main_on_remote(&on_branches, "theirs.txt");
+
+    // The remote was only added once there were commits, and there is a branch on it already.
+    let linked = Sandbox::empty();
+    linked.file("first.txt", "content\n");
+    linked.invoke_bash(
+        "git init -q -b main . && git add . && git commit -q -m first
+        git init -q --bare -b main .git/remote.git
+        git remote add origin \"$PWD/.git/remote.git\"",
+    );
+    put_unrelated_main_on_remote(&linked, "theirs.txt");
+    linked.invoke_bash(
+        "git fetch -q origin && git branch -q -u origin/main
+        git switch -q -c feature && git commit -q --allow-empty -m second",
+    );
+    linked
+        .but("commit --empty -b other -m third")
+        .assert()
+        .success();
+
+    for (env, branch, expected) in [
+        (on_main, "main", "first\ntheirs"),
+        (on_branches, "feature", "second\nfirst\ntheirs"),
+        (linked, "feature", "second\nfirst\ntheirs"),
+    ] {
+        let branches = "for-each-ref refs/heads/main refs/heads/feature refs/heads/other";
+        let before = env.invoke_git(branches);
+        env.but("pull").assert().success();
+        env.but("undo").assert().success();
+        assert_eq!(env.invoke_git(branches), before, "undo covers every branch");
+
+        env.but("pull").assert().success();
+        assert_eq!(
+            env.invoke_git(&format!("log --format=%s {branch}")),
+            expected,
+            "no commit is lost"
+        );
+        assert_eq!(
+            env.invoke_git("ls-files first.txt theirs.txt"),
+            "first.txt\ntheirs.txt",
+            "and neither are their files"
+        );
+
+        env.but("push").assert().success();
+        assert_eq!(
+            env.invoke_git("log --format=%s origin/main"),
+            "first\ntheirs",
+            "the commit that was on the remote stays there"
+        );
+    }
+}
+
+#[test]
+fn pull_keeps_local_commits_if_an_unrelated_upstream_was_merged_by_hand() {
+    let env = clone_of_empty_repo_with_commit();
+    put_unrelated_main_on_remote(&env, "theirs.txt");
+    env.invoke_git("pull -q --no-rebase --no-edit --allow-unrelated-histories origin main");
+
+    env.but("pull").assert().success();
+    env.but("push").assert().success();
+    assert_eq!(
+        env.invoke_git("log --format=%s origin/main"),
+        "first\ntheirs"
+    );
+}
+
+#[test]
+fn pull_keeps_the_first_commit_of_a_branch_if_main_moved_to_an_unrelated_upstream() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("commit --empty -b feature -m second")
+        .assert()
+        .success();
+    put_unrelated_main_on_remote(&env, "theirs.txt");
+    env.invoke_bash("git fetch -q && git branch -q -f main origin/main");
+
+    env.but("pull").assert().success();
+    assert_eq!(
+        env.invoke_git("log --format=%s feature"),
+        "second\nfirst\ntheirs"
+    );
+}
+
+#[test]
+fn pull_works_without_upstream_after_the_history_was_restarted() {
+    let env = Sandbox::empty();
+    env.invoke_bash("git init -q -b main . && git commit -q --allow-empty -m first");
+    env.but("status").assert().success();
+    env.invoke_bash(
+        "git switch -q --orphan fresh && git commit -q --allow-empty -m restarted
+        git branch -q -D main && git branch -m main",
+    );
+
+    env.but("pull").assert().success();
+    assert_eq!(env.invoke_git("log --format=%s"), "restarted");
+}
+
+#[test]
+fn pull_reports_conflicts_with_an_unrelated_upstream() {
+    let env = clone_of_empty_repo_with_commit();
+    put_unrelated_main_on_remote(&env, "first.txt");
+
+    env.but("pull").assert().success().stdout_eq(str![[r#"
+
+Found 1 upstream commits on origin/main
+   9e3980b theirs
+
+Updating 1 active branches...
+
+Rebase resulted in some conflicts
+
+Summary
+────────
+  main - conflicted
+      [..] [conflict] first
+
+To resolve conflicts:
+  1. Run `but resolve conflicts` to show the conflicts of the oldest conflicted commit
+  2. Resolve each conflict with `but resolve apply`, as that output describes
+
+To undo this operation:
+  Run `but undo`
+
+"#]]);
+}
+
+#[test]
+fn pull_leaves_out_history_that_an_unrelated_one_replaced_upstream() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    env.file("second.txt", "content\n");
+    env.but("commit -b feature -m second").assert().success();
+    put_unrelated_main_on_remote(&env, "theirs.txt");
+
+    env.but("pull").assert().success();
+    assert_eq!(
+        env.invoke_git("log --format=%s"),
+        "second\ntheirs",
+        "the first commit was upstream, and was removed there"
+    );
+}
+
+#[test]
+fn pull_leaves_a_branch_with_a_history_of_its_own_alone() {
+    let env = clone_of_empty_repo_with_commit();
+    env.invoke_bash("git switch -q --orphan gh-pages && git commit -q --allow-empty -m pages");
+    put_unrelated_main_on_remote(&env, "theirs.txt");
+
+    env.but("pull").assert().success();
+    assert_eq!(env.invoke_git("log --format=%s"), "pages");
 }

@@ -387,6 +387,7 @@ pub fn workspace_fetch_from_remotes(
 
     // A partial failure may still have updated some remote refs.
     ctx.invalidate_workspace_cache()?;
+    move_unrelated_cutoff_to_upstream(ctx);
     prune_missing_branch_stack_order(ctx)?;
     fetch_result.map(|_| ())
 }
@@ -492,6 +493,36 @@ fn fetch_lock(gitdir: &std::path::Path) -> std::sync::Arc<std::sync::Mutex<()>> 
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     std::sync::Arc::clone(map.entry(gitdir.to_owned()).or_default())
+}
+
+/// Move the cutoff to the tip of the target's upstream if the two never shared a commit, so that
+/// the local commits beneath it are in the workspace's lanes, and an update rebases them.
+///
+/// The first commit in a clone of an empty repository is its cutoff while nothing is upstream, but
+/// someone else's first commit can get there instead. An update refuses such a cutoff, so failing
+/// to move it doesn't have to fail the fetch.
+pub(crate) fn move_unrelated_cutoff_to_upstream(ctx: &but_ctx::Context) {
+    let moved = (|| {
+        let mut project_meta = ctx.project_meta()?;
+        {
+            let repo = ctx.repo.get()?;
+            let upstream = project_meta.remote_target_ref(&repo)?;
+            let (Some(cutoff), Some(upstream)) = (project_meta.target_commit_id, upstream) else {
+                return Ok(());
+            };
+            let Some(mut upstream) = repo.try_find_reference(upstream.as_ref())? else {
+                return Ok(());
+            };
+            if !but_workspace::never_shared_history(&repo, cutoff, upstream.name())? {
+                return Ok(());
+            }
+            project_meta.target_commit_id = Some(upstream.peel_to_commit()?.id);
+        }
+        ctx.set_project_meta(project_meta)
+    })();
+    if let Err(err) = moved {
+        warn!(?err, "could not move the cutoff to the target's upstream");
+    }
 }
 
 /// Reconcile branch-order metadata against the current local branch refs, unless one of them can't
@@ -1383,6 +1414,54 @@ mod tests {
 
         workspace_fetch_from_remotes(&mut ctx, None).expect_err(
             "the push remote's remote-tracking refs drive push status, so its failure counts",
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_update_after_a_fetch_keeps_commits_unrelated_to_the_upstream() -> anyhow::Result<()> {
+        disable_askpass();
+        let (repo, tmp) = repo_with_healthy_and_broken_remotes()?;
+        let project_meta = but_core::ref_metadata::ProjectMeta {
+            target_ref: Some(but_core::ref_metadata::LocalRefName::new(
+                "refs/heads/main".try_into()?,
+            )?),
+            target_commit_id: Some(repo.head_id()?.detach()),
+            ..Default::default()
+        };
+        let work = tmp.path().join("repo");
+        let git = |args: &[&str]| git_at_dir(&work).args(args).run();
+        // Someone else's first commit got to the empty remote before the one here.
+        git(&["switch", "-q", "--orphan", "theirs"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "theirs"]);
+        git(&["push", "-q", "--force", "origin", "theirs:main"]);
+        git(&["update-ref", "-d", "refs/remotes/origin/main"]);
+        git(&["switch", "-q", "main"]);
+        git(&["branch", "-D", "theirs"]);
+        let mut ctx =
+            but_ctx::Context::from_repo_for_testing(open_repo(&work)?)?.with_memory_app_cache();
+        ctx.set_project_meta(project_meta)?;
+        let update = |ctx: &mut but_ctx::Context| {
+            let info = crate::legacy::workspace::head_info(ctx)?;
+            let mut guard = ctx.exclusive_worktree_access();
+            super::workspace_integrate_upstream_scoped_with_perm(
+                ctx,
+                &info,
+                super::UpdateScope::All,
+                but_core::DryRun::No,
+                guard.write_permission(),
+            )
+        };
+
+        git(&["fetch", "-q", "origin"]);
+        update(&mut ctx).expect_err("only our fetch moves the cutoff, so nothing is lost");
+
+        workspace_fetch_from_remotes(&mut ctx, None)?;
+        update(&mut ctx)?;
+        assert_eq!(
+            open_repo(&work)?.rev_parse_single("main~1")?,
+            open_repo(&work)?.rev_parse_single("origin/main")?,
+            "the local commit is on top of the upstream's"
         );
         Ok(())
     }

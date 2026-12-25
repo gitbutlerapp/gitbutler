@@ -193,6 +193,8 @@ Upstream integration uses the configured local target's upstream, not the featur
 
 Pull can fast-forward the local target when it is behind its upstream and safe to update. It preserves local history when the target is ahead or diverged. A missing local target is an error, not a reason to recreate it at the upstream tip.
 
+A local target can share no commit with its upstream, as when someone else pushed the first commit to a repository that was empty when cloned. A fetch then moves the cutoff to the upstream tip, so that the lanes reach down to the local root commit, and pull puts every root commit that is or was the local target's on top of the upstream. History that was upstream before a force push isn't treated this way, and pull still drops it.
+
 UI pull state keeps upstream configuration, tip availability, cutoff equality, lagging lanes, and safe local fast-forward separate. Matching the cutoff to the upstream tip alone does not mean pull has no work.
 
 ## Single branch / normal Git mode

@@ -570,6 +570,7 @@ pub fn fetch_from_remotes(ctx: &Context, action: Option<String>) -> Result<BaseB
                 .join("\n"),
         }
     };
+    crate::workspace::move_unrelated_cutoff_to_upstream(ctx);
     let project_meta = ctx.project_meta()?;
     let mut meta = ctx.legacy_meta()?;
     meta.garbage_collect(&*ctx.repo.get()?, &project_meta)?;
