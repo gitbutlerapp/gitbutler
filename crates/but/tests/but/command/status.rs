@@ -1893,21 +1893,19 @@ fn worktree_lanes() {
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-inside}
-┊┊┊   wx A note.txt
-┊┊├┄ wt [wt-inside]
-┊┊●   pwn worktree work (no changes)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-inside}
+┊ ┊   wx A note.txt
+┊ ├┄ wt [wt-inside]
+┊ ●   pwn worktree work (no changes)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
-┊╭┄ h0 [B]
-┊┊
-┊┊╭┄ i0:@ [uncommitted] {wt-at} (no changes)
-┊┊├┄ i0 (no commits)
-┊├╯
+┊ ╭┄ i0:@ [uncommitted] {wt-at} (no changes)
+┊ ├┄ i0 (no commits)
+┊╭╯
+┊├┄ h0 [B]
 ┊●   lrm add B
 ├╯
 ┊
@@ -2135,16 +2133,15 @@ fn stacked_worktree_lanes() {
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊ ╭┄ se:@ [uncommitted] {wt-second} (no changes)
-┊┊ ├┄ se [wt-second]
-┊┊ ●   zzk second work (no changes)
-┊┊╭╯
-┊┊├┄ wt:@ [uncommitted] {wt-first} (no changes)
-┊┊├┄ wt [wt-first]
-┊┊●   tlr first work (no changes)
-┊├╯
+┊  ╭┄ se:@ [uncommitted] {wt-second} (no changes)
+┊  ├┄ se [wt-second]
+┊  ●   zzk second work (no changes)
+┊ ╭╯
+┊ ├┄ wt:@ [uncommitted] {wt-first} (no changes)
+┊ ├┄ wt [wt-first]
+┊ ●   tlr first work (no changes)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
@@ -2228,6 +2225,67 @@ fn worktree_lanes_off_worktree_commits() {
 ┊┊●   mmu on the older commit (no changes)
 ┊├╯
 ┊●   uwq first on lower (no changes)
+├╯
+┊
+┴ 0dc3733 (common base, main, origin/main) 2000-01-02 add M
+
+Hint: run `but help` for all commands
+
+"#]]);
+}
+
+/// Several worktrees resting on the tip of a stack all go above its top branch, one of them with
+/// another worktree on top of it, and join the lane of the stack.
+#[test]
+fn worktree_lanes_off_stack_tip() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+
+    // Stack B above A, so the lanes are above a stack with more than one branch.
+    env.but("branch new B --above A").assert().success();
+    env.file("B", "on B\n");
+    env.but("commit -b B -m 'commit on B'").assert().success();
+
+    // Checked out into the per-test temp dir, as the scenario directory is reused across runs.
+    let wt = env.app_data_dir().join("worktrees");
+    but_testsupport::invoke_bash_at_dir(
+        &format!(
+            r#"
+        git worktree add -q -b wt-first "{wt}/wt-first" B
+        git worktree add -q -b wt-second "{wt}/wt-second" B
+        (cd "{wt}/wt-second" && git commit -q --allow-empty -m "second work")
+        git worktree add -q -b wt-third "{wt}/wt-third" wt-second
+        (cd "{wt}/wt-third" && git commit -q --allow-empty -m "third work")
+        "#,
+            wt = wt.display()
+        ),
+        env.projects_root(),
+    );
+
+    env.but("status")
+        .assert()
+        .success()
+        .stderr_eq(snapbox::str![])
+        .stdout_eq(snapbox::str![[r#"
+╭┄ @ [uncommitted] (no changes)
+┊
+┊ ╭┄ wt:@ [uncommitted] {wt-first} (no changes)
+┊ ├┄ wt [wt-first] (no commits)
+┊╭╯
+┊┊
+┊┊ ╭┄ th:@ [uncommitted] {wt-third} (no changes)
+┊┊ ├┄ th [wt-third]
+┊┊ ●   tvy third work (no changes)
+┊┊╭╯
+┊┊├┄ se:@ [uncommitted] {wt-second} (no changes)
+┊┊├┄ se [wt-second]
+┊┊●   lqw second work (no changes)
+┊├╯
+┊├┄ g0 [B]
+┊●   qty commit on B
+┊│
+┊├┄ h0 [A]
+┊●   tpm add A
 ├╯
 ┊
 ┴ 0dc3733 (common base, main, origin/main) 2000-01-02 add M
@@ -2362,11 +2420,10 @@ fn status_from_inside_a_linked_worktree_shows_the_main_workspace() {
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ wt [wt-inside] [HEAD] (no commits)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ wt [wt-inside] [HEAD] (no commits)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊

@@ -399,11 +399,10 @@ Amended tpm
         .stdout_eq(str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
-┊┊├┄ wt [wt-feature] (no commits)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
+┊ ├┄ wt [wt-feature] (no commits)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ┊│     tpm:t A A
 ┊│     tpm:u A note.txt
@@ -446,11 +445,10 @@ Amended lrm
         .stdout_eq(str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
-┊┊├┄ wt [wt-feature] (no commits)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
+┊ ├┄ wt [wt-feature] (no commits)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ┊│     tpm:t A A
 ├╯
@@ -495,11 +493,10 @@ Amended lrm
 ╭┄ @ [uncommitted]
 ┊   nu A main-file.txt
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
-┊┊├┄ wt [wt-feature] (no commits)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
+┊ ├┄ wt [wt-feature] (no commits)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ┊│     tpm:t A A
 ├╯
@@ -585,11 +582,10 @@ fn amend_a_clean_worktree_has_nothing_to_amend() {
         .stdout_eq(str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-clean} (no changes)
-┊┊├┄ wt [wt-clean] (no commits)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-clean} (no changes)
+┊ ├┄ wt [wt-clean] (no commits)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊

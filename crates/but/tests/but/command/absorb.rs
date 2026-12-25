@@ -865,12 +865,11 @@ Error: Cannot absorb uncommitted changes in worktree wt-feature yet
 ╭┄ @ [uncommitted]
 ┊   qy A main.txt
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature}
-┊┊┊   nl A note.txt
-┊┊├┄ wt [wt-feature] (no commits)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature}
+┊ ┊   nl A note.txt
+┊ ├┄ wt [wt-feature] (no commits)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊

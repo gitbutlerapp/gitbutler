@@ -1306,11 +1306,10 @@ fn new_worktreeinclude_handles_specific_file_inclusion() {
 ╭┄ @ [uncommitted]
 ┊   wx A .worktreeinclude
 ┊
-┊╭┄ br [a-branch-1]
-┊┊
-┊┊╭┄ fi:@ [uncommitted] {filtered-artifacts} (no changes)
-┊┊├┄ fi [filtered-artifacts] (no commits)
-┊├╯
+┊ ╭┄ fi:@ [uncommitted] {filtered-artifacts} (no changes)
+┊ ├┄ fi [filtered-artifacts] (no commits)
+┊╭╯
+┊├┄ br [a-branch-1]
 ┊●   qmo Add gitignore
 ┊│     qmo:p A .gitignore
 ├╯
@@ -1350,11 +1349,10 @@ fn new_worktreeinclude_ignores_negative_patterns_and_wildcards() {
 ╭┄ @ [uncommitted]
 ┊   wx A .worktreeinclude
 ┊
-┊╭┄ br [a-branch-1]
-┊┊
-┊┊╭┄ fi:@ [uncommitted] {filtered-artifacts} (no changes)
-┊┊├┄ fi [filtered-artifacts] (no commits)
-┊├╯
+┊ ╭┄ fi:@ [uncommitted] {filtered-artifacts} (no changes)
+┊ ├┄ fi [filtered-artifacts] (no commits)
+┊╭╯
+┊├┄ br [a-branch-1]
 ┊●   rlx Add gitignore
 ┊│     rlx:p A .gitignore
 ├╯

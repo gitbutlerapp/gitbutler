@@ -1351,7 +1351,9 @@ fn print_worktree_status(
 ) -> anyhow::Result<bool> {
     let mut has_merged_upstream_branch = false;
     for (i, (stack_id, (stack_with_id, files))) in status_ctx.stack_details.iter().enumerate() {
+        let mut is_open = false;
         if let Some(stack_with_id) = stack_with_id {
+            is_open = print_worktree_lanes_on_tip(ctx, status_ctx, stack_with_id, LANE, output)?;
             let branch_name = stack_with_id
                 .segments
                 .first()
@@ -1364,13 +1366,20 @@ fn print_worktree_status(
                 // Stack-assigned files are always the main worktree's.
                 &status_ctx.worktree_changes,
                 false,
-                "",
+                &format!("{LANE}{}", if is_open { LANE } else { UNOPENED_LANE }),
                 output,
             )?;
         }
 
-        has_merged_upstream_branch |=
-            print_group(ctx, status_ctx, stack_with_id, files, i == 0, output)?;
+        has_merged_upstream_branch |= print_group(
+            ctx,
+            status_ctx,
+            stack_with_id,
+            files,
+            i == 0,
+            is_open,
+            output,
+        )?;
     }
 
     // Worktrees that rest below the workspace, or on a commit no lane printed, have no lane to
@@ -1492,6 +1501,44 @@ fn worktrees_on(
         .filter(move |wt| wt.base.map(|base| base.commit_id()) == Some(base))
 }
 
+/// Print the worktrees resting on the tip of `lane`, which is drawn to the right of `lanes`. They
+/// are stacked on the whole lane, so they go above its heading rather than between that and its
+/// commits.
+///
+/// Returns `true` if there were any, of which the first started the lane.
+fn print_worktree_lanes_on_tip(
+    ctx: &Context,
+    status_ctx: &StatusContext,
+    lane: &LaneWithId,
+    lanes: &str,
+    output: &mut StatusOutput<'_>,
+) -> anyhow::Result<bool> {
+    let Some(tip) = lane
+        .segments
+        .first()
+        .and_then(|segment| segment.workspace_commits.first())
+    else {
+        return Ok(false);
+    };
+    let mut is_open = false;
+    for worktree in worktrees_on(status_ctx, tip.commit_id()) {
+        let (lane_below, separator) = if is_open {
+            (LANE, Some(LaneSeparator::Above))
+        } else {
+            (UNOPENED_LANE, None)
+        };
+        is_open |= print_worktree_lane(
+            ctx,
+            status_ctx,
+            worktree,
+            &format!("{lanes}{lane_below}"),
+            separator,
+            output,
+        )?;
+    }
+    Ok(is_open)
+}
+
 /// Print one linked worktree as its own lane to the right of `lanes`: the worktrees resting on its
 /// tip, its uncommitted changes, its segments, and the connector merging back into the lane it
 /// branched from.
@@ -1522,31 +1569,7 @@ fn print_worktree_lane(
         output.connector(in_lanes(lanes, []))?;
     }
 
-    // Worktrees resting on the tip are stacked on the whole lane, so they go above its heading
-    // rather than between that and its commits. The first of them starts the lane.
-    let mut is_open = false;
-    let tip = lane
-        .segments
-        .first()
-        .and_then(|segment| segment.workspace_commits.first());
-    for stacked in tip
-        .into_iter()
-        .flat_map(|tip| worktrees_on(status_ctx, tip.commit_id()))
-    {
-        let (lane_below, separator) = if is_open {
-            (LANE, Some(LaneSeparator::Above))
-        } else {
-            (UNOPENED_LANE, None)
-        };
-        is_open |= print_worktree_lane(
-            ctx,
-            status_ctx,
-            stacked,
-            &format!("{lanes}{lane_below}"),
-            separator,
-            output,
-        )?;
-    }
+    let is_open = print_worktree_lanes_on_tip(ctx, status_ctx, lane, lanes, output)?;
 
     let source = ChangeSourceId::Worktree(worktree.name.clone());
     let files = UncommittedFileWithId::in_source(&status_ctx.id_map, &source);
@@ -1663,7 +1686,7 @@ fn print_files(
             })?;
 
         output.staged_changes(
-            Vec::from([Span::raw("┊  ╭┄ ")]),
+            in_lanes(lanes, [Span::raw(" ╭┄ ")]),
             [
                 id,
                 Span::raw(" ["),
@@ -1723,16 +1746,12 @@ fn print_files(
                 file_cli_id,
             )?;
         } else {
-            output.staged_file(
-                in_lanes(lanes, [Span::raw("┊  │ ")]),
-                file_line,
-                file_cli_id,
-            )?;
+            output.staged_file(in_lanes(lanes, [Span::raw(" │ ")]), file_line, file_cli_id)?;
         }
     }
 
     if !unstaged && !files.is_empty() {
-        output.connector(Vec::from([Span::raw("┊  │")]))?;
+        output.connector(in_lanes(lanes, [Span::raw(" │")]))?;
     }
 
     Ok(())
@@ -1744,6 +1763,7 @@ fn print_group(
     stack_with_id: &Option<LaneWithId>,
     files: &[UncommittedFileWithId],
     first: bool,
+    is_open: bool,
     output: &mut StatusOutput<'_>,
 ) -> anyhow::Result<bool> {
     let repo = ctx
@@ -1758,7 +1778,13 @@ fn print_group(
             &repo,
             stack_with_id,
             LANE,
-            LaneOpening::FirstSegment,
+            if is_open {
+                LaneOpening::RowAbove {
+                    tip_lanes_printed: true,
+                }
+            } else {
+                LaneOpening::FirstSegment
+            },
             output,
         )?;
     } else {

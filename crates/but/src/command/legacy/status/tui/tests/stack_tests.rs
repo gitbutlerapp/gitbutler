@@ -199,7 +199,7 @@ fn moving_stacks_skips_worktree_lanes() {
         unarchive_worktrees(&env);
         let mut tui = test_status_tui(env);
 
-        // A new stack above `A`, whose commit has a worktree lane nested on it.
+        // A new stack above `A`, which has a worktree lane on its tip.
         tui.input('g');
         tui.input('b');
         tui.input('n');
@@ -224,7 +224,7 @@ fn moving_stacks_skips_worktree_lanes() {
             "snapshots/moving_stacks_skips_worktree_lanes_001.svg"
         ]);
 
-        // The worktree lane nested inside `A` isn't between stacks, so the first target is below `A`.
+        // The worktree lane above `A` belongs to it and isn't between stacks, so the first target is below `A`.
         tui.input('j')
             .assert_current_line_eq(str!["┊<< move stack >>"])
             .assert_rendered_term_svg_eq(file![

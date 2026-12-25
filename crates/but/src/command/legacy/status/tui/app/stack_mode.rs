@@ -804,6 +804,19 @@ fn row_stack_ids(lines: &[StatusOutputLine]) -> Vec<Option<StackId>> {
         // they branch from. Fill gaps bounded by the same stack so its highlight stays contiguous.
         if stack_id_before == stack_id_after {
             row_stack_ids[gap_start..gap_end].fill(stack_id_before);
+        } else {
+            // Those resting on the tip of a stack are above its first branch, joining the lane of
+            // the stack there.
+            let above_stack = lines[gap_start..gap_end]
+                .iter()
+                .rposition(|line| matches!(line.data, StatusOutputLineData::BetweenStacks))
+                .map_or(gap_start, |idx| gap_start + idx + 1);
+            if lines[above_stack..gap_end]
+                .iter()
+                .any(|line| matches!(line.data, StatusOutputLineData::LaneJoin))
+            {
+                row_stack_ids[above_stack..gap_end].fill(stack_id_after);
+            }
         }
         gap_start = gap_end + 1;
     }
