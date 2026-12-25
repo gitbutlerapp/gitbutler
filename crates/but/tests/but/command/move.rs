@@ -5142,15 +5142,14 @@ Stacked branch 'B' on top of branch 'wt-inside'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A] [HEAD]
-┊┊
-┊┊╭┄ h0:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ h0 [B]
-┊┊●   lrm add B
-┊┊│
-┊┊├┄ wt [wt-inside]
-┊┊●   nsn add W
-┊├╯
+┊ ╭┄ h0:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ h0 [B]
+┊ ●   lrm add B
+┊ │
+┊ ├┄ wt [wt-inside]
+┊ ●   nsn add W
+┊╭╯
+┊├┄ g0 [A] [HEAD]
 ┊●   tpm add A
 ├╯
 ┊
@@ -5836,18 +5835,17 @@ Moved lrm to new branch 'a-branch-1' below branch 'wt-lower'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ wt [wt-inside]
-┊┊●   ntk add W2
-┊┊│
-┊┊├┄ lo [wt-lower]
-┊┊●   nsn add W
-┊┊│
-┊┊├┄ br [a-branch-1]
-┊┊●   lrm add B
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ wt [wt-inside]
+┊ ●   ntk add W2
+┊ │
+┊ ├┄ lo [wt-lower]
+┊ ●   nsn add W
+┊ │
+┊ ├┄ br [a-branch-1]
+┊ ●   lrm add B
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
@@ -5895,18 +5893,17 @@ Stacked branch 'B' on top of branch 'wt-lower'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A] [HEAD]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ wt [wt-inside]
-┊┊●   ntk add W2
-┊┊│
-┊┊├┄ h0 [B]
-┊┊●   lrm add B
-┊┊│
-┊┊├┄ lo [wt-lower]
-┊┊●   nsn add W
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ wt [wt-inside]
+┊ ●   ntk add W2
+┊ │
+┊ ├┄ h0 [B]
+┊ ●   lrm add B
+┊ │
+┊ ├┄ lo [wt-lower]
+┊ ●   nsn add W
+┊╭╯
+┊├┄ g0 [A] [HEAD]
 ┊●   tpm add A
 ├╯
 ┊
@@ -5960,12 +5957,11 @@ Stacked branch 'wt-lower' on top of branch 'B'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ in:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ in [wt-inside]
-┊┊●   ntk add W2
-┊├╯
+┊ ╭┄ in:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ in [wt-inside]
+┊ ●   ntk add W2
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
@@ -6009,12 +6005,11 @@ Stacked branch 'wt-inside' on top of branch 'B'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ lo:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ lo [wt-lower]
-┊┊●   nsn add W
-┊├╯
+┊ ╭┄ lo:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ lo [wt-lower]
+┊ ●   nsn add W
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
@@ -6162,11 +6157,10 @@ Stacked branch 'wt-inside' on top of branch 'B'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ i0:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ i0 (no commits)
-┊├╯
+┊ ╭┄ i0:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ i0 (no commits)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊

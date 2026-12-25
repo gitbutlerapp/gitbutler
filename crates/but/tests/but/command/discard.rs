@@ -1433,11 +1433,10 @@ Discarded uncommitted changes from note.txt
 ╭┄ @ [uncommitted]
 ┊   qy A main.txt
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
-┊┊├┄ wt [wt-feature] (no commits)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
+┊ ├┄ wt [wt-feature] (no commits)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊

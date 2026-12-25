@@ -2469,52 +2469,6 @@ fn lines_part_of_current_branch_with_upstream_commits_and_files() {
 }
 
 #[test]
-fn lines_part_of_current_branch_with_stacked_worktrees() {
-    let lines = status_lines(
-        r#"
-        ╭┄ @ [uncommitted] (no changes)
-        ┊
-        ┊╭┄ br [branch]
-        ┊┊
-        ┊┊╭┄ wt:@ {worktree uncommitted} (no changes)
-        ┊┊●   abc (no commit message)
-        ┊├╯
-        ┊┊
-        ┊┊╭┄ wt:@ {worktree uncommitted} (no changes)
-        ┊├╯
-        ┊●   abc (no commit message)
-        ├╯
-        ┊
-        ┴ c94099713d (common base) 2026-08-26 Merge pull request
-        "#,
-    );
-
-    let mode = Mode::Branch(BranchMode::default());
-
-    assert_eq!(
-        Vec::from([
-            false, // ╭┄ @ [uncommitted] (no changes)
-            false, // ┊
-            true,  // ┊╭┄ br [branch]
-            true,  // ┊┊
-            true,  // ┊┊╭┄ wt:@ {worktree uncommitted} (no changes)
-            true,  // ┊┊●   abc (no commit message)
-            true,  // ┊├╯
-            true,  // ┊┊
-            true,  // ┊┊╭┄ wt:@ {worktree uncommitted} (no changes)
-            true,  // ┊├╯
-            true,  // ┊●   abc (no commit message)
-            false, // ├╯
-            false, // ┊
-            false, // ┴ c94099713d (common base) 2026-08-26 Merge pull request
-        ]),
-        Cursor(2)
-            .lines_part_of_current_branch(&mode, &lines)
-            .unwrap(),
-    );
-}
-
-#[test]
 fn lines_part_of_current_branch_with_stacked_worktrees_with_commits_above() {
     let lines = status_lines(
         r#"
@@ -2649,6 +2603,7 @@ fn lines_part_of_current_branch_with_dirty_worktree_commit_files() {
         ╭┄ @ [uncommitted] (no changes)
         ┊
         ┊╭┄ br [branch]
+        ┊●   abc (no commit message)
         ┊┊
         ┊┊╭┄ wt:@ {worktree uncommitted} (no changes)
         ┊┊┊   ab M file.rs
@@ -2669,6 +2624,7 @@ fn lines_part_of_current_branch_with_dirty_worktree_commit_files() {
             false, // ╭┄ @ [uncommitted] (no changes)
             false, // ┊
             true,  // ┊╭┄ br [branch]
+            true,  // ┊●   abc (no commit message)
             true,  // ┊┊
             true,  // ┊┊╭┄ wt:@ {worktree uncommitted} (no changes)
             true,  // ┊┊┊   ab M file.rs
@@ -2694,6 +2650,7 @@ fn lines_part_of_current_branch_with_nested_worktree_between_dirty_worktree_comm
         ╭┄ @ [uncommitted] (no changes)
         ┊
         ┊╭┄ br [branch]
+        ┊●   abc (no commit message)
         ┊┊
         ┊┊╭┄ wt:@ {worktree uncommitted} (no changes)
         ┊┊┊   ab M file.rs
@@ -2718,6 +2675,7 @@ fn lines_part_of_current_branch_with_nested_worktree_between_dirty_worktree_comm
             false, // ╭┄ @ [uncommitted] (no changes)
             false, // ┊
             true,  // ┊╭┄ br [branch]
+            true,  // ┊●   abc (no commit message)
             true,  // ┊┊
             true,  // ┊┊╭┄ wt:@ {worktree uncommitted} (no changes)
             true,  // ┊┊┊   ab M file.rs
@@ -2748,6 +2706,7 @@ fn lines_part_of_current_branch_with_dirty_nested_worktree_between_dirty_worktre
         ╭┄ @ [uncommitted] (no changes)
         ┊
         ┊╭┄ br [branch]
+        ┊●   abc (no commit message)
         ┊┊
         ┊┊╭┄ wt:@ {worktree uncommitted} (no changes)
         ┊┊┊   ab M file.rs
@@ -2773,6 +2732,7 @@ fn lines_part_of_current_branch_with_dirty_nested_worktree_between_dirty_worktre
             false, // ╭┄ @ [uncommitted] (no changes)
             false, // ┊
             true,  // ┊╭┄ br [branch]
+            true,  // ┊●   abc (no commit message)
             true,  // ┊┊
             true,  // ┊┊╭┄ wt:@ {worktree uncommitted} (no changes)
             true,  // ┊┊┊   ab M file.rs
