@@ -71,15 +71,121 @@ Unapplied stack with 'A' from workspace
 
 "#]]);
 
+    // Change IDs only resolve in the workspace, so the commit is listed by its SHA.
     env.but("branch show A")
         .assert()
+        .success()
         .stderr_eq(snapbox::str![[""]])
         .stdout_eq(snapbox::str![[r#"
 Branch: A (1 commits ahead)
 
-tpm add A
+9477ae7 add A
     2000-01-02 00:00:00 by author
     1 file changed, 1 insertion, 0 deletions
+
+"#]]);
+    env.but("show 9477ae7")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+Commit:    9477ae721ab521d9d0174f70e804ce3ff9f6fb56
+Author:    author <author@example.com>
+Date:      2000-01-02 00:00:00 +0000 ([..] ago)
+Committer: committer <committer@example.com>
+
+add A
+
+Files changed:
+  A A
+
+"#]]);
+    env.but("diff 9477ae7")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+Changes made by commit 9477ae7 "add A". For the changes since, run `but diff 9477ae7..HEAD`.
+
+1 file changed, +1 -0
+
+─────╮
+ A A │
+─────╯
+
+@@ -1,0 +1,1 @@
+───────────────
+  ┊ 1 │ +A
+
+"#]]);
+}
+
+#[test]
+fn check_lists_upstream_commits_by_sha() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("upstream-conflicted");
+    env.setup_metadata(&["A"]);
+
+    env.but("branch show A --check")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+Branch: A (1 commits ahead)
+
+nyo A-change
+    2000-01-02 00:00:00 by author
+    1 file changed, 1 insertion, 1 deletion
+
+
+Merge Check: Conflicts detected
+
+  1 file conflicts:
+
+  file.txt
+    Modified by this branch:
+      nyo A-change
+        2000-01-02 00:00:00 by author
+
+    Modified by upstream:
+      bdfcf28 main-change
+        2000-01-02 00:00:00 by author
+
+
+"#]]);
+}
+
+#[test]
+fn show_lists_unapplied_commits_and_the_base_by_sha() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings(
+        "upstream-advanced-after-workspace",
+    );
+    env.setup_metadata_at_target(&["A", "B"], "old-integrated~1");
+
+    env.but("show old-integrated --verbose")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+Branch: old-integrated
+
+Commits:
+● 3ac7b87 first-advance
+│ 2000-01-02 00:00:00, [..] ago by author
+│
+│ Files changed:
+│ A file-first.txt  (+1, -0)
+│
+│ 1 file changed, 1 insertion, 0 deletions
+│
+┴ efc9211 base (base)
+  2000-01-02 00:00:00, [..] ago by author
+
+──────────────────────────────────────────────────
+
+Branch Summary:
+  1 commit
+  1 file changed
+  1 insertion (+)
+  0 deletions (-)
+
+  Files changed:
+    file-first.txt (+1, -0)
 
 "#]]);
 }
@@ -122,7 +228,7 @@ git checkout gitbutler/workspace
         .stdout_eq(snapbox::str![[r#"
 Branch: origin/remote-feature (1 commits ahead)
 
-uwy Add remote feature
+ba02e5f Add remote feature
     2000-01-02 00:00:00 by author
     0 files changed, 0 insertions, 0 deletions
 
@@ -134,7 +240,7 @@ uwy Add remote feature
         .stdout_eq(snapbox::str![[r#"
 Branch: remote-feature (1 commits ahead)
 
-uwy Add remote feature
+ba02e5f Add remote feature
     2000-01-02 00:00:00 by author
     0 files changed, 0 insertions, 0 deletions
 
@@ -280,7 +386,7 @@ fn show_branch_bucket_json() {
   "baseCommit": {
     "sha": "582f37b9cf8a4a20559396f5e73b3ace2e34bbcc",
     "short_sha": "582f37b",
-    "cli_id": null,
+    "cli_id": "wwm",
     "message": "add B",
     "full_message": null,
     "author_name": "author",

@@ -688,6 +688,16 @@ impl Display for Commit<CommitIdRef<'_>> {
     }
 }
 
+/// The ID other commands accept for a commit: its CLI ID, or its short SHA when it has none, like
+/// commits outside the workspace.
+pub fn commit_ref(cli_id: Option<&str>, short_sha: &str) -> ColoredString {
+    let t = get();
+    match cli_id {
+        Some(cli_id) => t.change_id.paint(cli_id),
+        None => t.commit_id.paint(short_sha),
+    }
+}
+
 pub struct Branch<T>(pub T);
 
 impl Display for Branch<FullName> {

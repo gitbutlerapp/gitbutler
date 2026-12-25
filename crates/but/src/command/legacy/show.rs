@@ -11,8 +11,8 @@ use crate::{
     id::CommitId,
     theme::{self, Paint, Theme},
     utils::{
-        CliOutput, CliOutputHuman, IntermediateChannel, WriteWithUtils, get_change_id_for_commit,
-        shorten_object_id, time::format_relative_time,
+        CliOutput, CliOutputHuman, IntermediateChannel, WriteWithUtils, shorten_object_id,
+        time::format_relative_time,
     },
 };
 
@@ -578,8 +578,6 @@ fn show_branch_human(
 /// A commit shown by `but show <branch> --json`.
 #[derive(Debug, serde::Serialize, schemars::JsonSchema)]
 struct BranchCommitInfo {
-    #[serde(skip)]
-    change_id: but_core::ChangeId,
     /// The full commit hash.
     sha: String,
     short_sha: String,
@@ -599,10 +597,8 @@ struct BranchCommitInfo {
 }
 
 impl BranchCommitInfo {
-    /// The commit ref for display: the stable change-ID ref when the commit
-    /// has one, its short sha otherwise.
-    fn display_ref(&self) -> String {
-        theme::Commit(self.change_id.clone()).to_string()
+    fn display_ref(&self) -> colored::ColoredString {
+        theme::commit_ref(self.cli_id.as_deref(), &self.short_sha)
     }
 }
 
@@ -708,10 +704,6 @@ fn get_branch_commits(
         };
 
         commits.push(BranchCommitInfo {
-            change_id: match id_map.change_id_ref(info.id).map(|c| c.change_id.clone()) {
-                Some(id) => id,
-                None => get_change_id_for_commit(&repo, info.id)?,
-            },
             sha: info.id.to_string(),
             short_sha: shorten_object_id(&repo, info.id),
             cli_id: cli_id_for(info.id),
@@ -734,10 +726,9 @@ fn get_branch_commits(
         let base_message = super::commit_summary(&base_commit);
 
         Some(BranchCommitInfo {
-            change_id: crate::utils::get_change_id_for_commit(&repo, merge_base)?,
             sha: merge_base.to_string(),
             short_sha: shorten_object_id(&repo, merge_base),
-            cli_id: None,
+            cli_id: cli_id_for(merge_base),
             message: base_message,
             full_message: None,
             author_name: base_author.name.to_str_lossy().to_string(),
