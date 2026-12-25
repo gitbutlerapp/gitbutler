@@ -26,54 +26,608 @@ Hint: Name it with `but reword g0` first! Note that the short ID is likely to ch
 }
 
 #[test]
-fn git_revision_target_hints_git_diff() {
+fn a_revision_shows_the_changes_it_makes() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+    env.setup_metadata(&["A", "B"]);
+    // Neither of these is in the workspace.
+    env.invoke_bash(
+        "git checkout -q -b local main && echo local >local.txt && git add local.txt && git commit -qm local && echo 2 >>local.txt && git commit -qam more &&
+        git checkout -q -b remote main && echo remote >remote.txt && git add remote.txt && git commit -qm remote && git update-ref refs/remotes/origin/remote remote &&
+        git checkout -q gitbutler/workspace && git branch -qD remote",
+    );
+
+    // A branch shows what all of its commits change, by the names `but branch list` has for it.
+    env.but("diff local")
+        .assert()
+        .success()
+        .stderr_eq(snapbox::str![])
+        .stdout_eq(snapbox::str![[r#"
+Changes on 'local' since it split from 'origin/main'.
+
+1 file changed, +2 -0
+
+─────────────╮
+ A local.txt │
+─────────────╯
+
+@@ -1,0 +1,2 @@
+───────────────
+  ┊ 1 │ +local
+  ┊ 2 │ +2
+
+"#]]);
+    for name in ["origin/remote", "remote", "-- remote"] {
+        env.but(format!("diff --stat {name}"))
+            .assert()
+            .success()
+            .stderr_eq(snapbox::str![])
+            .stdout_eq(snapbox::str![[r#"
+Changes on 'origin/remote' since it split from 'origin/main'.
+
+remote.txt +1 -0
+1 file changed, +1 -0
+
+"#]]);
+    }
+    env.but("diff --stat local~1")
+        .assert()
+        .success()
+        .stderr_eq(snapbox::str![])
+        .stdout_eq(snapbox::str![[r#"
+Changes made by commit f547bb1 "local". For the changes since, run `but diff 'local~1..HEAD'`.
+
+local.txt +1 -0
+1 file changed, +1 -0
+
+"#]]);
+    // The first commit has no parent to compare it with.
+    env.but("diff --stat main~0")
+        .assert()
+        .success()
+        .stderr_eq(snapbox::str![])
+        .stdout_eq(snapbox::str![[r#"
+Changes made by commit 0dc3733 "add M". For the changes since, run `but diff 'main~0..HEAD'`.
+
+M +1 -0
+1 file changed, +1 -0
+
+"#]]);
+
+    // A shallow clone doesn't have the parent of its oldest commit.
+    env.invoke_bash("parent=$(git rev-parse local~1) && git rev-parse local >.git/shallow && rm -f .git/objects/${parent:0:2}/${parent:2}");
+    env.but("diff --stat local~0")
+        .assert()
+        .success()
+        .stderr_eq(snapbox::str![])
+        .stdout_eq(snapbox::str![[r#"
+Changes made by commit aba0099 "more". For the changes since, run `but diff 'local~0..HEAD'`.
+
+M         +1 -0
+local.txt +2 -0
+2 files changed, +3 -0
+
+"#]]);
+
+    // A commit in the workspace has IDs, however it is named.
+    env.but("diff HEAD~1")
+        .assert()
+        .success()
+        .stderr_eq(snapbox::str![])
+        .stdout_eq(snapbox::str![[r#"
+Changes made by commit d3e2ba3 "add B". For the changes since, run `but diff 'HEAD~1..HEAD'`.
+
+1 file changed, +1 -0
+
+───────────╮
+ l:p:2 A B │
+───────────╯
+
+@@ -1,0 +1,1 @@
+───────────────
+  ┊ 1 │ +B
+
+"#]]);
+}
+
+#[test]
+fn two_revisions_or_a_range_are_compared() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
     env.setup_metadata(&["A", "B"]);
 
-    // Git revisions and ranges are not CLI IDs, so point at the Git command that diffs them.
-    env.but("diff HEAD~1")
+    env.but("diff A B")
         .assert()
-        .failure()
-        .stdout_eq(snapbox::str![])
-        .stderr_eq(snapbox::str![[r#"
-Error: Could not find target: 'HEAD~1'
+        .success()
+        .stderr_eq(snapbox::str![])
+        .stdout_eq(snapbox::str![[r#"
+Changes from 'A' to 'B'.
 
-Hint: To diff it as a Git revision, run `git diff HEAD~1`. Run `but status` for applicable targets.
+2 files changed, +1 -1
+
+─────╮
+ D A │
+─────╯
+
+@@ -1,1 +1,0 @@
+───────────────
+1 ┊   │ -A
+
+─────╮
+ A B │
+─────╯
+
+@@ -1,0 +1,1 @@
+───────────────
+  ┊ 1 │ +B
 
 "#]]);
 
-    env.but("diff main...HEAD")
-        .assert()
-        .failure()
-        .stdout_eq(snapbox::str![])
-        .stderr_eq(snapbox::str![[r#"
-Error: Could not find target: 'main...HEAD'
+    // A side of a range is not a path, takes the same names as a target of its own, and is `HEAD`
+    // if left out.
+    env.invoke_bash("git branch docs B && mkdir docs && echo guide >docs/guide.md && echo B >>B");
+    for (targets, output) in [
+        (
+            "g0..h0",
+            "Changes from 'g0' to 'h0'.\n\nA +0 -1\nB +1 -0\n2 files changed, +1 -1\n",
+        ),
+        (
+            "A...B",
+            "Changes on 'B' since it split from 'A'.\n\nB +1 -0\n1 file changed, +1 -0\n",
+        ),
+        (
+            "A...docs",
+            "Changes on 'docs' since it split from 'A'.\n\nB +1 -0\n1 file changed, +1 -0\n",
+        ),
+        (
+            "main..",
+            "Changes from 'main' to 'HEAD'.\n\nA +1 -0\nB +1 -0\n2 files changed, +2 -0\n",
+        ),
+        (
+            "..origin/main",
+            "Changes from 'HEAD' to 'origin/main'.\n\nA +0 -1\nB +0 -1\n2 files changed, +0 -2\n",
+        ),
+        // Printing nothing would not say that nothing differs.
+        (
+            "-- A A",
+            "Changes from 'A' to 'A'.\n\n0 files changed, +0 -0\n",
+        ),
+    ] {
+        env.but(format!("diff --stat {targets}"))
+            .assert()
+            .success()
+            .stderr_eq(snapbox::str![])
+            .stdout_eq(output);
+    }
 
-Hint: To diff it as a Git revision, run `git diff main...HEAD`. Run `but status` for applicable targets.
+    env.but("diff --json main...A")
+        .assert()
+        .success()
+        .stderr_eq(snapbox::str![])
+        .stdout_eq(snapbox::str![[r#"
+{
+  "changes": [
+    {
+      "path": "A",
+      "status": "added",
+      "diff": {
+        "type": "patch",
+        "hunks": [
+          {
+            "oldStart": 1,
+            "oldLines": 0,
+            "newStart": 1,
+            "newLines": 1,
+            "diff": "@@ -1,0 +1,1 @@/n+A/n"
+          }
+        ]
+      }
+    }
+  ]
+}
+
+"#]]);
+}
+
+#[test]
+fn paths_limit_a_revision() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+    env.file("src/a.txt", "a\n");
+    env.file("src/b.txt", "b\n");
+    env.file("srcs", "not in src\n");
+    env.file("app/[...slug]/page.tsx", "page\n");
+    env.but("commit -m files").assert().success();
+    env.invoke_bash("git mv -k src/a.txt moved.txt");
+    env.but("commit -m move").assert().success();
+    env.file("dirty.txt", "dirty\n");
+
+    let b = "src/b.txt +1 -0\n1 file changed, +1 -0\n";
+    let page = "app/[...slug]/page.tsx +1 -0\n1 file changed, +1 -0\n";
+    let nothing = "0 files changed, +0 -0\n";
+    for (dir, args, files) in [
+        (".", "A -- src", b),
+        ("src", "A -- .", b),
+        ("src", "main...HEAD -- b.txt", b),
+        ("src", "main A -- '*.txt'", b),
+        // As `but status` prints it.
+        ("app", "A -- src/", b),
+        (".", "A -- 'app/[...slug]'", page),
+        ("app/[...slug]", "A -- '*.tsx'", page),
+        // The commit has these, but doesn't change them.
+        ("src", "A~1 A -- b.txt", nothing),
+        (".", "A~1 A -- '*.tsx'", nothing),
+    ] {
+        let output = env
+            .but(format!("diff --stat {args}"))
+            .current_dir(env.projects_root().join(dir))
+            .assert()
+            .success()
+            .stderr_eq(snapbox::str![])
+            .get_output()
+            .stdout
+            .clone();
+        let output = String::from_utf8(output).unwrap();
+        assert!(output.ends_with(files), "{args} in {dir}: {output}");
+    }
+
+    // The patches are limited too, and a renamed file counts by its old path as well.
+    env.but("diff HEAD~1 -- src/a.txt")
+        .assert()
+        .success()
+        .stderr_eq(snapbox::str![])
+        .stdout_eq(snapbox::str![[r#"
+Changes made by commit baa6b9b "move". For the changes since, run `but diff 'HEAD~1..HEAD' -- src/a.txt`.
+
+1 file changed, +0 -0
+
+───────────────────╮
+ o:y:e R moved.txt │
+───────────────────╯
+
+No diff available - file is either empty, binary, or too large
+
+"#]]);
+    env.but("diff A -- src")
+        .assert()
+        .success()
+        .stderr_eq(snapbox::str![])
+        .stdout_eq(snapbox::str![[r#"
+1 file changed, +1 -0
+
+─────────────╮
+ A src/b.txt │
+─────────────╯
+
+@@ -1,0 +1,1 @@
+───────────────
+  ┊ 1 │ +b
 
 "#]]);
 
-    // Two revisions are one comparison, so the hint keeps them together.
-    env.but("diff HEAD~1 HEAD")
-        .assert()
-        .failure()
-        .stdout_eq(snapbox::str![])
-        .stderr_eq(snapbox::str![[r#"
-Error: Could not find target: 'HEAD~1'
+    // Without a revision, a path is one more target.
+    for uncommitted in ["", "@ "] {
+        env.but(format!("diff --stat {uncommitted}-- dirty.txt moved.txt"))
+            .assert()
+            .success()
+            .stderr_eq(snapbox::str![])
+            .stdout_eq(snapbox::str![[r#"
+dirty.txt +1 -0
+1 file changed, +1 -0
+'moved.txt' has no uncommitted changes
 
-Hint: To diff it as a Git revision, run `git diff HEAD~1 HEAD`. Run `but status` for applicable targets.
+"#]]);
+    }
+
+    // An empty diff would hide the mistake.
+    for path in [
+        "src/gone.txt",
+        "'*.rs'",
+        "dirty.txt",
+        "../outside",
+        "''",
+        "':!src'",
+    ] {
+        env.but(format!("diff A -- src {path}"))
+            .assert()
+            .failure()
+            .stdout_eq(snapbox::str![])
+            .stderr_eq(snapbox::str![[r#"
+Error: Could not find path '[..]' in commit baa6b9b
+
+Hint: A path after `--` is a file, a directory or a pattern like `*.rs`, relative to the current directory. For other Git pathspecs, use `git diff`.
+
+"#]]);
+    }
+}
+
+#[test]
+fn a_path_with_dots_in_its_name_is_not_a_range() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+    env.file("clean..txt", "clean\n");
+    env.file("[...slug].tsx", "page\n");
+    env.but("commit -m page").assert().success();
+    env.remove_file("[...slug].tsx");
+
+    env.but("diff --stat 'clean..txt' '[...slug].tsx' '@:[...slug].tsx'")
+        .assert()
+        .success()
+        .stderr_eq(snapbox::str![])
+        .stdout_eq(snapbox::str![[r#"
+[...slug].tsx +0 -1
+[...slug].tsx +0 -1
+2 files changed, +0 -2
+'clean..txt' has no uncommitted changes
+
+"#]]);
+}
+
+#[test]
+fn a_change_without_lines_to_show_is_named() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+    env.setup_metadata(&["A", "B"]);
+    env.invoke_bash(
+        "git checkout -q -b no-lines A && git mv A renamed && touch empty && git add empty &&
+        git update-index --add --cacheinfo 160000,$(git rev-parse HEAD),submodule &&
+        git commit -qm no-lines && git checkout -q gitbutler/workspace",
+    );
+
+    env.but("diff A no-lines")
+        .assert()
+        .success()
+        .stderr_eq(snapbox::str![])
+        .stdout_eq(snapbox::str![[r#"
+Changes from 'A' to 'no-lines'.
+
+3 files changed, +0 -0
+
+─────────╮
+ A empty │
+─────────╯
+
+No diff available
+
+───────────╮
+ R renamed │
+───────────╯
+
+No diff available
+
+─────────────╮
+ A submodule │
+─────────────╯
+
+No diff available
 
 "#]]);
 
-    // Anything Git can't resolve either keeps the generic hint.
-    env.but("diff nonexistent")
+    env.but("apply no-lines").assert().success();
+    env.but("diff no-lines~0")
+        .assert()
+        .success()
+        .stderr_eq(snapbox::str![])
+        .stdout_eq(snapbox::str![[r#"
+Changes made by commit 60747eb "no-lines". For the changes since, run `but diff 'no-lines~0..HEAD'`.
+
+3 files changed, +0 -0
+
+───────────────╮
+ v:p:e A empty │
+───────────────╯
+
+No diff available - file is either empty, binary, or too large
+
+──────────────────╮
+ v:rs:e R renamed │
+──────────────────╯
+
+No diff available - file is either empty, binary, or too large
+
+────────────────────╮
+ v:rl:e A submodule │
+────────────────────╯
+
+No diff available - file is either empty, binary, or too large
+
+"#]]);
+}
+
+#[test]
+fn a_partial_clone_without_the_files_is_refused() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+    env.setup_metadata(&["A", "B"]);
+    env.invoke_bash(
+        "git checkout -q -b local main && echo local >local.txt && git add local.txt && git commit -qm local && git checkout -q gitbutler/workspace &&
+        blob=$(git rev-parse local:local.txt) && rm -f .git/objects/${blob:0:2}/${blob:2} && git config remote.origin.promisor true",
+    );
+
+    for targets in ["local", "local~0", "local main"] {
+        env.but(format!("diff {targets}"))
+            .assert()
+            .failure()
+            .stdout_eq(snapbox::str![])
+            .stderr_eq(snapbox::str![[r#"
+Error: This partial clone hasn't downloaded all files this needs, like "local.txt". Run `git diff --stat [..]` to download them, then try again.
+
+"#]]);
+    }
+}
+
+#[test]
+fn a_branch_shows_what_the_target_does_not_have() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+    env.setup_metadata(&["A", "B"]);
+    // The upstream is ahead of the workspace, which has yet to be updated.
+    env.invoke_bash(
+        "git checkout -q -b late main && echo upstream >upstream.txt && git add upstream.txt && git commit -qm upstream && git update-ref refs/remotes/origin/main late && git branch merged late~1 &&
+        echo late >late.txt && git add late.txt && git commit -qm late && git checkout -q gitbutler/workspace",
+    );
+
+    env.but("diff --stat late")
+        .assert()
+        .success()
+        .stderr_eq(snapbox::str![])
+        .stdout_eq(snapbox::str![[r#"
+Changes on 'late' since it split from 'origin/main'.
+
+late.txt +1 -0
+1 file changed, +1 -0
+
+"#]]);
+
+    // `git diff` would compare these with the working tree, so an empty diff would mislead.
+    for name in ["main", "origin/main", "merged"] {
+        env.but(format!("diff {name}"))
+            .assert()
+            .failure()
+            .stdout_eq(snapbox::str![])
+            .stderr_eq(snapbox::str![[r#"
+Error: '[..]' has no changes of its own, as it is the target branch or merged into it
+
+Hint: Run `but diff origin/main...HEAD` for the commits on top of the target, or `git diff [..]` to compare it with the working tree.
+
+"#]]);
+    }
+    env.but("diff HEAD M")
         .assert()
         .failure()
         .stdout_eq(snapbox::str![])
         .stderr_eq(snapbox::str![[r#"
+Error: 'HEAD' is the GitButler workspace commit, which has no changes of its own
+
+Hint: Run `but diff -- M` for the uncommitted changes, or `but diff origin/main...HEAD -- M` for the commits in the workspace.
+
+"#]]);
+}
+
+#[test]
+fn targets_that_cannot_be_compared_are_refused() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+    env.setup_metadata(&["A", "B"]);
+    env.file("a b.txt", "a\n");
+    env.invoke_bash("git branch unrelated $(git commit-tree -m unrelated A^{tree})");
+
+    for targets in ["A B main", "main..A B"] {
+        env.but(format!("diff {targets}"))
+            .assert()
+            .failure()
+            .stdout_eq(snapbox::str![])
+            .stderr_eq(snapbox::str![[r#"
+Error: A commit, branch or range can't be shown together with other targets
+
+Hint: To compare two revisions, run `but diff <a> <b>`. To see each target on its own, run `but diff <target>` once per target.
+
+"#]]);
+    }
+    env.but("diff 'a b.txt' main...A -- B")
+        .assert()
+        .failure()
+        .stdout_eq(snapbox::str![])
+        .stderr_eq(snapbox::str![[r#"
+Error: A commit, branch or range can't be shown together with other targets
+
+Hint: To show only the changes to a path, run `but diff main...A -- 'a b.txt' B`.
+
+"#]]);
+    env.but("diff -- A 'a b.txt'")
+        .assert()
+        .failure()
+        .stdout_eq(snapbox::str![])
+        .stderr_eq(snapbox::str![[r#"
+Error: A commit, branch or range can't be shown together with other targets
+
+Hint: To show only the changes to a path, run `but diff A -- 'a b.txt'`.
+
+"#]]);
+    env.but("diff A '*.txt'")
+        .assert()
+        .failure()
+        .stdout_eq(snapbox::str![])
+        .stderr_eq(snapbox::str![[r#"
+Error: Could not find target: '*.txt'
+
+Hint: A pattern can only limit a commit, branch or comparison, as in `but diff <branch> -- '*.rs'`. For uncommitted changes, name the files or directories.
+
+"#]]);
+    // To Git `@` is `HEAD`, but here it is the uncommitted area.
+    for targets in ["A @", "@..A"] {
+        env.but(format!("diff {targets}"))
+            .assert()
+            .failure()
+            .stdout_eq(snapbox::str![])
+            .stderr_eq(snapbox::str![[r#"
+Error: `but diff` can't compare uncommitted changes with a revision
+
+Hint: Run `git diff 9477ae7` to compare the revision with the working tree, or `but diff` for the uncommitted changes.
+
+"#]]);
+    }
+    for targets in ["A nonexistent", "main..nonexistent"] {
+        env.but(format!("diff {targets}"))
+            .assert()
+            .failure()
+            .stdout_eq(snapbox::str![])
+            .stderr_eq(snapbox::str![[r#"
 Error: Could not find target: 'nonexistent'
 
-Hint: Run `but status` for applicable targets.
+Hint: Run `but status` for applicable targets, or `but branch list` for branches outside of the workspace.
+
+"#]]);
+    }
+    for targets in ["unrelated", "origin/main...unrelated"] {
+        env.but(format!("diff {targets}"))
+            .assert()
+            .failure()
+            .stdout_eq(snapbox::str![])
+            .stderr_eq(snapbox::str![[r#"
+Error: 'unrelated' never split from 'origin/main', as they have no commit in common
+
+Hint: Run `but diff origin/main unrelated` to compare them directly.
+
+"#]]);
+    }
+    env.but("diff A:A")
+        .assert()
+        .failure()
+        .stdout_eq(snapbox::str![])
+        .stderr_eq(snapbox::str![[r#"
+Error: 'A:A' is not a commit or branch
+
+Hint: Run `git show A:A` to see what it is.
+
+"#]]);
+}
+
+#[test]
+fn head_is_the_one_of_the_checkout() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+    env.setup_metadata(&["A", "B"]);
+    env.but("status").assert().success();
+    let wt_dir = add_dirty_worktree(&env, "wt-feature", "A");
+
+    env.but("diff --stat main...HEAD")
+        .current_dir(&wt_dir)
+        .assert()
+        .success()
+        .stderr_eq(snapbox::str![])
+        .stdout_eq(snapbox::str![[r#"
+Changes on 'HEAD' since it split from 'main'.
+
+A +1 -0
+1 file changed, +1 -0
+
+"#]]);
+
+    // For it, `git diff` shows the uncommitted changes.
+    env.but("diff --stat HEAD")
+        .current_dir(&wt_dir)
+        .assert()
+        .success()
+        .stderr_eq(snapbox::str![])
+        .stdout_eq(snapbox::str![[r#"
+Changes made by commit 9477ae7 "add A". For the uncommitted changes, run `but diff`.
+
+A +1 -0
+1 file changed, +1 -0
 
 "#]]);
 }
@@ -736,27 +1290,6 @@ fn several_targets_show_each_in_turn() {
 }
 
 #[test]
-fn a_commit_or_branch_must_be_the_only_target() {
-    let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
-    env.setup_metadata(&["A", "B"]);
-    env.file("a.txt", "a\n");
-
-    // `git diff A B` compares the two, so showing each in turn would read like a comparison.
-    for targets in ["A B", "A a.txt", "a.txt A"] {
-        env.but(format!("diff {targets}"))
-            .assert()
-            .failure()
-            .stdout_eq(snapbox::str![])
-            .stderr_eq(snapbox::str![[r#"
-Error: A commit or branch must be the only target of `but diff`
-
-Hint: To compare two revisions, run `git diff <a> <b>`. To see each target on its own, run `but diff <target>` once per target.
-
-"#]]);
-    }
-}
-
-#[test]
 fn clean_path_has_no_uncommitted_changes() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
     env.setup_metadata(&["A"]);
@@ -791,7 +1324,7 @@ fn clean_path_has_no_uncommitted_changes() {
         .stderr_eq(snapbox::str![[r#"
 Error: Could not find target: '../outside.txt'
 
-Hint: Run `but status` for applicable targets.
+Hint: Run `but status` for applicable targets, or `but branch list` for branches outside of the workspace.
 
 "#]]);
 
@@ -985,10 +1518,10 @@ Usage: but diff [..]
 For more information, try '--help'.
 
 Examples:
-  but diff                    # all uncommitted changes, staged or not
-  but diff <file-or-hunk>...  # only the given changes
-  but diff --stat             # only the changed files, with line counts
-  git diff <flag>...          # any other Git diff flag
+  but diff                       # all uncommitted changes, staged or not
+  but diff --stat                # only the changed files, with line counts
+  but diff <a>...<b> -- <path>   # what <b> changed since <a>, at one path
+  git diff <flag>...             # any other Git diff flag
 
 "#]]);
     }
@@ -1022,7 +1555,7 @@ printf '100644 %s 1\tsrc/c.txt\n100644 %s 2\tsrc/c.txt\n100644 %s 3\tsrc/c.txt\n
             .failure()
             .stdout_eq(snapbox::str![])
             .stderr_eq(format!(
-                "Error: Could not find target: '{target}'\n\nHint: Run `but status` for applicable targets.\n"
+                "Error: Could not find target: '{target}'\n\nHint: Run `but status` for applicable targets, or `but branch list` for branches outside of the workspace.\n"
             ));
     }
 }

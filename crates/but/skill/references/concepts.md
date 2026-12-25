@@ -299,7 +299,7 @@ Git commands that don't modify state are safe to use:
 **Safe (read-only):**
 
 - `git log` - View history
-- `git diff` - See changes against Git revisions and ranges such as `HEAD~1` or `main...HEAD` (prefer `but diff` for CLI IDs; it doesn't take revisions)
+- `git diff` - Compare a revision with the working tree, or use flags `but diff` doesn't have (prefer `but diff` for anything else, revisions and ranges included)
 - `git show` - View commits
 - `git blame` - See line history
 - `git reflog` - View reference log

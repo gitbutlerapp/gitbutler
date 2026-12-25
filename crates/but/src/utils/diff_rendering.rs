@@ -9,7 +9,10 @@ use std::{
 use anyhow::bail;
 use bstr::{BStr, BString, ByteSlice as _};
 use but_core::{
-    TreeStatusKind, UnifiedPatch, diff::LineStats, ui::TreeChange, unified_diff::DiffHunk,
+    TreeStatusKind, UnifiedPatch,
+    diff::LineStats,
+    ui::{TreeChange, TreeStatus},
+    unified_diff::DiffHunk,
 };
 use but_ctx::Context;
 use gix::{ObjectId, actor::Signature};
@@ -454,9 +457,36 @@ impl CodeLineNumbers {
 }
 
 #[derive(Debug, Copy, Clone, Default)]
-pub struct Options {
+pub struct Options<'a> {
     pub skip_commit_header: bool,
     pub skip_line_stats: bool,
+    /// Limits the changes of a commit or branch, see [`is_change_in()`].
+    pub paths: &'a [BString],
+}
+
+/// Whether `change` is to one of `paths`: files, directories or patterns like `*.rs`, from the root
+/// of the checkout. Without any, every change is included. A renamed file counts by both its paths.
+pub fn is_change_in(change: &TreeChange, paths: &[BString]) -> bool {
+    let previous_path = match &change.status {
+        TreeStatus::Rename {
+            previous_path_bytes,
+            ..
+        } => Some(previous_path_bytes),
+        _ => None,
+    };
+    paths.is_empty()
+        || once(&change.path_bytes)
+            .chain(previous_path)
+            .any(|file| paths.iter().any(|path| is_file_in(file, path)))
+}
+
+/// Whether `file` is at `path`, a file, directory or pattern like `*.rs`.
+pub fn is_file_in(file: &BString, path: &BString) -> bool {
+    // The directories it is in, and the file itself.
+    let mut ends = file.find_iter("/").chain(once(file.len()));
+    let mode = gix::glob::wildmatch::Mode::empty();
+    path.is_empty()
+        || ends.any(|end| gix::glob::wildmatch(path.as_bstr(), file[..end].as_bstr(), mode))
 }
 
 pub fn render_commit(
@@ -536,13 +566,14 @@ pub fn render_commit(
             let tree_changes = workspace_commit
                 .tree_changes_using_repo(&repo)?
                 .into_iter()
-                .filter_map(|tree_change| {
+                .filter(|tree_change| {
+                    is_change_in(&tree_change.inner.clone().into(), options.paths)
+                })
+                .map(|tree_change| {
                     let patch = tree_change
                         .inner
-                        .unified_patch(&repo, ctx.settings.context_lines)
-                        .ok()
-                        .flatten()?;
-                    Some((tree_change, patch))
+                        .unified_patch(&repo, ctx.settings.context_lines);
+                    (tree_change, patch_or_no_lines(patch))
                 })
                 .collect::<Vec<_>>();
 
@@ -574,6 +605,7 @@ pub fn render_commit(
                 .diff_with_first_parent
                 .iter()
                 .map(|change| TreeChange::from(change.clone()))
+                .filter(|change| is_change_in(change, options.paths))
                 .collect::<Vec<_>>();
 
             let tree_changes = tree_changes_with_patches(ctx, tree_changes);
@@ -606,8 +638,21 @@ pub fn render_branch(
     let mut id_gen = id_gen.scoped("branches");
     let mut id_gen = id_gen.scoped(&name);
 
-    let tree_changes = but_api::branch::branch_diff(ctx, name.clone())?;
-    let tree_changes = tree_changes_with_patches(ctx, tree_changes.changes);
+    let changes = but_api::branch::branch_diff(ctx, name)?.changes;
+    render_changes(changes, ctx, theme, &mut id_gen, options, out)
+}
+
+/// Render `changes` without IDs, for a diff that isn't of one commit in the workspace.
+pub fn render_changes(
+    mut changes: Vec<TreeChange>,
+    ctx: &Context,
+    theme: &'static Theme,
+    id_gen: &mut IdGen<'_>,
+    options: Options,
+    out: &mut dyn DiffLineWriter,
+) -> anyhow::Result<()> {
+    changes.retain(|change| is_change_in(change, options.paths));
+    let tree_changes = tree_changes_with_patches(ctx, changes);
 
     if !options.skip_line_stats {
         let mut line_stats = LineStats::default();
@@ -623,9 +668,7 @@ pub fn render_branch(
         out.write_section_separator()?;
     }
 
-    render_tree_changes(tree_changes, theme, &mut id_gen, out)?;
-
-    Ok(())
+    render_tree_changes(tree_changes, theme, id_gen, out)
 }
 
 pub fn render_uncommitted(
@@ -894,17 +937,25 @@ fn render_committed_hunk_section(
     )
 }
 
+/// A change without a patch, like of a submodule, is still one to show.
+fn patch_or_no_lines(patch: anyhow::Result<Option<UnifiedPatch>>) -> UnifiedPatch {
+    patch.ok().flatten().unwrap_or(UnifiedPatch::Patch {
+        hunks: Vec::new(),
+        is_result_of_binary_to_text_conversion: false,
+        lines_added: 0,
+        lines_removed: 0,
+    })
+}
+
 fn tree_changes_with_patches(
     ctx: &Context,
     tree_changes: Vec<TreeChange>,
 ) -> Vec<(TreeChange, UnifiedPatch)> {
     tree_changes
         .into_iter()
-        .filter_map(|tree_change| {
-            let patch = but_api::diff::tree_change_diffs(ctx, tree_change.clone())
-                .ok()
-                .flatten()?;
-            Some((tree_change, patch))
+        .map(|tree_change| {
+            let patch = but_api::diff::tree_change_diffs(ctx, tree_change.clone());
+            (tree_change, patch_or_no_lines(patch))
         })
         .collect::<Vec<_>>()
 }
@@ -1066,7 +1117,8 @@ fn render_tree_changes_with_id(
                 }
             }
             UnifiedPatch::Binary => {
-                render_binary_hunk(
+                render_no_diff(
+                    "Binary file - no diff available".into(),
                     theme,
                     out,
                     tree_change_pos,
@@ -1079,7 +1131,8 @@ fn render_tree_changes_with_id(
                 )?;
             }
             UnifiedPatch::TooLarge { size_in_bytes } => {
-                render_too_large_hunk(
+                render_no_diff(
+                    format!("File too large ({size_in_bytes} bytes) - no diff available").into(),
                     theme,
                     out,
                     tree_change_pos,
@@ -1088,8 +1141,7 @@ fn render_tree_changes_with_id(
                         &tree_change.short_id,
                         tree_change.inner.status.kind(),
                     )),
-                    id_gen,
-                    size_in_bytes,
+                    &mut id_gen,
                 )?;
             }
         }
@@ -1114,6 +1166,17 @@ fn render_tree_changes(
         let tree_status = Into::<but_core::TreeStatus>::into(tree_change.status.clone()).kind();
 
         match patch {
+            UnifiedPatch::Patch { hunks, .. } if hunks.is_empty() => {
+                render_no_diff(
+                    "No diff available".into(),
+                    theme,
+                    out,
+                    tree_change_pos,
+                    tree_change.path.as_ref(),
+                    Some(StatusLine::TreeStatus(tree_status)),
+                    &mut id_gen,
+                )?;
+            }
             UnifiedPatch::Patch {
                 hunks,
                 is_result_of_binary_to_text_conversion,
@@ -1152,7 +1215,8 @@ fn render_tree_changes(
                 }
             }
             UnifiedPatch::Binary => {
-                render_binary_hunk(
+                render_no_diff(
+                    "Binary file - no diff available".into(),
                     theme,
                     out,
                     tree_change_pos,
@@ -1162,14 +1226,14 @@ fn render_tree_changes(
                 )?;
             }
             UnifiedPatch::TooLarge { size_in_bytes } => {
-                render_too_large_hunk(
+                render_no_diff(
+                    format!("File too large ({size_in_bytes} bytes) - no diff available").into(),
                     theme,
                     out,
                     tree_change_pos,
                     tree_change.path.as_ref(),
                     Some(StatusLine::TreeStatus(tree_status)),
-                    id_gen,
-                    size_in_bytes,
+                    &mut id_gen,
                 )?;
             }
         }
@@ -1178,40 +1242,19 @@ fn render_tree_changes(
     Ok(())
 }
 
-fn render_too_large_hunk(
-    theme: &'static Theme,
-    out: &mut dyn DiffLineWriter,
-    tree_change_pos: Position,
-    path: &BStr,
-    status: Option<StatusLine<'_>>,
-    mut id_gen: IdGen<'_>,
-    size_in_bytes: u64,
-) -> Result<(), anyhow::Error> {
-    let patch_id = id_gen.new_id("too_large");
-    render_hunk_path_header(patch_id, None, path, status, out, theme)?;
-    out.write_selectable_text(
-        patch_id,
-        None,
-        format!("File too large ({size_in_bytes} bytes) - no diff available").into(),
-    )?;
-    if tree_change_pos.needs_padding_below() {
-        out.write_section_separator()?;
-    }
-
-    Ok(())
-}
-
-fn render_binary_hunk(
+/// Render `message` in place of a patch.
+fn render_no_diff(
+    message: Line<'static>,
     theme: &'static Theme,
     out: &mut dyn DiffLineWriter,
     tree_change_pos: Position,
     path: &BStr,
     status: Option<StatusLine<'_>>,
     id_gen: &mut IdGen<'_>,
-) -> Result<(), anyhow::Error> {
-    let patch_id = id_gen.new_id("binary");
-    render_hunk_path_header(patch_id, None, path, status, out, theme)?;
-    out.write_selectable_text(patch_id, None, "Binary file - no diff available".into())?;
+) -> anyhow::Result<()> {
+    let id = id_gen.new_id("no_diff");
+    render_hunk_path_header(id, None, path, status, out, theme)?;
+    out.write_selectable_text(id, None, message)?;
     if tree_change_pos.needs_padding_below() {
         out.write_section_separator()?;
     }
@@ -1620,6 +1663,7 @@ mod tests {
             Options {
                 skip_commit_header: true,
                 skip_line_stats: true,
+                paths: &[],
             },
             &mut writer,
         )?;

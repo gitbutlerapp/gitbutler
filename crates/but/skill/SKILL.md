@@ -23,7 +23,7 @@ but status
 # File IDs, per-commit files, amend details:
 but status -fv
 
-# What one applied branch or commit changed, for review:
+# What a branch or commit changed, for review:
 but diff <branch-or-commit>
 
 # Details for one known branch or commit:
@@ -48,7 +48,8 @@ In a linked worktree, such as `.claude/worktrees/*`, omit `-b` so the commit goe
 The first token on each `but diff` / `but status` line is that line's ID. When a command needs an ID, copy it exactly from the current output; never hardcode or invent one. ID lifetimes differ by entity:
 
 - Changes and sources are **positional, space-separated** IDs (`but commit -b feat -m "msg" uvw:2e4 uvw:e2c`). An uncommitted hunk ID is written `<file-id>:<hunk-id>` (e.g. `uvw:2e4`, copied from bare `but diff`) — the part after the colon is the hunk's ID, **not** a line range (`uvw:16-40` is invalid). Do not invent flags like `--changes` / `--hunk` / `--ids`, pass a line range, or comma-separate IDs — `uvw,qyo` is parsed as one ID and fails.
-- `but diff` is the same for files and hunks, committed or not: `but diff <id> <id>` shows each in turn. Bare `but diff` shows all uncommitted files. A commit or branch must be its only target, because it doesn't compare two of them; `git diff <a> <b>` does. `--stat` lists changed files and line counts instead of patches.
+- `but diff` is the same for files and hunks, committed or not: `but diff <id> <id>` shows each in turn. Bare `but diff` shows all uncommitted files. `--stat` lists changed files and line counts instead of patches.
+- `but diff` also takes Git revisions, in the workspace or not. One shows the changes it makes: `but diff v1.0.0` is that commit's patch, and `but diff origin/feature` what that branch changed. For everything since a commit, run `but diff v1.0.0..HEAD`. Two are compared, from the first to the second: `but diff <a> <b>`, `<a>..<b>`, or `<a>...<b>` from where they split. Limit any of these with `-- <path>...`, e.g. `but diff main...HEAD -- src '*.md'`. To compare a revision with the working tree, use `git diff <revision>`.
 - A committed file is `<commit-id>:<file-id>` (e.g. `mzm:uvw`, shown under each commit). A committed hunk is `<commit-id>:<file-id>:<hunk-id>` and is shown by `but diff <commit-id>`. `@` means the uncommitted area.
 - Commit IDs are stable change IDs that survive history edits (`amend`, `squash`, `move`, `uncommit`, `reword`). Commits without a change ID (e.g. upstream-only) lead with a sha prefix instead, and `#N`-suffixed refs disambiguate duplicates — both go stale after history edits, and a stale sha can silently resolve to the wrong commit. The `(sha …)` on verbose commit lines is informational — do not pass it to commands.
 - Branch short IDs are snapshot-local selectors. Use full branch names for branch-targeting mutations; short IDs are safe only for immediate read-only inspection.
@@ -80,7 +81,7 @@ The first token on each `but diff` / `but status` line is that line's ID. When a
 - Always pass `-m "<msg>"` (or `-F -` with a heredoc, `-F <file>` with a file outside the repository, or `--no-message`) to `but commit`, and to `but squash` whenever its sources are commits or branches unless the target is `@` (squash also takes `-u` to keep the target's message) — those compose a new message; without a flag an agent run keeps whatever the command composed (empty for `but commit`, the joined source messages for `but squash`) and a terminal opens an editor. Squash sources that are uncommitted or committed changes reuse the target's message and need no flag; squashing into `@` rejects message flags outright.
 - Amend: `but amend -t <commit-or-branch> <file-or-hunk-id> <file-or-hunk-id>` — a branch target resolves to its newest commit; a branch with no commits takes `but commit` instead. Without `-t` the changes go to the newest commit of the branch checked out where they are, also in a linked worktree; with `gitbutler/workspace` checked out that takes exactly one applied branch
 - Uncommit: `but uncommit <commit-id>` (whole commit), `but uncommit <branch>` (all commits and remove branch), `but uncommit <commit-id>:<file-id>` (committed file), or `but uncommit <commit-id>:<file-id>:<hunk-id>` (committed hunk); committed files and hunks may be mixed, but all must come from one commit
-- Copy commits (sources stay unchanged): `but pick <sha> [<sha>...] -b <new-branch>` puts the copies on a new independent branch from the target, `-b <existing-branch>` on that applied branch's tip, and `--above <branch> -b <new-name>` (or `--below`) on a new branch stacked there. Pick applies sources in the order given, so pass them oldest first. For a branch that is not applied, list SHAs with `git log --reverse <target>..<branch>` and inspect them with `git show` or `but show <sha>`; `but diff` and the IDs that `but branch show` prints for it do not work.
+- Copy commits (sources stay unchanged): `but pick <sha> [<sha>...] -b <new-branch>` puts the copies on a new independent branch from the target, `-b <existing-branch>` on that applied branch's tip, and `--above <branch> -b <new-name>` (or `--below`) on a new branch stacked there. Pick applies sources in the order given, so pass them oldest first. For a branch that is not applied, list SHAs with `git log --reverse <target>..<branch>` and inspect them with `but diff <sha>`; the IDs that `but branch show` prints for it do not work.
 - Revert landed commits: `but revert <sha> [<sha>...] -b <new-branch>` puts commits that undo them on a new independent branch from the target, ready for `but pr new`. Pass the newest first. Other targets work as for `but pick`.
 - Move committed changes into an existing commit or `@`: `but squash <commit-id>:<file-id> -t <commit-id-or-@>` for a committed file; `but squash <commit-id>:<file-id>:<hunk-id> -t <commit-id-or-@>` for a committed hunk; all sources must come from one commit
 - Move committed changes into a new commit at a chosen position: `but move <commit-id>:<file-id> --above <commit-or-branch> -m "<msg>"` for a committed file; `but move <commit-id>:<file-id>:<hunk-id> --above <commit-or-branch> -m "<msg>"` for a committed hunk (`--below`, `--branch`, and `--unstack` also work)
@@ -233,6 +234,7 @@ A wrong resolution is reverted with `but undo`.
 | git | but |
 |---|---|
 | `git status` | `but status` for branch/stack/commit overview; `but status -fv` for file details; `but diff` for selected dirty changes |
+| `git diff <a>...<b> -- <path>` | `but diff <a>...<b> -- <path>` |
 | `git add` + `git commit` | `but commit -b <branch> -m ... <ids>` |
 | `git checkout -b` + commit | `but commit -b <new-branch> -m ... <ids>` |
 | `git push` | `but push <branch-name>` |
