@@ -15,6 +15,7 @@ const DEFAULT_ALIASES: &[(&str, &str)] = &[
     ("wt", "worktree"),
     ("b", "branch"),
     ("sw", "switch"),
+    ("version", "--version"),
 ];
 
 /// Passing a known subcommand is considered an error.

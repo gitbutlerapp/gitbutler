@@ -272,6 +272,7 @@ Default aliases (overridable):
   wt       →  worktree
   b        →  branch
   sw       →  switch
+  version  →  --version
 
 "#]]);
 
@@ -293,7 +294,8 @@ Default aliases (overridable):
     "m": "move",
     "wt": "worktree",
     "b": "branch",
-    "sw": "switch"
+    "sw": "switch",
+    "version": "--version"
   }
 }
 
