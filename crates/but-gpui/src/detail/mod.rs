@@ -84,8 +84,8 @@ use crate::ui::illustration::{Illustration, illustration};
 use crate::ui::message_editor::{COMMIT_BOX_PLACEHOLDERS, MessageEditor, MessageSize};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{
-    ButtonStyle, Icon, TextPoint, button, commit_title, dp, empty_state, fixed, h_flex, placed,
-    resize_handle, resize_pane, v_flex,
+    ButtonStyle, Icon, TextPoint, button, commit_title, dp, empty_state, fixed, h_flex, pane_edge,
+    placed, resize_handle, resize_pane, v_flex,
 };
 
 actions!(
@@ -4316,8 +4316,7 @@ impl Render for Detail {
                                 .flex_none()
                                 .relative()
                                 .h_full()
-                                .border_r_1()
-                                .border_color(theme.border_subtle)
+                                .pr(fixed(1.))
                                 // A list page's list takes the arrows itself, and the files
                                 // beside it hold their focus there.
                                 .when(!list_page, |el| {
@@ -4329,7 +4328,8 @@ impl Render for Detail {
                                     )
                                 })
                                 .child(side)
-                                .child(resize_handle(column_pane, self.store.clone(), &theme));
+                                .child(pane_edge(&theme))
+                                .child(resize_handle(column_pane, &self.store, &theme, cx));
                             let column = inert(column, !files_shown);
                             el.child(match cut {
                                 Some(open) => div()

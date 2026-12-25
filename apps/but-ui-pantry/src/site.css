@@ -227,7 +227,7 @@ body[data-layout="centered"] {
 
 /* The gap between the sidebar and the page is the scroller's gutter, so the handle takes no room:
    its grab area lies just inside the page card's edge, clear of the sidebar's scrollbar, as
-   but.dev's does, with its grip 3px in. */
+   but.dev's does, with its line in the middle. */
 .docs-site-handle {
 	z-index: 1;
 	margin-inline-end: -6px;

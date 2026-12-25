@@ -79,8 +79,8 @@ const card = {
 } as const;
 
 /**
- * `gap` separates panels drawn as cards: the space between them is the grab area, and a short
- * grip shows on hover, and darkens and grows while dragged.
+ * `gap` separates panels drawn as cards: the space between them is the grab area, and the line
+ * shows in its middle on hover, and darkens while dragged.
  */
 export const Gap = meta.story({
 	render: () => (

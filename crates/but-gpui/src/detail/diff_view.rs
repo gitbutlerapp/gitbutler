@@ -133,14 +133,21 @@ impl Render for DiffPane {
         // A press in the diff, as on its scrollbar, stops a glide, which would move the diff
         // from under the pointer.
         let stop_glide = self.detail.clone();
+        // The file list's resizer lies over the diff's edge, and claims its presses before the
+        // diff hears of them. The diff's own controls prevent the default only after.
+        let on_resizer = Rc::new(Cell::new(false));
+        let claimed = on_resizer.clone();
         v_flex()
             .size_full()
-            .capture_any_mouse_down(move |_, _, cx| {
+            .capture_any_mouse_down(move |_, window, cx| {
+                claimed.set(window.default_prevented());
                 (stop_glide.update(cx, |detail, _| detail.glide = None)).ok();
             })
             // Keys go to the detail, as when the diff was drawn inside it.
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                window.focus(&focus, cx)
+                if !on_resizer.get() {
+                    window.focus(&focus, cx)
+                }
             })
             .children(tools)
             .child(

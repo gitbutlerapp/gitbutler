@@ -3040,7 +3040,7 @@ impl Navigator {
                         .absolute()
                         .top_0()
                         .left_0()
-                        .right_0()
+                        .right(dp(right))
                         .h(dp((at + theme.shape.card).max(0.)))
                         .occlude()
                         .bg(theme.canvas),
