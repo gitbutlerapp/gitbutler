@@ -4812,7 +4812,7 @@ impl AppView {
                 ),
                 (None, None) => (overview.height(cx), TERMINALS_MOST),
             };
-            let folded = crate::navigator::TerminalOverview::folded_height();
+            let folded = crate::navigator::TerminalOverview::folded_height(cx);
             let height = folded + (open - folded) * overview.openness(cx);
             (height, most, shut)
         });

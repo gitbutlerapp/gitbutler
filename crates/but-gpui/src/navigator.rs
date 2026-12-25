@@ -120,8 +120,8 @@ pub(super) const CARD_BAR_INSET: f32 = 3.;
 pub(super) const DRAWER_ROW: f32 = 28.;
 
 /// The room a drawer keeps above its row, past its hairline, and below it while it's folded, as
-/// but-ui-react's Drawer: `space-xl`.
-pub(super) const DRAWER_BLOCK: f32 = 10.;
+/// but-ui-react's Drawer: `padding-panel`, as the commit box's, so the two are as tall side by side.
+pub(super) const DRAWER_BLOCK: f32 = tokens::PADDING_PANEL;
 
 /// The room between an open drawer's row and its card: `space-lg`.
 pub(super) const DRAWER_GAP: f32 = 8.;
@@ -317,9 +317,9 @@ pub(super) fn card_bar(
 /// `bar` as a drawer's row at the navigator's foot, as but-ui-react's DrawerItem: a row tall,
 /// past its hairline and the room over it, with the room under it before its card, its last
 /// button flush with the card's edge.
-pub(super) fn drawer_bar(bar: Stateful<Div>) -> Stateful<Div> {
+pub(super) fn drawer_bar(bar: Stateful<Div>, theme: &Theme) -> Stateful<Div> {
     bar.group(DRAWER_GROUP)
-        .h(dp(DRAWER_ROW))
+        .h(dp(theme.sizes.control))
         .mt(dp(1. + DRAWER_BLOCK))
         .mb(dp(DRAWER_GAP))
         .pr_0()

@@ -224,26 +224,28 @@ const Held: FC<{ hint: ReactNode | undefined; children: ReactElement }> = ({ hin
  * `onClick` and closes the menu.
  *
  * A row that can't run now stays in place, `disabled`, so the menu keeps its shape; `hint` says
- * why on hover ("The machine is offline"). An action that destroys something reads as any other
- * row: the confirmation it opens is where the danger is said.
+ * why on hover ("The machine is offline"). An action that destroys something is `danger`, which
+ * draws it red.
  *
  * @import import { Menu, MenuItem } from "@gitbutler/but-ui-react/Menu.tsx";
  */
 export const MenuItem: FC<
 	RowProps & {
 		disabled?: boolean;
+		/** The action destroys something: "Delete branch…", "Discard file from commit". */
+		danger?: boolean;
 		/** Why the row is disabled, shown on hover. */
 		hint?: ReactNode;
 		onClick?: () => void;
 	}
-> = ({ icon, leading, kbd, disabled = false, hint, onClick, children }) => (
+> = ({ icon, leading, kbd, disabled = false, danger = false, hint, onClick, children }) => (
 	<Held hint={disabled ? hint : undefined}>
 		<BaseMenu.Item
 			disabled={disabled}
 			onClick={onClick}
 			nativeButton
 			render={(props) => (
-				<PopupItem {...props} icon={icon} leading={leading} kbd={kbd}>
+				<PopupItem {...props} icon={icon} leading={leading} kbd={kbd} danger={danger}>
 					{children}
 				</PopupItem>
 			)}

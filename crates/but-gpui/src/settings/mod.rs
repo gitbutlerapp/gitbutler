@@ -1573,14 +1573,10 @@ impl SettingsView {
     }
 
     /// Where the page shown sits: Settings, then the page, or the project, it is. A Connect page, under Integrations, leads with a way back to it.
-    fn crumbs(&self, searching: bool, cx: &Context<Self>) -> impl IntoElement {
+    fn crumbs(&self, cx: &Context<Self>) -> impl IntoElement {
         let crumbs = ui::breadcrumbs("settings-crumbs").level("Settings");
-        let adding = (self.accounts.adding.as_ref()).filter(|_| !searching);
-        let Some(adding) = adding else {
-            return h_flex().child(match searching {
-                true => crumbs.level("Search"),
-                false => crumbs.level(self.page_name(&self.page, cx)),
-            });
+        let Some(adding) = self.accounts.adding.as_ref() else {
+            return h_flex().child(crumbs.level(self.page_name(&self.page, cx)));
         };
         let back = cx.listener(|this, _: &ClickEvent, _, cx| this.stop_adding(cx));
         h_flex()
@@ -1810,8 +1806,12 @@ impl Render for SettingsView {
             .child(
                 div()
                     .p(dp(16.))
-                    // At the page's top, scrolling away with it.
-                    .child(self.crumbs(searching, cx))
+                    // At the page's top, scrolling away with it. What a search finds is headed by
+                    // its own pages, the first a card's gap from the top.
+                    .map(|el| match searching {
+                        true => el.pt_0(),
+                        false => el.child(self.crumbs(cx)),
+                    })
                     .when(empty, |el| {
                         let says = match searching {
                             true => "No settings match",

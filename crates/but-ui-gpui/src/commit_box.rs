@@ -46,7 +46,6 @@ pub fn commit_box_folded(
                 .min_w_0()
                 .gap(dp(4.))
                 .text_13()
-                .semibold()
                 .text_color(theme.subtle_foreground)
                 .child(icon_at(Icon::Branch, 14.).text_color(theme.subtle_foreground))
                 .child(div().min_w_0().truncate().child(target.clone()))

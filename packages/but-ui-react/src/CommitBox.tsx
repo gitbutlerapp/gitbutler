@@ -77,7 +77,7 @@ export const CommitBox: FC<CommitBoxProps> = ({
 		return (
 			<div className={classes(styles.box, styles.folded, className)}>
 				<Tooltip content={branchLabel} side="top">
-					<span className={classes("text-13 text-semibold", styles.branch)}>
+					<span className={classes("text-13", styles.branch)}>
 						<Icon name="branch" size={14} />
 						<span className={styles.branchName}>{branchLabel}</span>
 					</span>
@@ -123,7 +123,7 @@ export const CommitBox: FC<CommitBoxProps> = ({
 				<div className={styles.summaryRow}>
 					<input
 						ref={summaryRef}
-						className={classes("text-14 text-semibold", styles.summary)}
+						className={classes("text-14", styles.summary)}
 						aria-label="Commit summary"
 						placeholder="Commit summary"
 						value={summary}

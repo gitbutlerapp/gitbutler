@@ -10,7 +10,7 @@ use gpui::{
     SharedString, Stateful, Window, div, prelude::*, relative,
 };
 
-use crate::theme::Theme;
+use crate::theme::{Theme, tokens};
 use crate::*;
 
 /// Whether a row folds, as React's `folded`: a chevron, pointing down while `Open`, in the
@@ -1572,7 +1572,7 @@ impl Drawer {
         let item = self.item(theme);
         let content = (!self.folded).then_some(self.content).flatten();
         v_flex()
-            .py(dp(10.))
+            .py(dp(tokens::PADDING_PANEL))
             .when(self.ruled, |el| {
                 el.border_t_1().border_color(theme.border_subtle)
             })

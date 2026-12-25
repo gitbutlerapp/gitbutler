@@ -1,6 +1,6 @@
 //! Keys, written as the platform writes them and drawn as but-ui-react's `Kbd`: [`kbd`].
 
-use gpui::{App, Div, Font, Hsla, SharedString, TextRun, Window, div, prelude::*};
+use gpui::{App, Div, Hsla, SharedString, Window, div, prelude::*};
 
 use crate::theme::Theme;
 use crate::*;
@@ -132,37 +132,6 @@ pub fn kbd(text: &str, theme: &Theme) -> Div {
 /// has no large `Kbd`.
 pub fn kbd_large(text: &str, theme: &Theme) -> Div {
     caps(text, 20., 13., theme.derived.kbd_foreground, theme)
-}
-
-/// How wide [`kbd`] draws `text`, in design pixels: for a column that lines several up, as a
-/// menu's keys do.
-pub fn kbd_width(text: &str, window: &Window, theme: &Theme) -> f32 {
-    let font = Font {
-        weight: weight(FONT_WEIGHT_SEMIBOLD),
-        ..gpui::font(theme.ui_font.clone())
-    };
-    let keys = key_caps(text);
-    let caps: f32 = (keys.iter())
-        .map(|key| {
-            let run = TextRun {
-                len: key.len(),
-                font: font.clone(),
-                color: theme.muted_foreground,
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let line = (window.text_system()).shape_line(
-                SharedString::from(key.clone()),
-                theme.scaled(11.),
-                &[run],
-                None,
-            );
-            // Its ring keeps its pixel at every scale.
-            (f32::from(line.width) / theme.scale + 6.).max(14.) + 2. / theme.scale
-        })
-        .sum();
-    caps + (3. - 2. / theme.scale) * keys.len().saturating_sub(1) as f32
 }
 
 /// The caps `text` is drawn as: each modifier on its own, then the rest of each chord.

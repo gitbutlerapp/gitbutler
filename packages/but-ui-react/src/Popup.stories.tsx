@@ -66,6 +66,12 @@ export const Items = meta.story({
 			<PopupSection label="States">
 				<PopupItem data-highlighted>Highlighted</PopupItem>
 				<PopupItem disabled>Disabled</PopupItem>
+				<PopupItem danger icon="bin">
+					Danger
+				</PopupItem>
+				<PopupItem danger icon="bin" data-highlighted>
+					Danger, highlighted
+				</PopupItem>
 			</PopupSection>
 		</Popup>
 	),

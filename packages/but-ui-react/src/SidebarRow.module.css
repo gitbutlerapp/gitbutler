@@ -852,8 +852,9 @@ button.nav {
 	}
 }
 
+/* The commit box's padding, so the two bars are as tall where they stand side by side. */
 .drawerSection {
-	padding-block: var(--but-space-xl);
+	padding-block: var(--but-padding-panel);
 	border-top: 1px solid var(--but-border-subtle);
 }
 

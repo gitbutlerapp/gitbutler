@@ -70,7 +70,7 @@ export const Default = meta.story({
 				</MenuSection>
 				<MenuSection>
 					<MenuItem>Archive</MenuItem>
-					<MenuItem>Delete branch…</MenuItem>
+					<MenuItem danger>Delete branch…</MenuItem>
 				</MenuSection>
 			</>
 		),
@@ -243,7 +243,7 @@ const branchActions = (
 		</MenuSection>
 		<MenuSection>
 			<MenuItem>Rename…</MenuItem>
-			<MenuItem>Delete branch…</MenuItem>
+			<MenuItem danger>Delete branch…</MenuItem>
 		</MenuSection>
 	</>
 );
