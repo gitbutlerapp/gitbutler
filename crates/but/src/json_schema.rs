@@ -105,8 +105,9 @@ pub(crate) fn outputs(command_path: &[&str]) -> Option<Vec<JsonOutput>> {
     use crate::{
         args::SubcommandDiscriminant as Command,
         command::legacy::{
-            absorb, apply, clean, commit, diff, discard, init, r#move, pick, pull, push, resolve,
-            revert, reword, reword2, show, squash, status, switch, teardown, unapply, undo_redo,
+            absorb, apply, clean, commit, diff, discard, init, log, r#move, pick, pull, push,
+            resolve, revert, reword, reword2, show, squash, status, switch, teardown, unapply,
+            undo_redo,
         },
     };
 
@@ -123,6 +124,7 @@ pub(crate) fn outputs(command_path: &[&str]) -> Option<Vec<JsonOutput>> {
         Command::Clone => Vec::from([JsonOutput::of::<crate::command::clone::CloneOutcome>()]),
         Command::Diff => Vec::from([JsonOutput::of::<diff::DiffOutcome<'static>>()]),
         Command::Show => Vec::from([JsonOutput::of::<show::ShowOutcome>()]),
+        Command::Log => Vec::from([JsonOutput::of::<log::LogOutcome<'static>>()]),
         Command::Commit => Vec::from([JsonOutput::of::<commit::CommitOutcome>()]),
         Command::Squash | Command::Uncommit | Command::Amend => {
             Vec::from([JsonOutput::of::<squash::SquashOutcome>()])

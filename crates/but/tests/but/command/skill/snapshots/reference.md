@@ -28,6 +28,15 @@ Show details of a commit or branch
 - `-v, --verbose` Show full commit messages and files changed for each commit
 - `--stat` Show how many lines each changed file added and removed. For a branch, this is the same as --verbose
 
+### but log [TARGETS]... [PATHS]...
+Show the history of a branch, a range of commits, or a path
+- `[TARGETS]...` Where the history starts: a branch, applied or not, a remote branch like origin/main, or a commit by CLI ID or Git revision. <a>..<b> is only what <b> adds to <a>. Several targets show the history of all of them, without the commits in the <a> of any range. A file or directory that exists shows the commits that changed it, as if it was given after --.
+- `[PATHS]...` Show only the commits that changed one of these files, directories or patterns like *.rs, relative to the current directory. Renames are not followed
+- `-n, --limit <COUNT>` Show at most this many commits. -<COUNT> does the same, as in but log -5. Without it, a range shows all of its commits, and anything else the newest 20.
+- `--oneline` Show each commit on one line: its ID, the branches that point at it, and its title
+- `-v, --verbose` Show whole commit messages, and the changed files with their line counts. Merge commits are shown without files. but diff <commit> shows what one brought in.
+- `-p, --patch` Show whole commit messages, and the changes as a patch, except for merge commits
+
 ## Branching and Committing
 
 ### but commit [CHANGES]...

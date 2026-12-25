@@ -386,5 +386,6 @@ than) `Add tests`.
 
 ```bash
 but show my-feature      # Show all commits in branch
-git log my-feature       # Traditional git log (read-only; takes branch names, not CLI IDs)
+but log my-feature       # Its history, including the commits it is based on
+but log -- src/auth      # Commits that changed a path
 ```

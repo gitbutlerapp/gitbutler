@@ -27,6 +27,7 @@ mod gui;
 mod help;
 mod init;
 mod json_schema;
+mod log;
 mod mcp;
 mod merge;
 mod r#move;

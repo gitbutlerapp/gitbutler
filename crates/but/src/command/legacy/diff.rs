@@ -225,7 +225,7 @@ pub struct DiffChangesJson {
 /// A change to one file, or one hunk of it.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct Change {
+pub(super) struct Change {
     /// The CLI ID of the hunk, omitted for committed changes and branch diffs.
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<String>,
@@ -324,7 +324,7 @@ fn hunk_changes(mut hunks: Vec<(&str, &but_core::SingleHunk, TreeStatusKind)>) -
         .collect()
 }
 
-fn tree_change_to_change(ctx: &Context, change: but_core::ui::TreeChange) -> Change {
+pub(super) fn tree_change_to_change(ctx: &Context, change: but_core::ui::TreeChange) -> Change {
     use but_core::{UnifiedPatch, ui::TreeStatus};
 
     let (status, old_path) = match &change.status {
@@ -470,7 +470,7 @@ pub(crate) struct FileStat {
 
 impl FileStat {
     /// `changes` must be of one file, which is more than one change if it has several hunks.
-    fn new(changes: &[Change]) -> Self {
+    pub(super) fn new(changes: &[Change]) -> Self {
         let count_lines_starting_with = |marker| {
             changes
                 .iter()
@@ -515,7 +515,7 @@ fn file_stats(
     Ok(files)
 }
 
-fn write_stat(
+pub(super) fn write_stat(
     files: &[FileStat],
     targets: &[DiffOperation],
     show_totals: bool,
@@ -565,9 +565,9 @@ fn clean_path_line(path: &str, theme: &'static Theme) -> Line<'static> {
     Line::from(format!("'{path}' has no uncommitted changes")).style(theme.hint)
 }
 
-struct DiffWriter<'a> {
-    out: &'a mut dyn WriteWithUtils,
-    theme: &'static Theme,
+pub(super) struct DiffWriter<'a> {
+    pub out: &'a mut dyn WriteWithUtils,
+    pub theme: &'static Theme,
 }
 
 impl DiffLineWriter for DiffWriter<'_> {
@@ -893,7 +893,7 @@ fn resolve_limits(
 }
 
 /// Resolve `target` by its CLI ID, or return `None` if it is not one.
-fn resolve_target(
+pub(super) fn resolve_target(
     target: &CliIdArg,
     repo: &gix::Repository,
     id_map: &IdMap,
@@ -940,7 +940,7 @@ fn resolve_target(
 }
 
 /// The commit that `revision` names in Git, and the name of the branch if it is one.
-fn find_revision(
+pub(super) fn find_revision(
     revision: &CliIdArg,
     repo: &gix::Repository,
 ) -> Option<(gix::ObjectId, Option<FullName>)> {
@@ -1051,7 +1051,7 @@ fn resolve_lone_revision(
 
 /// Split `<from>..<to>` or `<from>...<to>` into its sides, and whether it is the latter. As in
 /// Git, an omitted side is `HEAD`.
-fn split_range(
+pub(super) fn split_range(
     target: &CliIdArg,
     invoked_from: &InvokedFrom,
 ) -> Option<(CliIdArg, CliIdArg, bool)> {
@@ -1226,7 +1226,7 @@ impl DiffOperation {
     }
 
     /// Whether this is of commits, which are shown on their own and can be limited to paths.
-    fn is_revision(&self) -> bool {
+    pub(super) fn is_revision(&self) -> bool {
         matches!(
             self,
             DiffOperation::Commit { .. }
@@ -1240,7 +1240,7 @@ impl DiffOperation {
     }
 
     /// The last commit, if this is of commits.
-    fn tip(&self, repo: &gix::Repository) -> anyhow::Result<Option<gix::ObjectId>> {
+    pub(super) fn tip(&self, repo: &gix::Repository) -> anyhow::Result<Option<gix::ObjectId>> {
         Ok(match self {
             DiffOperation::Commit { commit } => Some(commit.commit_id),
             DiffOperation::Branch { branch } => {

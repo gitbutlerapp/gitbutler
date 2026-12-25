@@ -126,11 +126,24 @@ fn parse_invocation(args: Vec<OsString>, agent_detected: bool) -> Invocation {
                     // The examples say what to run instead of a Git flag. Clap's tips don't: they
                     // read `--staged` as a typo of `--stat` and `--no-commit` as one of `--no-edit`,
                     // or pass `--name-only` after `--`.
-                    if args::find_subcommand(&args)
-                        .is_some_and(|(_, name)| name == "diff" || name == "revert")
+                    if let Some((_, name)) = args::find_subcommand(&args)
+                        .filter(|(_, name)| *name == "diff" || *name == "log" || *name == "revert")
                     {
                         err.remove(clap::error::ContextKind::SuggestedArg);
                         err.remove(clap::error::ContextKind::Suggested);
+                        // The usage line is about the flag in the tip, unless it is a root-level one.
+                        let mut root = Args::command();
+                        root.build();
+                        if let Some(command) = root.find_subcommand_mut(name)
+                            && err
+                                .to_string()
+                                .contains(&format!("but {}", command.get_name()))
+                        {
+                            err.insert(
+                                clap::error::ContextKind::Usage,
+                                clap::error::ContextValue::StyledStr(command.render_usage()),
+                            );
+                        }
                     }
                     let _ = err.print();
                     // For the commands with the trickiest grammar, follow the
@@ -416,7 +429,7 @@ pub async fn handle_args(args: impl Iterator<Item = OsString>) -> Result<()> {
     }));
     if matches!(
         &args.cmd,
-        Some(Subcommands::Status { .. }) | Some(Subcommands::Diff(..))
+        Some(Subcommands::Status { .. } | Subcommands::Diff(..) | Subcommands::Log(..))
     ) {
         out.request_pager();
     }
@@ -1025,6 +1038,16 @@ async fn dispatch_subcommand(
             },
             out,
         ),
+        Subcommands::Log(..) => setup::init_ctx(
+            &args,
+            InitCtxOptions {
+                // Its output is often piped to tools that count or filter lines.
+                background_sync: BackgroundSync::Enabled { silent: true },
+                target_requirement: TargetRequirement::IfInferable,
+                ..Default::default()
+            },
+            out,
+        ),
         Subcommands::Teardown { .. } => setup::init_ctx(
             &args,
             InitCtxOptions {
@@ -1383,6 +1406,12 @@ async fn dispatch_subcommand(
                 diff_args,
                 &InvokedFrom::discover(&args.current_dir)?,
             )?;
+            out.print_cli_output(outcome)?;
+            None
+        }
+        Subcommands::Log(log_args) => {
+            let invoked_from = InvokedFrom::discover(&args.current_dir)?;
+            let outcome = command::legacy::log::log(&ctx, log_args, &invoked_from)?;
             out.print_cli_output(outcome)?;
             None
         }

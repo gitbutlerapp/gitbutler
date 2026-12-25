@@ -10,6 +10,8 @@ use crate::{args::find_subcommand, theme::Paint as _};
 
 const BRANCH_LIST: &str = "List branches with `but branch list --all`, `but branch list --local` \
                            or `but branch list --remote`.";
+const LOG: &str = "`but log` shows the commits of the workspace and the history below it, and \
+                   `but log <branch>` those of any branch.";
 const RENAME: &str = "Rename an applied branch with:\n\n    but reword <branch> -m <new-name>\n";
 const STAGE: &str = "`but` has no staging area, so name the changes when you commit them:\n\n    \
                      but commit -b <branch> -m \"message\" <file-or-id>...\n";
@@ -44,12 +46,8 @@ const NOTES: &[(&str, &str)] = &[
     ("branch rename", RENAME),
     ("branch switch", SWITCH),
     ("checkout", SWITCH),
-    (
-        "log",
-        "`but status` lists the commits on applied branches, `but branch show <branch>` the \
-         commits of one branch, and `but show <commit>` a single commit. For older history, use \
-         `git log`.",
-    ),
+    ("history", LOG),
+    ("logs", LOG),
     (
         "rebase",
         "`but pull` rebases applied branches onto the latest target. To edit history by hand, use \

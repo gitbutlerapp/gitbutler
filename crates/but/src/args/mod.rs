@@ -289,6 +289,9 @@ pub enum Subcommands {
     },
 
     #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
+    Log(log::Platform),
+
+    #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
     Commit(commit::Platform),
 
     #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
@@ -1062,6 +1065,7 @@ pub mod commit;
 pub mod config;
 pub mod diff;
 pub mod discard;
+pub mod log;
 pub mod mcp;
 pub mod r#move;
 pub mod pick;
@@ -1154,6 +1158,7 @@ pub(crate) fn error_examples(subcommand: &str) -> Option<&'static str> {
         "commit" => commit::ERROR_EXAMPLES,
         "amend" => amend::ERROR_EXAMPLES,
         "diff" => diff::ERROR_EXAMPLES,
+        "log" => log::ERROR_EXAMPLES,
         "move" => r#move::ERROR_EXAMPLES,
         "revert" => revert::ERROR_EXAMPLES,
         "squash" => squash::ERROR_EXAMPLES,

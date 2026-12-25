@@ -76,6 +76,7 @@ impl Subcommands {
             Subcommands::Tui { .. } => Tui,
             Subcommands::Diff(..) => Diff,
             Subcommands::Show { .. } => Show,
+            Subcommands::Log(..) => Log,
             Subcommands::Pull { .. } => Pull,
             Subcommands::Fetch { .. } => Pull,
             Subcommands::Branch(branch::Platform { cmd, json: _ }) => match cmd {

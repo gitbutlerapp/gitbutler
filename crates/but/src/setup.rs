@@ -38,6 +38,8 @@ pub(crate) enum TargetRequirement {
     Optional,
     /// The target is optional but only if the repo is unborn, otherwise its required
     OptionalIfUnborn,
+    /// Like `OptionalIfUnborn`, but go on without a target if none can be inferred.
+    IfInferable,
 }
 
 #[derive(Default)]
@@ -153,6 +155,11 @@ pub fn init_ctx(
                     // target is optional, so don't infer it
                 } else {
                     require_target(&mut ctx)?;
+                }
+            }
+            TargetRequirement::IfInferable => {
+                if !ctx.repo.get()?.head()?.is_unborn() {
+                    infer_target(&mut ctx).ok();
                 }
             }
             TargetRequirement::Optional => {}
