@@ -1157,6 +1157,7 @@ pub fn commit_operation_display(
         | StatusOutputLineData::UncommittedFile { .. }
         | StatusOutputLineData::UpdateNotice
         | StatusOutputLineData::Connector
+        | StatusOutputLineData::LaneJoin
         | StatusOutputLineData::BetweenStacks
         | StatusOutputLineData::CommitMessage
         | StatusOutputLineData::EmptyCommitMessage
@@ -1188,6 +1189,7 @@ pub fn move_operation_display(
             StatusOutputLineData::MergeBase => Some("move commit to new branch"),
             StatusOutputLineData::UpdateNotice
             | StatusOutputLineData::Connector
+            | StatusOutputLineData::LaneJoin
             | StatusOutputLineData::BetweenStacks
             | StatusOutputLineData::StagedChanges { .. }
             | StatusOutputLineData::StagedFile { .. }
@@ -1222,6 +1224,7 @@ pub fn move_operation_display(
             },
             StatusOutputLineData::UpdateNotice
             | StatusOutputLineData::Connector
+            | StatusOutputLineData::LaneJoin
             | StatusOutputLineData::BetweenStacks
             | StatusOutputLineData::StagedChanges { .. }
             | StatusOutputLineData::StagedFile { .. }
@@ -1244,6 +1247,7 @@ pub fn move_operation_display(
             StatusOutputLineData::UpdateNotice
             | StatusOutputLineData::Commit { .. }
             | StatusOutputLineData::Connector
+            | StatusOutputLineData::LaneJoin
             | StatusOutputLineData::BetweenStacks
             | StatusOutputLineData::StagedChanges { .. }
             | StatusOutputLineData::StagedFile { .. }
@@ -1314,6 +1318,7 @@ fn move_committed_changes_display(
         StatusOutputLineData::MergeBase => Some(to_new_branch),
         StatusOutputLineData::UpdateNotice
         | StatusOutputLineData::Connector
+        | StatusOutputLineData::LaneJoin
         | StatusOutputLineData::BetweenStacks
         | StatusOutputLineData::StagedChanges { .. }
         | StatusOutputLineData::StagedFile { .. }
@@ -1337,6 +1342,7 @@ pub fn reorder_operation_display(
         StatusOutputLineData::BetweenStacks => Some("move stack"),
         StatusOutputLineData::UpdateNotice
         | StatusOutputLineData::Connector
+        | StatusOutputLineData::LaneJoin
         | StatusOutputLineData::StagedChanges { .. }
         | StatusOutputLineData::StagedFile { .. }
         | StatusOutputLineData::UncommittedChanges { .. }
@@ -1373,6 +1379,7 @@ pub fn stack_operation_display(
         }
         StatusOutputLineData::UpdateNotice
         | StatusOutputLineData::Connector
+        | StatusOutputLineData::LaneJoin
         | StatusOutputLineData::BetweenStacks
         | StatusOutputLineData::StagedChanges { .. }
         | StatusOutputLineData::StagedFile { .. }
@@ -1407,6 +1414,7 @@ pub fn cherry_pick_operation_display(
         StatusOutputLineData::UpdateNotice
         | StatusOutputLineData::UncommittedChanges { .. }
         | StatusOutputLineData::Connector
+        | StatusOutputLineData::LaneJoin
         | StatusOutputLineData::BetweenStacks
         | StatusOutputLineData::StagedChanges { .. }
         | StatusOutputLineData::StagedFile { .. }
@@ -1432,6 +1440,7 @@ pub fn branch_operation_display(
         StatusOutputLineData::UpdateNotice
         | StatusOutputLineData::WorktreeUncommitted { .. }
         | StatusOutputLineData::Connector
+        | StatusOutputLineData::LaneJoin
         | StatusOutputLineData::BetweenStacks
         | StatusOutputLineData::StagedChanges { .. }
         | StatusOutputLineData::StagedFile { .. }
@@ -1463,6 +1472,7 @@ pub fn worktree_operation_display(
         | StatusOutputLineData::Branch { .. }
         | StatusOutputLineData::WorktreeUncommitted { .. }
         | StatusOutputLineData::Connector
+        | StatusOutputLineData::LaneJoin
         | StatusOutputLineData::BetweenStacks
         | StatusOutputLineData::StagedChanges { .. }
         | StatusOutputLineData::StagedFile { .. }

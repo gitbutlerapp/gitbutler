@@ -2160,13 +2160,18 @@ fn status_line(rendered: &str) -> StatusOutputLineData {
         "┊" | "├╯" | "┊│" | "┊-" | "┊┊" | "┊├╯" | "┊┊┊" | "┊┊├╯" | "┊┊┊┊" => {
             StatusOutputLineData::Connector
         }
-        "┊╭┄ br [branch]" | "┊├┄ br [branch]" => StatusOutputLineData::Branch {
-            cli_id: random_cli_id(),
-            is_merged_upstream: false,
-        },
+        "┊┊╭╯" | "┊╭╯" => StatusOutputLineData::LaneJoin,
+        "┊╭┄ br [branch]" | "┊├┄ br [branch]" | "┊ ├┄ br [branch]" => {
+            StatusOutputLineData::Branch {
+                cli_id: random_cli_id(),
+                is_merged_upstream: false,
+            }
+        }
         "┊╭┄┄ (upstream: on origin/branch)" => StatusOutputLineData::UpstreamChanges,
         "┊●   abc (no commit message)"
         | "┊┊●   abc (no commit message)"
+        | "┊ ●   abc (no commit message)"
+        | "┊┊ ●   abc (no commit message)"
         | "┊┊┊●   abc (no commit message)" => StatusOutputLineData::Commit {
             cli_id: random_cli_id(),
             stack_id: None,
@@ -2192,7 +2197,11 @@ fn status_line(rendered: &str) -> StatusOutputLineData {
         }
         "┊┊┊╭┄ wt:@ {worktree uncommitted} (no changes)"
         | "┊┊╭┄ wt:@ {worktree uncommitted} (no changes)"
-        | "┊╭┄ wt:@ {worktree uncommitted} (no changes)" => {
+        | "┊╭┄ wt:@ {worktree uncommitted} (no changes)"
+        | "┊├┄ wt:@ {worktree uncommitted} (no changes)"
+        | "┊┊├┄ wt:@ {worktree uncommitted} (no changes)"
+        | "┊ ╭┄ wt:@ {worktree uncommitted} (no changes)"
+        | "┊┊ ╭┄ wt:@ {worktree uncommitted} (no changes)" => {
             StatusOutputLineData::WorktreeUncommitted {
                 cli_id: random_cli_id(),
             }
@@ -2834,5 +2843,118 @@ fn lines_part_of_current_branch_with_dirty_nested_worktrees_with_commits() {
         Cursor(2)
             .lines_part_of_current_branch(&mode, &lines)
             .unwrap(),
+    );
+}
+
+#[test]
+fn lines_part_of_current_branch_with_worktree_stacked_on_worktree() {
+    let lines = status_lines(
+        r#"
+        ╭┄ @ [uncommitted] (no changes)
+        ┊
+        ┊ ╭┄ wt:@ {worktree uncommitted} (no changes)
+        ┊ ├┄ br [branch]
+        ┊ ●   abc (no commit message)
+        ┊╭╯
+        ┊├┄ wt:@ {worktree uncommitted} (no changes)
+        ┊├┄ br [branch]
+        ┊●   abc (no commit message)
+        ├╯
+        ┊
+        ┴ c94099713d (common base) 2026-08-26 Merge pull request
+        "#,
+    );
+
+    let mode = Mode::Branch(BranchMode::default());
+
+    assert_eq!(
+        Vec::from([
+            false, // ╭┄ @ [uncommitted] (no changes)
+            false, // ┊
+            false, // ┊ ╭┄ wt:@ {worktree uncommitted} (no changes)
+            true,  // ┊ ├┄ br [branch]
+            true,  // ┊ ●   abc (no commit message)
+            false, // ┊╭╯
+            false, // ┊├┄ wt:@ {worktree uncommitted} (no changes)
+            false, // ┊├┄ br [branch]
+            false, // ┊●   abc (no commit message)
+            false, // ├╯
+            false, // ┊
+            false, // ┴ c94099713d (common base) 2026-08-26 Merge pull request
+        ]),
+        Cursor(3)
+            .lines_part_of_current_branch(&mode, &lines)
+            .unwrap(),
+        "the upper worktree's branch should end where its lane joins the lower one",
+    );
+
+    assert_eq!(
+        Vec::from([
+            false, // ╭┄ @ [uncommitted] (no changes)
+            false, // ┊
+            false, // ┊ ╭┄ wt:@ {worktree uncommitted} (no changes)
+            false, // ┊ ├┄ br [branch]
+            false, // ┊ ●   abc (no commit message)
+            false, // ┊╭╯
+            false, // ┊├┄ wt:@ {worktree uncommitted} (no changes)
+            true,  // ┊├┄ br [branch]
+            true,  // ┊●   abc (no commit message)
+            false, // ├╯
+            false, // ┊
+            false, // ┴ c94099713d (common base) 2026-08-26 Merge pull request
+        ]),
+        Cursor(7)
+            .lines_part_of_current_branch(&mode, &lines)
+            .unwrap(),
+        "the lower worktree's branch should not include the lane above it",
+    );
+}
+
+#[test]
+fn lines_part_of_current_branch_with_nested_worktree_stacked_on_worktree() {
+    let lines = status_lines(
+        r#"
+        ╭┄ @ [uncommitted] (no changes)
+        ┊
+        ┊╭┄ br [branch]
+        ┊●   abc (no commit message)
+        ┊┊
+        ┊┊ ╭┄ wt:@ {worktree uncommitted} (no changes)
+        ┊┊ ●   abc (no commit message)
+        ┊┊╭╯
+        ┊┊├┄ wt:@ {worktree uncommitted} (no changes)
+        ┊┊●   abc (no commit message)
+        ┊├╯
+        ┊●   abc (no commit message)
+        ├╯
+        ┊
+        ┴ c94099713d (common base) 2026-08-26 Merge pull request
+        "#,
+    );
+
+    let mode = Mode::Branch(BranchMode::default());
+
+    assert_eq!(
+        Vec::from([
+            false, // ╭┄ @ [uncommitted] (no changes)
+            false, // ┊
+            true,  // ┊╭┄ br [branch]
+            true,  // ┊●   abc (no commit message)
+            true,  // ┊┊
+            true,  // ┊┊ ╭┄ wt:@ {worktree uncommitted} (no changes)
+            true,  // ┊┊ ●   abc (no commit message)
+            true,  // ┊┊╭╯
+            true,  // ┊┊├┄ wt:@ {worktree uncommitted} (no changes)
+            true,  // ┊┊●   abc (no commit message)
+            true,  // ┊├╯
+            true,  // ┊●   abc (no commit message)
+            false, // ├╯
+            false, // ┊
+            false, // ┴ c94099713d (common base) 2026-08-26 Merge pull request
+        ]),
+        Cursor(2)
+            .lines_part_of_current_branch(&mode, &lines)
+            .unwrap(),
+        "stacked worktrees nested in a branch should not end its highlight",
     );
 }

@@ -102,8 +102,9 @@ IDs are positional and space-separated. `but help cli-ids` has more detail on th
 
 **Worktrees**: each active worktree is drawn in `but status` as a lane of its own, nested above the commit the
 worktree rests on — except a worktree resting on the tip of a mid-stack branch, whose lane joins
-that branch's header above its commits; another worktree's commit included, lanes nest
-recursively — or standing on its own below the stacks when it rests outside the workspace. The lane opens with the worktree's
+that branch's header above its commits, and one resting on the tip of another worktree, whose
+lane goes above that whole worktree and joins it on `╭╯`; another worktree's commit included,
+lanes nest recursively — or standing on its own below the stacks when it rests outside the workspace. The lane opens with the worktree's
 uncommitted area, `<id>:@ [uncommitted] {<worktree-name>}`, followed by ordinary branch rows
 for the branch checked out there and the branches below it (a detached `HEAD` shows as an
 anonymous segment) and their commits. The top branch's ID and the worktree's name both name the
