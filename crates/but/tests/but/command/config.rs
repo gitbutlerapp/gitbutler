@@ -237,7 +237,7 @@ fn target_renamed_on_the_remote_hints_at_its_new_name() {
             .failure()
             .stdout_eq(str![])
             .stderr_eq(str![[r#"
-Error: cutoff reference 'refs/remotes/origin/main' not found
+Error: The target branch tracks origin/main, which the remote doesn't have
 
 Hint: The remote may have renamed that branch. Run `but config target origin/trunk` to use the one it has now
 
@@ -260,7 +260,7 @@ fn target_renamed_on_the_remote_to_a_default_name_is_found_among_others() {
         .assert()
         .failure()
         .stderr_eq(str![[r#"
-Error: cutoff reference 'refs/remotes/origin/main' not found
+Error: The target branch tracks origin/main, which the remote doesn't have
 
 Hint: The remote may have renamed that branch. Run `but config target origin/master` to use the one it has now
 
@@ -291,7 +291,7 @@ fn target_missing_on_the_remote_hints_to_choose_when_its_new_name_is_unclear() {
             .assert()
             .failure()
             .stderr_eq(str![[r#"
-Error: cutoff reference 'refs/remotes/origin/main' not found
+Error: The target branch tracks origin/main, which the remote doesn't have
 
 Hint: If the remote renamed that branch, run `but config target <remote>/<branch>` with the `HEAD branch` that `git remote show <remote>` prints. If it never had the branch, publish yours with `git push`
 

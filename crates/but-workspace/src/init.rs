@@ -27,7 +27,11 @@ pub struct MissingUpstreamError {
 
 impl std::fmt::Display for MissingUpstreamError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "cutoff reference '{}' not found", self.upstream)
+        write!(
+            f,
+            "The target branch tracks {}, which the remote doesn't have",
+            self.upstream.shorten()
+        )
     }
 }
 
