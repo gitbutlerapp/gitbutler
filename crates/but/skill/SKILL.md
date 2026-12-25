@@ -28,6 +28,9 @@ but diff <branch-or-commit>
 
 # Details for one known branch or commit:
 but show <id>
+
+# History past the workspace, of any branch, range or path:
+but log [<branch>] [-- <path>]
 ```
 
 Do not run plain `but status` and then `but status -fv` unless the compact output lacks file details needed for the task.
@@ -235,6 +238,7 @@ A wrong resolution is reverted with `but undo`.
 |---|---|
 | `git status` | `but status` for branch/stack/commit overview; `but status -fv` for file details; `but diff` for selected dirty changes |
 | `git diff <a>...<b> -- <path>` | `but diff <a>...<b> -- <path>` |
+| `git log <branch> -- <path>` | `but log <branch> -- <path>`; `-n`, `--oneline`, `--stat` and `-p` work as in Git, but it stops at 20 commits unless given a range or `-n` |
 | `git add` + `git commit` | `but commit -b <branch> -m ... <ids>` |
 | `git checkout -b` + commit | `but commit -b <new-branch> -m ... <ids>` |
 | `git push` | `but push <branch-name>` |
