@@ -178,7 +178,7 @@ fn branch_picker_excludes_worktrees_when_marking_files() {
         .assert_current_line_eq(str!["┊┊┊✔︎  ok A wt-file.txt"]);
 }
 
-/// Sibling worktrees nested below a dirty worktree's first commit keep a blank lane between them.
+/// Sibling worktrees on the tip of a dirty worktree keep a blank lane between them.
 #[test]
 fn sibling_worktree_lanes_are_separated_after_uncommitted_files() {
     let env =
