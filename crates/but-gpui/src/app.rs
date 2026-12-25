@@ -39,9 +39,9 @@ use crate::transfer::{
 use crate::ui::Text;
 use crate::ui::fold::{OnTop, REORDER, Slide, edge, inert, on_top};
 use crate::ui::{
-    Button, HEADER_HEIGHT, Icon, TILE_BAR, TILE_MARGIN, commit_title, dp, fixed, gap_divider,
-    gap_junction, h_flex, icon, icon_button, mark_dragged, placed, resize_pane, tile_card,
-    tile_content, v_flex,
+    Button, HEADER_HEIGHT, Icon, TILE_BAR, TILE_MARGIN, commit_title, dp, fixed, gap_junction,
+    h_flex, icon, icon_button, line_on_top, mark_dragged, pane_edge, placed, resize_pane,
+    resize_strip, tile_card, tile_content, v_flex,
 };
 use crate::{clipboard, clock};
 
@@ -3391,20 +3391,28 @@ impl AppView {
     }
 
     /// A strip over the gap between the cards of two parts of a division: drag it to move the
-    /// line between them, double-click it to share the division's room evenly again. A pill in
+    /// line between them, double-click it to share the division's room evenly again. A line down
     /// the middle of the gap shows it while the pointer's on it or it's dragged.
     fn render_divider(&self, divider: Divider, theme: &Theme, cx: &Context<Self>) -> Div {
         let id = SharedString::from(format!("divider-{:?}-{}", divider.path, divider.after));
         let which = DividerDrag::Tiles(divider.path.clone(), divider.after);
         let (this, path) = (cx.entity().downgrade(), divider.path.clone());
-        let strip = gap_divider(id, divider.axis, which.clone(), &self.store, theme, cx)
-            .on_click(move |event, _, cx| {
-                if event.click_count() == 2 {
-                    let paths = std::slice::from_ref(&path);
-                    (this.update(cx, |this, cx| this.even_out_tiles(paths, cx))).ok();
-                }
-            })
-            .on_drag(divider.clone(), mark_dragged(&self.store, which));
+        let strip = resize_strip(
+            id,
+            divider.axis,
+            None,
+            which.clone(),
+            &self.store,
+            theme,
+            cx,
+        )
+        .on_click(move |event, _, cx| {
+            if event.click_count() == 2 {
+                let paths = std::slice::from_ref(&path);
+                (this.update(cx, |this, cx| this.even_out_tiles(paths, cx))).ok();
+            }
+        })
+        .on_drag(divider.clone(), mark_dragged(&self.store, which));
         // A line with no breadth along the division, and the strip across it, the gap's width.
         let room = divider.room;
         match divider.axis {
@@ -4817,7 +4825,7 @@ impl AppView {
             (height, most, shut)
         });
         let terminals = terminals.map(|(height, most, shut)| {
-            let which = DividerDrag::Terminals;
+            let which = DividerDrag::Pane(Pane::Terminals);
             let reset = {
                 let store = self.store.clone();
                 move |event: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
@@ -4830,20 +4838,20 @@ impl AppView {
             };
             // The line over its drawer drags its height, as the gap beside the navigator drags
             // that's width.
-            let divider = gap_divider(
+            let divider = resize_strip(
                 "resize-terminals",
                 Axis::Down,
+                None,
                 which.clone(),
                 &self.store,
                 theme,
                 cx,
             )
-            // Over the gap between the navigator's cards and the line at its top, its pill in
-            // the middle of it, as the gap beside the navigator has its own.
+            // As far over the line at its top as under it.
             .left_0()
             .right_0()
-            .top(dp(-2. * TILE_MARGIN))
-            .h(dp(2. * TILE_MARGIN))
+            .top(dp(-4.))
+            .h(dp(9.))
             .on_drag(Pane::Terminals, mark_dragged(&self.store, which))
             .on_click(reset);
             // Folded, its bar's own room under its row ends the pane, as much as over it; open,
@@ -4873,36 +4881,39 @@ impl AppView {
                 // Folded to its bar, it has no height to drag.
                 .when(!shut, |el| el.child(divider))
         });
-        // The gap to the detail's cards, the navigator's edge included, drags its width, its
-        // middle as far in as the edge is out. Along the overview too, so its pill is in the
-        // middle of the whole gap. Before the navigator, under its scrollbar's thumb, which
-        // shows in the gap while it scrolls.
+        // The room beside the navigator's cards, its edge included, drags its width, along the
+        // overview too. Before the navigator, under its scrollbar's thumb, which shows there
+        // while it scrolls.
         let beside = at != Column::Out && self.navigator.read(cx).detail_shown.get() >= 1.;
-        let width_divider = beside.then(|| {
-            let which = DividerDrag::Navigator;
-            let store = self.store.clone();
-            gap_divider(
-                "resize-navigator",
-                Axis::Across,
-                which.clone(),
-                &self.store,
-                theme,
-                cx,
-            )
-            .top_0()
-            .bottom_0()
-            .right_0()
-            .w(dp(2. * TILE_MARGIN))
-            .on_drag(Pane::Navigator, mark_dragged(&self.store, which))
-            .on_click(move |event, _, cx| {
-                if event.click_count() == 2 {
-                    store.update(cx, |store, cx| {
-                        let from = store.width(Pane::Navigator);
-                        store.put_back_width(Pane::Navigator, from, cx)
-                    })
-                }
+        let (width_divider, width_line) = beside
+            .then(|| {
+                let which = DividerDrag::Pane(Pane::Navigator);
+                let store = self.store.clone();
+                let strip = resize_strip(
+                    "resize-navigator",
+                    Axis::Across,
+                    Some(0.),
+                    which.clone(),
+                    &self.store,
+                    theme,
+                    cx,
+                )
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .w(dp(9.))
+                .on_drag(Pane::Navigator, mark_dragged(&self.store, which.clone()))
+                .on_click(move |event, _, cx| {
+                    if event.click_count() == 2 {
+                        store.update(cx, |store, cx| {
+                            let from = store.width(Pane::Navigator);
+                            store.put_back_width(Pane::Navigator, from, cx)
+                        })
+                    }
+                });
+                line_on_top(strip, &which, &self.store, theme, cx)
             })
-        });
+            .unzip();
         let store = self.store.clone();
         v_flex()
             .size_full()
@@ -4910,17 +4921,14 @@ impl AppView {
             .bg(theme.canvas)
             .when(at == Column::Out, |el| el.rounded(dp(theme.shape.popup)))
             // Beside the detail, a pane its full height, its line along its side.
-            .when(beside, |el| {
-                el.border_r_1().border_color(theme.border_subtle)
-            })
+            .when(beside, |el| el.pr(fixed(1.)).child(pane_edge(theme)))
             .children(width_divider)
             .on_drag_move(move |event: &DragMoveEvent<Pane>, _, cx| {
                 if *event.drag(cx) == Pane::Terminals {
-                    // From the column's bottom to the pointer, less the margin under the card
-                    // and the half of the gap from the pill to the line, so the pill stays
-                    // under the pointer.
+                    // From the column's bottom to the pointer, less the margin under the card, so
+                    // the line stays under the pointer.
                     let height = f32::from(event.bounds.bottom() - event.event.position.y);
-                    let height = height / Theme::get(cx).scale - TERMINALS_MARGIN - TILE_MARGIN;
+                    let height = height / Theme::get(cx).scale - TERMINALS_MARGIN;
                     store.update(cx, |store, cx| {
                         store.set_width(Pane::Terminals, Some(height), cx)
                     });
@@ -4928,6 +4936,7 @@ impl AppView {
             })
             .child(div().flex_1().min_h_0().child(self.navigator_sized()))
             .children(terminals)
+            .children(width_line)
     }
 
     /// The navigator, filling what it's in, told how tall that is before it draws. The drawer
@@ -6157,11 +6166,7 @@ impl Render for AppView {
                     // What the navigator's menus and keys, and the commit header's menu, do to
                     // the selection.
                     .map(|el| self.edit_actions(el, cx))
-                    .on_drag_move(resize_pane(
-                        Pane::Navigator,
-                        TILE_MARGIN,
-                        self.store.clone(),
-                    ))
+                    .on_drag_move(resize_pane(Pane::Navigator, 0., self.store.clone()))
                     .map(|el| match detail_share < 1. {
                         true => el.overflow_hidden().child(self.render_detail_aside(
                             now,

@@ -39,8 +39,8 @@ use crate::ui::meta_path;
 use crate::ui::person::{author_avatar, byline, byline_avatar};
 use crate::ui::{
     ButtonStyle, CommitPlace, Fold, Guide, Icon, SidebarRow, Tab, Tooltip, activity_chart, button,
-    commit_item, dp, error_summary, field_leading, filter_input, group_label, h_flex, icon,
-    icon_button, list_row, list_sticky_header, loading_item, more_item, muted, plural,
+    commit_item, dp, error_summary, field_leading, filter_input, fixed, group_label, h_flex, icon,
+    icon_button, list_row, list_sticky_header, loading_item, more_item, muted, pane_edge, plural,
     resize_handle, resize_pane, shortcut, shown_row, sidebar_row, small_icon, tab, tabs, tag,
     v_flex,
 };
@@ -707,14 +707,14 @@ impl Detail {
                         .flex_none()
                         .relative()
                         .h_full()
-                        .border_r_1()
-                        .border_color(theme.border_subtle)
+                        .pr(fixed(1.))
                         // Its own focus, so a file picked shows solid and the arrows step
                         // through the files, as in a checkout's file list.
                         .track_focus(&self.files_focus)
                         .key_context("Files")
                         .child(self.render_diff_file_list(theme, window, cx))
-                        .child(resize_handle(Pane::BesideFiles, self.store.clone(), theme)),
+                        .child(pane_edge(theme))
+                        .child(resize_handle(Pane::BesideFiles, &self.store, theme, cx)),
                     !shown,
                 ))
             })

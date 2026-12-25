@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use but_tty::Status;
 use gpui::{Context, Entity};
 
-use super::{ProjectId, ProjectTab, Selection, Store, StoreEvent};
+use super::{Pane, ProjectId, ProjectTab, Selection, Store, StoreEvent};
 use crate::backend::Checkout;
 use crate::terminal::{Terminal, TerminalId};
 
@@ -158,16 +158,26 @@ pub fn tile_beside(
         .map(|(tile, _)| (*tile).clone())
 }
 
-/// A gap between cards being dragged: between two tiles, by their division's path and the
-/// part it's after, or between the navigator and the detail.
+/// What's dragged to resize: the gap between two tiles, by their division's path and the part
+/// it's after, or a pane's edge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DividerDrag {
     Tiles(Vec<usize>, usize),
     /// Where the lines between tiles meet, by each line's division and the part it's after.
     Junction(Vec<(Vec<usize>, usize)>),
-    Navigator,
-    /// The line over the terminal overview, under the navigator.
-    Terminals,
+    Pane(Pane),
+}
+
+impl DividerDrag {
+    /// Whether dragging it moves `line`: itself, or one of those that meet at it.
+    pub fn moves(&self, line: &DividerDrag) -> bool {
+        match (self, line) {
+            (DividerDrag::Junction(lines), DividerDrag::Tiles(path, after)) => {
+                (lines.iter()).any(|(of, at)| of == path && at == after)
+            }
+            _ => self == line,
+        }
+    }
 }
 
 /// The line between two parts of a division, which dragging moves.

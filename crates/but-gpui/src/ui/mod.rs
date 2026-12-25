@@ -17,7 +17,9 @@ pub mod text_input;
 pub mod window_controls;
 pub mod window_frame;
 
+use std::cell::RefCell;
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, CursorStyle, DispatchPhase, Div, DragMoveEvent,
@@ -660,61 +662,90 @@ pub fn blink_once(id: impl Into<ElementId>, shape: Div, wash: Hsla) -> impl Into
     )
 }
 
+/// How thick a resizer's line is under the pointer, over the hairline or gap it lies on.
+const RESIZE_LINE: f32 = 3.;
+
+/// A resizer's line: its color while `dragged`, else what it takes on hover of `group`.
+fn resize_line(group: &'static str, dragged: bool, theme: &Theme) -> Div {
+    let hover = theme.border_hover;
+    let line = div().rounded_full();
+    match dragged {
+        true => line.bg(theme.muted_foreground),
+        false => line.group_hover(group, move |el| el.bg(hover)),
+    }
+}
+
+/// The hairline at a pane's right edge that [`resize_handle`] lies on. A border would draw over
+/// the handle's line, so the pane pads its right by the hairline's 1 instead of having one.
+pub fn pane_edge(theme: &Theme) -> Div {
+    fold::edge(theme.border_subtle).right_0()
+}
+
 /// A strip along a pane's right edge: drag it to resize the pane, double-click to put it
-/// back. The pane needs `.relative()`, and an ancestor that starts where the pane does
-/// listens with [`resize_pane`].
-pub fn resize_handle(pane: Pane, store: Entity<Store>, theme: &Theme) -> impl IntoElement {
-    div()
-        .id(ElementId::Name(format!("resize-{pane:?}").into()))
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .right(dp(-2.))
-        .w(dp(5.))
-        .group("resize-handle")
-        .cursor(CursorStyle::ResizeLeftRight)
-        // Over the pane's scrollbar, which would otherwise take the press and the drag.
-        .block_mouse_except_scroll()
-        // A line along the pane's last column of pixels, as but.dev marks it.
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(dp(2.))
-                .w(fixed(1.))
-                .group_hover("resize-handle", |el| el.bg(theme.border_hover)),
-        )
-        .on_drag(pane, |_, _, _, cx| cx.new(|_| EmptyView))
-        .on_click(move |event, _, cx| {
+/// back. The pane needs `.relative()` and [`pane_edge`], and an ancestor that starts where the
+/// pane does listens with [`resize_pane`].
+pub fn resize_handle(pane: Pane, store: &Entity<Store>, theme: &Theme, cx: &App) -> Stateful<Div> {
+    use crate::state::{Axis, DividerDrag};
+    // Mostly past the edge, to leave the pane's scrollbar its presses.
+    const PAST: f32 = 6.;
+    let which = DividerDrag::Pane(pane);
+    let id = ElementId::Name(format!("resize-{pane:?}").into());
+    let on_click = {
+        let store = store.clone();
+        move |event: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
             if event.click_count() == 2 {
                 store.update(cx, |store, cx| store.set_width(pane, None, cx));
             }
-        })
+        }
+    };
+    resize_strip(
+        id,
+        Axis::Across,
+        Some(PAST),
+        which.clone(),
+        store,
+        theme,
+        cx,
+    )
+    .top_0()
+    .bottom_0()
+    .right(dp(-PAST))
+    .w(dp(9.))
+    // What's past the edge is drawn over the strip, and would take the focus.
+    .capture_any_mouse_down(|_, window, _| window.prevent_default())
+    .on_drag(pane, mark_dragged(store, which))
+    .on_click(on_click)
 }
 
-/// A strip over the gap between two cards, `axis` saying which way they're beside each other:
-/// drag it to move what's between them. A pill in its middle shows it while the pointer's on
-/// it or, as the store keeps, it's being dragged, `which` it is. Its drag goes on with the
-/// payload the caller gives it and [`mark_dragged`].
-pub fn gap_divider(
+/// A strip over what parts two panes or cards, `axis` saying which way they're beside each
+/// other: drag it to move what's between them. A line along all of it shows while the pointer's
+/// on it or, as the store keeps, it's being dragged, `which` it is: in the strip's middle, or
+/// ending `line_end` short of its right. Its drag goes on with the payload the caller gives it
+/// and [`mark_dragged`].
+pub fn resize_strip(
     id: impl Into<ElementId>,
     axis: crate::state::Axis,
+    line_end: Option<f32>,
     which: crate::state::DividerDrag,
     store: &Entity<Store>,
     theme: &Theme,
     cx: &App,
 ) -> Stateful<Div> {
     use crate::state::Axis;
-    let dragged = store.read(cx).dragged_divider.as_ref() == Some(&which);
-    let (cursor, pill) = match axis {
-        Axis::Across => (CursorStyle::ResizeLeftRight, div().w(dp(4.)).h(dp(32.))),
-        Axis::Down => (CursorStyle::ResizeUpDown, div().w(dp(32.)).h(dp(4.))),
+    let dragged = store.read(cx).dragged_divider.as_ref();
+    let dragged_itself = dragged == Some(&which);
+    let line = resize_line(
+        "resize-strip",
+        dragged.is_some_and(|dragged| dragged.moves(&which)),
+        theme,
+    );
+    let (cursor, line) = match axis {
+        Axis::Across => (
+            CursorStyle::ResizeLeftRight,
+            line.w(dp(RESIZE_LINE)).h_full(),
+        ),
+        Axis::Down => (CursorStyle::ResizeUpDown, line.h(dp(RESIZE_LINE)).w_full()),
     };
-    let pill = pill
-        .rounded_full()
-        .when(dragged, |el| el.bg(theme.border_hover))
-        .group_hover("gap-divider", |el| el.bg(theme.border_hover));
     let let_go = {
         let store = store.clone();
         move |_: &gpui::MouseUpEvent, _: &mut Window, cx: &mut App| {
@@ -731,20 +762,71 @@ pub fn gap_divider(
         .flex()
         .when(axis == Axis::Down, |el| el.flex_col())
         .items_center()
-        .justify_center()
-        .group("gap-divider")
+        .map(|el| match line_end {
+            Some(end) => el.justify_end().pr(dp(end)),
+            None => el.justify_center(),
+        })
+        .group("resize-strip")
         .cursor(cursor)
         // Over the cards' own pointer handling, as a terminal's selecting.
         .block_mouse_except_scroll()
-        .child(pill)
-        .when(dragged, |el| {
+        .child(line)
+        .when(dragged_itself, |el| {
             el.on_mouse_up(MouseButton::Left, let_go.clone())
                 .on_mouse_up_out(MouseButton::Left, let_go)
         })
 }
 
-/// A handle over where [`gap_divider`]s meet, 16 across, shown by their pills along each line
-/// of `junction` while the pointer's on it or it's dragged, as `which`. The caller places it.
+/// `strip`, a [`resize_strip`] across with its line at its right end, and that line apart from it,
+/// to draw last in the pane: what's in the pane would cover it, while the pane's scrollbar has to
+/// come after the strip to take its own presses.
+pub fn line_on_top(
+    strip: Stateful<Div>,
+    which: &crate::state::DividerDrag,
+    store: &Entity<Store>,
+    theme: &Theme,
+    cx: &App,
+) -> (Stateful<Div>, impl IntoElement + use<>) {
+    use gpui::{HitboxBehavior, canvas};
+    let dragged = store.read(cx).dragged_divider.as_ref();
+    let dragged = dragged.is_some_and(|dragged| dragged.moves(which));
+    let color = match dragged {
+        true => theme.muted_foreground,
+        false => theme.border_hover,
+    };
+    let area = Rc::new(RefCell::new(None));
+    let over = area.clone();
+    // The strip's own line redraws the view as the pointer comes and goes.
+    let strip = strip.child(
+        canvas(
+            move |bounds, window, _| {
+                *area.borrow_mut() = Some(window.insert_hitbox(bounds, HitboxBehavior::Normal));
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full(),
+    );
+    let line = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            let hovered = !cx.has_active_drag()
+                && (over.borrow().as_ref()).is_some_and(|area| area.is_hovered(window));
+            if dragged || hovered {
+                window.paint_quad(gpui::fill(bounds, color).corner_radii(bounds.size.width / 2.));
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .bottom_0()
+    .right_0()
+    .w(dp(RESIZE_LINE));
+    (strip, line)
+}
+
+/// A handle over where [`resize_strip`]s meet, 16 across, shown by their lines a little way along
+/// each of `junction` while the pointer's on it or it's dragged, as `which`. The caller places it.
 /// What lets go of it is the room's, as a junction can join another as it's dragged, and so
 /// stop being drawn.
 pub fn gap_junction(
@@ -757,22 +839,36 @@ pub fn gap_junction(
 ) -> Stateful<Div> {
     use crate::state::Side;
     let dragged = store.read(cx).dragged_divider.as_ref() == Some(which);
-    // From the handle's middle, as long as half a divider's pill.
-    let pill = |side: Side| {
-        let pill = div().absolute().rounded_full();
-        let pill = match side {
-            Side::Top => pill.left(dp(6.)).top(dp(-8.)).w(dp(4.)).h(dp(18.)),
-            Side::Bottom => pill.left(dp(6.)).top(dp(6.)).w(dp(4.)).h(dp(18.)),
-            Side::Left => pill.top(dp(6.)).left(dp(-8.)).h(dp(4.)).w(dp(18.)),
-            Side::Right => pill.top(dp(6.)).left(dp(6.)).h(dp(4.)).w(dp(18.)),
-        };
-        pill.when(dragged, |el| el.bg(theme.border_hover))
-            .group_hover("gap-junction", |el| el.bg(theme.border_hover))
+    // From the handle's middle, past its edge.
+    let line = |side: Side| {
+        let line = resize_line("gap-junction", dragged, theme).absolute();
+        match side {
+            Side::Top => line
+                .left(dp(6.5))
+                .top(dp(-8.))
+                .w(dp(RESIZE_LINE))
+                .h(dp(17.5)),
+            Side::Bottom => line
+                .left(dp(6.5))
+                .top(dp(6.5))
+                .w(dp(RESIZE_LINE))
+                .h(dp(17.5)),
+            Side::Left => line
+                .top(dp(6.5))
+                .left(dp(-8.))
+                .h(dp(RESIZE_LINE))
+                .w(dp(17.5)),
+            Side::Right => line
+                .top(dp(6.5))
+                .left(dp(6.5))
+                .h(dp(RESIZE_LINE))
+                .w(dp(17.5)),
+        }
     };
-    let pills = [Side::Top, Side::Right, Side::Bottom, Side::Left]
+    let lines = [Side::Top, Side::Right, Side::Bottom, Side::Left]
         .into_iter()
         .filter(|side| junction.reaches(*side))
-        .map(pill);
+        .map(line);
     div()
         .id(id)
         .absolute()
@@ -780,10 +876,10 @@ pub fn gap_junction(
         .cursor(CursorStyle::ResizeUpLeftDownRight)
         // Over the cards' own pointer handling, as a terminal's selecting.
         .block_mouse_except_scroll()
-        .children(pills)
+        .children(lines)
 }
 
-/// What starts a [`gap_divider`]'s drag: the store keeps that `which` is dragged, as its pill
+/// What starts a [`resize_strip`]'s drag: the store keeps that `which` is dragged, as its line
 /// shows, and GPUI draws nothing under the pointer for it.
 pub fn mark_dragged<T>(
     store: &Entity<Store>,
@@ -800,7 +896,7 @@ pub fn mark_dragged<T>(
 }
 
 /// Resize `pane` while its handle is dragged, measuring from the left of the element this
-/// listens on, the handle's middle `beyond` short of the pane's edge.
+/// listens on, the handle's line `beyond` short of the pane's edge.
 pub fn resize_pane(
     pane: Pane,
     beyond: f32,
