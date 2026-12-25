@@ -132,7 +132,7 @@ pub fn load_diff(
         // With modification times, as the workspace's file list has them.
         DiffSource::Worktree | DiffSource::Linked(_) => match worktree {
             Some(files) => files,
-            None => worktree_files(&repo, &[], &super::LinkedRoots::new())?,
+            None => worktree_files(&repo, &super::LinkedRoots::new())?,
         },
         // At the edge of a shallow clone a commit's parent isn't here; Git shows it as a
         // root then, everything in it added.
@@ -585,15 +585,10 @@ fn load_file(
         drawing: old.drawing.clone(),
         made_by: Vec::new(),
     };
-    // An uncommitted file last written at the same moment, to the same size, against the
-    // same base, has the same patch, so it isn't computed again, much as git skips files
-    // whose stat is unchanged.
+    // Status assigns a new version whenever the worktree patch could have changed.
     if let Some(old) = previous.filter(|old| {
-        file.modified.is_some()
-            && (old.file.modified, old.file.size) == (file.modified, file.size)
-            && old.file.kind == file.kind
-            && old.file.previous_path == file.previous_path
-            && old.file.base() == file.base()
+        file.worktree_version != 0
+            && old.file.worktree_version == file.worktree_version
             && (up_to_date(old) || annotate.is_none())
             // Conflicts replace the diff, which a file resolved since needs back.
             && !old.file.conflicted
@@ -617,7 +612,7 @@ fn load_file(
         })
     );
     if let Some(old) = (previous.filter(|old| old.fingerprint == fingerprint && up_to_date(old)))
-        .filter(|old| !old.file.conflicted)
+        .filter(|old| !old.file.conflicted && old.file.converted == converted)
     {
         return Ok(reuse(old, file));
     }
@@ -973,9 +968,9 @@ fn fingerprint(file: &FileChange, patch: &Option<but_core::UnifiedPatch>) -> u64
         file.change.status.state().map(|state| state.id),
     )
         .hash(&mut hasher);
-    // Bytes that aren't diffed, as an image's, go by when they were written too.
-    if !matches!(patch, Some(but_core::UnifiedPatch::Patch { .. })) {
-        file.modified.hash(&mut hasher);
+    // Content that isn't captured by text hunks, such as images, uses the status observation too.
+    if !matches!(patch, Some(but_core::UnifiedPatch::Patch { .. })) || is_svg(&file.path) {
+        file.worktree_version.hash(&mut hasher);
     }
     match patch {
         Some(but_core::UnifiedPatch::Patch { hunks, .. }) => {
@@ -1225,6 +1220,89 @@ pub(super) fn parse_hunk(hunk: &but_core::unified_diff::DiffHunk) -> Hunk {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+
+    #[test]
+    fn scoped_status_refresh_invalidates_a_patch_with_the_same_file_stamp() {
+        use crate::backend::{ops::tests::repo_with, worktree_files_with_status};
+
+        let dir = repo_with("one\n");
+        let path = dir.path().join("file");
+        std::fs::write(&path, "two\n").unwrap();
+        std::fs::write(dir.path().join("untouched"), "untracked\n").unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        // Keep both writes distinct from the index's timestamp.
+        let modified = std::time::UNIX_EPOCH + std::time::Duration::from_hours(262_968);
+        file.set_modified(modified).unwrap();
+
+        let repo = gix::open_opts(dir.path(), gix::open::Options::isolated()).unwrap();
+        let monitor = repo.monitor(Default::default()).unwrap();
+        let mut handle = monitor
+            .worktree_status(
+                &repo,
+                but_core::diff::status_monitor_options(&repo).unwrap(),
+            )
+            .unwrap();
+        let roots = super::super::LinkedRoots::new();
+        let (first, first_id) = worktree_files_with_status(
+            &repo,
+            (&[], None),
+            Some(handle.refresh(&repo, || false).unwrap()),
+            &roots,
+        )
+        .unwrap();
+        let previous =
+            super::load_file(&repo, first[0].clone(), 3, None, Some(100), None, false).unwrap();
+        assert_eq!(previous.file.path, "file");
+        assert!(previous.hunks()[0].patch.contains("+two"));
+
+        std::fs::write(&path, "six\n").unwrap();
+        file.set_modified(modified).unwrap();
+        handle.invalidate_changes(&gix::notify::Changes::worktree_paths(["file"]));
+        let refresh = handle.refresh(&repo, || false).unwrap();
+        assert!(
+            !refresh.changed(),
+            "the edit leaves the status classification unchanged"
+        );
+        // A write after the refresh belongs to the next observation. Reading its
+        // size now would pair the new stamp with the old line count and patch.
+        std::fs::write(dir.path().join("untouched"), "later\nedit\n").unwrap();
+        let (second, second_id) =
+            worktree_files_with_status(&repo, (&first, first_id), Some(refresh), &roots).unwrap();
+        assert_eq!(second[1].path, "untouched");
+        assert_eq!(second[1].size, first[1].size);
+        assert_eq!(second[1].worktree_version, first[1].worktree_version);
+        assert_ne!(second[0].worktree_version, first[0].worktree_version);
+        assert_eq!(
+            (second[0].modified, second[0].size, second[0].lines),
+            (
+                previous.file.modified,
+                previous.file.size,
+                previous.file.lines
+            ),
+        );
+        handle.invalidate_changes(&gix::notify::Changes::worktree_paths(["untouched"]));
+        let (latest, _) = worktree_files_with_status(
+            &repo,
+            (&second, second_id),
+            Some(handle.refresh(&repo, || false).unwrap()),
+            &roots,
+        )
+        .unwrap();
+        assert_eq!(latest[0].worktree_version, second[0].worktree_version);
+        assert_eq!(latest[1].size, Some(11));
+        assert_eq!(latest[1].lines, Some((2, 0)));
+        let current = super::load_file(
+            &repo,
+            latest[0].clone(),
+            3,
+            Some(&previous),
+            Some(100),
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(current.hunks()[0].patch.contains("+six"));
+    }
 
     #[test]
     fn a_change_deep_in_a_long_line_shows_on_both_sides() {

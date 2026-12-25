@@ -51,7 +51,7 @@ pub fn short_text(ref_name: &str) -> &str {
     ref_name.strip_prefix("refs/heads/").unwrap_or(ref_name)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Project {
     /// Stable id from GitButler's project registry.
     pub id: String,
@@ -78,6 +78,8 @@ pub struct Workspace {
     /// shown, in `worktrees`' order.
     pub lanes: Vec<Lane>,
     pub uncommitted: Vec<FileChange>,
+    /// The Gix snapshot these rows represent, even when empty. Direct reads have none.
+    pub(crate) from_snapshot: Option<gix::status::monitor::SnapshotId>,
     /// The tree of the main checkout's `HEAD` that `uncommitted` was read against. While it's
     /// the same, an operation on commits left the files as they were: see [`super::Kept`].
     pub tree: Option<gix::ObjectId>,
@@ -161,6 +163,8 @@ pub struct Worktree {
     /// The full ref of the branch it has checked out, or `None` for a detached `HEAD`.
     pub branch: Option<FullName>,
     pub uncommitted: Vec<FileChange>,
+    /// As in the main checkout, scoped refreshes need the last applied snapshot.
+    pub(crate) from_snapshot: Option<gix::status::monitor::SnapshotId>,
     /// The Git command it's stopped partway through, like `git rebase`.
     pub git_operation: Option<&'static str>,
     /// The tree of its `HEAD` that `uncommitted` was read against, as the main checkout's.
@@ -796,16 +800,21 @@ pub struct FileChange {
     /// When the file was last written, in milliseconds since the Unix epoch. Only known
     /// for uncommitted changes, and not for deletions.
     pub modified: Option<i64>,
-    /// Its size in bytes when it was read, beside `modified`, for telling whether it changed
-    /// since: a write within a coarse timestamp's tick, or one that keeps the old time, moves
-    /// only the size.
+    /// Its size in bytes when it was read. This can catch changes within a timestamp's tick
+    /// or from a write that keeps the old time.
     pub size: Option<u64>,
+    /// The worktree observation used for diff caching, or zero for a committed change.
+    /// Rechecking the path or changing its base, status or conflicts gives it a new version.
+    pub(crate) worktree_version: u64,
     /// An uncommitted file a merge left conflicted, markers and all, as an update can when
     /// the target changed the same lines. It's kept out of commits until marked resolved.
     pub conflicted: bool,
     /// The lines it adds and removes, counted for uncommitted files while there are few
     /// enough to read them all.
     pub lines: Option<(u32, u32)>,
+    /// A successful count can also find a binary file with no text diff.
+    /// Skipped and failed counts can be tried on a later load.
+    pub(crate) lines_counted: bool,
     /// Its diff, as read, is a copy a `textconv` filter made for reading, as of an encrypted or
     /// binary file: its hunks aren't the file's own lines, so it's taken whole or not at all.
     pub converted: bool,
@@ -1430,6 +1439,7 @@ mod tests {
             path: "/work/agent".into(),
             branch: None,
             uncommitted: Vec::new(),
+            from_snapshot: None,
             git_operation: None,
             tree: None,
             updated_at: Some(crate::ui::now() - days * DAY),

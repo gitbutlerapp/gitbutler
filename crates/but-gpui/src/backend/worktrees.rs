@@ -10,7 +10,7 @@ use but_ctx::Context;
 
 use super::intent::Run;
 use super::{
-    FileChange, Intent, KeptWorktree, LinkedRoots, OpKind, Workspace, Worktree, checkout,
+    Checkout, FileChange, Intent, KeptWorktree, LinkedRoots, OpKind, Workspace, Worktree, checkout,
     git_operation, head_tree, open, worktree_files,
 };
 
@@ -23,26 +23,37 @@ type Listing = (Vec<Worktree>, Vec<(BString, Option<super::FullName>)>);
 pub(super) fn linked(
     ctx: &Context,
     kept: &mut HashMap<BString, KeptWorktree>,
+    mut status: Option<&mut super::watch::StatusRequests>,
     roots: &LinkedRoots,
 ) -> Result<Listing> {
     let listing = {
         let guard = ctx.shared_worktree_access();
         but_api::worktrees::worktrees_list_with_perm(ctx, guard.read_permission())?
     };
+    let bulk = listing.active.len() > 1;
     let active = (listing.active.into_iter())
         .filter_map(|listed| {
             let name = listed.name;
             let checkout = opened(ctx, name.as_ref())?;
             let tree = head_tree(&checkout);
             // What Git is partway through is cheap to read, and changes without the files.
-            let ((uncommitted, tree), git_operation) = match kept.remove(&name) {
-                Some((files, read_against)) if read_against == tree => {
-                    ((files, tree), git_operation(&checkout))
+            let files = match kept.remove(&name) {
+                Some(previous) if !previous.refresh && previous.tree == tree => previous,
+                previous
+                    if status
+                        .as_deref_mut()
+                        .is_some_and(|requests| requests.defer(name.as_ref(), bulk)) =>
+                {
+                    previous.unwrap_or_default()
                 }
                 previous => read(
                     &checkout,
                     name.as_ref(),
+                    tree,
                     previous.unwrap_or_default(),
+                    status
+                        .as_deref()
+                        .and_then(|requests| requests.snapshot(&Checkout::Linked(name.clone()))),
                     roots,
                 ),
             };
@@ -50,9 +61,10 @@ pub(super) fn linked(
                 name,
                 path: listed.path,
                 branch: listed.ref_name,
-                uncommitted,
-                git_operation,
-                tree,
+                uncommitted: files.files,
+                from_snapshot: files.from_snapshot,
+                git_operation: git_operation(&checkout),
+                tree: files.tree,
                 updated_at: listed.updated_at_ms.map(|ms| ms / 1000),
             })
         })
@@ -68,56 +80,107 @@ pub(super) fn linked(
 
 /// `shown` with the uncommitted files read again of the main checkout, with `main`, and of
 /// the `linked` worktrees, for when only files changed.
+#[cfg(test)]
 pub fn reload_uncommitted(
+    path: &Path,
+    shown: Workspace,
+    main: bool,
+    linked: &HashSet<BString>,
+) -> Result<Workspace> {
+    reload_uncommitted_with_status(path, shown, main, linked, None)
+}
+
+/// Reload selected files using each checkout's requested snapshot when available.
+pub fn reload_uncommitted_with_status(
     path: &Path,
     mut shown: Workspace,
     main: bool,
     linked: &HashSet<BString>,
+    mut status: Option<&mut super::watch::StatusRequests>,
 ) -> Result<Workspace> {
     let started = std::time::Instant::now();
     let ctx = open(path)?;
     let repo = ctx.repo.get()?;
     let roots = LinkedRoots::new();
     if main {
-        shown.uncommitted = worktree_files(&repo, &shown.uncommitted, &roots)?;
+        (shown.uncommitted, shown.from_snapshot) = super::worktree_files_requested(
+            &repo,
+            (&shown.uncommitted, shown.from_snapshot),
+            status
+                .as_deref()
+                .and_then(|requests| requests.snapshot(&Checkout::Main)),
+            &roots,
+        )?;
         shown.tree = head_tree(&repo);
     }
+    let foreground_only = main
+        || status
+            .as_deref()
+            .is_some_and(|requests| requests.requested_in_foreground(linked));
     shown.worktrees.retain_mut(|worktree| {
-        if !linked.contains(&worktree.name) {
+        if !linked.contains(&worktree.name)
+            || status
+                .as_deref_mut()
+                .is_some_and(|requests| requests.defer(worktree.name.as_ref(), foreground_only))
+        {
             return true;
         }
         let Some(checkout) = opened(&ctx, worktree.name.as_ref()) else {
             return false;
         };
-        let previous = (std::mem::take(&mut worktree.uncommitted), worktree.tree);
-        let ((files, tree), operation) = read(&checkout, worktree.name.as_ref(), previous, &roots);
-        worktree.uncommitted = files;
-        worktree.tree = tree;
-        worktree.git_operation = operation;
+        let previous = KeptWorktree {
+            files: std::mem::take(&mut worktree.uncommitted),
+            tree: worktree.tree,
+            from_snapshot: worktree.from_snapshot,
+            refresh: true,
+        };
+        let files = read(
+            &checkout,
+            worktree.name.as_ref(),
+            head_tree(&checkout),
+            previous,
+            status
+                .as_deref()
+                .and_then(|requests| requests.snapshot(&Checkout::Linked(worktree.name.clone()))),
+            &roots,
+        );
+        worktree.uncommitted = files.files;
+        worktree.from_snapshot = files.from_snapshot;
+        worktree.tree = files.tree;
+        worktree.git_operation = git_operation(&checkout);
         true
     });
     tracing::debug!(elapsed = ?started.elapsed(), main, ?linked, "reloaded uncommitted files");
     Ok(shown)
 }
 
-/// The uncommitted files of worktree `name` with the tree they were read against, and the Git
-/// command it's partway through. When they can't be read, as when a file goes while it's read,
+/// The uncommitted files of worktree `name` with the tree they were read against.
+/// When they can't be read, as when a file goes while it's read,
 /// they stay as `previous` was read: only [`opened`] and the listing say a worktree is gone.
 fn read(
     checkout: &gix::Repository,
     name: &BStr,
-    previous: KeptWorktree,
+    tree: Option<gix::ObjectId>,
+    mut previous: KeptWorktree,
+    status: Option<super::watch::StatusResponse>,
     roots: &LinkedRoots,
-) -> (KeptWorktree, Option<&'static str>) {
-    let tree = head_tree(checkout);
-    let kept = match worktree_files(checkout, &previous.0, roots) {
-        Ok(files) => (files, tree),
+) -> KeptWorktree {
+    let baseline = (previous.files.as_slice(), previous.from_snapshot);
+    match super::worktree_files_requested(checkout, baseline, status, roots) {
+        Ok((files, from_snapshot)) => KeptWorktree {
+            files,
+            tree,
+            from_snapshot,
+            refresh: false,
+        },
         Err(err) => {
             tracing::warn!("couldn't read worktree {name}: {err:#}");
+            // Gix may have published a refresh before conversion failed. Its next
+            // coverage starts there, while we're still showing the older files.
+            previous.from_snapshot = None;
             previous
         }
-    };
-    (kept, git_operation(checkout))
+    }
 }
 
 /// Worktree `name`'s own repository, to read its checkout from, or nothing when it can't be
@@ -217,7 +280,7 @@ impl Heads {
         let roots = LinkedRoots::new();
         let clean = |name: &BString| {
             (checkout(ctx, Some(name.as_ref())).ok())
-                .and_then(|repo| worktree_files(&repo, &[], &roots).ok())
+                .and_then(|repo| worktree_files(&repo, &roots).ok())
                 .is_some_and(|files| files.is_empty())
         };
         (self.0.iter())
@@ -341,7 +404,13 @@ impl Intent for DeleteWorktree {
             // With nothing to lose, nothing is forced, and Git refuses a worktree with changes,
             // so one that can't be opened, as when its folder is gone, can still be removed.
             let files = match checkout(ctx, Some(name.as_ref())) {
-                Ok(worktree) => worktree_files(&worktree, &[], &LinkedRoots::new())?,
+                Ok(mut worktree) => {
+                    // Forced removal loses untracked files even when Git status hides them.
+                    worktree
+                        .config_snapshot_mut()
+                        .set_value(&gix::config::tree::Status::SHOW_UNTRACKED_FILES, "all")?;
+                    worktree_files(&worktree, &LinkedRoots::new())?
+                }
                 Err(_) if lost.is_empty() => Vec::new(),
                 Err(err) => return Err(err.context(format!("Couldn't check {name}'s files"))),
             };
@@ -692,17 +761,36 @@ mod tests {
 
     #[test]
     fn a_linked_worktree_that_cant_be_read_keeps_its_files() {
+        use crate::backend::worktree_files_with_status;
+
         but_testsupport::isolated_app_data_dir(|| {
             let dir = repo_with("one\n");
             let path = dir.path();
             let (_outside, linked) = agent_worktree(path);
             std::fs::write(linked.join("file"), "two\n").unwrap();
+            let repo = gix::open_opts(&linked, gix::open::Options::isolated()).unwrap();
+            let project = repo.monitor(Default::default()).unwrap();
+            let mut handle = project
+                .worktree_status(
+                    &repo,
+                    but_core::diff::status_monitor_options(&repo).unwrap(),
+                )
+                .unwrap();
+            let initial = handle.refresh(&repo, || false).unwrap();
+            let (uncommitted, from_snapshot) = worktree_files_with_status(
+                &repo,
+                (&[], None),
+                Some(initial),
+                &super::LinkedRoots::new(),
+            )
+            .unwrap();
             let shown = crate::backend::Workspace {
                 worktrees: vec![crate::backend::Worktree {
                     name: "agent".into(),
-                    path: linked,
+                    path: linked.clone(),
                     branch: None,
-                    uncommitted: Vec::new(),
+                    uncommitted,
+                    from_snapshot,
                     git_operation: None,
                     tree: None,
                     updated_at: None,
@@ -710,11 +798,14 @@ mod tests {
                 ..Default::default()
             };
             let agent = std::collections::HashSet::from(["agent".into()]);
-            let reload = |shown| super::reload_uncommitted(path, shown, false, &agent).unwrap();
-            let shown = reload(shown);
-            std::fs::write(path.join(".git/worktrees/agent/index"), "garbage").unwrap();
-
-            let shown = reload(shown);
+            // Gix advances its baseline, then the linked checkout fails to load.
+            std::fs::write(linked.join("file"), "three\nfour\n").unwrap();
+            handle.invalidate();
+            handle.refresh(&repo, || false).unwrap();
+            let index = std::fs::read(repo.index_path()).unwrap();
+            std::fs::write(repo.index_path(), "garbage").unwrap();
+            let shown = super::reload_uncommitted(path, shown, false, &agent).unwrap();
+            std::fs::write(repo.index_path(), index).unwrap();
             let files: Vec<_> = (shown.worktrees.iter())
                 .flat_map(|worktree| worktree.uncommitted.iter().map(|file| file.path.as_str()))
                 .collect();
@@ -723,6 +814,21 @@ mod tests {
                 ["file"],
                 "a read that fails keeps the worktree and its files, and so its terminals"
             );
+            let previous = &shown.worktrees[0].uncommitted;
+            assert_eq!(previous[0].lines, Some((1, 1)));
+            let next = handle.refresh(&repo, || false).unwrap();
+            assert!(next.coverage().unstaged().is_none());
+            let baseline = shown.worktrees[0].from_snapshot;
+            assert!(baseline.is_none(), "the failed read cleared the baseline");
+            let (recovered, _) = worktree_files_with_status(
+                &repo,
+                (previous, baseline),
+                Some(next),
+                &super::LinkedRoots::new(),
+            )
+            .unwrap();
+            assert_eq!(recovered[0].lines, Some((2, 1)));
+            assert_ne!(recovered[0].worktree_version, previous[0].worktree_version);
         });
     }
 

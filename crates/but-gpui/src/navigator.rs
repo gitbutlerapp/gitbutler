@@ -3139,21 +3139,63 @@ impl Navigator {
     }
 
     /// Unfold project `id` in the drawer, a card of its own there over the rest, or fold it back.
-    /// Not watched, it may not be loaded yet, and unfolding it loads it, once.
     fn toggle_in_drawer(&mut self, id: &ProjectId, cx: &mut Context<Self>) {
         if !self.drawer_open.remove(id) {
             self.drawer_open.insert(id.clone());
-            let id = id.clone();
-            self.store.update(cx, |store, cx| {
-                if store
-                    .project(&id)
-                    .is_some_and(|entry| entry.workspace.is_none())
-                {
-                    store.reload(&id, cx);
-                }
-            });
         }
         cx.notify();
+    }
+
+    /// Both the nested list and the More tab build rows beyond their parent's clip.
+    /// Keyed state survives cached frames and goes away even if the whole tab closes.
+    fn drawer_preview(&self, rows: &[Row], ix: usize, cx: &App) -> impl IntoElement + use<> {
+        // An unfolded card's heading may be above the viewport. The empty result of
+        // an activity filter, on the other hand, has no project at all.
+        let id = rows.iter().take(ix + 1).rev().find_map(|row| match row {
+            Row::Item(item) => Some(item.project().clone()),
+            _ => None,
+        });
+        let prefs = &self.store.read(cx).prefs;
+        let (mode, activity) = if self.filtering(cx) {
+            ("drawer-search", false)
+        } else if prefs.projects_by_activity {
+            ("drawer-activity", true)
+        } else if prefs.active_projects_only {
+            ("drawer-active", true)
+        } else {
+            ("drawer-name", false)
+        };
+        let store = self.store.downgrade();
+        let report = move |id: Option<ProjectId>, shown, cx: &mut App| {
+            let store = store.clone();
+
+            cx.defer(move |cx| {
+                store
+                    .update(cx, |store, cx| {
+                        store.drawer_visibility(id, activity, shown, cx)
+                    })
+                    .ok();
+            });
+        };
+        gpui::canvas(
+            |_, _, _| (),
+            move |bounds, (), window, cx| {
+                if !bounds.intersect(&window.content_mask().bounds).is_empty() {
+                    window.with_element_namespace(mode, |window| {
+                        window.use_keyed_state(
+                            id.clone().unwrap_or_default(),
+                            cx,
+                            |_, cx: &mut Context<()>| {
+                                report(id.clone(), true, cx);
+                                cx.on_release(move |_, cx| report(id, false, cx)).detach();
+                            },
+                        );
+                    });
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 
     /// Row `ix` of the drawer, set in as a card's rows are.
@@ -3219,7 +3261,14 @@ impl Navigator {
             .collect();
         let tip = drawer.tips.get(ix).copied().unwrap_or_default();
         let guides = row_guides(&levels, tip, self.solid_in(rows, ix, cx), theme);
-        let row = div().relative().child(el).children(guides);
+        let mut row = div().relative().child(el).children(guides);
+        let prefs = &self.store.read(cx).prefs;
+        if !(self.drawer_toggles(cx) && prefs.projects_folded)
+            && !matches!(rows.get(ix), None | Some(Row::Leaving(_)))
+            && !folding.is_some_and(|(height, closing)| closing || height <= 0.)
+        {
+            row = row.child(self.drawer_preview(rows, ix, cx));
+        }
         let row = match folding {
             Some((height, closing)) => clipped(row, dp(height), closing),
             None => row,
