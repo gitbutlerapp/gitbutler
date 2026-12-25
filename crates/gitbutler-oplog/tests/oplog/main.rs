@@ -196,7 +196,7 @@ mod snapshot_details {
 }
 
 mod prepare_snapshot {
-    use but_meta::virtual_branches_legacy_types::VirtualBranches;
+    use but_db::legacy::VirtualBranches;
     use but_testsupport::Sandbox;
     use gitbutler_oplog::OplogExt;
 

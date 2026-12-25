@@ -3,8 +3,6 @@ use std::collections::HashSet;
 use anyhow::Context as _;
 use but_core::ref_metadata::ProjectMeta;
 
-pub mod storage;
-
 /// Remove unapplied stacks with no commits beyond the target, or with missing heads.
 pub fn garbage_collect(
     repo: &gix::Repository,

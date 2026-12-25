@@ -1283,7 +1283,6 @@ dependencies = [
  "but-hunk-assignment",
  "but-hunk-dependency",
  "but-llm",
- "but-meta",
  "but-oplog",
  "but-path",
  "but-project-handle",
@@ -1515,6 +1514,7 @@ dependencies = [
  "serde",
  "snapbox",
  "tempfile",
+ "toml 0.9.12+spec-1.1.0",
  "tracing",
 ]
 
@@ -1898,15 +1898,6 @@ dependencies = [
 [[package]]
 name = "but-meta"
 version = "0.0.0"
-dependencies = [
- "anyhow",
- "but-core",
- "but-db",
- "but-meta",
- "but-testsupport",
- "gix",
- "toml 0.9.12+spec-1.1.0",
-]
 
 [[package]]
 name = "but-oplog"
@@ -2207,7 +2198,6 @@ dependencies = [
  "but-error",
  "but-gerrit",
  "but-graph",
- "but-meta",
  "but-rebase",
  "but-schemars",
  "but-serde",
@@ -4927,7 +4917,6 @@ dependencies = [
  "but-core",
  "but-ctx",
  "but-db",
- "but-meta",
  "but-schemars",
  "but-serde",
  "but-testsupport",

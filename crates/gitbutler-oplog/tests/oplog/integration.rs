@@ -247,7 +247,7 @@ fn restore_snapshot_replaces_branch_order() -> anyhow::Result<()> {
 
 #[test]
 fn undo_restores_branch_metadata() -> anyhow::Result<()> {
-    use but_meta::virtual_branches_legacy_types::VirtualBranches;
+    use but_db::legacy::VirtualBranches;
 
     let Test { repo, ctx } = &mut Test::from_scenario("one-stack-two-commits", &["A"]);
     let mut guard = ctx.exclusive_worktree_access();

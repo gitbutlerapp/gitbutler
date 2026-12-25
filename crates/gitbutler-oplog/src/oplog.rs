@@ -13,7 +13,7 @@ use but_ctx::{
     Context,
     access::{RepoExclusive, RepoShared},
 };
-use but_meta::virtual_branches_legacy_types::VirtualBranches;
+use but_db::legacy::VirtualBranches;
 use gitbutler_repo::{
     SignaturePurpose, commit_ids_excluding_reachable_from_with_graph, commit_without_signature_gix,
     signature_gix,
@@ -847,7 +847,7 @@ fn snapshot_metadata(
 
 mod legacy_virtual_branches {
     use anyhow::{Result, bail};
-    use but_meta::virtual_branches_legacy_types::{Stack, StackBranch, VirtualBranches};
+    use but_db::legacy::{Stack, StackBranch, VirtualBranches};
 
     pub(super) fn in_workspace_stacks(
         virtual_branches: &VirtualBranches,
@@ -1022,7 +1022,7 @@ fn prepare_snapshot_with_target_and_refs(
                     .filter(|name| name.category() == Some(gix::refs::Category::LocalBranch)),
             );
         }
-        let mut legacy_data = but_meta::legacy_storage::snapshot_to_legacy(
+        let mut legacy_data = but_db::legacy::snapshot_to_legacy(
             &ctx.db
                 .get_cache()?
                 .virtual_branches()
@@ -1377,8 +1377,7 @@ fn restore_snapshot_tree(
     } = snapshot_metadata(&snapshot_tree, &repo)?;
     let restored_checkout = snapshot_checkout(&snapshot_tree, &repo)?;
     let restored_references = snapshot_references(&snapshot_tree, &repo)?;
-    let restored_vb_snapshot =
-        but_meta::legacy_storage::legacy_to_snapshot(&restored_virtual_branches)?;
+    let restored_vb_snapshot = but_db::legacy::legacy_to_snapshot(&restored_virtual_branches)?;
 
     for reference in &restored_references {
         // A worktree that had the ref checked out when the snapshot was taken gets it moved

@@ -5,6 +5,7 @@ mod branch_details;
 mod commit;
 mod editor_workspace;
 mod flatten_diff_specs;
+mod garbage_collect;
 mod graph;
 mod init;
 mod push;

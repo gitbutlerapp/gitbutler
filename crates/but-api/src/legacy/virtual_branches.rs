@@ -565,7 +565,7 @@ pub fn fetch_from_remotes(ctx: &Context, action: Option<String>) -> Result<BaseB
         }
     };
     let project_meta = ctx.project_meta()?;
-    but_meta::garbage_collect(
+    but_workspace::garbage_collect(
         &*ctx.repo.get()?,
         &project_meta,
         &mut *ctx.db.get_cache_mut()?,
