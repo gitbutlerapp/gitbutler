@@ -25,12 +25,17 @@ pub fn configured_remote_tracking_branches(
     Ok(out)
 }
 
+// `target_upstream` doesn't count as the upstream of `ref_name`, so it is `None` for the target
+// itself. Git records it for a branch started from it, like with `git switch -c feature origin/main`,
+// but that branch has its own name on the remote.
+//
 // Note that despite having multiple candidates for remote names, there can only be one
 // remote per branch.
 // TODO: remove deduction entirely by properly setting up remotes.
 pub fn lookup_remote_tracking_branch_or_deduce_it(
     repo: &OverlayRepo<'_>,
     ref_name: &gix::refs::FullNameRef,
+    target_upstream: Option<&gix::refs::FullName>,
     symbolic_remote_names: &[String],
     configured_remote_tracking_branches: &BTreeSet<gix::refs::FullName>,
 ) -> anyhow::Result<Option<gix::refs::FullName>> {
@@ -40,7 +45,9 @@ pub fn lookup_remote_tracking_branch_or_deduce_it(
         return Ok(None);
     }
 
-    Ok(lookup_remote_tracking_branch(repo, ref_name)?.or_else(|| {
+    let configured =
+        lookup_remote_tracking_branch(repo, ref_name)?.filter(|name| Some(name) != target_upstream);
+    Ok(configured.or_else(|| {
         for symbolic_remote_name in symbolic_remote_names {
             // Deduce the ref-name as fallback.
             // TODO: remove this - this is only required to support legacy repos that

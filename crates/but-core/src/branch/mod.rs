@@ -3,6 +3,8 @@ use std::{borrow::Cow, collections::BTreeMap, path::PathBuf};
 use anyhow::{Result, bail};
 use gix::remote::Direction;
 
+use crate::ref_metadata::ProjectMeta;
+
 type WorktreePathByRef = BTreeMap<gix::refs::FullName, Vec<PathBuf>>;
 
 mod normalize;
@@ -18,10 +20,15 @@ pub use generate::{
 ///
 /// `repo` provides branch configuration and ref lookup access used to resolve
 /// the configured tracking branch or a unique fallback under `refs/remotes/*`.
+///
+/// Git records the target's upstream for a branch started from it, like with
+/// `git switch -c feature origin/main`. A remote branch of the branch's own name goes before that.
 pub fn resolve_tracking_branch_ref_name<'a>(
     ref_name: &'a gix::refs::FullNameRef,
     repo: &'a gix::Repository,
+    project_meta: &ProjectMeta,
 ) -> Result<Cow<'a, gix::refs::FullNameRef>> {
+    let mut started_from = None;
     if let Some(upstream_ref_name) = repo
         .branch_remote_tracking_ref_name(ref_name, Direction::Fetch)
         .transpose()?
@@ -29,7 +36,12 @@ pub fn resolve_tracking_branch_ref_name<'a>(
             .try_find_reference(upstream_ref_name.as_ref())?
             .is_some()
     {
-        return Ok(Cow::Owned(upstream_ref_name));
+        let is_target = (project_meta.target_ref.as_ref())
+            .is_some_and(|target| target.as_local_full_name_ref() == ref_name);
+        if is_target || project_meta.remote_target_ref(repo)?.as_ref() != Some(&upstream_ref_name) {
+            return Ok(Cow::Owned(upstream_ref_name));
+        }
+        started_from = Some(upstream_ref_name);
     }
 
     let branch_name = ref_name.shorten();
@@ -58,7 +70,10 @@ pub fn resolve_tracking_branch_ref_name<'a>(
         ));
     }
 
-    bail!("Branch '{ref_name}' has no tracking branch")
+    match started_from {
+        Some(upstream_ref_name) => Ok(Cow::Owned(upstream_ref_name)),
+        None => bail!("Branch '{ref_name}' has no tracking branch"),
+    }
 }
 
 /// Return `true` if `identity` is a GitButler-internal branch name that must not

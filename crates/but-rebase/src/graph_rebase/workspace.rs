@@ -611,7 +611,9 @@ impl<M: RefMetadata> Editor<'_, '_, M> {
         &self,
         refname: &gix::refs::FullNameRef,
     ) -> (Option<gix::refs::FullName>, Option<Selector>) {
-        let Ok(remote_ref) = resolve_tracking_branch_ref_name(refname, self.repo()) else {
+        let Ok(remote_ref) =
+            resolve_tracking_branch_ref_name(refname, self.repo(), self.project_meta())
+        else {
             return (None, None);
         };
         let remote_ref = remote_ref.into_owned();

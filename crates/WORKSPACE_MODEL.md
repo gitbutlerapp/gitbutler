@@ -191,6 +191,8 @@ Push is not itself a mutation, so using the graph editor only for ordering can b
 
 Upstream integration uses the configured local target's upstream, not the feature publication remote. It requires an available upstream tip. Ordinary feature pushes do not require a target upstream.
 
+Only the local target pushes to the target's upstream. Git also records that upstream for a branch started from it, like with `git switch -c feature origin/main`. The graph ignores it there, so such a branch goes to the remote branch of its own name.
+
 Others push to the target's upstream too. A push there only replaces a tip that the pushed branch once pointed to. With force push protection on, Git's own check applies instead, and skipping the protection turns off both.
 
 Pull can fast-forward the local target when it is behind its upstream and safe to update. It preserves local history when the target is ahead or diverged. The exception is a target at or beneath the cutoff, which has no commits of its own: if a force push replaced what it points to, pull moves it to the upstream tip. The upstream's reflog has to know the cutoff for that, as a cutoff from before there was an upstream is local. A missing local target is an error, not a reason to recreate it at the upstream tip.

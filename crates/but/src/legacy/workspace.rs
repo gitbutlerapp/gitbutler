@@ -20,6 +20,7 @@ pub struct HeadInfoStack {
 pub struct HeadInfoBranch {
     pub name: String,
     pub reference: gix::refs::FullName,
+    pub remote_tracking_ref_name: Option<gix::refs::FullName>,
     pub tip: gix::ObjectId,
     pub base_commit: gix::ObjectId,
     pub review_id: Option<usize>,
@@ -282,6 +283,7 @@ fn head_info_stack(
 fn head_info_branch(segment: &Segment, null_id: gix::ObjectId) -> anyhow::Result<HeadInfoBranch> {
     let Segment {
         ref_info,
+        remote_tracking_ref_name,
         commits: local_commits,
         commits_on_remote,
         metadata,
@@ -300,6 +302,7 @@ fn head_info_branch(segment: &Segment, null_id: gix::ObjectId) -> anyhow::Result
     Ok(HeadInfoBranch {
         name: ref_info.ref_name.shorten().to_string(),
         reference: ref_info.ref_name,
+        remote_tracking_ref_name: remote_tracking_ref_name.clone(),
         tip,
         base_commit,
         review_id: metadata.as_ref().and_then(|meta| meta.review.pull_request),
