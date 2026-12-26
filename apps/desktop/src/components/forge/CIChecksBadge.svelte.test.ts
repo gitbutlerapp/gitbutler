@@ -1,5 +1,5 @@
 import CIChecksBadge from "$components/forge/CIChecksBadge.svelte";
-import { CHECKS_MONITOR, ChecksMonitor } from "$lib/forge/checksMonitor.svelte";
+import { CHECKS_MONITOR, ChecksMonitor, checksReference } from "$lib/forge/checksMonitor.svelte";
 import { FORGE_INFO_SERVICE } from "$lib/forge/forgeInfo.svelte";
 import { injectBackendEndpoints as injectGitLabEndpoints } from "$lib/forge/gitlab/gitlabUserService.svelte";
 import { butlerModule } from "$lib/state/butlerModule";
@@ -37,6 +37,15 @@ const runningCheck = {
 		},
 	],
 };
+// Azure DevOps keeps a cancelled pipeline as the latest run for its head.
+const cancelledCheck = {
+	data: [
+		{
+			...runningCheck.data[0],
+			status: { complete: { conclusion: "cancelled", completedAt: null } },
+		},
+	],
+} as unknown as typeof runningCheck;
 // What `list_ci_checks` returns when GitLab answers 401 on the pipeline read.
 const rejectedGitLabTokenError = {
 	error: {
@@ -131,7 +140,7 @@ function setup(
 		[UI_STATE._key, uiState],
 	]);
 	const rendered = render(CIChecksBadge, {
-		props: { projectId: PROJECT_ID, branchName: BRANCH },
+		props: { projectId: PROJECT_ID, branchName: BRANCH, prNumber: 41 },
 		context: contextMap,
 	});
 	function badge() {
@@ -167,6 +176,21 @@ afterEach(() => {
 });
 
 describe("CIChecksBadge polling", () => {
+	test("scopes Azure queries to each PR on the same branch", () => {
+		expect(checksReference("azure", BRANCH, 41)).toBe("refs/pull/41/merge");
+		expect(checksReference("azure", BRANCH, 42)).toBe("refs/pull/42/merge");
+		expect(checksReference("github", BRANCH, 42)).toBe(BRANCH);
+	});
+
+	test("reports a cancelled check as failed rather than passed", async () => {
+		vi.useFakeTimers();
+		const harness = setup([cancelledCheck], []);
+		await settle();
+		expect(harness.badge().querySelector("[data-pr-text]")?.textContent?.trim()).toBe("Failed");
+		harness.rendered.unmount();
+		harness.storeState.unsubscribe();
+	});
+
 	test("stops on a rejected GitLab token and resumes once a replacement is stored", async () => {
 		vi.useFakeTimers();
 		const harness = setup(

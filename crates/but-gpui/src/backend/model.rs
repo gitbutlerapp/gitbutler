@@ -141,12 +141,23 @@ pub enum Forge {
 }
 
 impl Forge {
+    /// Stable project setting, independent of the display name.
+    pub fn override_key(self) -> &'static str {
+        match self {
+            Self::GitHub => "github",
+            Self::GitLab => "gitlab",
+            Self::Bitbucket => "bitbucket",
+            Self::Azure => "azure",
+            Self::GitButler => "gitbutler",
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Forge::GitHub => "GitHub",
             Forge::GitLab => "GitLab",
             Forge::Bitbucket => "Bitbucket",
-            Forge::Azure => "Azure",
+            Forge::Azure => "Azure DevOps",
             Forge::GitButler => "GitButler Code",
         }
     }

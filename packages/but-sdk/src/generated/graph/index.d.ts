@@ -141,6 +141,42 @@ export type Author = {
   gravatarUrl: string;
 };
 
+export type AzureAccountIdentifier = {
+  type: "pat";
+  info: {
+    /** The organization the token was verified against (`dev.azure.com/{organization}`). */
+    organization: string;
+    /** The sign-in name of the token's owner, usually an email address. */
+    username: string;
+  };
+};
+
+/**
+ * Serializable version of [`AuthStatusResponse`]. The token is stored by the
+ * backend as part of the call, so the caller is only told who authenticated.
+ */
+export type AzureAuthStatusResponse = {
+  username: string;
+  name: string | null;
+  organization: string;
+};
+
+/** Serializable version of [`AuthenticatedUser`] with exposed access token. */
+export type AzureAuthenticatedUserSensitive = {
+  /** The Azure DevOps personal access token as a plain string (sensitive data). */
+  accessToken: string;
+  /** The sign-in name of the token's owner. */
+  username: string;
+  /** Always `None`: Azure DevOps avatars can't be loaded without credentials. */
+  avatarUrl: string | null;
+  /** The user's display name, if available. */
+  name: string | null;
+  /** The user's email, if the sign-in name is one. */
+  email: string | null;
+  /** The organization the token is used with. */
+  organization: string;
+};
+
 export type BaseBranch = {
   branchName: string;
   remoteName: string | null;
@@ -1291,6 +1327,9 @@ export type ForgeUser = {
   provider: "bitbucket";
   details: BitbucketAccountIdentifier;
 } | {
+  provider: "azure";
+  details: AzureAccountIdentifier;
+} | {
   provider: "gitbutler";
   details: GitbutlerCodeAccountIdentifier;
 };
@@ -2194,7 +2233,7 @@ export type RepoInfo = {
   fork: boolean;
   /**
    * Whether the repo is visible only to people granted access.
-   * `None` when the forge does not report it — Azure, or a GitLab token
+   * `None` when the forge does not report it — e.g. a GitLab token
    * without the scope to read project metadata.
    */
   private: boolean | null;
