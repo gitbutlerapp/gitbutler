@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, HashMap, hash_map::Entry},
+    collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry},
     fs,
     path::PathBuf,
     str::{FromStr, from_utf8},
@@ -41,6 +41,7 @@ const AUTO_TRACK_LIMIT_BYTES: u64 = 0;
 
 const PROJECT_META_FILE: &str = "project_meta.toml";
 const BRANCH_ORDER_FILE: &str = "branch_order.toml";
+const WORKTREE_HEADS_FILE: &str = "worktree_heads.toml";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -157,6 +158,7 @@ impl SnapshotProjectMeta {
 /// ├── target_tree/…
 /// ├── project_meta.toml
 /// ├── branch_order.toml
+/// ├── worktree_heads.toml (what the linked worktrees that the operation switched had checked out)
 /// ├── virtual_branches
 /// │   └── [branch-id]
 /// │       ├── commit-message.txt
@@ -641,6 +643,93 @@ impl std::fmt::Display for BranchInOtherWorktree {
 
 impl std::error::Error for BranchInOtherWorktree {}
 
+/// The operation to undo switched a linked worktree to another branch or commit. Restoring leaves
+/// that worktree alone, so it would keep the branch that the operation gave it.
+#[derive(Debug)]
+pub struct OtherWorktreeSwitched {
+    /// The checkout of the worktree.
+    pub dir: PathBuf,
+    /// The branch or commit the worktree had checked out in the snapshot.
+    pub before: String,
+    /// The branch or commit the worktree has checked out now.
+    pub now: String,
+}
+
+impl std::fmt::Display for OtherWorktreeSwitched {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let short = |head: &str| head.trim_start_matches("refs/heads/").to_owned();
+        write!(
+            f,
+            "Cannot restore this snapshot because worktree {:?} had '{}' checked out and now has '{}'",
+            self.dir,
+            short(&self.before),
+            short(&self.now)
+        )
+    }
+}
+
+impl std::error::Error for OtherWorktreeSwitched {}
+
+/// The `HEAD` of each linked worktree other than `repo`'s own by worktree id: the full name of a
+/// branch, or a commit id if it is detached.
+fn other_worktree_heads(repo: &gix::Repository) -> Result<BTreeMap<String, String>> {
+    let own = match repo.worktree() {
+        Some(worktree) => worktree.id()?.map(ToString::to_string),
+        None => None,
+    };
+    let mut heads = BTreeMap::new();
+    for worktree in repo.worktrees()? {
+        // A damaged worktree must not get in the way of operations elsewhere.
+        if let Ok(id) = worktree.id().map(ToString::to_string)
+            && Some(&id) != own.as_ref()
+            && let Ok(Some(head)) = repo.try_find_reference(&format!("worktrees/{id}/HEAD"))
+        {
+            let head = match head.target() {
+                gix::refs::TargetRef::Object(id) => id.to_string(),
+                gix::refs::TargetRef::Symbolic(name) => name.as_bstr().to_string(),
+            };
+            heads.insert(id, head);
+        }
+    }
+    Ok(heads)
+}
+
+/// The [`other_worktree_heads`] in `snapshot_tree`, empty for older snapshots.
+fn snapshot_worktree_heads(
+    snapshot_tree: &gix::Tree<'_>,
+    repo: &gix::Repository,
+) -> Result<BTreeMap<String, String>> {
+    let Some(entry) = snapshot_tree.lookup_entry_by_path(WORKTREE_HEADS_FILE)? else {
+        return Ok(BTreeMap::new());
+    };
+    let blob = repo.find_blob(entry.id())?;
+    toml::from_str(from_utf8(&blob.data)?).context("failed to parse worktree_heads.toml")
+}
+
+fn refuse_if_other_worktrees_switched(
+    snapshot_tree: &gix::Tree<'_>,
+    repo: &gix::Repository,
+) -> Result<()> {
+    let snapshot_heads = snapshot_worktree_heads(snapshot_tree, repo)?;
+    if snapshot_heads.is_empty() {
+        return Ok(());
+    }
+    let heads = other_worktree_heads(repo)?;
+    for worktree in repo.worktrees()? {
+        if let Ok(id) = worktree.id().map(ToString::to_string)
+            && let (Some(before), Some(now)) = (snapshot_heads.get(&id), heads.get(&id))
+            && before != now
+        {
+            bail!(OtherWorktreeSwitched {
+                dir: worktree.base()?,
+                before: before.clone(),
+                now: now.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// The worktrees other than `repo`'s own that have `reference` checked out.
 fn other_worktree_dirs(
     worktrees: &but_core::branch::SafeDelete,
@@ -954,6 +1043,11 @@ fn prepare_snapshot_with_target_and_refs(
     let branch_order = ctx.db.get_cache()?.branch_order().get_snapshot()?;
     let branch_order_blob = repo.write_blob(toml::to_string(&branch_order)?.as_bytes())?;
     snapshot_tree.upsert(BRANCH_ORDER_FILE, EntryKind::Blob, branch_order_blob)?;
+    let worktree_heads = other_worktree_heads(&repo)?;
+    if !worktree_heads.is_empty() {
+        let blob = repo.write_blob(toml::to_string(&worktree_heads)?)?;
+        snapshot_tree.upsert(WORKTREE_HEADS_FILE, EntryKind::Blob, blob)?;
+    }
 
     let mut additional_refs: BTreeSet<_> = explicit_refs
         .iter()
@@ -1190,6 +1284,8 @@ fn commit_snapshot(
 ) -> Result<gix::ObjectId> {
     let snapshot_tree_id =
         without_worktree_branches_to_leave_alone(repo, snapshot_tree_id, details.operation)?;
+    let snapshot_tree_id =
+        without_worktree_heads_to_leave_alone(repo, snapshot_tree_id, details.operation)?;
 
     let project_data_dir = ctx.project_data_dir();
     let oplog_state = OplogHandle::new(&project_data_dir);
@@ -1261,6 +1357,36 @@ fn without_worktree_branches_to_leave_alone(
     Ok(editor.write()?.detach())
 }
 
+/// Drop the linked worktrees that `operation` didn't switch to another branch from
+/// `snapshot_tree_id`, so restoring it only refuses because of the others. Only stacking and
+/// unstacking branches does that. Renaming one switches worktrees too, but they keep their branch.
+fn without_worktree_heads_to_leave_alone(
+    repo: &gix::Repository,
+    snapshot_tree_id: gix::ObjectId,
+    operation: OperationKind,
+) -> Result<gix::ObjectId> {
+    let snapshot_tree = repo.find_tree(snapshot_tree_id)?;
+    let mut switched = snapshot_worktree_heads(&snapshot_tree, repo)?;
+    if switched.is_empty() {
+        return Ok(snapshot_tree_id);
+    }
+    let heads = other_worktree_heads(repo)?;
+    switched.retain(|id, before| {
+        matches!(
+            operation,
+            OperationKind::MoveBranch | OperationKind::TearOffBranch
+        ) && heads.get(id).is_some_and(|now| now != before)
+    });
+    let mut editor = snapshot_tree.edit()?;
+    if switched.is_empty() {
+        editor.remove(WORKTREE_HEADS_FILE)?;
+    } else {
+        let blob = repo.write_blob(toml::to_string(&switched)?)?;
+        editor.upsert(WORKTREE_HEADS_FILE, EntryKind::Blob, blob)?;
+    }
+    Ok(editor.write()?.detach())
+}
+
 /// The kind of restore to perform.
 #[derive(Debug, Copy, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
@@ -1298,6 +1424,7 @@ fn restore_snapshot(
     let repo = ctx.repo.get()?;
     but_core::branch::ensure_all_readable(&repo)?;
     let snapshot_commit = repo.find_commit(snapshot_commit_id)?;
+    refuse_if_other_worktrees_switched(&snapshot_commit.tree()?, &repo)?;
     let gix_repo = ctx.clone_repo_for_merging()?;
     let workdir_tree_id = get_workdir_tree(None, snapshot_commit_id, &gix_repo)?;
     let (before_restore_snapshot_tree_id, restored_target) = restore_snapshot_tree(

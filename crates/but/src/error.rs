@@ -195,6 +195,9 @@ where
         if let Some(refusal) = error.downcast_ref::<gitbutler_oplog::BranchInOtherWorktree>() {
             return CliError::BadInput(bad_input(refusal.to_string()).hint(REVERSE_OPERATION_HINT));
         }
+        if let Some(refusal) = error.downcast_ref::<gitbutler_oplog::OtherWorktreeSwitched>() {
+            return CliError::BadInput(bad_input(refusal.to_string()).hint(REVERSE_OPERATION_HINT));
+        }
         if error.is::<but_workspace::legacy::push::PrePushHookFailed>()
             && let Some(refusal) = error.downcast_ref::<but_error::Context>()
         {
