@@ -748,18 +748,19 @@ impl FileListItem {
         });
         // A directory's chevron takes its folder's place under the pointer or the keys.
         let key_focused = self.key_focused;
-        let chevron = (self.folded).map(|folded| {
+        let inert = self.inert;
+        let chevron = self.folded.map(|folded| {
             div()
                 .absolute()
                 .inset_0()
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(!key_focused, |el| el.opacity(0.))
-                .group_hover(ROW, |s| s.opacity(1.))
+                .when(!key_focused || inert, |el| el.opacity(0.))
+                .when(!inert, |el| el.group_hover(ROW, |s| s.opacity(1.)))
                 .child(toggle(
                     folded,
-                    self.on_toggle_folded,
+                    self.on_toggle_folded.filter(|_| !inert),
                     &self.name,
                     solid,
                     &theme,
@@ -773,7 +774,7 @@ impl FileListItem {
             .child(
                 faded(h_flex().flex_none())
                     .text_color(theme.subtle_foreground)
-                    .when(chevron.is_some(), |el| {
+                    .when(chevron.is_some() && !inert, |el| {
                         el.when(key_focused, |el| el.opacity(0.))
                             .group_hover(ROW, |s| s.opacity(0.))
                     })
@@ -782,24 +783,27 @@ impl FileListItem {
             .children(chevron);
         // The checkbox, always shown, before the icon, so it indents with what it checks.
         let checkbox = self.checkbox.map(|(check, on_click)| {
-            h_flex().flex_none().size(dp(14.)).justify_center().child(
-                checkbox_on(
-                    "check",
-                    check,
-                    if solid {
-                        theme.inverse
-                    } else {
-                        theme.background
-                    },
-                    &theme,
-                )
-                // Checking a file doesn't press the row under it.
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |event, window, cx| {
-                    cx.stop_propagation();
-                    on_click(event, window, cx);
-                }),
-            )
+            let ground = if solid {
+                theme.inverse
+            } else {
+                theme.background
+            };
+            let box_el = if inert {
+                crate::checkbox::checkbox_on_inert("check", check, ground, &theme)
+            } else {
+                checkbox_on("check", check, ground, &theme)
+                    // Checking a file doesn't press the row under it.
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |event, window, cx| {
+                        cx.stop_propagation();
+                        on_click(event, window, cx);
+                    })
+            };
+            h_flex()
+                .flex_none()
+                .size(dp(14.))
+                .justify_center()
+                .child(box_el)
         });
         let lead = h_flex()
             .flex_none()
@@ -918,7 +922,7 @@ impl FileListItem {
             .map(|el| match (self.selected, solid) {
                 (true, true) => el.bg(theme.inverse).text_color(theme.inverse_foreground),
                 (true, false) => el.bg(theme.selected_inactive),
-                (false, _) => el.hover(|el| el.bg(theme.hover)),
+                (false, _) => el.when(!inert, |el| el.hover(|el| el.bg(theme.hover))),
             })
             .when(self.selected && self.joined.1, |el| el.rounded_b_none())
             // A faint line where this row meets the one above, set in from the ends as the row's

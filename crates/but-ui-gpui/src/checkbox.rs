@@ -20,6 +20,27 @@ pub fn checkbox_on(
     ground: Hsla,
     theme: &Theme,
 ) -> Stateful<Div> {
+    checkbox_on_inner(id, check, ground, true, theme)
+}
+
+/// Like [`checkbox_on`], without hover feedback, for a checkbox inside an inert row whose own
+/// opacity dims it.
+pub(crate) fn checkbox_on_inert(
+    id: impl Into<ElementId>,
+    check: Toggled,
+    ground: Hsla,
+    theme: &Theme,
+) -> Stateful<Div> {
+    checkbox_on_inner(id, check, ground, false, theme)
+}
+
+fn checkbox_on_inner(
+    id: impl Into<ElementId>,
+    check: Toggled,
+    ground: Hsla,
+    interactive: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
     let on = check != Toggled::False;
     let (fill, edge, hover) = match on {
         true => (
@@ -30,7 +51,7 @@ pub fn checkbox_on(
         false => (ground, theme.border, theme.border_hover),
     };
     frame(id, check, fill, edge, theme)
-        .map(|el| match on {
+        .when(interactive, |el| match on {
             true => el.hover(move |el| el.bg(hover).border_color(hover)),
             false => el.hover(move |el| el.border_color(hover)),
         })
