@@ -246,6 +246,8 @@ fn integration_from_editor(
         but_workspace::branch::integrate_branch_upstream::InteractiveIntegration {
             steps,
             merge_base: initial.integration.merge_base,
+            expected_target_tip: initial.integration.expected_target_tip,
+            expected_upstream_tip: initial.integration.expected_upstream_tip,
             first_local_not_integrated: initial.integration.first_local_not_integrated,
         },
     ))
@@ -282,6 +284,8 @@ fn workspace_integration_to_json(
 ) -> json::InteractiveIntegration {
     json::InteractiveIntegration {
         merge_base: integration.merge_base.into(),
+        expected_target_tip: integration.expected_target_tip.map(Into::into),
+        expected_upstream_tip: integration.expected_upstream_tip.map(Into::into),
         first_local_not_integrated: integration.first_local_not_integrated.map(Into::into),
         steps: integration
             .steps

@@ -18,7 +18,7 @@ use crate::{
     },
     divergence::{
         BranchMergeBaseCommits, classify_selectors_against_target_ref, commit_ids_from_selectors,
-        find_local_commit_until_merge_base, get_commits_until_merge_base,
+        find_local_commit_until_merge_base, get_commits_until_merge_base, is_workspace_target,
         traverse_pick_ancestor_ids,
     },
 };
@@ -69,6 +69,10 @@ impl fmt::Display for InteractiveIntegrationStep {
 
 #[derive(Debug)]
 pub struct InteractiveIntegration {
+    /// Local tip observed when planning an isolated workspace target update.
+    pub expected_target_tip: Option<gix::ObjectId>,
+    /// Tracking tip that determines which exact upstream objects may be reused.
+    pub expected_upstream_tip: Option<gix::ObjectId>,
     pub steps: Vec<InteractiveIntegrationStep>,
     /// Merge base between the upstream and the local reference.
     pub merge_base: gix::ObjectId,
@@ -112,9 +116,36 @@ pub fn integrate_branch_with_steps<'ws, 'meta, M: RefMetadata>(
     if integration.steps.is_empty() {
         bail!("Integration steps cannot be empty")
     }
+    // Archived worktrees aren't checked out by the editor. Moving their target
+    // would leave the files and index behind at the old commit.
+    let visible_checkouts = workspace
+        .graph
+        .worktree_tips
+        .iter()
+        .filter(|tip| tip.ref_name.as_ref().map(|name| name.as_ref()) == Some(ref_name))
+        .count();
     // The editor maps every segment in the graph, including the remote
     // reference of the branch we're integrating.
     let mut editor = Editor::create(workspace, meta, repo, db)?;
+    let updating_target = is_workspace_target(&editor, ref_name);
+    if !updating_target
+        && (integration.expected_target_tip.is_some()
+            || integration.expected_upstream_tip.is_some())
+    {
+        bail_precondition!("The workspace target changed. Refresh the plan.");
+    }
+    if updating_target
+        && let Some(paths) = but_core::branch::SafeDelete::new(repo)?
+            .worktree_dirs_with_ref(&repo.find_reference(ref_name)?)
+        && paths.len() > visible_checkouts
+    {
+        bail_precondition!(
+            "Cannot update '{ref_name}' while it is checked out in a worktree outside the workspace. Unarchive the worktree before updating the target."
+        );
+    }
+    if updating_target {
+        return integrate_workspace_target(editor, ref_name, integration);
+    }
     // Step 1: We prepare the steps before building.
     // At this point, we construct the commits for the squash steps in memory.
     let prepared_steps = prepare_integration_steps_for_editor(&editor, &integration.steps)?;
@@ -224,6 +255,74 @@ pub fn integrate_branch_with_steps<'ws, 'meta, M: RefMetadata>(
     // The steps can leave out commits that nothing uses anymore. Rewriting one of them could fail
     // the whole update, for example a merge that can't be redone.
     editor.freeze_unused_picks()?;
+    editor.rebase()
+}
+
+/// Updating the managed target must not move any stack resting on its history.
+/// A target can itself be a parent of upstream merges or of the workspace.
+fn integrate_workspace_target<'ws, 'meta, M: RefMetadata>(
+    mut editor: Editor<'ws, 'meta, M>,
+    ref_name: &gix::refs::FullNameRef,
+    integration: InteractiveIntegration,
+) -> Result<SuccessfulRebase<'ws, 'meta, M>> {
+    let upstream = resolve_tracking_branch_ref_name(ref_name, editor.repo())?;
+    let upstream_tip = editor
+        .repo()
+        .find_reference(upstream.as_ref())?
+        .peel_to_id()?
+        .detach();
+    let Some(expected_tip) = integration.expected_target_tip else {
+        bail_precondition!("The target integration plan is missing its local tip. Refresh it.");
+    };
+    if integration.expected_upstream_tip != Some(upstream_tip)
+        || editor.original_reference_tip(upstream.as_ref()) != Some(upstream_tip)
+        || editor.original_reference_tip(ref_name) != Some(expected_tip)
+    {
+        bail_precondition!(
+            "The local target or tracking branch changed. Refresh the integration plan."
+        );
+    }
+    let current = get_commits_until_merge_base(ref_name, upstream, &editor)?;
+    let base = editor.lookup_pick(current.merge_base)?;
+    let local = commit_ids_from_selectors(&editor, current.local_commits)?;
+    let mut incoming = commit_ids_from_selectors(&editor, current.upstream_commits)?;
+    let retained = traverse_pick_ancestor_ids(&editor, current.merge_base)?;
+    incoming.retain(|id| !retained.contains(id));
+    let candidates: HashSet<_> = local.iter().chain(&incoming).copied().collect();
+    // The editor omits checkout padding. Validate its underlying commit for
+    // replay but keep the original, padded ref value for the transaction.
+    let effective_tip = local.first().copied().unwrap_or(base);
+    if (expected_tip != effective_tip
+        && crate::ref_info::beneath_unchanged_padding(expected_tip, editor.repo())?
+            != effective_tip)
+        || base != integration.merge_base
+        || local.last().copied() != integration.first_local_not_integrated
+        || !integration_step_commit_ids(&integration.steps).is_subset(&candidates)
+    {
+        bail_precondition!(
+            "The target integration plan is stale or invalid. Refresh it and try again."
+        );
+    }
+
+    // Keep a complete upstream prefix as its exact Git object. Even an unedited
+    // first-parent replay can change a merge whose second parent contains the base.
+    // This also handles pick-remote and a rebase with local commits after the prefix.
+    let use_upstream = incoming.first() == Some(&upstream_tip)
+        && integration.steps.len() >= incoming.len()
+        && integration.steps.iter().zip(incoming.iter().rev()).all(|(step, id)| {
+            matches!(step, InteractiveIntegrationStep::Pick { commit_id } if commit_id == id)
+        })
+        && editor.repo().is_ancestor(base, upstream_tip)?;
+    let mut steps = prepare_integration_steps_for_editor(&editor, &integration.steps)?;
+    let parent = if use_upstream {
+        steps.drain(..incoming.len());
+        editor.select_commit(upstream_tip)?
+    } else {
+        current.merge_base
+    };
+    let reference = editor.isolate_reference(ref_name, expected_tip)?;
+    let tip = plan::build_target_chain(&mut editor, parent, steps)?;
+    editor.add_edge(reference, tip, 0)?;
     editor.rebase()
 }
 
@@ -359,7 +458,22 @@ pub fn get_initial_integration_steps_for_branch<M: RefMetadata>(
         })
         .collect::<Result<Vec<_>>>()?;
 
+    let (expected_target_tip, expected_upstream_tip) = if is_workspace_target(&editor, ref_name) {
+        let (Some(local), Some(upstream)) = (
+            editor.original_reference_tip(ref_name),
+            editor.original_reference_tip(upstream_ref_name.as_ref()),
+        ) else {
+            bail_precondition!(
+                "Refresh the workspace to load the target and tracking branch tips."
+            );
+        };
+        (Some(local), Some(upstream))
+    } else {
+        (None, None)
+    };
     let integration = InteractiveIntegration {
+        expected_target_tip,
+        expected_upstream_tip,
         steps: initial_steps,
         merge_base,
         first_local_not_integrated,

@@ -431,6 +431,7 @@ impl<'ws, 'meta, M: RefMetadata> Editor<'ws, 'meta, M> {
         Ok(Self {
             graph,
             extra_refs,
+            isolated_reference: None,
             initial_references: references,
             checkouts,
             repo: repo.clone().with_object_memory(),
@@ -452,6 +453,7 @@ impl<'ws, 'meta, M: RefMetadata> SuccessfulRebase<'ws, 'meta, M> {
         self.history.conflicted_commits.clear();
         Editor {
             graph: self.graph,
+            isolated_reference: None,
             initial_references: self.initial_references,
             checkouts: self.checkouts,
             repo: self.repo,

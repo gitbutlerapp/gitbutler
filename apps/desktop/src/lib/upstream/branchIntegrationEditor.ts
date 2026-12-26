@@ -190,18 +190,16 @@ export function reorderIntegrationStepDrafts({
 	return nextSteps;
 }
 
-export function buildInteractiveIntegration({
-	mergeBase,
-	firstLocalNotIntegrated,
-	steps,
-}: {
-	mergeBase: string;
-	firstLocalNotIntegrated: string | null;
+export type IntegrationDraft = Omit<InteractiveIntegration, "steps"> & {
 	steps: IntegrationStepDraft[];
-}): InteractiveIntegration {
+};
+
+export function buildInteractiveIntegration({
+	steps,
+	...plan
+}: IntegrationDraft): InteractiveIntegration {
 	return {
-		mergeBase,
-		firstLocalNotIntegrated,
+		...plan,
 		steps: steps.map((step) => {
 			switch (step.kind) {
 				case "pick":

@@ -6,7 +6,7 @@
 	import {
 		buildIntegrationStepDrafts,
 		buildInteractiveIntegration,
-		type IntegrationStepDraft,
+		type IntegrationDraft,
 	} from "$lib/upstream/branchIntegrationEditor";
 	import {
 		buildCurrentStateGraphRows,
@@ -77,11 +77,7 @@
 	);
 	const [applyBranchIntegration] = stackService.applyBranchIntegration;
 
-	let preparedIntegration = $state<{
-		mergeBase: string;
-		firstLocalNotIntegrated: string | null;
-		steps: IntegrationStepDraft[];
-	}>();
+	let preparedIntegration = $state<IntegrationDraft>();
 	let previewRows = $state<IntegrationGraphRow[] | null>(null);
 	let previewError = $state<string | null>(null);
 	let applying = $state(false);
@@ -102,18 +98,12 @@
 	}
 
 	async function previewIntegrationWithSteps(
-		mergeBase: string,
-		firstLocalNotIntegrated: string | null,
-		steps: IntegrationStepDraft[],
+		draft: IntegrationDraft,
 		expectedTemplateSelectionVersion?: number,
 	) {
 		previewError = null;
 		try {
-			const integration = buildInteractiveIntegration({
-				mergeBase,
-				firstLocalNotIntegrated,
-				steps,
-			});
+			const integration = buildInteractiveIntegration(draft);
 			const result = await applyBranchIntegration({
 				projectId,
 				branchRef,
@@ -187,20 +177,12 @@
 
 		const nextStepDrafts = buildIntegrationStepDrafts(initial.integration);
 		const version = ++templateSelectionVersion;
-		preparedIntegration = {
-			mergeBase: initial.integration.mergeBase,
-			firstLocalNotIntegrated: initial.integration.firstLocalNotIntegrated,
-			steps: nextStepDrafts,
-		};
+		const draft = { ...initial.integration, steps: nextStepDrafts };
+		preparedIntegration = draft;
 		previewRows = null;
 		previewError = null;
 		if (nextStepDrafts.length > 0) {
-			void previewIntegrationWithSteps(
-				initial.integration.mergeBase,
-				initial.integration.firstLocalNotIntegrated,
-				nextStepDrafts,
-				version,
-			);
+			void previewIntegrationWithSteps(draft, version);
 		}
 	});
 </script>

@@ -325,6 +325,44 @@ impl<M: RefMetadata> Editor<'_, '_, M> {
         Ok(references)
     }
 
+    /// Start a reference-only edit. Call this on a fresh editor, before adding new picks.
+    /// Keep existing commits verbatim, including the workspace merge whose parent slots
+    /// may represent several empty stacks at one commit. The reference keeps its checkout
+    /// and becomes writable even if no current checkout reaches it.
+    ///
+    /// The caller must attach the returned reference to its new parent before rebasing.
+    pub fn isolate_reference(
+        &mut self,
+        name: &gix::refs::FullNameRef,
+        expected_tip: gix::ObjectId,
+    ) -> Result<Selector> {
+        if name.category() != Some(gix::refs::Category::LocalBranch) {
+            bail!("Only local branches can be isolated for editing");
+        }
+        let reference = self.select_reference(name)?;
+        self.disconnect_segment_from(
+            SegmentDelimiter {
+                child: reference,
+                parent: reference,
+            },
+            SelectorSet::All,
+            SelectorSet::All,
+            false,
+        )?;
+        self.replace_reference(reference, name.to_owned())?;
+        self.isolated_reference = Some((name.to_owned(), expected_tip));
+        self.initial_references
+            .retain(|reference| reference.as_ref() == name);
+        for step in self.graph.node_weights_mut() {
+            match step {
+                Step::Pick(pick) => pick.mutable = false,
+                Step::Reference { refname, mutable } => *mutable = refname.as_ref() == name,
+                Step::None => {}
+            }
+        }
+        Ok(reference)
+    }
+
     /// Replaces the step described by `target` with a new mutable [Step::Reference] step.
     pub fn replace_reference(
         &mut self,

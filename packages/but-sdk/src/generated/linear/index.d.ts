@@ -1679,6 +1679,10 @@ export type InteractiveIntegration = {
   mergeBase: HexHashString;
   /** The first parent-to-child local commit that is not historically integrated into target. */
   firstLocalNotIntegrated: HexHashString | null;
+  /** Local tip observed when planning a workspace target update. Preserve it across edits. */
+  expectedTargetTip?: HexHashString;
+  /** Tracking tip observed when planning a workspace target update. Preserve it across edits. */
+  expectedUpstreamTip?: HexHashString;
   /** The ordered integration steps to apply. */
   steps: Array<InteractiveIntegrationStep>;
 };

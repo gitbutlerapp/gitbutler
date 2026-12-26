@@ -44,7 +44,7 @@ impl<'ws, 'graph, M: RefMetadata> Editor<'ws, 'graph, M> {
                         step_idx,
                         OrderedParentKind::CommitOnly,
                     );
-                    let ontos = match pick.preserved_parents.clone() {
+                    let mut ontos = match pick.preserved_parents.clone() {
                         Some(ontos) => ontos,
                         None => graph_parents
                             .iter()
@@ -61,6 +61,12 @@ impl<'ws, 'graph, M: RefMetadata> Editor<'ws, 'graph, M> {
                             .collect::<Result<Vec<_>>>()?,
                     };
 
+                    // In an isolated chain an edited merge can land on its own
+                    // side parent. Compare final ids, after replaying its parents.
+                    if self.isolated_reference.is_some() && ontos.len() > 1 {
+                        let mut seen = HashSet::new();
+                        ontos.retain(|id| seen.insert(*id));
+                    }
                     let outcome = cherry_pick(
                         &self.repo,
                         pick.id,
@@ -145,6 +151,20 @@ impl<'ws, 'graph, M: RefMetadata> Editor<'ws, 'graph, M> {
 
                         let reference = self.repo.try_find_reference(&refname)?;
 
+                        // Check the same value that the reference transaction will
+                        // compare at materialization, even when the graph was cached.
+                        if let Some((name, expected)) = &self.isolated_reference
+                            && (name != &refname
+                                || reference
+                                    .as_ref()
+                                    .and_then(|r| r.try_id())
+                                    .map(|id| id.detach())
+                                    != Some(*expected))
+                        {
+                            but_error::bail_precondition!(
+                                "The local target changed. Refresh the integration plan."
+                            );
+                        }
                         if let Some(reference) = reference {
                             let target = reference.target();
                             match target {
