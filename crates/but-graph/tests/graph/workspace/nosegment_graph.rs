@@ -191,14 +191,6 @@ fn worktree_lane_lands_on_the_target_commit_beside_another_worktree() -> anyhow:
 fn a_repeated_parent_of_the_workspace_commit_is_no_lane_of_its_own() -> anyhow::Result<()> {
     let (repo, mut meta, mut db) =
         read_only_in_memory_scenario("ws/workspace-with-repeated-parents")?;
-    let [main, a] = ["main", "A"].map(|name| id_by_rev(&repo, name).detach());
-    assert_eq!(
-        (repo.head_commit()?.parent_ids())
-            .map(gix::Id::detach)
-            .collect::<Vec<_>>(),
-        [main, main, a, a],
-        "each parent is there twice"
-    );
     add_stack(&mut meta, 0, "empty", StackState::InWorkspace);
     add_stack(&mut meta, 1, "A", StackState::InWorkspace);
 

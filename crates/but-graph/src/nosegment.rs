@@ -814,20 +814,19 @@ pub(crate) fn graph(
                     && !workspace_took_in_branch),
             checkout,
         };
-        let stack_tips: Vec<gix::ObjectId> = stack_edges.iter().map(|(tip, _)| *tip).collect();
-        let mut unplaced_stack_tips = stack_tips.clone();
+        let covered_parent_ids: Vec<gix::ObjectId> =
+            stack_edges.iter().map(|(tip, _)| *tip).collect();
         let mut stack_edges = stack_edges.into_iter();
         let mut parent_edges: Vec<_> = parent_ids
             .into_iter()
             .filter_map(|parent_id| {
-                if !stack_tips.contains(&parent_id) {
-                    return Some((parent_id, stack_lineage.clone()));
+                if covered_parent_ids.contains(&parent_id) {
+                    // Each stack has one lane. A parent that is still left after the last stack is a
+                    // repeat, and not a lane of its own.
+                    stack_edges.next()
+                } else {
+                    Some((parent_id, stack_lineage.clone()))
                 }
-                // A tip that is a parent more often than stacks rest on it adds nothing, and must
-                // not take the place of a stack on another parent.
-                let index = unplaced_stack_tips.iter().position(|id| *id == parent_id)?;
-                unplaced_stack_tips.swap_remove(index);
-                stack_edges.next()
             })
             .collect();
         parent_edges.extend(stack_edges);
