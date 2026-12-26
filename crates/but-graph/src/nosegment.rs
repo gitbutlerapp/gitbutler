@@ -814,27 +814,20 @@ pub(crate) fn graph(
                     && !workspace_took_in_branch),
             checkout,
         };
-        let covered_parent_ids: Vec<gix::ObjectId> =
-            stack_edges.iter().map(|(tip, _)| *tip).collect();
+        let stack_tips: Vec<gix::ObjectId> = stack_edges.iter().map(|(tip, _)| *tip).collect();
+        let mut unplaced_stack_tips = stack_tips.clone();
         let mut stack_edges = stack_edges.into_iter();
-        let mut lanes_of_parents = Vec::<(gix::ObjectId, StackLineage)>::new();
         let mut parent_edges: Vec<_> = parent_ids
             .into_iter()
             .filter_map(|parent_id| {
-                if covered_parent_ids.contains(&parent_id) {
-                    // Like after a traversal, a parent the workspace commit has more often than
-                    // stacks have a lane on it is one more lane into the same commit.
-                    let edge = stack_edges.next().or_else(|| {
-                        lanes_of_parents
-                            .iter()
-                            .find(|(tip, _)| *tip == parent_id)
-                            .cloned()
-                    });
-                    lanes_of_parents.extend(edge.clone());
-                    edge
-                } else {
-                    Some((parent_id, stack_lineage.clone()))
+                if !stack_tips.contains(&parent_id) {
+                    return Some((parent_id, stack_lineage.clone()));
                 }
+                // A tip that is a parent more often than stacks rest on it adds nothing, and must
+                // not take the place of a stack on another parent.
+                let index = unplaced_stack_tips.iter().position(|id| *id == parent_id)?;
+                unplaced_stack_tips.swap_remove(index);
+                stack_edges.next()
             })
             .collect();
         parent_edges.extend(stack_edges);

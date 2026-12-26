@@ -414,6 +414,20 @@ mkdir ws
     git update-ref refs/heads/gitbutler/workspace "${commit_with_duplicate_parents}"
   )
 
+  # The target and the tip of a branch are each a parent of the workspace commit twice.
+  git init workspace-with-repeated-parents
+  (cd workspace-with-repeated-parents
+    commit M
+    git branch empty
+    setup_target_to_match_main
+    git checkout -b A
+      commit A
+    git checkout main
+    create_workspace_commit_once main A
+    commit_with_repeated_parents=$(git cat-file -p @ | sed '/^parent/ { p; }' | git hash-object -t commit --stdin -w)
+    git update-ref refs/heads/gitbutler/workspace "${commit_with_repeated_parents}"
+  )
+
   git init ambiguous-worktrees
   (cd ambiguous-worktrees
     commit M1
