@@ -138,7 +138,6 @@ impl Sandbox {
         if matches!(meta_mode, InitMetadata::Allow)
             && let Ok(commit_id) = repo.rev_parse_single("origin/main")
         {
-            let storage_path = repo.gitbutler_storage_path().unwrap();
             ProjectMeta {
                 target_ref: Some(
                     but_core::ref_metadata::LocalRefName::new(
@@ -151,7 +150,6 @@ impl Sandbox {
             }
             .persist(&repo)
             .unwrap();
-            let _ = std::fs::remove_file(storage_path.join("REFRESH"));
         }
         #[cfg(feature = "sandbox-but-api")]
         sandbox.set_default_settings();
@@ -488,7 +486,6 @@ impl Sandbox {
                 oauth_client_id: "but journey tests won't use github".to_string(),
             },
             feature_flags: FeatureFlags {
-                watch_mode: "auto".into(),
                 write_commit_evolution: true,
                 tui_file_browser: false,
                 gpui: false,

@@ -1,29 +1,26 @@
-//! Implement the file-monitoring agent that informs about changes in interesting locations.
+//! Turn but-filemonitor invalidations into frontend events with diffs and hunk assignments.
+//!
+//! This crate is due for removal once all downstream usrs are ported to `but-filemonitor`.
 #![deny(unsafe_code)]
 #![allow(clippy::doc_markdown, clippy::missing_errors_doc)]
 
-use std::path::Path;
-
 use anyhow::Result;
 use but_ctx::{Context, ProjectHandleOrLegacyProjectId};
+use but_filemonitor::FileMonitorHandle;
 use but_settings::AppSettingsWithDiskSync;
 pub use handler::Handler;
-use tokio::{sync::mpsc::unbounded_channel, task};
+use tokio::task;
 use tokio_util::sync::CancellationToken;
 
 mod events;
 
 pub use events::Change;
-use gitbutler_filemonitor::{FileMonitorHandle, InternalEvent, LinkedWorktree};
 
 mod handler;
 
-pub use gitbutler_filemonitor::WatchMode;
-
 pub struct WatcherHandle {
-    /// Must be dropped synchronously so disconnecting its command channel unblocks
-    /// `BlockingPool::shutdown` during Tokio runtime teardown.
-    file_monitor: FileMonitorHandle,
+    /// Keeps the repository monitor alive.
+    _file_monitor: FileMonitorHandle,
     /// A way to tell the async event-dispatch task to stop.
     cancellation_token: CancellationToken,
 }
@@ -31,96 +28,47 @@ pub struct WatcherHandle {
 impl Drop for WatcherHandle {
     fn drop(&mut self) {
         self.cancellation_token.cancel();
-        // file_monitor drops here, disconnecting cmd_rx and unblocking the spawn_blocking task.
-    }
-}
-
-impl WatcherHandle {
-    pub fn flush(&self) -> Result<()> {
-        self.file_monitor.flush()
     }
 }
 
 /// Run our file watcher processing loop in the background and let `handler` deal with them.
 /// Return a handle to the watcher to allow interactions while it's running in the background.
 /// Drop the handle to stop the watcher.
-///
-/// ### How it works
-///
-/// The watcher is a processing loop that relies on filesystem events. These are aggregated so
-/// every ~100ms, the changed paths sorted by 'worktree' and 'git-repository' will be processed,
-/// each of these events is handled in its own thread, while being able to spawn additional processing
-/// tasks as well.
-///
-/// This also means that when there are continuous changes to the filesystem, these events might pile
-/// up if they take longer to process than the 100ms window between them, causing high-CPU and possibly
-/// high-memory. However, the likelihood for this is much lower than it was before the architecture
-/// was changed to what it is now, which should be much less wasteful.
 pub fn watch_in_background(
     handler: handler::Handler,
-    worktree_path: impl AsRef<Path>,
     project_id: ProjectHandleOrLegacyProjectId,
     app_settings: AppSettingsWithDiskSync,
-    watch_mode: WatchMode,
-) -> Result<WatcherHandle, anyhow::Error> {
-    let (events_out, mut events_in) = unbounded_channel();
-
-    let file_monitor = gitbutler_filemonitor::spawn(
-        project_id.clone(),
-        worktree_path.as_ref(),
-        {
-            let project_id = project_id.clone();
-            move || active_linked_worktrees(project_id.clone())
-        },
-        events_out,
-        watch_mode,
-    )?;
+) -> Result<WatcherHandle> {
+    let ctx: Context = project_id.clone().try_into()?;
+    let (file_monitor, mut events_in) = but_filemonitor::spawn(&ctx)?;
 
     let cancellation_token = CancellationToken::new();
     let handle = WatcherHandle {
-        file_monitor,
+        _file_monitor: file_monitor,
         cancellation_token: cancellation_token.clone(),
     };
-    let handle_event =
-        move |event: InternalEvent, app_settings: AppSettingsWithDiskSync| -> Result<()> {
-            let handler = handler.clone();
-            // NOTE: Traditional parallelization (blocking) is required as `tokio::spawn()` on
-            //       the `handler.handle()` future isn't `Send` as it keeps non-Send things
-            //       across await points. Further, there is a fair share of `sync` IO happening
-            //       as well, so nothing can really be done here.
-            task::spawn_blocking(move || {
-                handler.handle(event, app_settings).ok();
-            });
-            Ok(())
-        };
-
     tokio::spawn(async move {
         loop {
-            tokio::select! {
-                Some(event) = events_in.recv() => handle_event(event, app_settings.clone())?,
-                () = cancellation_token.cancelled() => {
-                    tracing::debug!(%project_id, "stopped watcher");
-                    break;
+            let event = tokio::select! {
+                biased;
+                () = cancellation_token.cancelled() => break,
+                event = events_in.recv() => match event {
+                    Some(event) => event,
+                    None => break,
                 }
-            }
+            };
+            let handler = handler.clone();
+            let app_settings = app_settings.clone();
+            let project_id = project_id.clone();
+            task::spawn_blocking(move || {
+                let _: Result<()> = handler.handle(project_id, event, app_settings);
+            });
         }
-        Ok::<_, anyhow::Error>(())
+        tracing::debug!(%project_id, "stopped watcher");
     });
 
     Ok(handle)
 }
 
-fn active_linked_worktrees(
-    project_id: ProjectHandleOrLegacyProjectId,
-) -> Result<Vec<LinkedWorktree>> {
-    let ctx: Context = project_id.try_into()?;
-    Ok(ctx
-        .worktrees_with_state()?
-        .into_iter()
-        .filter(|worktree| !worktree.archived)
-        .map(|worktree| LinkedWorktree {
-            name: worktree.name,
-            workdir: worktree.path,
-        })
-        .collect())
-}
+#[cfg(test)]
+mod tests;

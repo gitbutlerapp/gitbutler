@@ -20,7 +20,7 @@ use but_transaction::{DynamicOutcome, Transaction};
 use but_workspace::branch::create_reference::Anchor;
 use but_workspace::commit::ChangeSource;
 
-use super::intent::Run;
+use super::intent::{Run, worktree_status_changes};
 use super::{
     ChangeKind, Checkout, CommitId, FullName, Intent, OpKind, Selected, checkout, short_ref, stamp,
 };
@@ -2274,6 +2274,14 @@ pub struct DiscardChanges {
 impl Intent for DiscardChanges {
     type Done = Option<Undiscarded>;
 
+    fn status_changes(&self) -> Option<(Checkout, gix::notify::Changes)> {
+        let paths = self.changes.iter().flat_map(|selected| {
+            let change = &selected.file.change;
+            std::iter::once(change.path.as_bstr()).chain(change.previous_path())
+        });
+        Some((self.checkout.clone(), worktree_status_changes(paths)))
+    }
+
     fn apply(self, run: &mut Run) -> Result<Option<Undiscarded>> {
         let Self {
             changes,
@@ -2452,6 +2460,16 @@ pub struct MarkResolved {
 
 impl Intent for MarkResolved {
     type Done = ();
+
+    fn status_changes(&self) -> Option<(Checkout, gix::notify::Changes)> {
+        Some((
+            self.checkout.clone(),
+            gix::notify::Changes {
+                index: true,
+                ..Default::default()
+            },
+        ))
+    }
 
     fn apply(self, run: &mut Run) -> Result<()> {
         let worktree = self.checkout.linked();
@@ -3177,6 +3195,30 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn deleting_a_linked_worktree_rechecks_untracked_files_hidden_by_git_status() {
+        but_testsupport::isolated_app_data_dir(|| {
+            let dir = repo_with("base\n");
+            let path = dir.path();
+            let (_outside, linked) = agent_worktree(path);
+            git(&linked, &["config", "status.showUntrackedFiles", "no"]);
+            std::fs::write(linked.join("seen"), "shown by the monitor\n").unwrap();
+            let repo = gix::open(&linked).unwrap();
+            let (modified, size) = stamp(&repo, "seen".into());
+            let delete = crate::backend::worktrees::DeleteWorktree {
+                name: "agent".into(),
+                lost: vec![("seen".to_owned(), modified, size)],
+                keep_if_changed: false,
+            };
+
+            std::fs::write(linked.join("fresh"), "new\n").unwrap();
+            let err = crate::backend::apply(path, delete).unwrap_err();
+            assert!(format!("{err:#}").contains("fresh"), "{err:#}");
+            assert!(linked.join("seen").exists());
+            assert!(linked.join("fresh").exists());
+        })
+    }
+
+    #[test]
     fn a_failed_discard_in_a_linked_worktree_leaves_its_conflicts() {
         but_testsupport::isolated_app_data_dir(|| {
             let dir = repo_with("base\n");
@@ -3893,7 +3935,7 @@ feature: CreateCommit on gitbutler/workspace; undid Created commit: on feature, 
         std::fs::write(&file, "one\ntwo\n").unwrap();
         let repo = gix::open(dir.path()).unwrap();
         let roots = crate::backend::LinkedRoots::new();
-        let first = crate::backend::worktree_files(&repo, &[], &roots).unwrap();
+        let first = crate::backend::worktree_files(&repo, &roots).unwrap();
         assert_eq!(first[0].lines, Some((1, 0)), "one line added");
 
         // Its time set back after the write, as `cp -p` or a coarse timestamp leaves it.
@@ -3902,11 +3944,12 @@ feature: CreateCommit on gitbutler/workspace; undid Created commit: on feature, 
         (std::fs::File::options().write(true).open(&file).unwrap())
             .set_modified(at)
             .unwrap();
-        let second = crate::backend::worktree_files(&repo, &first, &roots).unwrap();
+        let (second, _) =
+            crate::backend::worktree_files_requested(&repo, (&first, None), None, &roots).unwrap();
         assert_eq!(
             second[0].lines,
             Some((2, 0)),
-            "its size moved, so the lines are counted again rather than kept"
+            "a direct status read counts the lines again"
         );
         let err = super::refuse_changed(&repo, &[Selected::whole(&first[0])], true).unwrap_err();
         assert!(

@@ -225,7 +225,10 @@ old-3 - [..]/worktrees/old-3
 fn archive_and_unarchive_by_id_or_name() {
     let env = adopted_sandbox();
     add_worktree_with_commit(&env, "wt-feature", "A");
-    let sentinel = env.context().project_data_dir.join("REFRESH");
+    let sentinel = env
+        .context()
+        .project_data_dir
+        .join(but_project_handle::ProjectSignal::Worktrees.file_name());
     let watcher_token = but_project_handle::process_sentinel_token();
 
     env.but("worktree list --active")
@@ -239,6 +242,12 @@ wt wt-feature - [..]/worktrees/wt-feature
 "#]]);
 
     std::fs::write(&sentinel, "").unwrap();
+    env.but("worktree unarchive wt-feature").assert().success();
+    assert_eq!(
+        std::fs::read_to_string(&sentinel).unwrap(),
+        "",
+        "a new worktree is already active without an archive row"
+    );
     env.but("worktree archive wt")
         .assert()
         .success()
@@ -267,6 +276,12 @@ wt-feature - [..]/worktrees/wt-feature
 
     // Archived worktrees have no ID, so the name is the way to address them.
     std::fs::write(&sentinel, "").unwrap();
+    env.but("worktree archive wt-feature").assert().success();
+    assert_eq!(
+        std::fs::read_to_string(&sentinel).unwrap(),
+        "",
+        "repeating archive does not notify watchers"
+    );
     env.but("worktree unarchive wt-feature")
         .assert()
         .success()

@@ -574,10 +574,9 @@ impl ProjectMeta {
     /// target information first.
     pub fn persist(&self, repo: &gix::Repository) -> anyhow::Result<()> {
         let project_meta = repair_target_metadata_for_migration(self, repo);
-        let changed = git_config::edit_repo_config(repo, gix::config::Source::Local, |config| {
+        git_config::edit_repo_config(repo, gix::config::Source::Local, |config| {
             project_meta.write_to_config(config)
         })?;
-        notify_legacy_storage(repo, changed);
         Ok(())
     }
 
@@ -602,14 +601,13 @@ impl ProjectMeta {
     }
 
     fn port_to_git_config(repo: &gix::Repository) -> anyhow::Result<()> {
-        let changed = git_config::edit_repo_config(repo, gix::config::Source::Local, |config| {
+        git_config::edit_repo_config(repo, gix::config::Source::Local, |config| {
             if matches!(config.boolean(PROJECT_PORTED_META), Ok(Some(true))) {
                 return Ok(());
             }
             let configured = Self::try_from_config(config, repo)?;
             repair_target_metadata_for_migration(&configured, repo).write_to_config(config)
         })?;
-        notify_legacy_storage(repo, changed);
         Ok(())
     }
 
@@ -681,7 +679,7 @@ impl ProjectMeta {
         } else {
             return Ok(false);
         }
-        let changed = git_config::edit_repo_config(repo, gix::config::Source::Local, |config| {
+        git_config::edit_repo_config(repo, gix::config::Source::Local, |config| {
             if let Some(remote) = &remote {
                 let mut branch =
                     config.section_mut_or_create_new("branch", Some(local.shorten()))?;
@@ -689,9 +687,7 @@ impl ProjectMeta {
                 branch.set(gix::config::tree::Branch::MERGE.name, local.as_bstr())?;
             }
             git_config::set_config_value(config, PROJECT_TARGET_REF, local.as_bstr())
-        })?;
-        notify_legacy_storage(repo, changed);
-        Ok(changed)
+        })
     }
 
     fn write_to_config(&self, config: &mut gix::config::File) -> anyhow::Result<()> {
@@ -709,12 +705,6 @@ impl ProjectMeta {
         )?;
         set_or_remove(config, PROJECT_PUSH_REMOTE, self.push_remote.as_deref())?;
         git_config::set_config_value(config, PROJECT_PORTED_META, "true")
-    }
-}
-
-fn notify_legacy_storage(repo: &gix::Repository, changed: bool) {
-    if changed && let Ok(storage_path) = but_project_handle::gitbutler_storage_path(repo) {
-        but_project_handle::write_refresh_sentinel(&storage_path);
     }
 }
 

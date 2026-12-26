@@ -39,7 +39,10 @@ pub mod worktrees;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicU64, Ordering},
+};
 
 use anyhow::{Context as _, Result};
 use bstr::ByteSlice;
@@ -47,6 +50,7 @@ use but_core::{
     ChangeState, IgnoredWorktreeChange, IgnoredWorktreeTreeChangeStatus, TreeChange, TreeStatus,
 };
 use but_ctx::Context;
+use gix::status::monitor::SnapshotId as StatusSnapshotId;
 
 pub use diff::{DiffSource, blame_lines, commit_paths, file_lines, load_diff};
 pub use intent::{Intent, OpKind, apply, now_millis};
@@ -54,7 +58,9 @@ pub use model::*;
 pub use ops::*;
 pub use reviews::{refresh_checks, refresh_reviews};
 pub use upstream::fetch;
+#[cfg(test)]
 pub use worktrees::reload_uncommitted;
+pub use worktrees::reload_uncommitted_with_status;
 
 /// Process-wide setup, before any other call.
 pub fn init() {
@@ -298,33 +304,62 @@ fn checkout(ctx: &Context, worktree: Option<&bstr::BStr>) -> Result<gix::Reposit
     }
 }
 
-/// Uncommitted files read before, shown again rather than read: reading them is most of a
-/// load, and an operation that changes only commits and branches leaves them as they are.
+/// Keep each checkout's last file list across a graph reload. Even a checkout
+/// requested again can reuse paths outside the monitor's refresh.
 #[derive(Default)]
 pub struct Kept {
-    /// The main checkout's, with the tree of its `HEAD` they were read against.
-    pub main: Option<(Vec<FileChange>, Option<gix::ObjectId>)>,
-    /// Linked worktrees' by name.
-    pub linked: HashMap<bstr::BString, KeptWorktree>,
+    main: Option<KeptWorktree>,
+    linked: HashMap<bstr::BString, KeptWorktree>,
 }
 
-/// A linked worktree's uncommitted files as shown, and the tree of its `HEAD` they were read
-/// against.
-pub type KeptWorktree = (Vec<FileChange>, Option<gix::ObjectId>);
+#[derive(Default)]
+struct KeptWorktree {
+    files: Vec<FileChange>,
+    tree: Option<gix::ObjectId>,
+    from_snapshot: Option<StatusSnapshotId>,
+    refresh: bool,
+}
 
 impl Kept {
-    /// What `shown` has, but for the main checkout's files with `main` and the `linked`
-    /// worktrees' files, which are read again. A checkout's files are read again too when
-    /// its `HEAD` has another tree by now: an operation on commits writes a checkout's
-    /// files only where it changes that tree, so the rest stay as they were.
+    /// Keep the last linked rows visible until their turn in a full reload. A previous
+    /// read may have consumed coverage even when it failed, so rebuild from each snapshot.
+    pub fn refresh_all(shown: &Workspace) -> Self {
+        Self {
+            main: None,
+            linked: Self::linked(shown, None),
+        }
+    }
+
+    /// Request status for the named checkouts and any whose HEAD tree moved.
     pub fn from(shown: &Workspace, main: bool, linked: &HashSet<bstr::BString>) -> Self {
         Self {
-            main: (!main).then(|| (shown.uncommitted.clone(), shown.tree)),
-            linked: (shown.worktrees.iter())
-                .filter(|worktree| !linked.contains(&worktree.name))
-                .map(|w| (w.name.clone(), (w.uncommitted.clone(), w.tree)))
-                .collect(),
+            main: Some(KeptWorktree {
+                files: shown.uncommitted.clone(),
+                tree: shown.tree,
+                from_snapshot: shown.from_snapshot,
+                refresh: main,
+            }),
+            linked: Self::linked(shown, Some(linked)),
         }
+    }
+
+    fn linked(
+        shown: &Workspace,
+        refresh: Option<&HashSet<bstr::BString>>,
+    ) -> HashMap<bstr::BString, KeptWorktree> {
+        shown
+            .worktrees
+            .iter()
+            .map(|w| {
+                let kept = KeptWorktree {
+                    files: w.uncommitted.clone(),
+                    tree: w.tree,
+                    from_snapshot: refresh.and(w.from_snapshot),
+                    refresh: refresh.is_none_or(|names| names.contains(&w.name)),
+                };
+                (w.name.clone(), kept)
+            })
+            .collect()
     }
 }
 
@@ -334,7 +369,17 @@ fn head_tree(repo: &gix::Repository) -> Option<gix::ObjectId> {
 }
 
 /// The project's workspace, with the uncommitted files `kept` doesn't have read from disk.
+#[cfg(test)]
 pub fn load_workspace(path: &Path, kept: Kept) -> Result<Workspace> {
+    load_workspace_with_status(path, kept, None)
+}
+
+/// Load the graph beside status requests for the checkouts whose files need to be read.
+pub fn load_workspace_with_status(
+    path: &Path,
+    kept: Kept,
+    status: Option<&mut watch::StatusRequests>,
+) -> Result<Workspace> {
     let started = std::time::Instant::now();
     let ctx = open(path)?;
     let Kept { main, mut linked } = kept;
@@ -351,13 +396,22 @@ pub fn load_workspace(path: &Path, kept: Kept) -> Result<Workspace> {
     // longest, rather than before it: on a large repository, cold from disk, they take
     // hundreds of milliseconds.
     let (side, view) = std::thread::scope(|scope| -> Result<_> {
+        let status = status.as_deref();
         let side = std::thread::Builder::new()
             .stack_size(16 << 20)
             .spawn_scoped(scope, move || -> Result<_> {
+                let request = || status.and_then(|requests| requests.snapshot(&Checkout::Main));
                 let files = match main {
-                    Some((files, read_against)) if read_against == tree => files,
-                    Some((files, _)) => worktree_files(&repo, &files, roots)?,
-                    None => worktree_files(&repo, &[], roots)?,
+                    Some(kept) if !kept.refresh && kept.tree == tree => {
+                        (kept.files, kept.from_snapshot)
+                    }
+                    Some(kept) => worktree_files_requested(
+                        &repo,
+                        (&kept.files, kept.from_snapshot),
+                        request(),
+                        roots,
+                    )?,
+                    None => worktree_files_requested(&repo, (&[], None), request(), roots)?,
                 };
                 let next_branch = but_core::branch::unique_canned_refname(&repo).ok();
                 Ok((files, refs_fingerprint(&repo)?, next_branch))
@@ -372,7 +426,7 @@ pub fn load_workspace(path: &Path, kept: Kept) -> Result<Workspace> {
             .map_err(|_| anyhow::anyhow!("reading the uncommitted files panicked"))?;
         Ok((side?, view))
     })?;
-    let (uncommitted, refs, next_branch) = side;
+    let ((uncommitted, from_snapshot), refs, next_branch) = side;
     let cached = reviews::cached_reviews(&ctx);
     let checks = reviews::checks_fingerprint(&ctx);
     let info = match view {
@@ -380,6 +434,7 @@ pub fn load_workspace(path: &Path, kept: Kept) -> Result<Workspace> {
         Err(editing) => {
             return Ok(Workspace {
                 uncommitted,
+                from_snapshot,
                 tree,
                 git_operation,
                 refs,
@@ -404,7 +459,7 @@ pub fn load_workspace(path: &Path, kept: Kept) -> Result<Workspace> {
     let unborn = ctx.repo.get()?.head()?.is_unborn();
     let meta = ctx.project_meta().ok();
     let (target, lost_target) = target(&ctx, meta.as_ref(), &info, &cached)?;
-    let (worktrees, archived_worktrees) = worktrees::linked(&ctx, &mut linked, roots)
+    let (worktrees, archived_worktrees) = worktrees::linked(&ctx, &mut linked, status, roots)
         .unwrap_or_else(|err| {
             tracing::warn!("couldn't list the linked worktrees: {err:#}");
             Default::default()
@@ -433,6 +488,7 @@ pub fn load_workspace(path: &Path, kept: Kept) -> Result<Workspace> {
         forge: reviews::forge_name(&ctx).map(reviews::app_forge),
         lanes,
         uncommitted,
+        from_snapshot,
         tree,
         managed,
         target_branch,
@@ -948,8 +1004,10 @@ fn file_change(change: but_core::TreeChange) -> FileChange {
         kind,
         modified: None,
         size: None,
+        worktree_version: 0,
         conflicted: false,
         lines: None,
+        lines_counted: false,
         converted: false,
         change,
     }
@@ -986,11 +1044,22 @@ type LinkedRoots = OnceLock<BTreeSet<std::path::PathBuf>>;
 /// added: they're checkouts of their own, which committing would record and discarding would
 /// reset.
 fn own_changes(repo: &gix::Repository, roots: &LinkedRoots) -> Result<but_core::WorktreeChanges> {
+    Ok(without_linked(
+        repo,
+        but_core::diff::worktree_changes(repo)?,
+        roots,
+    ))
+}
+
+fn without_linked(
+    repo: &gix::Repository,
+    mut changes: but_core::WorktreeChanges,
+    roots: &LinkedRoots,
+) -> but_core::WorktreeChanges {
     use std::ops::Bound::{Excluded, Unbounded};
 
-    let mut changes = but_core::diff::worktree_changes(repo)?;
     if changes.changes.is_empty() {
-        return Ok(changes);
+        return changes;
     }
     let roots = roots.get_or_init(|| {
         (repo.worktrees().into_iter().flatten())
@@ -998,10 +1067,10 @@ fn own_changes(repo: &gix::Repository, roots: &LinkedRoots) -> Result<but_core::
             .collect()
     });
     if roots.is_empty() {
-        return Ok(changes);
+        return changes;
     }
     let Some(workdir) = repo.workdir().and_then(|dir| dir.canonicalize().ok()) else {
-        return Ok(changes);
+        return changes;
     };
     // Paths sort by component, so all roots inside this checkout are adjacent.
     let linked: HashSet<bstr::BString> = roots
@@ -1013,68 +1082,174 @@ fn own_changes(repo: &gix::Repository, roots: &LinkedRoots) -> Result<but_core::
     changes
         .changes
         .retain(|change| !linked.contains(&change.path));
-    Ok(changes)
+    changes
 }
 
-/// Uncommitted files, each with when it was last written and, while there are few enough,
-/// the lines it adds and removes, and the files the index has conflicted, as a merge leaves
-/// them. A file `previous` has with the same change, written at the same time, keeps the lines
-/// counted then: while an agent writes, most files stay as they were between reads.
-fn worktree_files(
+/// A direct status read has no refresh coverage, so read fresh metadata and line counts.
+fn worktree_files(repo: &gix::Repository, roots: &LinkedRoots) -> Result<Vec<FileChange>> {
+    Ok(worktree_files_with_status(repo, (&[], None), None, roots)?.0)
+}
+
+fn worktree_files_requested(
     repo: &gix::Repository,
-    previous: &[FileChange],
+    previous: (&[FileChange], Option<StatusSnapshotId>),
+    status: Option<watch::StatusResponse>,
     roots: &LinkedRoots,
-) -> Result<Vec<FileChange>> {
-    let changes = own_changes(repo, roots)?;
+) -> Result<(Vec<FileChange>, Option<StatusSnapshotId>)> {
+    let direct = || worktree_files_with_status(repo, (&[], None), None, roots);
+    let Some(status) = status else {
+        return direct();
+    };
+    match status.blocking_recv() {
+        Ok(snapshot) => worktree_files_with_status(repo, previous, Some(snapshot?), roots),
+        Err(error) => {
+            tracing::warn!(?error, "status monitor stopped; reading status directly");
+            direct()
+        }
+    }
+}
+
+/// Merge cached status through the ordinary converter. Only a list built from
+/// the last successful snapshot can serve as a baseline, even when it was empty.
+fn worktree_files_with_status(
+    repo: &gix::Repository,
+    (previous, baseline): (&[FileChange], Option<StatusSnapshotId>),
+    status: Option<gix::status::monitor::Refresh>,
+    roots: &LinkedRoots,
+) -> Result<(Vec<FileChange>, Option<StatusSnapshotId>)> {
+    let status = status.as_ref().filter(|refresh| {
+        let snapshot = refresh.snapshot();
+        snapshot.is_complete() && snapshot.matches_repository(repo).unwrap_or(false)
+    });
+    let from_snapshot = status.map(|refresh| refresh.snapshot().id());
+    let mut reusable = HashMap::new();
+    let changes = if let Some(refresh) = status {
+        let coverage = refresh.coverage();
+        // A missed refresh can change content without changing any status item.
+        let changes = if baseline.is_some()
+            && baseline == refresh.previous_id()
+            && !matches!(coverage.unstaged(), Some(gix::notify::Scope::All))
+        {
+            if !coverage.staged() && coverage.unstaged().is_none() && !refresh.changed() {
+                return Ok((previous.to_vec(), from_snapshot));
+            }
+            for file in previous {
+                let path = file.change.path.as_bstr();
+                if !coverage.covers_worktree_path(path) {
+                    reusable.insert(path, file);
+                }
+            }
+            refreshed_changes(repo, refresh, previous, &reusable)?
+        } else {
+            but_core::diff::worktree_changes_from_status(repo, refresh.snapshot().iter().flatten())?
+        };
+        without_linked(repo, changes, roots)
+    } else {
+        own_changes(repo, roots)?
+    };
     // Status leaves out files with unresolved index conflicts; they're changes too.
     let conflicted = conflicted_changes(repo, &changes.ignored_changes)?;
     let count = conflicted.len() + changes.changes.len() <= COUNT_LINES_UP_TO;
-    let counted: HashMap<&bstr::BStr, &FileChange> = (previous.iter())
-        .filter(|file| file.lines.is_some())
-        .map(|file| (file.change.path.as_bstr(), file))
-        .collect();
-    let lines = |change: &but_core::TreeChange, modified: Option<i64>, size: Option<u64>| {
-        let kept = counted.get(change.path.as_bstr()).filter(|old| {
-            (old.modified, old.size) == (modified, size)
-                && same_change(&old.change.status, &change.status)
-        });
-        if let Some(old) = kept {
-            return old.lines;
-        }
-        match change.unified_patch(repo, 0) {
-            Ok(Some(but_core::UnifiedPatch::Patch {
-                lines_added,
-                lines_removed,
-                ..
-            })) => Some((lines_added, lines_removed)),
-            _ => None,
-        }
-    };
+    // Cached diffs can outlive the view or miss a load, so keep the version on each file.
+    static NEXT_VERSION: AtomicU64 = AtomicU64::new(1);
+    let version = NEXT_VERSION.fetch_add(1, Ordering::Relaxed);
     let changes = changes.changes.into_iter().map(|change| (change, false));
     // Conflicted first, as a conflicted commit lists them: they're what needs doing.
-    Ok((conflicted.into_iter().map(|change| (change, true)))
+    let files = (conflicted.into_iter().map(|change| (change, true)))
         .chain(changes)
         .map(|(change, conflicted)| {
-            let (modified, size) = stamp(repo, change.path.as_bstr());
+            let path = change.path.as_bstr();
+            let kept = reusable.get(path).filter(|old| {
+                old.conflicted == conflicted && same_change(&old.change.status, &change.status)
+            });
+            let (modified, size) = kept
+                .map(|old| (old.modified, old.size))
+                .unwrap_or_else(|| stamp(repo, path));
+            let (lines, lines_counted) = if !count {
+                (None, false)
+            } else if let Some(old) = kept.filter(|old| old.lines_counted) {
+                (old.lines, true)
+            } else {
+                match change.unified_patch(repo, 0) {
+                    Ok(Some(but_core::UnifiedPatch::Patch {
+                        lines_added,
+                        lines_removed,
+                        ..
+                    })) => (Some((lines_added, lines_removed)), true),
+                    Ok(_) => (None, true),
+                    Err(_) => (None, false),
+                }
+            };
             FileChange {
                 modified,
                 size,
+                worktree_version: kept.map_or(version, |old| old.worktree_version),
                 conflicted,
-                lines: count.then(|| lines(&change, modified, size)).flatten(),
+                lines,
+                lines_counted,
                 ..file_change(change)
             }
         })
-        .collect())
+        .collect();
+    Ok((files, from_snapshot))
 }
 
-/// Whether `a` and `b` are the same kind of change from the same base to the same state, as
-/// far as status knows it: a worktree file's state isn't hashed, so its write time tells.
+/// Convert both halves of each affected path together. Even when a staged edit
+/// cancels its worktree edit, the absence of a row is reusable until either changes.
+fn refreshed_changes(
+    repo: &gix::Repository,
+    refresh: &gix::status::monitor::Refresh,
+    previous: &[FileChange],
+    reusable: &HashMap<&bstr::BStr, &FileChange>,
+) -> Result<but_core::WorktreeChanges> {
+    let mut paths: HashSet<_> = refresh
+        .changes()
+        .flat_map(gix::status::monitor::Change::locations)
+        .collect();
+    // A rename can be continued, reversed, or split across HEAD, index and
+    // worktree. Keep the entire chain together, including a recreated source.
+    for item in refresh.snapshot().iter().flatten() {
+        if let Some(from) = item.source_location() {
+            paths.extend([from, item.location()]);
+        }
+    }
+    // Conflicted rows use HEAD directly, which can move independently of the index.
+    paths.extend(
+        previous
+            .iter()
+            .filter(|file| file.conflicted)
+            .map(|file| file.change.path.as_bstr()),
+    );
+    let affected =
+        |path: &bstr::BStr| paths.contains(path) || refresh.coverage().covers_worktree_path(path);
+    let items = refresh
+        .snapshot()
+        .iter()
+        .flatten()
+        .filter(|item| affected(item.location()));
+    let mut changes = but_core::diff::worktree_changes_from_status(repo, items)?;
+    changes.changes.extend(
+        previous
+            .iter()
+            .filter(|file| {
+                let path = file.change.path.as_bstr();
+                reusable.contains_key(path) && !paths.contains(path)
+            })
+            .map(|file| file.change.clone()),
+    );
+    changes.changes.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(changes)
+}
+
+/// Whether the merged HEAD-to-worktree change still has the same base and destination.
 fn same_change(a: &but_core::TreeStatus, b: &but_core::TreeStatus) -> bool {
     let state = |s: but_core::ChangeState| (s.id, s.kind);
-    let before = |status: &but_core::TreeStatus| {
-        (status.previous_state_and_path()).map(|(s, path)| (state(s), path.map(ToOwned::to_owned)))
-    };
-    a.kind() == b.kind() && before(a) == before(b) && a.state().map(state) == b.state().map(state)
+    a.kind() == b.kind()
+        && a.previous_state_and_path()
+            .map(|(s, path)| (state(s), path))
+            == b.previous_state_and_path()
+                .map(|(s, path)| (state(s), path))
+        && a.state().map(state) == b.state().map(state)
 }
 
 /// When the file at `path` in `repo`'s checkout was last written and its size, as
@@ -1730,5 +1905,479 @@ history: [agent2, agent1~2]
             git(path, &["update-ref", "refs/remotes/origin/main", "agent"]);
             assert_eq!(titles(), ["two", "one"], "fast-forwarded onto");
         })
+    }
+}
+
+#[cfg(test)]
+mod status_snapshot_tests {
+    use super::*;
+    use crate::backend::ops::tests::{git, repo_with};
+
+    fn snapshot(
+        repo: &gix::Repository,
+        monitor: &mut gix::status::WorktreeStatusHandle,
+    ) -> gix::status::monitor::Refresh {
+        monitor
+            .refresh(repo, || false)
+            .expect("refresh publishes a snapshot")
+    }
+
+    #[test]
+    fn a_scoped_refresh_keeps_cancelled_edits_until_their_path_is_rechecked() {
+        let dir = repo_with("one\n");
+        let path = dir.path().join("file");
+        std::fs::write(&path, "staged\n").unwrap();
+        git(dir.path(), &["add", "file"]);
+        std::fs::write(&path, "one\n").unwrap();
+        let repo = gix::open_opts(dir.path(), gix::open::Options::isolated()).unwrap();
+        let project = repo.monitor(Default::default()).unwrap();
+        let mut handle = project
+            .worktree_status(
+                &repo,
+                but_core::diff::status_monitor_options(&repo).unwrap(),
+            )
+            .unwrap();
+        let initial = snapshot(&repo, &mut handle);
+        assert_eq!(initial.snapshot().len(), 2);
+        let (first, first_id) =
+            worktree_files_with_status(&repo, (&[], None), Some(initial), &LinkedRoots::new())
+                .unwrap();
+        assert!(
+            first_id.is_some() && first.is_empty(),
+            "even an empty list has a baseline"
+        );
+
+        std::fs::write(dir.path().join("other"), "new\n").unwrap();
+        handle.invalidate_changes(&gix::notify::Changes::worktree_paths(["other"]));
+        let scoped = snapshot(&repo, &mut handle);
+        assert!(
+            !scoped
+                .coverage()
+                .covers_worktree_path(bstr::BStr::new("file"))
+        );
+        // Hashing the staged pair again would pick up this later edit prematurely.
+        std::fs::write(&path, "later\n").unwrap();
+        let (second, second_id) = worktree_files_with_status(
+            &repo,
+            (&first, first_id),
+            Some(scoped),
+            &LinkedRoots::new(),
+        )
+        .unwrap();
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].path, "other");
+
+        handle.invalidate_changes(&gix::notify::Changes::worktree_paths(["file"]));
+        let next = snapshot(&repo, &mut handle);
+        assert!(!next.changed());
+        let (third, third_id) = worktree_files_with_status(
+            &repo,
+            (&second, second_id),
+            Some(next),
+            &LinkedRoots::new(),
+        )
+        .unwrap();
+        assert_eq!(third.len(), 2);
+        assert_eq!(third[0].path, "file");
+        assert_eq!(third[0].lines, Some((1, 1)));
+        assert_eq!(third[1].worktree_version, second[0].worktree_version);
+
+        // Committing the index changes the diff base without writing the worktree.
+        git(dir.path(), &["commit", "-qm", "take staged change"]);
+        handle.invalidate_changes(&gix::notify::Changes {
+            references: true,
+            index: true,
+            ..Default::default()
+        });
+        let committed = snapshot(&repo, &mut handle);
+        assert!(committed.coverage().staged());
+        assert!(committed.coverage().unstaged().is_none());
+        let (fourth, _) = worktree_files_with_status(
+            &repo,
+            (&third, third_id),
+            Some(committed),
+            &LinkedRoots::new(),
+        )
+        .unwrap();
+        assert_ne!(fourth[0].base(), third[0].base());
+        assert_ne!(fourth[0].worktree_version, third[0].worktree_version);
+        assert_eq!(fourth[1].worktree_version, third[1].worktree_version);
+    }
+
+    #[test]
+    fn pairing_a_deletion_keeps_unrelated_tracked_edits_cached() {
+        let dir = repo_with("original\n");
+        let root = dir.path();
+        for name in ["a", "b"] {
+            std::fs::write(root.join(name), "tracked\n").unwrap();
+        }
+        git(root, &["add", "a", "b"]);
+        git(root, &["commit", "-qm", "track unrelated files"]);
+        for name in ["a", "b"] {
+            std::fs::write(root.join(name), "modified contents\n").unwrap();
+        }
+        std::fs::remove_file(root.join("file")).unwrap();
+        let repo = gix::open_opts(root, gix::open::Options::isolated()).unwrap();
+        let project = repo.monitor(Default::default()).unwrap();
+        let mut handle = project
+            .worktree_status(
+                &repo,
+                but_core::diff::status_monitor_options(&repo).unwrap(),
+            )
+            .unwrap();
+        let roots = LinkedRoots::new();
+        let (first, first_id) = worktree_files_with_status(
+            &repo,
+            (&[], None),
+            Some(snapshot(&repo, &mut handle)),
+            &roots,
+        )
+        .unwrap();
+        assert_eq!(first.len(), 3, "two tracked edits and a deletion");
+        assert_eq!(first[2].path, "file", "the source is still unpaired");
+
+        std::fs::write(root.join("renamed"), "original\n").unwrap();
+        handle.invalidate_changes(&gix::notify::Changes::worktree_paths(["renamed"]));
+        let refresh = snapshot(&repo, &mut handle);
+        let (second, _) =
+            worktree_files_with_status(&repo, (&first, first_id), Some(refresh), &roots).unwrap();
+        assert_eq!(second.len(), 3, "the destination replaces the deletion");
+        assert_eq!(
+            second[2].previous_path.as_deref(),
+            Some("file"),
+            "the late destination pairs with the retained source"
+        );
+        for (before, after) in first.iter().zip(&second).take(2) {
+            assert_eq!(after.path, before.path, "the tracked edit remains");
+            assert_eq!(
+                after.worktree_version, before.worktree_version,
+                "rename detection needn't reread {}",
+                after.path
+            );
+        }
+    }
+
+    #[test]
+    fn scoped_changes_at_a_staged_rename_source_reconsider_both_paths() {
+        let dir = repo_with("one\n");
+        git(dir.path(), &["mv", "file", "renamed"]);
+        let repo = gix::open_opts(dir.path(), gix::open::Options::isolated()).unwrap();
+        let project = repo.monitor(Default::default()).unwrap();
+        let mut handle = project
+            .worktree_status(
+                &repo,
+                but_core::diff::status_monitor_options(&repo).unwrap(),
+            )
+            .unwrap();
+        let (mut files, mut baseline) = worktree_files_with_status(
+            &repo,
+            (&[], None),
+            Some(snapshot(&repo, &mut handle)),
+            &LinkedRoots::new(),
+        )
+        .unwrap();
+        assert_eq!(files[0].previous_path.as_deref(), Some("file"));
+        for recreated in [true, false] {
+            if recreated {
+                std::fs::write(dir.path().join("file"), "recreated\n").unwrap();
+            } else {
+                std::fs::remove_file(dir.path().join("file")).unwrap();
+            }
+            handle.invalidate_changes(&gix::notify::Changes::worktree_paths(["file"]));
+            let refresh = snapshot(&repo, &mut handle);
+            (files, baseline) = worktree_files_with_status(
+                &repo,
+                (&files, baseline),
+                Some(refresh),
+                &LinkedRoots::new(),
+            )
+            .unwrap();
+            let direct = worktree_files(&repo, &LinkedRoots::new()).unwrap();
+            assert_eq!(files.len(), direct.len());
+            for (actual, expected) in files.iter().zip(&direct) {
+                assert_eq!(actual.path, expected.path);
+                assert!(same_change(&actual.change.status, &expected.change.status));
+                assert_eq!(actual.lines, expected.lines);
+            }
+        }
+    }
+
+    #[test]
+    fn a_cache_hit_after_a_skipped_modified_to_modified_refresh_rebuilds_stale_rows() {
+        let dir = repo_with("one\n");
+        let path = dir.path().join("file");
+        std::fs::write(&path, "first edit\n").unwrap();
+        let repo = gix::open_opts(dir.path(), gix::open::Options::isolated()).unwrap();
+        let project = repo.monitor(Default::default()).unwrap();
+        let mut handle = project
+            .worktree_status(
+                &repo,
+                but_core::diff::status_monitor_options(&repo).unwrap(),
+            )
+            .unwrap();
+        let roots = LinkedRoots::new();
+        let initial = snapshot(&repo, &mut handle);
+        let (first, first_id) =
+            worktree_files_with_status(&repo, (&[], None), Some(initial), &roots).unwrap();
+        assert_eq!(first[0].lines, Some((1, 1)), "one line replaced initially");
+
+        std::fs::write(&path, "second\nedit\n").unwrap();
+        handle.invalidate_changes(&gix::notify::Changes::worktree_paths(["file"]));
+        let skipped = snapshot(&repo, &mut handle);
+        assert!(!skipped.changed(), "the file remains modified");
+        assert_eq!(
+            skipped.previous_id(),
+            first_id,
+            "only this refresh covers the edit"
+        );
+        let hit = snapshot(&repo, &mut handle);
+        assert!(
+            hit.coverage().unstaged().is_none(),
+            "the next request is a cache hit"
+        );
+        assert_ne!(
+            hit.previous_id(),
+            first_id,
+            "the displayed rows missed the edit"
+        );
+        let (current, current_id) =
+            worktree_files_with_status(&repo, (&first, first_id), Some(hit), &roots).unwrap();
+        assert_eq!(
+            current[0].lines,
+            Some((2, 1)),
+            "the skipped edit must be recounted"
+        );
+        assert_ne!(
+            current[0].worktree_version, first[0].worktree_version,
+            "the stale patch must not be reused"
+        );
+        assert_eq!(
+            current_id,
+            Some(skipped.snapshot().id()),
+            "the rebuilt rows are now current"
+        );
+    }
+
+    #[test]
+    fn status_snapshot_coverage_refreshes_same_stamp_line_counts() {
+        let dir = repo_with("one\n");
+        let path = dir.path().join("file");
+        let repo = gix::open_opts(dir.path(), gix::open::Options::isolated()).unwrap();
+        let project = repo.monitor(Default::default()).unwrap();
+        let mut monitor = project
+            .worktree_status(
+                &repo,
+                but_core::diff::status_monitor_options(&repo).unwrap(),
+            )
+            .unwrap();
+        std::fs::write(&path, "two\n").unwrap();
+        // Give both edits a stamp distinct from the index entry, even on coarse clocks.
+        let modified = std::time::UNIX_EPOCH + std::time::Duration::from_hours(262_968);
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        let times = std::fs::FileTimes::new().set_modified(modified);
+        file.set_times(times).unwrap();
+        let (first, first_id) = worktree_files_with_status(
+            &repo,
+            (&[], None),
+            Some(snapshot(&repo, &mut monitor)),
+            &LinkedRoots::new(),
+        )
+        .unwrap();
+        assert_eq!(first[0].lines, Some((1, 1)));
+        std::fs::write(&path, "a\nb\n").unwrap();
+        file.set_times(times).unwrap();
+        monitor.invalidate();
+        let second_snapshot = snapshot(&repo, &mut monitor);
+        assert!(
+            !second_snapshot.changed(),
+            "the same modified status still refreshes content"
+        );
+        let (second, _) = worktree_files_with_status(
+            &repo,
+            (&first, first_id),
+            Some(second_snapshot),
+            &LinkedRoots::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            (first[0].modified, first[0].size),
+            (second[0].modified, second[0].size)
+        );
+        assert_eq!(second[0].lines, Some((2, 1)));
+    }
+
+    #[test]
+    fn status_snapshot_with_old_head_falls_back_to_current_status() {
+        let dir = repo_with("one\n");
+        let repo = gix::open_opts(dir.path(), gix::open::Options::isolated()).unwrap();
+        let project = repo.monitor(Default::default()).unwrap();
+        let mut monitor = project
+            .worktree_status(
+                &repo,
+                but_core::diff::status_monitor_options(&repo).unwrap(),
+            )
+            .unwrap();
+        std::fs::write(dir.path().join("file"), "two\n").unwrap();
+        let old = snapshot(&repo, &mut monitor);
+        assert!(!old.snapshot().is_empty());
+        git(dir.path(), &["add", "file"]);
+        git(dir.path(), &["commit", "-qm", "second"]);
+        let repo = gix::open_opts(dir.path(), gix::open::Options::isolated()).unwrap();
+        let (files, baseline) =
+            worktree_files_with_status(&repo, (&[], None), Some(old), &LinkedRoots::new()).unwrap();
+        assert!(files.is_empty(), "the edit is now committed");
+        assert!(baseline.is_none(), "an old HEAD requires a direct read");
+    }
+
+    #[test]
+    fn status_snapshot_is_bound_to_its_checkout_even_with_the_same_head() {
+        let dir = repo_with("one\n");
+        let outside = tempfile::tempdir().unwrap();
+        let linked_path = outside.path().join("linked");
+        git(
+            dir.path(),
+            &["worktree", "add", "--detach", linked_path.to_str().unwrap()],
+        );
+        let main = gix::open_opts(dir.path(), gix::open::Options::isolated()).unwrap();
+        let linked = gix::open_opts(&linked_path, gix::open::Options::isolated()).unwrap();
+        std::fs::write(dir.path().join("main-only"), "main").unwrap();
+        std::fs::write(linked_path.join("linked-only"), "linked").unwrap();
+        let project = main.monitor(Default::default()).unwrap();
+        let mut monitor = project
+            .worktree_status(
+                &main,
+                but_core::diff::status_monitor_options(&main).unwrap(),
+            )
+            .unwrap();
+        let _initial = snapshot(&main, &mut monitor);
+        let wrong = snapshot(&main, &mut monitor);
+        assert_eq!(
+            wrong.snapshot().head_id(),
+            linked.head_id().ok().map(|id| id.detach()),
+            "both checkouts share a HEAD, so validation must also check the Git directory"
+        );
+        assert!(wrong.coverage().unstaged().is_none());
+        let previous = worktree_files(&linked, &LinkedRoots::new()).unwrap();
+        let file = linked_path.join("linked-only");
+        let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
+        std::fs::write(&file, "a\nb\nc\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+        let (files, baseline) = worktree_files_with_status(
+            &linked,
+            (&previous, wrong.previous_id()),
+            Some(wrong),
+            &LinkedRoots::new(),
+        )
+        .unwrap();
+        assert!(
+            baseline.is_none(),
+            "the snapshot belongs to another checkout"
+        );
+        assert_eq!(
+            files
+                .iter()
+                .map(|file| file.change.path.as_bstr())
+                .collect::<Vec<_>>(),
+            [bstr::BStr::new("linked-only")]
+        );
+        assert_eq!(
+            files[0].lines,
+            Some((3, 0)),
+            "rejected snapshots cannot authorize stale content caches"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn incomplete_status_snapshot_falls_back_to_current_status() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = repo_with("one\n");
+        let repo = gix::open_opts(dir.path(), gix::open::Options::isolated()).unwrap();
+        let project = repo.monitor(Default::default()).unwrap();
+        let mut monitor = project
+            .worktree_status(
+                &repo,
+                but_core::diff::status_monitor_options(&repo).unwrap(),
+            )
+            .unwrap();
+        let path = dir.path().join("file");
+        std::fs::write(&path, "two\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH))
+            .unwrap();
+        let permissions = std::fs::metadata(&path).unwrap().permissions();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&path).is_ok() {
+            return; // Privileged users can read mode-000 files.
+        }
+        let incomplete = snapshot(&repo, &mut monitor);
+        std::fs::set_permissions(&path, permissions).unwrap();
+        assert!(!incomplete.snapshot().is_complete());
+
+        let (files, baseline) =
+            worktree_files_with_status(&repo, (&[], None), Some(incomplete), &LinkedRoots::new())
+                .unwrap();
+        assert!(
+            baseline.is_none(),
+            "an incomplete snapshot requires a direct read"
+        );
+        assert!(matches!(&files[..], [file] if file.change.path == "file"));
+    }
+
+    #[test]
+    fn stopped_monitor_falls_back_without_reusing_content_cache() {
+        let dir = repo_with("one\n");
+        let repo = gix::open_opts(dir.path(), gix::open::Options::isolated()).unwrap();
+        let path = dir.path().join("file");
+        std::fs::write(&path, "two\n").unwrap();
+        let first = worktree_files(&repo, &LinkedRoots::new()).unwrap();
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::fs::write(&path, "a\nb\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+        let (sender, status) = tokio::sync::oneshot::channel();
+        drop(sender);
+        let (second, baseline) =
+            worktree_files_requested(&repo, (&first, None), Some(status), &LinkedRoots::new())
+                .unwrap();
+        assert!(
+            baseline.is_none(),
+            "a direct read cannot provide a snapshot baseline"
+        );
+        assert_eq!(
+            (first[0].modified, first[0].size),
+            (second[0].modified, second[0].size)
+        );
+        assert_eq!(second[0].lines, Some((2, 1)));
+    }
+
+    #[test]
+    fn failed_refresh_does_not_start_a_second_scan() {
+        let dir = repo_with("one\n");
+        let repo = gix::open_opts(dir.path(), gix::open::Options::isolated()).unwrap();
+        let (sender, status) = tokio::sync::oneshot::channel();
+        sender
+            .send(Err(anyhow::anyhow!("injected status failure")))
+            .unwrap();
+        let err = worktree_files_requested(&repo, (&[], None), Some(status), &LinkedRoots::new())
+            .expect_err("even when a direct scan would succeed, the monitor owns retries");
+        assert_eq!(
+            err.to_string(),
+            "injected status failure",
+            "preserve the monitor error"
+        );
     }
 }

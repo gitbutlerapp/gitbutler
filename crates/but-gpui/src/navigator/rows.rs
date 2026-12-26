@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{App, SharedString};
 
@@ -57,9 +56,6 @@ pub(super) fn card_ends(rows: &[Row], ix: usize) -> (bool, bool) {
 
 /// How far below the top of its card the middle of a project's heading is.
 pub(super) const HEADING_MIDDLE: f32 = CARD_EDGE + HEADING_HEIGHT / 2.;
-
-/// How recently a project was last active for "Active in the last 7 days" to keep it.
-const ACTIVE_WITHIN: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// Rows in display order. Only [`Row::Item`] can be selected.
 #[derive(Clone, PartialEq)]
@@ -722,7 +718,9 @@ impl Navigator {
         let mut listed: Vec<(&ProjectEntry, Option<i64>)> = (others.iter())
             .map(|entry| (*entry, last_active(entry)))
             .filter(|(entry, at)| {
-                !prefs.active_projects_only || at.is_some_and(active_lately) || selected(entry)
+                !prefs.active_projects_only
+                    || at.is_some_and(ProjectEntry::active_lately)
+                    || selected(entry)
             })
             .collect();
         // Stable, so projects active at the same moment stay by name.
@@ -1395,10 +1393,6 @@ pub(super) fn last_active(entry: &ProjectEntry) -> Option<i64> {
     entry.project.last_active.max(loaded)
 }
 
-fn active_lately(at: i64) -> bool {
-    crate::ui::now() - at <= ACTIVE_WITHIN.as_secs() as i64
-}
-
 /// Whether the selection's in one of project `id`'s `inactive` worktrees.
 pub(super) fn in_inactive(store: &Store, id: &ProjectId, inactive: &[&Worktree]) -> bool {
     (store.selection.as_ref())
@@ -1691,6 +1685,7 @@ mod active_first_tests {
             path: name.into(),
             branch: None,
             uncommitted: Vec::new(),
+            from_snapshot: None,
             git_operation: None,
             tree: None,
             updated_at,

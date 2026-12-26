@@ -1551,16 +1551,12 @@ fn restore_snapshot_tree(
         None => {}
     }
 
-    but_meta::legacy_storage::write_virtual_branches(
-        &ctx.project_data_dir(),
+    but_meta::legacy_storage::write_workspace_snapshot(
+        &ctx.project_data_dir,
+        &mut *ctx.db.get_cache_mut()?,
         &restored_virtual_branches,
+        restored_branch_order.as_ref(),
     )?;
-    if let Some(branch_order) = restored_branch_order {
-        ctx.db
-            .get_cache_mut()?
-            .branch_order_mut()?
-            .replace_snapshot(&branch_order)?;
-    }
 
     // Now that legacy metadata has been restored, update references to reflect the restored heads.
     for stack in legacy_virtual_branches::in_workspace_stacks(&restored_virtual_branches) {

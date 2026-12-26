@@ -43,9 +43,9 @@ pub(crate) mod state {
                             "headSha": head_sha,
                         }),
                     },
-                    Change::WorkspaceActivity { project_id } => ChangeForFrontend {
+                    Change::WorkspaceActivity { project_id, forge } => ChangeForFrontend {
                         name: format!("project://{project_id}/workspace-activity"),
-                        payload: serde_json::json!({}),
+                        payload: serde_json::json!({ "forge": forge }),
                     },
                     Change::WorktreeChanges {
                         project_id,
@@ -93,7 +93,7 @@ pub(crate) mod state {
         /// The id of the project displayed by the window.
         project_id: ProjectHandleOrLegacyProjectId,
         /// The watcher of the currently active project.
-        watcher: gitbutler_watcher::WatcherHandle,
+        _watcher: gitbutler_watcher::WatcherHandle,
         /// An active lock to signal that the entire project is locked for the Window this state belongs to.
         /// Let's make it optional while it's only in our own way, while aiming for making that reasonably well working.
         exclusive_access: Option<but_core::sync::LockFile>,
@@ -164,17 +164,10 @@ pub(crate) mod state {
             }
             let exclusive_access = ctx.try_exclusive_access().ok();
             let handler = handler_from_app(&self.app_handle)?;
-            let worktree_dir = ctx.workdir_or_fail()?;
-            let watch_mode = gitbutler_watcher::WatchMode::from_env_or_settings(
-                &app_settings.get()?.feature_flags.watch_mode,
-                |key| std::env::var(key).ok(),
-            );
             let watcher = gitbutler_watcher::watch_in_background(
                 handler,
-                worktree_dir,
                 ctx.legacy_project.id.clone(),
                 app_settings.clone(),
-                watch_mode,
             )?;
 
             let has_exclusive_access = exclusive_access.is_some();
@@ -182,7 +175,7 @@ pub(crate) mod state {
                 window.to_owned(),
                 State {
                     project_id: ctx.legacy_project.id.clone(),
-                    watcher,
+                    _watcher: watcher,
                     exclusive_access,
                 },
             );
@@ -192,17 +185,6 @@ pub(crate) mod state {
             } else {
                 ProjectAccessMode::Shared
             })
-        }
-
-        /// Flush file-monitor watcher events once the windows regains focus for it to respond instantly
-        /// instead of according to the tick-rate.
-        pub fn flush(&self, window: &WindowLabelRef) -> Result<()> {
-            let state_by_label = self.state.lock();
-            if let Some(state) = state_by_label.get(window) {
-                state.watcher.flush()?;
-            }
-
-            Ok(())
         }
 
         /// Remove the state associated with `window`, typically upon its destruction.

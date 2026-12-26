@@ -53,11 +53,7 @@ pub fn operating_mode_with_perm(ctx: &Context, perm: &RepoShared) -> Result<Head
     })
 }
 
-// The mode is derived from HEAD plus a metadata file the watcher cannot see,
-// so these commands declare their invalidation instead of relying on the
-// `gitHead` event alone; the event still covers transitions made outside
-// the app (e.g. `but resolve`).
-#[but_api(refreshes)]
+#[but_api]
 #[instrument(err(Debug))]
 pub fn enter_edit_mode(
     ctx: &mut but_ctx::Context,
@@ -73,7 +69,7 @@ pub fn enter_edit_mode(
     )
 }
 
-#[but_api(refreshes)]
+#[but_api]
 #[instrument(err(Debug))]
 pub fn abort_edit_and_return_to_workspace(ctx: &mut but_ctx::Context, force: bool) -> Result<()> {
     let mut guard = ctx.exclusive_worktree_access();
@@ -92,7 +88,7 @@ pub fn abort_edit_and_return_to_workspace_with_perm(
 }
 
 /// Save the edited worktree and return to the workspace through the shared edit-mode operation.
-#[but_api(refreshes)]
+#[but_api]
 #[instrument(err(Debug))]
 pub fn save_edit_and_return_to_workspace(ctx: &mut but_ctx::Context) -> Result<()> {
     let mut guard = ctx.exclusive_worktree_access();

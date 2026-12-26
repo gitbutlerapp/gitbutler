@@ -462,13 +462,6 @@ fn main() -> anyhow::Result<()> {
                         .state::<WindowState>()
                         .remove(window.label());
                 }
-                tauri::WindowEvent::Focused(focused) if *focused => {
-                    window
-                        .app_handle()
-                        .state::<WindowState>()
-                        .flush(window.label())
-                        .ok();
-                }
                 _ => {}
             });
 

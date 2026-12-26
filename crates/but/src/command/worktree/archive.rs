@@ -54,7 +54,7 @@ pub fn run(ctx: &Context, perm: &RepoShared, op: ArchivalOperation) -> Result<Ar
         op.archived,
         perm,
     )?;
-    but_project_handle::write_refresh_sentinel(&ctx.project_data_dir);
+
     Ok(ArchiveOutcome {
         name: op.worktree,
         archived: op.archived,

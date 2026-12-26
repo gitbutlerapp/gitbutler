@@ -72,6 +72,7 @@ members = [
     # 👉No documentation; some tests. Uses one legacy crate.
     "crates/but-gerrit", # 📄Interaction with Gerrit
     # 👉Might be exemplary if it was fully documented.
+    "crates/but-filemonitor", # 📄Live Git repository notifications for the UI clients.
     "crates/but-secret", # 📄Retrieve and store secrets in the platform keychain.
     # 👉Might be exemplary if it was fully documented.
     "crates/but-settings", # 📄Store and retrieve layered application settings, react to changes in realtime.
@@ -130,6 +131,8 @@ members = [
     # Crates that are from the first version of GitButler, using old data structures.
     # To be removed and ported.
     "crates/gitbutler-*",
+    # The external test-debouncer lane still runs from this directory.
+    "crates/gitbutler-filemonitor/vendor/debouncer",
 ]
 resolver = "2"
 
@@ -143,6 +146,7 @@ rust-version = "1.95"
 but-debug = { path = "crates/but-debug" }
 but = { path = "crates/but" }
 but-debugging = { path = "crates/but-debugging" }
+but-filemonitor = { path = "crates/but-filemonitor" }
 but-testsupport = { path = "crates/but-testsupport" }
 but-rebase = { path = "crates/but-rebase" }
 but-evo = { path = "crates/but-evo" }
@@ -192,7 +196,6 @@ gpui = { git = "https://github.com/zed-industries/zed", rev = "28d0a3547f16b9609
 
 gitbutler-git = { path = "crates/gitbutler-git" }
 gitbutler-watcher = { path = "crates/gitbutler-watcher" }
-gitbutler-filemonitor = { path = "crates/gitbutler-filemonitor" }
 gitbutler-branch-actions = { path = "crates/gitbutler-branch-actions" }
 gitbutler-oplog = { path = "crates/gitbutler-oplog" }
 gitbutler-repo = { path = "crates/gitbutler-repo" }
@@ -327,9 +330,9 @@ sapling-renderdag = "0.1.0"
 
 [patch.crates-io]
 # Keep the Gitoxide crates on one revision until the next release.
-gix = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "ca495a31e0f6bfbe76c3c31666058513c972d248" }
-gix-imara-diff = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "ca495a31e0f6bfbe76c3c31666058513c972d248" }
-gix-testtools = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "ca495a31e0f6bfbe76c3c31666058513c972d248" }
+gix = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "ff7613fe7af85a2a311e29c888f626cb9114fdee" }
+gix-imara-diff = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "ff7613fe7af85a2a311e29c888f626cb9114fdee" }
+gix-testtools = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "ff7613fe7af85a2a311e29c888f626cb9114fdee" }
 git2 = { git = "https://github.com/gitbutlerapp/git2-rs", rev = "a87a7bb3f6843504339fe7434ee0732a3e968f3e" }
 # GPUI's Linux event loop, as Zed patches it: each turn runs queued tasks for about 10ms, then
 # lets input and frames through, rather than run them all. Only GPUI uses it.

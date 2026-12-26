@@ -116,6 +116,24 @@ impl WorktreeMetaHandleMut<'_> {
         Ok(())
     }
 
+    /// Return whether the effective archive state changed. A missing row is already active,
+    /// so only archiving needs an insert. Each statement checks and changes the state atomically.
+    pub fn set_archived(&mut self, name: &[u8], archived: bool) -> rusqlite::Result<bool> {
+        let changed = if archived {
+            self.conn.execute(
+                "INSERT INTO worktree_meta (name, archived) VALUES (?1, TRUE)
+                 ON CONFLICT(name) DO UPDATE SET archived = TRUE WHERE NOT archived",
+                [name],
+            )?
+        } else {
+            self.conn.execute(
+                "UPDATE worktree_meta SET archived = FALSE WHERE name = ?1 AND archived",
+                [name],
+            )?
+        };
+        Ok(changed != 0)
+    }
+
     /// Forget the linked worktree named `name`, so a worktree created under that
     /// name later starts out active. No-op for an unknown name.
     pub fn delete(&mut self, name: &[u8]) -> rusqlite::Result<()> {

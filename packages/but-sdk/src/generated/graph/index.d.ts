@@ -945,14 +945,6 @@ export type ExtraCsp = {
 };
 
 export type FeatureFlags = {
-  /**
-   * Control how the filesystem watch should be established.
-   * Possible values: "auto", "legacy", "modern".
-   * "auto" automatically picks based on platform heuristics (default).
-   * "legacy" uses recursive watching.
-   * "modern" uses ignore-aware non-recursive watching.
-   */
-  watchMode: string;
   /** Experimental. */
   writeCommitEvolution: boolean;
   /** Show the experimental file browser in the TUI. */
