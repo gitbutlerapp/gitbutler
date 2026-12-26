@@ -1158,27 +1158,32 @@ fn pushing_the_target_branch_never_replaces_commits_it_never_had() {
     );
 }
 
+/// Git makes `origin/main` the upstream of a branch or worktree started from it.
 #[test]
-fn pushing_a_branch_that_tracks_the_target_never_replaces_commits_it_never_had() {
+fn a_branch_made_from_the_target_upstream_goes_to_its_own_remote_branch() {
     let env = clone_of_empty_repo_with_commit();
     env.but("push").assert().success();
-    env.invoke_git("switch -q -c work --track origin/main");
+    add_worktree_with_commit(&env, "wt", "origin/main");
+    env.invoke_git("switch -q -c plain origin/main");
     env.invoke_git("commit -q --allow-empty -m second");
-    env.but("push work").assert().success();
-    env.invoke_git("commit -q --amend --allow-empty -m amended");
-    env.but("push work").assert().success();
 
-    push_theirs(&env);
-    env.invoke_git("commit -q --amend --allow-empty -m again");
-    for fetched in [false, true] {
-        if fetched {
-            env.invoke_git("fetch -q");
-        }
-        env.but("push work")
+    for branch in ["plain", "wt"] {
+        env.but(format!("push {branch} --dry-run"))
             .assert()
-            .failure()
-            .stderr_eq(target_push_refusal("work"));
+            .success()
+            .stdout_eq(format!("...\n[..]Would push to: origin/{branch}\n...\n"));
+        env.but(format!("push {branch}")).assert().success();
+        assert_eq!(
+            env.invoke_git(&format!("rev-parse --abbrev-ref {branch}@{{upstream}}")),
+            "origin/main",
+            "the upstream stays, so `git pull` still gets what is new on main"
+        );
     }
+    assert_eq!(
+        env.invoke_git("ls-remote --heads origin"),
+        env.invoke_git("for-each-ref refs/heads --format=%(objectname)%09%(refname)"),
+        "each branch is on the remote under its own name, and main didn't move"
+    );
 }
 
 #[test]

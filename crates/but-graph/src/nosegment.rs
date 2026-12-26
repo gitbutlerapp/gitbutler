@@ -1705,10 +1705,13 @@ impl WorkspaceGraph {
         let configured_remote_tracking_branches =
             crate::init::remotes::configured_remote_tracking_branches(overlay_repo)?;
         for (segment_index, full_name) in local_branches {
+            let is_target = (project_meta.target_ref.as_ref())
+                .is_some_and(|target| target.as_local_full_name_ref() == full_name.as_ref());
             if let Some(remote_tracking_branch_name) =
                 crate::init::remotes::lookup_remote_tracking_branch_or_deduce_it(
                     overlay_repo,
                     full_name.as_ref(),
+                    target_upstream_ref.as_ref().filter(|_| !is_target),
                     &symbolic_remote_names,
                     &configured_remote_tracking_branches,
                 )?

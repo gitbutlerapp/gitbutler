@@ -98,9 +98,12 @@ fn compare_with_upstream(
     branch_ref: &FullName,
 ) -> anyhow::Result<(FullName, Relation)> {
     let repo = ctx.repo.get()?;
-    let upstream_ref =
-        but_core::branch::resolve_tracking_branch_ref_name(branch_ref.as_ref(), &repo)?
-            .into_owned();
+    let upstream_ref = but_core::branch::resolve_tracking_branch_ref_name(
+        branch_ref.as_ref(),
+        &repo,
+        &ctx.project_meta()?,
+    )?
+    .into_owned();
     let upstream_tip = repo.find_reference(upstream_ref.as_ref())?.peel_to_id()?;
     let tip = repo.find_reference(branch_ref.as_ref())?.peel_to_id()?;
     let relation = if tip == upstream_tip {

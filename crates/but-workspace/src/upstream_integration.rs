@@ -1162,7 +1162,9 @@ fn empty_local_reference_remote_tip_integrated<'ws, 'meta, M: RefMetadata>(
         return Ok(false);
     }
 
-    let Ok(remote_ref_name) = resolve_tracking_branch_ref_name(ref_name, editor.repo()) else {
+    let Ok(remote_ref_name) =
+        resolve_tracking_branch_ref_name(ref_name, editor.repo(), editor.project_meta())
+    else {
         return Ok(false);
     };
     if *remote_ref_name == *target_ref_name {

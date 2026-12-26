@@ -322,14 +322,8 @@ fn handle_dry_run(ctx: &mut Context, args: &Command, out: &mut OutputChannel) ->
     for (branch_name, unpushed_count, stack_name) in &branches_to_show {
         for stack_entry in &lanes {
             if let Some(branch_detail) = stack_entry.branch(branch_name) {
-                let remote_ref = match repo
-                    .branch_remote_tracking_ref_name(
-                        branch_detail.reference.as_ref(),
-                        gix::remote::Direction::Fetch,
-                    )
-                    .transpose()?
-                {
-                    Some(remote_ref) => remote_ref,
+                let remote_ref = match &branch_detail.remote_tracking_ref_name {
+                    Some(remote_ref) => remote_ref.clone(),
                     None => dry_run_remote_ref(&branch_detail.name, &fallback_remote)?,
                 };
                 let (remote, _) =

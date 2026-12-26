@@ -876,6 +876,36 @@ Error: Branch 'refs/heads/A' has no tracking branch
 "#]]);
 }
 
+/// Git makes `origin/main` the upstream of a branch started from it.
+#[test]
+fn a_branch_made_from_the_target_upstream_updates_from_its_own_remote_branch() {
+    let env = crate::command::push::clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    env.invoke_git("switch -q -c work origin/main");
+    env.invoke_git("commit -q --allow-empty -m mine");
+    let update_after_commit_on = |remote_branch: &str| {
+        env.invoke_bash(format!(
+            r#"cd "$(git config remote.origin.url)"
+            commit=$(git commit-tree -m "on {remote_branch}" -p {remote_branch} {remote_branch}^{{tree}})
+            git update-ref refs/heads/{remote_branch} "$commit""#
+        ));
+        env.invoke_git("fetch -q");
+        env.but("branch update work").assert().success();
+        env.invoke_git("log --format=%s work")
+    };
+
+    assert_eq!(
+        update_after_commit_on("main"),
+        "mine\non main\nfirst",
+        "without a remote branch, it updates from where it started"
+    );
+    env.invoke_git("push -q origin work");
+    assert_eq!(
+        update_after_commit_on("work"),
+        "on work\nmine\non main\nfirst"
+    );
+}
+
 #[test]
 fn integrate_without_new_remote_commits_reports_up_to_date_and_changes_nothing() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("status-pushed");
