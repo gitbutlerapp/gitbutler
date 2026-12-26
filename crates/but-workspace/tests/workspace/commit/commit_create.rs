@@ -28,11 +28,11 @@ fn commit_below_what_it_builds_on(
     String,
     but_testsupport::gix_testtools::tempfile::TempDir,
 )> {
-    let (tmp, graph, repo, mut meta, _description, mut db) =
+    let (tmp, graph, repo, _description, mut db) =
         writable_scenario("amend-below-what-it-builds-on", |_| {})?;
     let second = repo.rev_parse_single("stack-1")?.detach();
     let mut ws = graph.into_workspace()?;
-    let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut ws, &repo, &mut db)?;
     let outcome = commit_create(
         editor,
         worktree_changes_as_specs(&repo)?,
@@ -51,11 +51,11 @@ fn commit_below_what_it_builds_on(
 
 #[test]
 fn commit_below_a_partly_conflicting_change_takes_the_hunks_that_merge() -> Result<()> {
-    let (_tmp, graph, repo, mut meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         writable_scenario("commit-below-a-partly-conflicting-change", |_| {})?;
     let second = repo.rev_parse_single("stack-1")?.detach();
     let mut ws = graph.into_workspace()?;
-    let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut ws, &repo, &mut db)?;
     let outcome = commit_create(
         editor,
         worktree_changes_as_specs(&repo)?,
@@ -358,7 +358,7 @@ fn symlink_targets_are_committed_with_forward_slashes() -> Result<()> {
 
 #[test]
 fn commit_above_commit() -> Result<()> {
-    let (_tmp, graph, repo, mut _meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         writable_scenario("reword-three-commits", |_| {})?;
     let two_id = repo.rev_parse_single("two")?.detach();
     std::fs::write(
@@ -368,7 +368,7 @@ fn commit_above_commit() -> Result<()> {
     )?;
 
     let mut ws = graph.into_workspace()?;
-    let editor = Editor::create(&mut ws, &mut _meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut ws, &repo, &mut db)?;
     let outcome = commit_create(
         editor,
         worktree_changes_as_specs(&repo)?,
@@ -406,7 +406,7 @@ fn commit_above_commit() -> Result<()> {
 
 #[test]
 fn commit_below_commit() -> Result<()> {
-    let (_tmp, graph, repo, mut _meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         writable_scenario("reword-three-commits", |_| {})?;
     let one_id = repo.rev_parse_single("one")?.detach();
     let two_id = repo.rev_parse_single("two")?.detach();
@@ -417,7 +417,7 @@ fn commit_below_commit() -> Result<()> {
     )?;
 
     let mut ws = graph.into_workspace()?;
-    let editor = Editor::create(&mut ws, &mut _meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut ws, &repo, &mut db)?;
     let outcome = commit_create(
         editor,
         worktree_changes_as_specs(&repo)?,
@@ -449,7 +449,7 @@ fn commit_below_commit() -> Result<()> {
 
 #[test]
 fn commit_above_reference() -> Result<()> {
-    let (_tmp, graph, repo, mut _meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         writable_scenario("reword-three-commits", |_| {})?;
     let two_id = repo.rev_parse_single("two")?.detach();
     let reference = repo.find_reference("two")?;
@@ -460,7 +460,7 @@ fn commit_above_reference() -> Result<()> {
     )?;
 
     let mut ws = graph.into_workspace()?;
-    let editor = Editor::create(&mut ws, &mut _meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut ws, &repo, &mut db)?;
     let outcome = commit_create(
         editor,
         worktree_changes_as_specs(&repo)?,
@@ -498,7 +498,7 @@ fn commit_above_reference() -> Result<()> {
 
 #[test]
 fn commit_below_merge_commit_uses_first_parent() -> Result<()> {
-    let (_tmp, graph, repo, mut _meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         writable_scenario("merge-with-two-branches-line-offset", |_| {})?;
     let merge_id = repo.rev_parse_single("HEAD")?.detach();
     let merge_commit = repo.find_commit(merge_id)?;
@@ -514,7 +514,7 @@ fn commit_below_merge_commit_uses_first_parent() -> Result<()> {
     )?;
 
     let mut ws = graph.into_workspace()?;
-    let editor = Editor::create(&mut ws, &mut _meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut ws, &repo, &mut db)?;
     let outcome = commit_create(
         editor,
         worktree_changes_as_specs(&repo)?,
@@ -546,11 +546,11 @@ fn commit_below_merge_commit_uses_first_parent() -> Result<()> {
 
 #[test]
 fn commit_all_rejected_is_noop() -> Result<()> {
-    let (_tmp, graph, repo, mut _meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         writable_scenario("reword-three-commits", |_| {})?;
     let two_id = repo.rev_parse_single("two")?.detach();
     let mut ws = graph.into_workspace()?;
-    let editor = Editor::create(&mut ws, &mut _meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut ws, &repo, &mut db)?;
 
     let outcome = commit_create(
         editor,

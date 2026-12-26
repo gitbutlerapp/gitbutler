@@ -34,7 +34,7 @@ members = [
     # 👉needs impl based on `but_core::snapshot`; shouldn't use `but-ctx`.
     "crates/but-oplog", # 📄A sketch of a modern `gitbutler-oplog`
     # 👉mostly powered by legacy, but will help to transition to `but-db` backing.
-    "crates/but-meta", # 📄An interface to support Git-entity metadata;
+    "crates/but-meta", # Remove once Taste Tester stops selecting this package.
     # 👉lacks tests
     "crates/but-hunk-assignment", # 📄Assign uncommitted changes to stacks/lanes.
     # 👉uses `but-ctx`.
@@ -157,7 +157,6 @@ but-hunk-dependency = { path = "crates/but-hunk-dependency" }
 but-db = { path = "crates/but-db" }
 but-path = { path = "crates/but-path" }
 but-graph = { path = "crates/but-graph" }
-but-meta = { path = "crates/but-meta" }
 but-api = { path = "crates/but-api" }
 but-api-macros = { path = "crates/but-api-macros" }
 but-gerrit = { path = "crates/but-gerrit" }

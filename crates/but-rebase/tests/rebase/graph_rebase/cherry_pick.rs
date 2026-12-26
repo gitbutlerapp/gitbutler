@@ -21,7 +21,7 @@ fn get_parents(id: &gix::Id) -> Result<Vec<gix::ObjectId>> {
 
 #[test]
 fn basic_cherry_pick_clean() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick")?;
 
     let target = repo.rev_parse_single("single-clean-commit")?.detach();
     let onto = repo.rev_parse_single("single-target")?.detach();
@@ -75,7 +75,7 @@ Commit {
 // Basic cherry pick - conflicting
 #[test]
 fn basic_cherry_pick_cp_conflicts() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick")?;
 
     let target = repo.rev_parse_single("single-conflicting-commit")?.detach();
     let onto = repo.rev_parse_single("single-target")?.detach();
@@ -138,7 +138,7 @@ Commit {
 // Basic cherry pick - identity
 #[test]
 fn basic_cherry_pick_identity() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick")?;
 
     let target = repo.rev_parse_single("single-conflicting-commit")?;
     let parents = get_parents(&target)?;
@@ -168,7 +168,7 @@ Identity {
 // single parent to multiple parents - clean... this one is SFW
 #[test]
 fn single_parent_to_multiple_parents_clean() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick")?;
 
     let target = repo.rev_parse_single("single-clean-commit")?.detach();
     let onto = repo.rev_parse_single("single-target")?.detach();
@@ -225,7 +225,7 @@ Commit {
 // single parent to multiple parents - cp conflicts
 #[test]
 fn single_parent_to_multiple_parents_cp_conflicts() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick")?;
 
     let target = repo.rev_parse_single("single-conflicting-commit")?.detach();
     let onto = repo.rev_parse_single("single-target")?.detach();
@@ -293,7 +293,7 @@ Commit {
 // single parent to multiple parents - parents conflict
 #[test]
 fn single_parent_to_multiple_parents_parents_conflict() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick")?;
 
     let target = repo.rev_parse_single("single-clean-commit")?.detach();
     let onto = repo.rev_parse_single("single-target")?.detach();
@@ -326,7 +326,7 @@ Commit {
 #[test]
 fn synthetic_empty_merge_template_with_conflicting_new_parents_materializes_conflicted_merge_commit()
 -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick")?;
 
     let template_source = repo.rev_parse_single("base")?.object()?.peel_to_commit()?;
     let mut template_commit: gix::objs::Commit = template_source.decode()?.try_into()?;
@@ -417,7 +417,7 @@ GitButler-Conflict: This is a GitButler-managed conflicted commit. Files are aut
 
 #[test]
 fn synthetic_empty_merge_template_with_unrelated_new_parents_uses_empty_base_tree() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("disjoint-orphan-branches")?;
+    let (repo, _tmpdir, _db) = fixture_writable("disjoint-orphan-branches")?;
 
     let template_source = repo.rev_parse_single("main")?.object()?.peel_to_commit()?;
     let mut template_commit: gix::objs::Commit = template_source.decode()?.try_into()?;
@@ -484,7 +484,7 @@ Commit {
 // multiple parent to single parent - clean
 #[test]
 fn multiple_parents_to_single_parent_clean() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick")?;
 
     let target = repo.rev_parse_single("merge-clean-commit")?.detach();
     let onto = repo.rev_parse_single("single-target")?.detach();
@@ -539,7 +539,7 @@ Commit {
 // multiple parent to single parent - cp conflicts
 #[test]
 fn multiple_parents_to_single_parent_cp_conflicts() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick")?;
 
     let target = repo.rev_parse_single("merge-conflicting-commit")?.detach();
     let onto = repo.rev_parse_single("single-target")?.detach();
@@ -605,7 +605,7 @@ Commit {
 // multiple parent to single parent - parents conflict
 #[test]
 fn multiple_parents_to_single_parent_parents_conflict() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick")?;
 
     let target = repo
         .rev_parse_single("merge-clean-commit-conflicting-parents")?
@@ -639,7 +639,7 @@ Commit {
 // multiple parents to multiple parents - clean
 #[test]
 fn multiple_parents_to_multiple_parents_clean() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick")?;
 
     let target = repo.rev_parse_single("merge-clean-commit")?.detach();
     let onto = repo.rev_parse_single("single-target")?.detach();
@@ -696,7 +696,7 @@ Commit {
 // multiple parents to multiple parents - cp conflicts
 #[test]
 fn multiple_parents_to_multiple_parents_cp_conflicts() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick")?;
 
     let target = repo.rev_parse_single("merge-conflicting-commit")?.detach();
     let onto = repo.rev_parse_single("single-target")?.detach();
@@ -766,7 +766,7 @@ Commit {
 // multiple parents to multiple parents - parents conflict
 #[test]
 fn multiple_parents_to_multiple_parents_base_parents_conflict() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick")?;
 
     let target = repo
         .rev_parse_single("merge-clean-commit-conflicting-parents")?
@@ -800,7 +800,7 @@ Commit {
 
 #[test]
 fn multiple_parents_to_multiple_parents_target_parents_conflict() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick")?;
 
     let target = repo.rev_parse_single("merge-clean-commit")?.detach();
     let onto = repo.rev_parse_single("single-target")?.detach();
@@ -863,7 +863,7 @@ fn pick_file(
 /// Rebase `feature` onto where `main` moved to, then its merge with the old `main`.
 #[test]
 fn resolved_merge_keeps_its_resolution() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick-resolved-merge")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick-resolved-merge")?;
     let pick = |target: &str, ontos: &[gix::ObjectId]| pick_file(&repo, target, ontos);
 
     let mut actual = String::new();
@@ -918,7 +918,7 @@ edits-again combines: main again (conflicted)
 /// Rebase `feature` onto something without `main`, then its merge with `main`. The two conflict again.
 #[test]
 fn resolved_merge_keeps_its_resolution_if_its_parents_still_conflict() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick-resolved-merge")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick-resolved-merge")?;
     let pick = |merge: &str, new_main: &str, new_base: &str| {
         let new_main = repo.rev_parse_single(new_main)?.detach();
         let new_base = repo.rev_parse_single(new_base)?.detach();
@@ -1006,7 +1006,7 @@ clean main upstream: main, other (conflicted)
 
 #[test]
 fn resolved_merge_keeps_its_resolution_if_a_partial_clone_lacks_another_file() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick-resolved-merge")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick-resolved-merge")?;
     let repo = but_testsupport::partial_clone_without(&repo, "upstream:other")?;
     let main = repo.rev_parse_single("main")?.detach();
     let upstream = repo.rev_parse_single("upstream")?.detach();
@@ -1041,7 +1041,7 @@ fn commit_file(
 
 #[test]
 fn merge_with_conflicting_parents_gets_other_changes_of_the_same_file() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick-resolved-merge")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick-resolved-merge")?;
     let commit = |parents: &[gix::ObjectId], conflict: &str, last_line: &str| {
         let text = format!("{conflict}\n{}{last_line}", "unchanged\n".repeat(5));
         commit_file(&repo, parents, ("file", EntryKind::Blob), &text)
@@ -1077,7 +1077,7 @@ fn merge_with_conflicting_parents_gets_other_changes_of_the_same_file() -> Resul
 
 #[test]
 fn parents_conflict_as_one_moves_the_file_and_puts_a_directory_there() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick-resolved-merge")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick-resolved-merge")?;
     let file = ("file", EntryKind::Blob);
     let base = commit_file(&repo, &[], file, "base")?;
     let target = commit_file(&repo, &[base], file, "target")?;
@@ -1099,7 +1099,7 @@ fn parents_conflict_as_one_moves_the_file_and_puts_a_directory_there() -> Result
 /// `resolution` merges `first` and `second`, which conflict. Pick it onto `new_first` and `new_second`.
 #[test]
 fn resolved_merge_keeps_its_resolution_only_for_the_same_conflict() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick-resolved-merge")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick-resolved-merge")?;
     // The stored conflicts don't depend on this.
     let attributes = repo.git_dir().join("info/attributes");
     std::fs::write(attributes, "* conflict-marker-size=4")?;
@@ -1228,7 +1228,7 @@ f1eb137
 // multiple parents to multiple parents - identity
 #[test]
 fn multiple_parents_to_multiple_parents_identity() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick")?;
 
     let target = repo.rev_parse_single("merge-clean-commit")?;
     let parents = get_parents(&target)?;
@@ -1260,7 +1260,7 @@ Identity {
 // no parents cherry pick - is identity
 #[test]
 fn no_parents_identity() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick")?;
 
     let target = repo.rev_parse_single("base")?;
 
@@ -1291,7 +1291,7 @@ Identity {
 // single parent to no parents - clean
 #[test]
 fn single_parent_to_no_parents_clean() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick")?;
 
     let target = repo.rev_parse_single("single-clean-commit")?.detach();
 
@@ -1343,7 +1343,7 @@ Commit {
 // no parents to single parent - clean
 #[test]
 fn no_parents_to_single_parent_clean() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick")?;
 
     let target = repo.rev_parse_single("base")?.detach();
     let onto = repo.rev_parse_single("single-target")?.detach();
@@ -1397,7 +1397,7 @@ aa3d213
 // no parents to single parent - cp conflicts
 #[test]
 fn no_parents_to_single_parent_cp_conflicts() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick")?;
 
     let target = repo.rev_parse_single("base-conflicting")?.detach();
     let onto = repo.rev_parse_single("single-target")?.detach();
@@ -1457,7 +1457,7 @@ Commit {
 
 #[test]
 fn cherry_pick_back_to_original_parents_unconflicts() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick")?;
 
     let target = repo.rev_parse_single("merge-conflicting-commit")?;
     let parents = get_parents(&target)?;
@@ -1544,7 +1544,7 @@ Commit {
 
 #[test]
 fn cherry_pick_recursive_merge() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick-recursive-merge")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick-recursive-merge")?;
 
     snapbox::assert_data_eq!(
         visualize_commit_graph_all(&repo)?,
@@ -1627,7 +1627,7 @@ Commit {
 /// (which disables rename detection), the conflict is correctly surfaced.
 #[test]
 fn workspace_merge_surfaces_delete_vs_modify_conflict() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick-rename-detection")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick-rename-detection")?;
 
     snapbox::assert_data_eq!(
         visualize_commit_graph_all(&repo)?,
@@ -1802,7 +1802,7 @@ fn pick_workspace_onto(
 
 #[test]
 fn parents_contained_in_other_parents_leave_the_tree_unchanged() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick-mixed-bases")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick-mixed-bases")?;
     let id = |rev: &str| -> Result<gix::ObjectId> { Ok(repo.rev_parse_single(rev)?.detach()) };
     let tree = |id: gix::ObjectId| -> Result<gix::ObjectId> {
         Ok(repo.find_commit(id)?.tree_id()?.detach())
@@ -1861,7 +1861,7 @@ fn parents_contained_in_other_parents_leave_the_tree_unchanged() -> Result<()> {
 
 #[test]
 fn merge_base_of_a_parent_accounts_for_all_parents_before_it() -> Result<()> {
-    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick-mixed-bases")?;
+    let (repo, _tmpdir, _db) = fixture_writable("cherry-pick-mixed-bases")?;
     let id = |rev: &str| -> Result<gix::ObjectId> { Ok(repo.rev_parse_single(rev)?.detach()) };
 
     let picked = pick_workspace_onto(

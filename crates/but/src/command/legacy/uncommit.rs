@@ -1,10 +1,7 @@
 #![allow(warnings)]
 
 use but_api::WorkspaceState;
-use but_core::{
-    RefMetadata,
-    sync::{RepoExclusive, RepoExclusiveGuard},
-};
+use but_core::sync::{RepoExclusive, RepoExclusiveGuard};
 use but_ctx::Context;
 use but_graph::Workspace;
 

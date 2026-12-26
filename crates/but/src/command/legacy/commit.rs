@@ -1366,11 +1366,9 @@ pub fn run_in_unborn_repo(
     drop(repo);
     ctx.invalidate_workspace_cache()?;
 
-    let mut meta = ctx.meta()?;
     let (repo, ws, mut db) = ctx.workspace_and_db_mut_with_perm(perm.read_permission())?;
     let ws = WorkspaceState::from_workspace_with_db(
         &ws,
-        &mut meta,
         &repo,
         Default::default(),
         Vec::new(),

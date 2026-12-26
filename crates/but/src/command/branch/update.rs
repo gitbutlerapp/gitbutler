@@ -119,7 +119,6 @@ fn up_to_date(
     branch_ref: FullName,
     upstream_ref: FullName,
 ) -> anyhow::Result<UpdateOutcome> {
-    let mut meta = ctx.meta()?;
     let (_guard, repo, ws, mut db) = ctx.workspace_and_db_mut()?;
     let branch = branch_ref.shorten().to_string();
     let branch = shell_quote(&branch);
@@ -153,7 +152,6 @@ fn up_to_date(
     };
     let workspace = but_api::WorkspaceState::from_workspace_with_db(
         &ws,
-        &mut meta,
         &repo,
         Default::default(),
         Vec::new(),

@@ -13,7 +13,6 @@ doctest = false
 export-schema = ["dep:schemars", "dep:but-schemars"]
 
 [dependencies]
-but-meta = { workspace = true, features = ["legacy"] }
 but-serde = { workspace = true, features = ["legacy"]}
 but-core.workspace = true
 but-utils.workspace = true

@@ -18,7 +18,7 @@ fn revert_onto_a(
     gix::Repository,
     Vec<gix::ObjectId>,
 )> {
-    let (tmp, graph, repo, mut meta, _description, mut db) =
+    let (tmp, graph, repo, _description, mut db) =
         writable_scenario("landed-commits-to-revert", |_| {})?;
     let mut workspace = graph.into_workspace()?;
     let sources = sources
@@ -26,7 +26,7 @@ fn revert_onto_a(
         .map(|source| Ok(repo.rev_parse_single(*source)?.detach()))
         .collect::<anyhow::Result<Vec<_>>>()?;
 
-    let editor = Editor::create(&mut workspace, &mut meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut workspace, &repo, &mut db)?;
     let (rebase, selectors) = but_workspace::commit::revert_commits(
         editor,
         sources,
@@ -191,7 +191,7 @@ fn several_commits_newest_first() -> anyhow::Result<()> {
 
 #[test]
 fn a_revert_reapplies_what_it_reverted() -> anyhow::Result<()> {
-    let (_tmp, graph, repo, mut meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         writable_scenario("landed-commits-to-revert", |_| {})?;
     let mut workspace = graph.into_workspace()?;
     let edit = repo.rev_parse_single("main")?.detach();
@@ -200,7 +200,7 @@ fn a_revert_reapplies_what_it_reverted() -> anyhow::Result<()> {
     let mut source = edit;
     let mut messages = String::new();
     for _ in 0..3 {
-        let editor = Editor::create(&mut workspace, &mut meta, &repo, &mut db)?;
+        let editor = Editor::create(&mut workspace, &repo, &mut db)?;
         let (rebase, selectors) = but_workspace::commit::revert_commits(
             editor,
             [source],
@@ -230,7 +230,7 @@ Revert "Reapply "edit feature""
         "reverting three times is reverting once"
     );
 
-    let editor = Editor::create(&mut workspace, &mut meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut workspace, &repo, &mut db)?;
     let err = but_workspace::commit::revert_commits(
         editor,
         [edit],
@@ -247,13 +247,13 @@ Revert "Reapply "edit feature""
 
 #[test]
 fn a_commit_that_is_not_there_is_refused() -> anyhow::Result<()> {
-    let (_tmp, graph, repo, mut meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         writable_scenario("landed-commits-to-revert", |_| {})?;
     let mut workspace = graph.into_workspace()?;
     let a = repo.rev_parse_single("A")?.detach();
     let before = visualize_commit_graph_all(&repo)?;
 
-    let editor = Editor::create(&mut workspace, &mut meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut workspace, &repo, &mut db)?;
     let err = but_workspace::commit::revert_commits(
         editor,
         [a],

@@ -1,10 +1,1 @@
-//! Implementations for `but-core` metadata traits, associating data with Git entities.
-#![forbid(unsafe_code)]
-
-#[cfg(feature = "legacy")]
-mod legacy;
-#[cfg(feature = "legacy")]
-pub use legacy::{BranchOrderMetadata, VirtualBranchesMetadata, storage as legacy_storage};
-
-#[cfg(feature = "legacy")]
-pub mod virtual_branches_legacy_types;
+//! Empty compatibility package for Taste Tester's explicit `-p but-meta` selection.
