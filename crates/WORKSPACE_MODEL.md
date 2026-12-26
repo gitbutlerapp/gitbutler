@@ -191,7 +191,7 @@ Push is not itself a mutation, so using the graph editor only for ordering can b
 
 Upstream integration uses the configured local target's upstream, not the feature publication remote. It requires an available upstream tip. Ordinary feature pushes do not require a target upstream.
 
-Pull can fast-forward the local target when it is behind its upstream and safe to update. It preserves local history when the target is ahead or diverged. A missing local target is an error, not a reason to recreate it at the upstream tip.
+Pull can fast-forward the local target when it is behind its upstream and safe to update. It preserves local history when the target is ahead or diverged. The exception is a target at or beneath the cutoff, which has no commits of its own: if a force push replaced what it points to, pull moves it to the upstream tip. The upstream's reflog has to know the cutoff for that, as a cutoff from before there was an upstream is local. A missing local target is an error, not a reason to recreate it at the upstream tip.
 
 A local target can share no commit with its upstream, as when someone else pushed the first commit to a repository that was empty when cloned. A fetch then moves the cutoff to the upstream tip, so that the lanes reach down to the local root commit, and pull puts every root commit that is or was the local target's on top of the upstream. History that was upstream before a force push isn't treated this way, and pull still drops it.
 

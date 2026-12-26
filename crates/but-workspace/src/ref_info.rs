@@ -656,7 +656,7 @@ pub fn graph_to_ref_info(
             let local = local.as_local_full_name_ref();
             repo.try_find_reference(local)?.is_some()
                 && crate::upstream_integration::local_tracking_branch_to_fast_forward(
-                    repo, local, tip,
+                    repo, local, tip, None,
                 )?
                 .is_some()
         }

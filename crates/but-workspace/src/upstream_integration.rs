@@ -232,10 +232,11 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
     let head_commit = entrypoint
         .commit()
         .context("Cannot update workspace without head commit")?;
-    // The target reaches HEAD's commit, so its branch has no commits of its own.
+    // The target reaches HEAD's commit, or did, so its branch has no commits of its own.
     let head_is_integrated = head_commit
         .flags
-        .contains(but_graph::CommitFlags::Integrated);
+        .contains(but_graph::CommitFlags::Integrated)
+        || is_or_was_upstream(repo, head_commit.id, target_sha, target_ref.as_ref())?;
     // The editor leaves out padding commits.
     let head_commit = repo.find_commit(beneath_unchanged_padding(head_commit.id, repo)?)?;
     let head_commit_id = head_commit.id;
@@ -747,20 +748,52 @@ pub fn never_shared_history(
     commit: gix::ObjectId,
     upstream: &gix::refs::FullNameRef,
 ) -> Result<bool> {
-    let mut upstream = repo.find_reference(upstream)?;
-    let tip = upstream.peel_to_id()?.detach();
+    let tip = repo.find_reference(upstream)?.peel_to_id()?.detach();
     // What a shallow clone leaves out can be what they share.
     if repo.is_shallow()? || repo.merge_base(commit, tip)?.is_some() {
         return Ok(false);
     }
-    let mut tips = vec![tip];
-    let mut log = upstream.log_iter();
+    let tips = tips_so_far(repo, upstream)?;
+    Ok(repo.merge_bases_many(commit, &tips)?.is_empty())
+}
+
+/// Whether `commit` is or was in `upstream`, so that a branch pointing to it follows the upstream.
+///
+/// It has to be in `cutoff`, as what's above that is the user's own, even if it was pushed once.
+/// And the reflog must know the cutoff, as one from before there was an upstream is local.
+fn is_or_was_upstream(
+    repo: &gix::Repository,
+    commit: gix::ObjectId,
+    cutoff: gix::ObjectId,
+    upstream: &gix::refs::FullNameRef,
+) -> Result<bool> {
+    Ok(repo.is_ancestor(commit, cutoff)? && has_or_had(repo, upstream, cutoff)?)
+}
+
+/// Whether `commit` is in `reference`, or was as far back as its reflog goes.
+fn has_or_had(
+    repo: &gix::Repository,
+    reference: &gix::refs::FullNameRef,
+    commit: gix::ObjectId,
+) -> Result<bool> {
+    let bases = repo.merge_bases_many(commit, &tips_so_far(repo, reference)?)?;
+    Ok(bases.iter().any(|base| *base == commit))
+}
+
+/// Where `reference` is, and was before as far back as its reflog goes.
+pub(crate) fn tips_so_far(
+    repo: &gix::Repository,
+    reference: &gix::refs::FullNameRef,
+) -> Result<Vec<gix::ObjectId>> {
+    let mut reference = repo.find_reference(reference)?;
+    let mut tips = vec![reference.peel_to_id()?.detach()];
+    let mut log = reference.log_iter();
     for line in log.rev()?.into_iter().flatten().flatten() {
         if repo.try_find_header(line.previous_oid)?.is_some() {
             tips.push(line.previous_oid);
         }
     }
-    Ok(repo.merge_bases_many(commit, &tips)?.is_empty())
+    Ok(tips)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1437,13 +1470,17 @@ fn preserve_pick_parents<M: RefMetadata>(
 
 /// Fast-forward a local target, or a local branch tracking a remote target.
 ///
-/// Missing tracking branches, checked-out branches, and non-fast-forward updates are left unchanged.
+/// `cutoff` is the workspace's cutoff before this update. A local target at or beneath it follows a
+/// force push too. Missing tracking branches, checked-out branches, and other updates that aren't
+/// fast-forwards are left unchanged.
 pub fn fast_forward_local_tracking_branch(
     repo: &gix::Repository,
     target_ref: &gix::refs::FullNameRef,
     target_id: gix::ObjectId,
+    cutoff: Option<gix::ObjectId>,
 ) -> Result<()> {
-    let Some(local_ref_name) = local_tracking_branch_to_fast_forward(repo, target_ref, target_id)?
+    let Some(local_ref_name) =
+        local_tracking_branch_to_fast_forward(repo, target_ref, target_id, cutoff)?
     else {
         return Ok(());
     };
@@ -1455,16 +1492,18 @@ pub fn fast_forward_local_tracking_branch(
         gix::refs::transaction::PreviousValue::ExistingMustMatch(gix::refs::Target::Object(
             local_id,
         )),
-        "integrate upstream: fast-forward local target",
+        "integrate upstream: move local target",
     )?;
     Ok(())
 }
 
-/// Return the local tracking branch that can safely be fast-forwarded to `target_id`.
+/// Return the local tracking branch that can safely be moved to `target_id`, with `cutoff` as
+/// [`fast_forward_local_tracking_branch()`] takes it.
 pub fn local_tracking_branch_to_fast_forward(
     repo: &gix::Repository,
     target_ref: &gix::refs::FullNameRef,
     target_id: gix::ObjectId,
+    cutoff: Option<gix::ObjectId>,
 ) -> Result<Option<gix::refs::FullName>> {
     let local_ref_name = match target_ref.category() {
         Some(gix::refs::Category::LocalBranch) => Some(target_ref.to_owned()),
@@ -1514,8 +1553,19 @@ pub fn local_tracking_branch_to_fast_forward(
     };
     let mut local_ref = repo.find_reference(&local_ref_name)?;
     let local_id = local_ref.peel_to_id()?.detach();
-    if local_id == target_id || !repo.is_ancestor(local_id, target_id).unwrap_or(false) {
+    if local_id == target_id {
         return Ok(None);
+    }
+    if !repo.is_ancestor(local_id, target_id).unwrap_or(false) {
+        let upstream = repo
+            .branch_remote_tracking_ref_name(local_ref_name.as_ref(), gix::remote::Direction::Fetch)
+            .transpose()?;
+        let (Some(cutoff), Some(upstream)) = (cutoff, upstream) else {
+            return Ok(None);
+        };
+        if !is_or_was_upstream(repo, local_id, cutoff, upstream.as_ref()).unwrap_or(false) {
+            return Ok(None);
+        }
     }
     if but_core::branch::SafeDelete::new(repo)?
         .worktree_dirs_with_ref(&local_ref)

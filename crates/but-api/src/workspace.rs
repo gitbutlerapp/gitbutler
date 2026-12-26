@@ -1072,6 +1072,7 @@ pub(crate) fn workspace_integrate_upstream_with_details_and_perm(
             &repo,
             target_ref.as_local_full_name_ref(),
             upstream_reference.peel_to_id()?.detach(),
+            project_meta.target_commit_id,
         )
     })();
     let local_target_ref = match local_target_ref {
@@ -1180,6 +1181,7 @@ pub fn workspace_integrate_upstream_only_with_perm(
             &repo,
             project_meta.target_ref_or_err()?.as_local_full_name_ref(),
             project_meta.target_commit_id_or_err()?,
+            cached_target,
         ) {
             warn!(?err, "failed to fast-forward local target branch");
         }
