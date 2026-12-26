@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use but_testsupport::isolate_snapbox_cmd_with_additional_removals;
+use but_testsupport::{age_redactions, isolate_snapbox_cmd_with_additional_removals};
 
 mod ignored_tests_have_linear_ticket;
 pub use ignored_tests_have_linear_ticket::assert_ignored_tests_have_linear_ticket;
@@ -151,6 +151,11 @@ impl Sandbox {
         self.with_updated_env(cmd)
             .env("GITBUTLER_CHANGE_ID", "42")
             .env("NOPAGER", "1")
+            .with_assert(
+                snapbox::Assert::new()
+                    .action_env(snapbox::assert::DEFAULT_ACTION_ENV)
+                    .redact_with(age_redactions()),
+            )
     }
 
     pub fn with_updated_env(&self, cmd: snapbox::cmd::Command) -> snapbox::cmd::Command {

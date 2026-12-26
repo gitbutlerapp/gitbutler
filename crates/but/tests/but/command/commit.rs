@@ -693,7 +693,7 @@ Hint: run `but help` for all commands
 Commit:    7d7d2c3983374b1e495bcd9c01693c2aa5452592
 Change-ID: ssvtnomvyusxrxwspzwsqkssnkmsnylz
 Author:    author <author@example.com>
-Date:      2000-01-02 00:00:00 +0000 (26y ago)
+Date:      2000-01-02 00:00:00 +0000 ([Y] ago)
 Committer: committer <committer@example.com>
 
 add file.txt
@@ -5166,7 +5166,7 @@ fn message_from_file() -> anyhow::Result<()> {
 Commit:    59f9100b55ead469f581c03150de0cf0bddb10f0
 Change-ID: ssvtnomvyusxrxwspzwsqkssnkmsnylz
 Author:    author <author@example.com>
-Date:      2000-01-02 00:00:00 +0000 (26y ago)
+Date:      2000-01-02 00:00:00 +0000 ([Y] ago)
 Committer: committer <committer@example.com>
 
 subject
@@ -5199,7 +5199,7 @@ fn message_from_stdin() {
 Commit:    502eb89b82cb51905d5532aaf6df58f4f1ba991e
 Change-ID: ssvtnomvyusxrxwspzwsqkssnkmsnylz
 Author:    author <author@example.com>
-Date:      2000-01-02 00:00:00 +0000 (26y ago)
+Date:      2000-01-02 00:00:00 +0000 ([Y] ago)
 Committer: committer <committer@example.com>
 
 from stdin

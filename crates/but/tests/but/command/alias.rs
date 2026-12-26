@@ -90,7 +90,7 @@ fn can_invoke_alias() {
         .assert()
         .stdout_eq(str![[r#"
 Applied branches
-active  ✓ *A          26y ago    author
+active  ✓ *A          [Y] ago    author
 
 "#]])
         .stderr_eq(str![[]]);
@@ -103,19 +103,13 @@ fn can_invoke_alias_with_root_flags() {
 
     env.but("alias add b branch").assert().success();
 
-    let output = env.but("-t b").output().unwrap();
-    assert!(
-        output.status.success(),
-        "alias with root trace flag should succeed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
-    assert_eq!(
-        stdout,
-        "Applied branches\nactive  ✓ *A          26y ago    author\n"
-    );
+    let assert = env.but("-t b").assert().success().stdout_eq(str![[r#"
+Applied branches
+active  ✓ *A          [Y] ago    author
 
-    let stderr = String::from_utf8_lossy(&output.stderr);
+"#]]);
+
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr);
     assert!(
         stderr.lines().any(|line| line.starts_with("INFO ")),
         "trace flag should emit INFO logs: {stderr}"
@@ -136,7 +130,7 @@ fn can_invoke_alias_with_root_flags_with_args() {
         .assert()
         .stdout_eq(str![[r#"
 Applied branches
-active  ✓ *A          26y ago    author
+active  ✓ *A          [Y] ago    author
 
 "#]])
         .stderr_eq(str![[]]);
@@ -185,7 +179,7 @@ called but-z
         .assert()
         .stdout_eq(str![[r#"
 Applied branches
-active  ✓ *A          26y ago    author
+active  ✓ *A          [Y] ago    author
 
 "#]])
         .stderr_eq(str![[]]);
@@ -233,7 +227,7 @@ fn alias_of_known_subcommand_is_not_expanded() {
         .assert()
         .stdout_eq(str![[r#"
 Applied branches
-active  ✓ *A          26y ago    author
+active  ✓ *A          [Y] ago    author
 
 "#]])
         .stderr_eq(str![[]]);
