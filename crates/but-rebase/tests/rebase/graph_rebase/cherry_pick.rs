@@ -72,6 +72,52 @@ Commit {
 
     Ok(())
 }
+
+#[test]
+fn conflicts_an_external_merge_driver_leaves_do_not_put_markers_into_commits() -> Result<()> {
+    let (mut repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick")?;
+    let target = repo.rev_parse_single("single-conflicting-commit")?.detach();
+    let onto = repo.rev_parse_single("single-target")?.detach();
+    let pick = |repo: &gix::Repository| {
+        cherry_pick(
+            repo,
+            target,
+            &[onto],
+            PickMode::IfChanged,
+            TreeMergeMode::WithRenames,
+            SignCommit::IfSignCommitsEnabled,
+        )
+    };
+    let auto_resolution = |repo: &gix::Repository, outcome| -> Result<gix::ObjectId> {
+        let CherryPickOutcome::Commit {
+            id,
+            conflicted: true,
+            ..
+        } = outcome
+        else {
+            bail!("expected a conflicted commit, got {outcome:?}");
+        };
+        let commit = but_core::Commit::from_id(id.attach(repo))?;
+        Ok(commit.tree_id_or_auto_resolution()?.detach())
+    };
+    let expected = auto_resolution(&repo, pick(&repo)?)?;
+
+    std::fs::create_dir_all(repo.git_dir().join("info"))?;
+    std::fs::write(repo.git_dir().join("info/attributes"), "* merge=external\n")?;
+    repo.config_snapshot_mut().set_raw_value(
+        "merge.external.driver",
+        r#"printf '<<<<<<< ours\n=======\n>>>>>>> theirs\n' >"%A"; exit 1"#,
+    )?;
+    let actual = auto_resolution(&repo, pick(&repo)?)?;
+
+    assert_eq!(
+        visualize_tree(actual.attach(&repo)).to_string(),
+        visualize_tree(expected.attach(&repo)).to_string(),
+        "descendants are rebased onto the auto-resolution, so it must not have conflict markers"
+    );
+    Ok(())
+}
+
 // Basic cherry pick - conflicting
 #[test]
 fn basic_cherry_pick_cp_conflicts() -> Result<()> {

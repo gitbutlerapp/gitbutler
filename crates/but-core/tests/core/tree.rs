@@ -268,3 +268,157 @@ fn a_merge_forcing_ours_takes_the_hunks_that_merge_and_leaves_out_those_that_con
     );
     Ok(())
 }
+
+const PARTIAL_DRIVER: &str =
+    r#"printf 'partially merged\n<<<<<<< ours\n=======\n>>>>>>> theirs\n' >"%A"; exit 1"#;
+
+fn repo_with_merge_driver(
+    driver: &str,
+) -> anyhow::Result<(
+    gix::Repository,
+    but_testsupport::gix_testtools::tempfile::TempDir,
+)> {
+    let tmp = but_testsupport::gix_testtools::tempfile::TempDir::new()?;
+    let mut repo = gix::init(tmp.path())?;
+    std::fs::create_dir_all(repo.git_dir().join("info"))?;
+    std::fs::write(
+        repo.git_dir().join("info/attributes"),
+        "*.ext merge=external\n",
+    )?;
+    repo.config_snapshot_mut()
+        .set_raw_value("merge.external.driver", driver)?;
+    Ok((repo, tmp))
+}
+
+fn tree_with(repo: &gix::Repository, files: &[(&str, &str)]) -> anyhow::Result<gix::ObjectId> {
+    let mut editor = repo.edit_tree(gix::ObjectId::empty_tree(repo.object_hash()))?;
+    for (path, content) in files {
+        editor.upsert(*path, EntryKind::Blob, repo.write_blob(content)?)?;
+    }
+    Ok(editor.write()?.detach())
+}
+
+/// Merge the files in favor of ours. Return the merged files, and whether any conflicted.
+fn merge_favoring_ours(
+    repo: &gix::Repository,
+    [base, ours, theirs]: [&[(&str, &str)]; 3],
+) -> anyhow::Result<(Vec<(String, String)>, bool)> {
+    use but_core::RepositoryExt as _;
+    use gix::merge::tree::TreatAsUnresolved;
+    let mut outcome = repo.merge_trees_favoring_side(
+        tree_with(repo, base)?,
+        tree_with(repo, ours)?,
+        tree_with(repo, theirs)?,
+        repo.default_merge_labels(),
+        repo.merge_options_force_ours()?,
+    )?;
+    assert!(
+        !outcome
+            .conflicts
+            .iter()
+            .any(|conflict| conflict.is_unresolved(TreatAsUnresolved::git())),
+        "a merge that favors a side leaves nothing with markers"
+    );
+    let conflicted = outcome.has_unresolved_conflicts(TreatAsUnresolved::forced_resolution());
+    let tree = repo.find_tree(outcome.tree.write()?)?;
+    let files = tree
+        .iter()
+        .map(|entry| {
+            let entry = entry?;
+            let content = entry.object()?.data.clone();
+            Ok((entry.filename().to_string(), String::from_utf8(content)?))
+        })
+        .collect::<anyhow::Result<_>>()?;
+    Ok((files, conflicted))
+}
+
+fn file(path: &str, content: &str) -> (String, String) {
+    (path.into(), content.into())
+}
+
+#[test]
+fn favoring_ours_resolves_conflicts_an_external_merge_driver_leaves() -> anyhow::Result<()> {
+    let (repo, _tmp) = repo_with_merge_driver(PARTIAL_DRIVER)?;
+    let (files, conflicted) = merge_favoring_ours(
+        &repo,
+        [
+            &[("f.ext", "1\n2\n3\n4\n5\n")],
+            &[("f.ext", "ours\n2\n3\n4\n5\n")],
+            &[("f.ext", "theirs\n2\n3\n4\ntheirs too\n")],
+        ],
+    )?;
+    assert_eq!(
+        files,
+        [file("f.ext", "ours\n2\n3\n4\ntheirs too\n")],
+        "ours wins where it conflicts, and other changes of theirs are merged"
+    );
+    assert!(conflicted, "it's still known that there was a conflict");
+    Ok(())
+}
+
+#[test]
+fn favoring_ours_keeps_a_conflict_only_the_external_merge_driver_sees() -> anyhow::Result<()> {
+    let (repo, _tmp) = repo_with_merge_driver(PARTIAL_DRIVER)?;
+    let (files, conflicted) = merge_favoring_ours(
+        &repo,
+        [
+            &[("f.ext", "1\n2\n3\n4\n5\n")],
+            &[("f.ext", "ours\n2\n3\n4\n5\n")],
+            &[("f.ext", "1\n2\n3\n4\ntheirs\n")],
+        ],
+    )?;
+    assert_eq!(
+        files,
+        [file("f.ext", "ours\n2\n3\n4\ntheirs\n")],
+        "the builtin driver merges both changes"
+    );
+    assert!(
+        conflicted,
+        "the external driver found a conflict, even if the builtin one didn't"
+    );
+    Ok(())
+}
+
+#[test]
+fn favoring_ours_keeps_clean_results_of_an_external_merge_driver() -> anyhow::Result<()> {
+    let (repo, _tmp) = repo_with_merge_driver(r#"printf 'from driver\n' >"%A""#)?;
+    let (files, conflicted) = merge_favoring_ours(
+        &repo,
+        [
+            &[("f.ext", "base\n"), ("f.txt", "base\n")],
+            &[("f.ext", "ours\n"), ("f.txt", "ours\n")],
+            &[("f.ext", "theirs\n"), ("f.txt", "base\n")],
+        ],
+    )?;
+    assert_eq!(
+        files,
+        [file("f.ext", "from driver\n"), file("f.txt", "ours\n")],
+        "the driver resolved what the builtin one can't"
+    );
+    assert!(!conflicted, "the driver merged everything");
+    Ok(())
+}
+
+#[test]
+fn favoring_ours_resolves_external_merge_driver_conflicts_in_renamed_and_added_files()
+-> anyhow::Result<()> {
+    let (repo, _tmp) = repo_with_merge_driver(PARTIAL_DRIVER)?;
+    let base = "1\n2\n3\n4\n5\n6\n7\n8\n";
+    let ours = "ours\n2\n3\n4\n5\n6\n7\n8\n";
+    let theirs = "theirs\n2\n3\n4\n5\n6\n7\n8\n";
+    let (files, conflicted) = merge_favoring_ours(
+        &repo,
+        [
+            &[("old.ext", base)],
+            &[("added.ext", "a\n"), ("new.ext", ours)],
+            &[("added.ext", "b\n"), ("old.ext", theirs)],
+        ],
+    )?;
+    assert_eq!(
+        files,
+        [file("added.ext", "a\n"), file("new.ext", ours)],
+        "files without a base and at a new path are resolved as well"
+    );
+    assert!(conflicted, "both files conflicted");
+    Ok(())
+}

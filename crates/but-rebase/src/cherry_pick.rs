@@ -93,7 +93,7 @@ fn cherry_pick_tree<'repo>(
     let repo = to_rebase.id.repo();
     let (base, ours, theirs) = find_cherry_pick_trees(new_base, to_rebase)?;
     use but_core::RepositoryExt;
-    repo.merge_trees(
+    repo.merge_trees_favoring_side(
         base,
         ours,
         theirs,
