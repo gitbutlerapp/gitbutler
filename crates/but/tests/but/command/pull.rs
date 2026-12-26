@@ -2591,6 +2591,50 @@ Run `but pull` to update your branches
 }
 
 #[test]
+fn pull_leaves_a_worktree_detached_when_its_commit_landed() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+    env.setup_metadata(&["A", "B"]);
+    // The first read archives every worktree already on disk.
+    env.but("status").assert().success();
+    let wt = env.app_data_dir().join("worktrees/wt-detached");
+    env.invoke_bash(format!(
+        r#"
+        git worktree add -q --detach "{wt}" main
+        cd "{wt}" && echo landed >landed.txt && git add landed.txt && git commit -q -m "add landed"
+        "#,
+        wt = wt.display()
+    ));
+    add_upstream_commit(&env);
+    env.invoke_bash(format!(
+        r#"
+        git checkout -q main
+        git cherry-pick "$(git -C "{wt}" rev-parse HEAD)"
+        git checkout -q gitbutler/workspace
+        "#,
+        wt = wt.display()
+    ));
+
+    env.but("pull").assert().success();
+
+    let worktree = gix::open(&wt).unwrap();
+    assert!(
+        worktree.head().unwrap().is_detached(),
+        "it had no branch checked out before, so it has none after"
+    );
+    assert_eq!(
+        worktree.head_id().unwrap().to_string(),
+        rev_parse(&env, "origin/main"),
+        "its only commit landed, so nothing is left on top of the upstream"
+    );
+
+    env.invoke_bash(
+        "git update-ref refs/heads/main $(git commit-tree main^{tree} -p main -m next)",
+    );
+    // Git refuses to fetch into `origin/main` if a worktree has it checked out.
+    env.but("pull").assert().success();
+}
+
+#[test]
 fn pull_reports_conflicts_in_a_detached_worktree() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
     env.setup_metadata(&["A", "B"]);

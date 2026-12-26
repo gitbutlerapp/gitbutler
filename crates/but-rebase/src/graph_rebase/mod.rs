@@ -349,10 +349,22 @@ impl<'ws, 'meta, M: RefMetadata> SuccessfulRebase<'ws, 'meta, M> {
 
     fn checkout_target(
         &self,
-        selector: Selector,
+        checkout: &Checkout,
     ) -> Result<Option<(gix::ObjectId, Option<gix::refs::FullName>)>> {
-        let selector = self.history.normalize_selector(selector)?;
-        self.checkout_target_inner(selector.id)
+        let (Checkout::Head { selector, .. } | Checkout::Worktree { selector, .. }) = checkout;
+        let selector = self.history.normalize_selector(*selector)?;
+        // A detached worktree stays detached when its commit is dropped.
+        let stays_detached = matches!(checkout, Checkout::Worktree { ref_name: None, .. })
+            && matches!(self.graph[selector.id], Step::None);
+        let target = self.checkout_target_inner(selector.id)?;
+        // Only attach `HEAD` to local branches. Git refuses to fetch into a remote-tracking branch
+        // that a worktree has checked out.
+        Ok(target.map(|(id, ref_name)| {
+            let ref_name = ref_name.filter(|name| {
+                !stays_detached && name.category() == Some(gix::refs::Category::LocalBranch)
+            });
+            (id, ref_name)
+        }))
     }
 
     fn checkout_target_inner(
@@ -414,10 +426,8 @@ impl<'ws, 'meta, M: RefMetadata> SuccessfulRebase<'ws, 'meta, M> {
         self.checkouts
             .iter()
             .map(|checkout| {
-                let (Checkout::Head { selector, .. } | Checkout::Worktree { selector, .. }) =
-                    checkout;
                 let tip = self
-                    .checkout_target(*selector)?
+                    .checkout_target(checkout)?
                     .map(|(commit, ref_name)| {
                         let conflicted = but_core::Commit::from_id(commit.attach(&self.repo))?;
                         let padding = conflicted
@@ -482,15 +492,11 @@ impl<'ws, 'meta, M: RefMetadata> SuccessfulRebase<'ws, 'meta, M> {
         self.checkouts
             .iter()
             .filter_map(|checkout| match checkout {
-                Checkout::Worktree {
-                    worktree_name,
-                    selector,
-                    ..
-                } => Some((worktree_name, selector)),
+                Checkout::Worktree { worktree_name, .. } => Some((worktree_name, checkout)),
                 Checkout::Head { .. } => None,
             })
-            .map(|(worktree_name, selector)| {
-                let (id, ref_name) = self.checkout_target(*selector)?.with_context(|| {
+            .map(|(worktree_name, checkout)| {
+                let (id, ref_name) = self.checkout_target(checkout)?.with_context(|| {
                     format!("Visible worktree {worktree_name} HEAD was removed")
                 })?;
                 Ok(but_graph::init::WorktreeTip {
@@ -573,7 +579,7 @@ impl<'ws, 'meta, M: RefMetadata> SuccessfulRebase<'ws, 'meta, M> {
             .checkouts
             .iter()
             .filter_map(|checkout| match checkout {
-                Checkout::Head { selector, .. } => self.checkout_target(*selector).ok().flatten(),
+                Checkout::Head { .. } => self.checkout_target(checkout).ok().flatten(),
                 Checkout::Worktree { .. } => None,
             })
             .next()
