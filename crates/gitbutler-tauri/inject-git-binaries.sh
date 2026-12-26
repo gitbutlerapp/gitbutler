@@ -26,7 +26,9 @@ if [ -f "$TARGET_ROOT/$ASKPASS.exe" ]; then
     log injecting windows gitbutler-git binaries into crates/gitbutler-tauri "(TRIPLE=${TRIPLE})"
     cp -v "$TARGET_ROOT/$ASKPASS.exe" "$CRATE_ROOT/$ASKPASS-${TRIPLE}.exe"
     if [ -f "$TARGET_ROOT/$BUT.exe" ]; then
-      cp -v "$TARGET_ROOT/$BUT.exe" "$CRATE_ROOT/$BUT-${TRIPLE}.exe"
+      # Bundled as a resource (see `scripts/release.sh`), so that it ends up in `<install dir>/bin`.
+      mkdir -p "$CRATE_ROOT/bin"
+      cp -v "$TARGET_ROOT/$BUT.exe" "$CRATE_ROOT/bin/$BUT.exe"
     fi
 elif [ -f "$TARGET_ROOT/$ASKPASS" ]; then
     log injecting gitbutler-git binaries into crates/gitbutler-tauri "(TRIPLE=${TRIPLE})"
