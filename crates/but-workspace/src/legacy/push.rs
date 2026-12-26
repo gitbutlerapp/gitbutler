@@ -21,6 +21,7 @@ use crate::{
     RefInfo, WorkspaceCommit,
     ref_info::{LocalCommitRelation, Segment},
     ui::PushStatus,
+    upstream_integration::tips_so_far,
 };
 
 /// The repository's `pre-push` hook turned a push down, with what the hook printed.
@@ -103,6 +104,10 @@ impl UnpublishedTarget {
 /// The target branch is in no lane, but can be pushed while it is an [`UnpublishedTarget`]. That
 /// push is never forced, as it must not replace a branch that the remote got in the meantime.
 ///
+/// Others push to the target's upstream too, so a push there only replaces a tip that the pushed
+/// branch once pointed to. With `force_push_protection`, Git's own check applies instead, and
+/// `skip_force_push_protection` turns off both.
+///
 /// Refuses before pushing anything when that would publish GitButler's workspace commit.
 #[allow(clippy::too_many_arguments)]
 pub fn workspace_branch_and_ancestors_push(
@@ -142,11 +147,10 @@ pub fn workspace_branch_and_ancestors_push(
     }
 
     let remote_names = repo.remote_names();
+    let target_upstream = graph.project_meta.remote_target_ref(repo)?;
     let target_branch_name = if gerrit_mode {
-        let upstream = ws
-            .graph
-            .project_meta
-            .remote_target_ref(repo)?
+        let upstream = target_upstream
+            .as_ref()
             .context("Gerrit push requires a target upstream")?;
         Some(target_branch_name_from_ref_name(
             upstream.as_ref(),
@@ -215,15 +219,22 @@ pub fn workspace_branch_and_ancestors_push(
             target_branch_name.as_ref().map(|name| name.as_bstr()),
             &push_opts,
         )?;
+        // Others push to the target too, so force only replaces a tip that this branch once had.
+        // Git refuses the rest, even if it wasn't fetched. The project's protection has its own check.
+        let to_target = !gerrit_mode && target_upstream.as_ref() == Some(&remote_refname);
+        let protect_target = to_target && !force_push_protection && !skip_force_push_protection;
+        let force = with_force
+            && !(to_target && before_sha.is_null())
+            && (!protect_target
+                || !repo.is_ancestor(before_sha, local_sha)?
+                    && tips_so_far(repo, ref_name)?.contains(&before_sha));
         let push_output = push_with_askpass(
             repo,
             local_sha,
             remote_refname.as_ref(),
-            with_force
-                && unpublished_target
-                    .as_ref()
-                    .is_none_or(|target| target.upstream != remote_refname),
+            force,
             force_push_protection && !skip_force_push_protection,
+            protect_target.then_some(before_sha),
             gerrit_push_args.refspec,
             // Historically we have tried to pass a stackId to the frontend when
             // doing askpass... but as far as I can tell, it's never used in a

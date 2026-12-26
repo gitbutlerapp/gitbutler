@@ -3267,3 +3267,102 @@ fn pull_leaves_a_branch_with_a_history_of_its_own_alone() {
     env.but("pull").assert().success();
     assert_eq!(env.invoke_git("log --format=%s"), "pages");
 }
+
+#[test]
+fn pull_follows_a_force_push_to_the_target() {
+    let rewritten = "$(git commit-tree -m rewritten -p main~1 main^{tree})";
+    for (branch, replacement, upstream) in [
+        ("main", rewritten, "rewritten\nfirst"),
+        ("main", "main~1", "first"),
+        ("feature", rewritten, "rewritten\nfirst"),
+        ("gitbutler/workspace", rewritten, "rewritten\nfirst"),
+    ] {
+        let env = clone_of_empty_repo_with_commit();
+        env.invoke_git("commit -q --allow-empty -m second");
+        env.but("push").assert().success();
+        env.but("pull").assert().success();
+        if branch != "main" {
+            env.but("commit --empty -b feature -m own")
+                .assert()
+                .success();
+        }
+        if branch == "gitbutler/workspace" {
+            env.but("branch new other").assert().success();
+        }
+        assert_eq!(env.invoke_git("branch --show-current"), branch);
+        env.invoke_bash(format!(
+            r#"cd "$(git remote get-url origin)" && git update-ref refs/heads/main {replacement}"#
+        ));
+
+        env.but("pull").assert().success().stdout_eq(str![[r#"
+...
+origin/main doesn't have all commits you were based on, as after a force push
+...
+"#]]);
+        env.but("undo").assert().success();
+        assert_eq!(
+            env.invoke_git("log --format=%s main"),
+            "second\nfirst",
+            "undo brings the local target back, with {branch} checked out"
+        );
+        env.but("pull").assert().success();
+        env.but("push").assert().success();
+
+        for target in ["main", "origin/main"] {
+            assert_eq!(
+                env.invoke_git(&format!("log --format=%s {target}")),
+                upstream,
+                "{target} has what was force-pushed, with {branch} checked out"
+            );
+        }
+        if branch != "main" {
+            assert_eq!(
+                env.invoke_git("log --format=%s feature"),
+                format!("own\n{upstream}")
+            );
+        }
+    }
+}
+
+#[test]
+fn pull_keeps_a_local_target_with_its_own_commits_after_a_force_push() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    env.but("commit --empty -b feature -m second")
+        .assert()
+        .success();
+    // It was upstream for a moment, but the workspace never took it from there.
+    env.invoke_bash(
+        r#"git update-ref refs/heads/main "$(git commit-tree -m own -p main main^{tree})"
+        git push -q origin main
+        git push -q -f origin "$(git commit-tree -m theirs -p main~1 main^{tree}):main""#,
+    );
+
+    env.but("pull").assert().success();
+    assert_eq!(env.invoke_git("log --format=%s main"), "own\nfirst");
+    assert_eq!(
+        env.invoke_git("log --format=%s feature"),
+        "second\ntheirs\nfirst"
+    );
+}
+
+#[test]
+fn pull_keeps_a_local_target_from_before_it_had_an_upstream() {
+    let env = Sandbox::empty();
+    env.invoke_bash(
+        r#"git init -q -b main . && git commit -q --allow-empty -m first
+        git init -q --bare -b main .git/remote.git
+        git push -q .git/remote.git "$(git commit-tree -m theirs -p main main^{tree}):refs/heads/main"
+        git commit -q --allow-empty -m own"#,
+    );
+    env.but("commit --empty -b feature -m second")
+        .assert()
+        .success();
+    env.invoke_bash(
+        r#"git remote add origin "$PWD/.git/remote.git"
+        git fetch -q origin && git branch -q -u origin/main main"#,
+    );
+
+    env.but("pull").assert().success();
+    assert_eq!(env.invoke_git("log --format=%s main"), "own\nfirst");
+}

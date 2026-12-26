@@ -760,7 +760,8 @@ async fn publish_reviews_for_branch_and_dependents(
         branch.as_ref(),
         run_hooks,
         vec![],
-    )?;
+    )
+    .map_err(|err| crate::command::legacy::push::explain_refused_target(ctx, branch_name, err))?;
 
     if let Some(out) = out.for_human() {
         // Show the remote the subject branch actually landed on, which may differ from the

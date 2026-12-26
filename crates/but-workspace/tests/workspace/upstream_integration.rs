@@ -4282,7 +4282,7 @@ fn fast_forwards_local_target_branch() -> Result<()> {
     let target_ref: gix::refs::FullName = "refs/remotes/origin/main".try_into()?;
     let target_id = repo.find_reference(&target_ref)?.id().detach();
 
-    fast_forward_local_tracking_branch(&repo, target_ref.as_ref(), target_id)?;
+    fast_forward_local_tracking_branch(&repo, target_ref.as_ref(), target_id, None)?;
 
     assert_eq!(
         repo.find_reference("refs/heads/feature")?.id().detach(),
@@ -4310,7 +4310,7 @@ fn leaves_diverged_local_target_branch_unchanged() -> Result<()> {
     let target_id = repo.find_reference(&target_ref)?.id().detach();
     let local_id = repo.find_reference("refs/heads/feature")?.id().detach();
 
-    fast_forward_local_tracking_branch(&repo, target_ref.as_ref(), target_id)?;
+    fast_forward_local_tracking_branch(&repo, target_ref.as_ref(), target_id, None)?;
 
     assert_eq!(
         repo.find_reference("refs/heads/feature")?.id().detach(),
@@ -4326,7 +4326,7 @@ fn fast_forwards_explicit_local_target() -> Result<()> {
     let local_target: gix::refs::FullName = "refs/heads/feature".try_into()?;
     let newer_id = repo.find_reference("refs/heads/main")?.id().detach();
 
-    fast_forward_local_tracking_branch(&repo, local_target.as_ref(), newer_id)?;
+    fast_forward_local_tracking_branch(&repo, local_target.as_ref(), newer_id, None)?;
 
     assert_eq!(
         repo.find_reference(&local_target)?.id().detach(),
@@ -4353,7 +4353,7 @@ fn prefers_same_named_local_target_branch() -> Result<()> {
     let target_id = repo.find_reference(&target_ref)?.id().detach();
     let feature_id = repo.find_reference("refs/heads/feature")?.id().detach();
 
-    fast_forward_local_tracking_branch(&repo, target_ref.as_ref(), target_id)?;
+    fast_forward_local_tracking_branch(&repo, target_ref.as_ref(), target_id, None)?;
 
     assert_eq!(
         repo.find_reference("refs/heads/main")?.id().detach(),
@@ -4394,7 +4394,7 @@ fn leaves_checked_out_local_target_branch_unchanged() -> Result<()> {
     let target_id = repo.find_reference(&target_ref)?.id().detach();
     let local_id = repo.find_reference("refs/heads/main")?.id().detach();
 
-    fast_forward_local_tracking_branch(&repo, target_ref.as_ref(), target_id)?;
+    fast_forward_local_tracking_branch(&repo, target_ref.as_ref(), target_id, None)?;
 
     assert_eq!(
         repo.find_reference("refs/heads/main")?.id().detach(),

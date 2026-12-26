@@ -568,6 +568,16 @@ async fn handle_pull(
                 })
             )?;
         }
+        if has_upstream
+            && let Some(tip) = base_branch.current_sha
+            && !ctx.repo.get()?.is_ancestor(base_branch.base_sha, tip)?
+        {
+            writeln!(
+                out,
+                "{} doesn't have all commits you were based on, as after a force push",
+                t.remote_branch.paint(&base_branch.branch_name)
+            )?;
+        }
         if let Some(hint) = untracked_target_hint(ctx, has_upstream)? {
             writeln!(out, "{}", t.hint.paint(hint))?;
         }

@@ -83,6 +83,7 @@ impl GitContextExt for Context {
             branch,
             with_force,
             force_push_protection,
+            None,
             refspec,
             askpass_broker,
             push_opts,
@@ -314,7 +315,8 @@ fn needs_authorization_message(prompt: &str) -> &'static str {
     }
 }
 
-/// Returns the stderr output of the Git executable if used.
+/// Returns the stderr output of the Git executable if used. With force, the remote branch has to be
+/// at `expected_tip`, if there is one.
 #[allow(clippy::too_many_arguments)]
 pub fn push_with_askpass<B>(
     repo: &gix::Repository,
@@ -322,6 +324,7 @@ pub fn push_with_askpass<B>(
     branch: B,
     with_force: bool,
     force_push_protection: bool,
+    expected_tip: Option<gix::ObjectId>,
     refspec: Option<String>,
     askpass_broker: Option<Option<but_core::Id<'S'>>>,
     push_opts: Vec<String>,
@@ -357,6 +360,7 @@ where
             refspec,
             with_force,
             force_push_protection,
+            expected_tip,
             on_prompt,
             push_opts,
         )))
