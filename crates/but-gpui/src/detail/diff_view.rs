@@ -1807,7 +1807,8 @@ impl Detail {
             return;
         };
         let (change, fingerprint) = (file.file.clone(), file.fingerprint);
-        let worktree = diff.key.files_checkout();
+        // A commit's are read from the repository, which every checkout shares.
+        let worktree = diff.key.checkout().unwrap_or_default();
         let path = change.path.clone();
         // One read at a time: the one under way reads again when it lands stale.
         if !self.whole_reading.insert(path.clone()) {
@@ -2229,7 +2230,10 @@ impl Detail {
             self.changes_menu(menu, at, blamed, false, position, cx);
             return;
         };
-        let (project, worktree) = (diff.key.project.clone(), diff.key.files_checkout());
+        let (project, worktree) = (
+            diff.key.project.clone(),
+            diff.files_checkout(self.store.read(cx)),
+        );
         let path = file_diff.file.path.clone();
         // Copy acts where the focus is: on the diff's selection.
         window.focus(&self.focus, cx);

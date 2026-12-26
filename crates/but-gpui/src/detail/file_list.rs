@@ -1684,8 +1684,9 @@ impl Detail {
             Some(dir) => dir.to_owned(),
             None => self.shown_cursor_path(cx)?,
         };
-        let key = &self.diff.as_ref()?.key;
-        let root = self.checkout_root(&key.project, &key.files_checkout(), cx)?;
+        let diff = self.diff.as_ref()?;
+        let checkout = diff.files_checkout(self.store.read(cx));
+        let root = self.checkout_root(&diff.key.project, &checkout, cx)?;
         // Git's paths use `/`; Windows' own `\`.
         let full = root.join(path.replace('/', std::path::MAIN_SEPARATOR_STR));
         Some((path, full.display().to_string()))
@@ -1715,13 +1716,12 @@ impl Detail {
         in_list: bool,
         cx: &mut Context<Self>,
     ) -> Vec<MenuItem> {
-        let (project, worktree) = match &payload {
-            Some((project, changes)) => (project.clone(), changes.worktree.clone()),
-            None => match &self.diff {
-                Some(diff) => (diff.key.project.clone(), diff.key.files_checkout()),
-                None => return Vec::new(),
-            },
+        // Not the payload's checkout, which is the main one for any commit's changes.
+        let Some(diff) = &self.diff else {
+            return Vec::new();
         };
+        let project = diff.key.project.clone();
+        let worktree = diff.files_checkout(self.store.read(cx));
         let mut items =
             payload.map_or_else(Vec::new, |(_, changes)| self.change_items(changes, cx));
         if let (Some(blamed), At::File(path, _)) = (blamed, &at) {
