@@ -8,6 +8,11 @@ import type { CiCheck } from "@gitbutler/but-sdk";
 
 export const CHECKS_MONITOR = new InjectionToken<ChecksMonitor>("ChecksMonitor");
 
+// Azure validates the merge ref separately for each target of a source branch.
+export function checksReference(forge: string | undefined, branch: string, number: number) {
+	return forge === "azure" ? `refs/pull/${number}/merge` : branch;
+}
+
 export class ChecksMonitor {
 	private api: ReturnType<typeof injectEndpoints>;
 
@@ -37,7 +42,9 @@ export class ChecksMonitor {
 	}
 }
 
-// `cancelled` runs are dropped upstream in the Rust client.
+// GitHub drops `cancelled` runs upstream in the Rust client; forges that keep
+// them (Azure DevOps reports a cancelled pipeline as its latest run) must not
+// read as passed.
 function parseChecks(checks: CiCheck[]): ChecksStatus | null {
 	if (checks.length === 0) return null;
 
@@ -57,7 +64,7 @@ function parseChecks(checks: CiCheck[]): ChecksStatus | null {
 			allCompleted = false;
 		} else {
 			const conclusion = check.status.complete.conclusion;
-			if (conclusion === "failure") {
+			if (conclusion === "failure" || conclusion === "cancelled") {
 				failedCount++;
 				failedNames.push(check.name);
 			} else if (conclusion === "actionRequired") {

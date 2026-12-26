@@ -1151,6 +1151,7 @@ dependencies = [
  "but-agentlog",
  "but-api",
  "but-askpass",
+ "but-azure",
  "but-bitbucket",
  "but-comments",
  "but-core",
@@ -1268,6 +1269,7 @@ dependencies = [
  "but-api",
  "but-api-macros",
  "but-askpass",
+ "but-azure",
  "but-bitbucket",
  "but-branches",
  "but-comments",
@@ -1363,6 +1365,28 @@ dependencies = [
  "serde",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "but-azure"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "but-error",
+ "but-forge-storage",
+ "but-http",
+ "but-schemars",
+ "but-secret",
+ "gix",
+ "reqwest",
+ "schemars 1.2.1",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+ "urlencoding",
 ]
 
 [[package]]
@@ -1584,6 +1608,7 @@ name = "but-forge"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "but-azure",
  "but-bitbucket",
  "but-db",
  "but-error",
@@ -1709,6 +1734,7 @@ dependencies = [
  "bstr",
  "but-api",
  "but-askpass",
+ "but-azure",
  "but-bitbucket",
  "but-branches",
  "but-briefs",

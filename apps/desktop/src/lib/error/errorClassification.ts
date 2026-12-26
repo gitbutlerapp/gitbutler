@@ -308,7 +308,7 @@ GitHub could not access this repository or part of it (for example CI checks). C
 		severity: "warning",
 		terminal: true,
 		userMessage:
-			"The target branch's remote isn't a GitHub, GitLab, or Bitbucket repository GitButler recognizes, so pull requests can't be listed. Pick a target branch on a supported remote in the project settings.",
+			"The target branch's remote isn't a GitHub, GitLab, Bitbucket, or Azure DevOps repository GitButler recognizes, so pull requests can't be listed. Pick a target branch on a supported remote in the project settings.",
 	},
 	ProjectDatabaseIncompatible: {
 		severity: "error",
