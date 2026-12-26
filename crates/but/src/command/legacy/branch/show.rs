@@ -9,9 +9,7 @@ use crate::{
     args::atoms::{BranchArg, CliIdArg},
     command::legacy::workspace_target,
     theme::{self, Paint},
-    utils::{
-        CliOutput, CliOutputHuman, WriteWithUtils, get_change_id_for_commit, shorten_object_id,
-    },
+    utils::{CliOutput, CliOutputHuman, WriteWithUtils, shorten_object_id},
 };
 
 pub fn show(
@@ -193,8 +191,6 @@ struct ConflictingFile {
 /// A commit that touches a conflicting file.
 #[derive(Debug, serde::Serialize, schemars::JsonSchema)]
 struct CommitRef {
-    #[serde(skip)]
-    change_id: but_core::ChangeId,
     /// The full commit hash.
     sha: String,
     short_sha: String,
@@ -330,10 +326,6 @@ fn find_commits_modifying_file(
         if modified_file {
             let author = commit.author()?;
             commits.push(CommitRef {
-                change_id: match id_map.change_id_ref(info.id).map(|c| c.change_id.clone()) {
-                    Some(id) => id,
-                    None => get_change_id_for_commit(repo, info.id)?,
-                },
                 sha: info.id.to_string(),
                 short_sha: shorten_object_id(repo, info.id),
                 cli_id: id_map
@@ -406,10 +398,6 @@ fn get_commits_ahead(
         };
 
         commits.push(CommitInfo {
-            change_id: match id_map.change_id_ref(info.id).map(|c| c.change_id.clone()) {
-                Some(id) => id,
-                None => get_change_id_for_commit(&repo, info.id)?,
-            },
             sha: info.id.to_string(),
             short_sha: shorten_object_id(&repo, info.id),
             cli_id: id_map
@@ -474,8 +462,6 @@ fn get_uncommitted_files(ctx: &mut Context, branch_arg: &BranchArg) -> anyhow::R
 /// A commit on the branch.
 #[derive(Debug, serde::Serialize, schemars::JsonSchema)]
 struct CommitInfo {
-    #[serde(skip)]
-    change_id: but_core::ChangeId,
     /// The full commit hash.
     sha: String,
     short_sha: String,
@@ -583,7 +569,7 @@ fn output_human(
             writeln!(
                 buf,
                 "{} {}",
-                theme::Commit(commit.change_id.clone()),
+                theme::commit_ref(commit.cli_id.as_deref(), &commit.short_sha),
                 commit.message
             )?;
             writeln!(
@@ -737,7 +723,7 @@ fn output_human(
                         writeln!(
                             buf,
                             "      {} {}",
-                            theme::Commit(commit.change_id.clone()),
+                            theme::commit_ref(commit.cli_id.as_deref(), &commit.short_sha),
                             commit.message
                         )?;
                         writeln!(
@@ -756,7 +742,7 @@ fn output_human(
                         writeln!(
                             buf,
                             "      {} {}",
-                            theme::Commit(commit.change_id.clone()),
+                            theme::commit_ref(commit.cli_id.as_deref(), &commit.short_sha),
                             commit.message
                         )?;
                         writeln!(

@@ -123,11 +123,23 @@ pub(crate) fn merge_base_with_target_with_perm(
     perm: &RepoShared,
     branch_oid: gix::ObjectId,
 ) -> Result<(gix::ObjectId, ResolvedTarget)> {
+    let (merge_base, target) = find_merge_base_with_target_with_perm(ctx, perm, branch_oid)?;
+    let merge_base = merge_base.context("Branch and workspace target have no common history")?;
+    Ok((merge_base, target))
+}
+
+/// Like [`merge_base_with_target_with_perm`], but without a merge base if the branch and the target
+/// have no common history, as in a shallow clone.
+pub(crate) fn find_merge_base_with_target_with_perm(
+    ctx: &Context,
+    perm: &RepoShared,
+    branch_oid: gix::ObjectId,
+) -> Result<(Option<gix::ObjectId>, ResolvedTarget)> {
     let (repo, workspace, _) = ctx.workspace_and_db_with_perm(perm)?;
 
     if let Some((merge_base, target_oid)) = workspace.merge_base_with_target_commit(branch_oid) {
         return Ok((
-            merge_base,
+            Some(merge_base),
             ResolvedTarget {
                 oid: target_oid,
                 ref_name: target_ref_name_from_workspace(&workspace),
@@ -140,8 +152,7 @@ pub(crate) fn merge_base_with_target_with_perm(
     let merge_base = repo
         .merge_base(branch_oid, target.oid())
         .context("Failed to find merge base with workspace target")?
-        .context("Branch and workspace target have no common history")?
-        .detach();
+        .map(|id| id.detach());
     Ok((merge_base, target))
 }
 
