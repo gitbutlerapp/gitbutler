@@ -180,7 +180,7 @@ impl TreeExpression {
             let theirs = sides.pop_front().context(
                 "BUG: side count invariant not enforced (no corresponding side to popped base)",
             )?;
-            let mut merge = repo.merge_trees(
+            let mut merge = repo.merge_trees_favoring_side(
                 base,
                 ours,
                 theirs,

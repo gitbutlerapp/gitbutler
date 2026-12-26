@@ -328,7 +328,7 @@ pub(crate) fn apply(
     // commits: favor *ours* so the merged tree is clean content, never marker
     // text, and detect the forcefully-resolved conflicts as unresolved.
     use but_core::RepositoryExt as _;
-    let mut outcome = repo.merge_trees(
+    let mut outcome = repo.merge_trees_favoring_side(
         base_tree_id,
         ours_tree_id,
         theirs_tree_id,

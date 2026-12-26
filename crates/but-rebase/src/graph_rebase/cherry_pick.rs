@@ -230,7 +230,7 @@ pub fn cherry_pick(
             let base_t = base_t.object_id().unwrap_or(empty_tree);
             let onto_t = onto_t.object_id().unwrap_or(empty_tree);
 
-            let mut outcome = repo.merge_trees(
+            let mut outcome = repo.merge_trees_favoring_side(
                 base_t,
                 onto_t,
                 target_t,
@@ -320,7 +320,7 @@ fn maybe_materialize_conflicted_onto_merge(
         .tree_id_or_auto_resolution()?
         .detach();
 
-    let mut outcome = repo.merge_trees(
+    let mut outcome = repo.merge_trees_favoring_side(
         base_tree_id,
         ours_tree_id,
         theirs_tree_id,
@@ -509,7 +509,8 @@ fn merge_trees<'repo>(
     options: gix::merge::tree::Options,
 ) -> Result<gix::Id<'repo>> {
     let repo = base.repo();
-    let mut outcome = repo.merge_trees(base, ours, theirs, repo.default_merge_labels(), options)?;
+    let mut outcome =
+        repo.merge_trees_favoring_side(base, ours, theirs, repo.default_merge_labels(), options)?;
     write_conflicts(repo, &mut outcome)?;
     Ok(but_core::write_edited_tree(&mut outcome.tree)?.attach(repo))
 }
@@ -561,7 +562,7 @@ fn merged_tree_along(
             sum = Some(tree);
             continue;
         };
-        let mut output = repo.merge_trees(
+        let mut output = repo.merge_trees_favoring_side(
             base,
             ours,
             tree,

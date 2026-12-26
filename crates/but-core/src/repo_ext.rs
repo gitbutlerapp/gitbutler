@@ -3,13 +3,17 @@ use bstr::BStr;
 use but_error::Code;
 use gix::{
     merge::tree::{Options, TreatAsUnresolved},
+    objs::tree::EntryKind,
     prelude::ObjectIdExt,
     refs::{
         Target,
         transaction::{PreviousValue, RefEdit},
     },
 };
-use std::path::PathBuf;
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::PathBuf,
+};
 
 use crate::{GitConfigSettings, commit::TreeKind};
 
@@ -115,8 +119,22 @@ pub trait RepositoryExt: Sized {
         }
     }
 
+    /// Like [`gix::Repository::merge_trees()`], but if `options` favor a side, files that an external
+    /// merge driver left conflicts in are merged again with the builtin driver.
+    ///
+    /// External drivers can't be told to favor a side, so `gix` keeps their conflict markers, like Git.
+    fn merge_trees_favoring_side(
+        &self,
+        ancestor_tree: impl AsRef<gix::oid>,
+        our_tree: impl AsRef<gix::oid>,
+        their_tree: impl AsRef<gix::oid>,
+        labels: gix::merge::blob::builtin_driver::text::Labels<'_>,
+        options: gix::merge::tree::Options,
+    ) -> anyhow::Result<gix::merge::tree::Outcome<'_>>;
+
     /// Tree merge options that enforce undecidable conflicts to be forcefully resolved
     /// to favor ours, both when dealing with content merges and with tree merges.
+    /// Use them with [`Self::merge_trees_favoring_side()`] to cover external merge drivers as well.
     fn merge_options_force_ours(&self) -> anyhow::Result<gix::merge::tree::Options>;
 
     /// Return options suitable for merging so that the merge stops immediately after the first conflict.
@@ -198,7 +216,7 @@ impl RepositoryExt for gix::Repository {
             .tree_id_or_auto_resolution()?;
         let theirs = to_rebase_commit.tree_id_or_kind(TreeKind::Theirs)?;
 
-        self.merge_trees(
+        self.merge_trees_favoring_side(
             base,   /* the tree of the parent of the commit to cherry-pick */
             ours,   /* the new base to cherry-pick onto */
             theirs, /* the tree of the commit to cherry-pick */
@@ -451,6 +469,23 @@ impl RepositoryExt for gix::Repository {
         Ok(!merge_outcome.has_unresolved_conflicts(conflict_kind))
     }
 
+    fn merge_trees_favoring_side(
+        &self,
+        ancestor_tree: impl AsRef<gix::oid>,
+        our_tree: impl AsRef<gix::oid>,
+        their_tree: impl AsRef<gix::oid>,
+        labels: gix::merge::blob::builtin_driver::text::Labels<'_>,
+        options: Options,
+    ) -> anyhow::Result<gix::merge::tree::Outcome<'_>> {
+        use gix::merge::blob::builtin_driver::text::Conflict;
+        let blob_options = gix::merge::plumbing::tree::Options::from(options.clone()).blob_merge;
+        let mut outcome = self.merge_trees(ancestor_tree, our_tree, their_tree, labels, options)?;
+        if !matches!(blob_options.text.conflict, Conflict::Keep { .. }) {
+            resolve_merge_driver_conflicts(self, &mut outcome, labels, blob_options)?;
+        }
+        Ok(outcome)
+    }
+
     fn merge_options_force_ours(&self) -> anyhow::Result<Options> {
         Ok(self
             .tree_merge_options()?
@@ -473,6 +508,125 @@ impl RepositoryExt for gix::Repository {
     ) -> anyhow::Result<(gix::merge::tree::Options, TreatAsUnresolved)> {
         let (options, conflict_kind) = self.merge_options_fail_fast()?;
         Ok((options.with_rewrites(None), conflict_kind))
+    }
+}
+
+/// Merge the files in `outcome` that external merge drivers left conflicts in with the builtin driver.
+/// `options` must favor a side.
+fn resolve_merge_driver_conflicts(
+    repo: &gix::Repository,
+    outcome: &mut gix::merge::tree::Outcome<'_>,
+    labels: gix::merge::blob::builtin_driver::text::Labels<'_>,
+    options: gix::merge::blob::platform::merge::Options,
+) -> anyhow::Result<()> {
+    use gix::{
+        index::entry::Stage,
+        merge::blob::{BuiltinDriver, Resolution, ResourceKind},
+    };
+
+    // With a favored side, only external drivers leave conflicts.
+    let driver_results: HashSet<_> = outcome
+        .conflicts
+        .iter()
+        .filter_map(|conflict| conflict.content_merge())
+        .filter(|merge| merge.resolution == Resolution::Conflict)
+        .map(|merge| merge.merged_blob_id)
+        .collect();
+    if driver_results.is_empty() {
+        return Ok(());
+    }
+
+    let index = outcome.index(TreatAsUnresolved::git(), None)?;
+    let mut sides_by_path = BTreeMap::<&BStr, [Option<(gix::ObjectId, EntryKind)>; 3]>::new();
+    for entry in index.entries() {
+        let side = match entry.stage() {
+            Stage::Unconflicted => continue,
+            Stage::Base => 0,
+            Stage::Ours => 1,
+            Stage::Theirs => 2,
+        };
+        let mode = entry.mode.to_tree_entry_mode();
+        sides_by_path.entry(entry.path(&index)).or_default()[side] =
+            mode.map(|mode| (entry.id, mode.kind()));
+    }
+
+    let mut platform = repo.merge_resource_cache(Default::default())?;
+    let mut resolved_by_path = BTreeMap::new();
+    for (path, [base, ours, theirs]) in sides_by_path {
+        let (Some(ours), Some(theirs)) = (ours, theirs) else {
+            continue;
+        };
+        let Some(result) = outcome.tree.get(path) else {
+            continue;
+        };
+        let (result_id, result_kind) = (result.object_id(), result.mode().kind());
+        if !driver_results.contains(&result_id) {
+            continue;
+        }
+        for (side, kind) in [
+            (base, ResourceKind::CommonAncestorOrBase),
+            (Some(ours), ResourceKind::CurrentOrOurs),
+            (Some(theirs), ResourceKind::OtherOrTheirs),
+        ] {
+            let (id, mode) = side.unwrap_or((repo.object_hash().null(), ours.1));
+            platform
+                .set_resource(Some(id), mode, path, kind, &repo.objects)
+                .with_context(|| format!("loading {path:?} to merge"))?;
+        }
+        let prepared = platform
+            .prepare_merge(&repo.objects, options)
+            .with_context(|| format!("preparing the merge of {path:?}"))?;
+        let mut buf = Vec::new();
+        let mut input = gix::diff::blob::InternedInput::new(&[][..], &[][..]);
+        let (pick, resolution) =
+            prepared.builtin_merge(BuiltinDriver::Text, &mut buf, &mut input, labels);
+        if resolution == Resolution::Conflict {
+            continue;
+        }
+        let id = prepared
+            .id_by_pick(pick, &buf, |data| {
+                repo.write_blob(data).map(|id| id.detach())
+            })?
+            .with_context(|| format!("BUG: the merge of {path:?} has no content"))?;
+        outcome.tree.upsert(path, result_kind, id)?;
+        resolved_by_path.insert(path, (result_id, id));
+    }
+
+    for conflict in &mut outcome.conflicts {
+        let paths = [conflict.ours.location(), conflict.theirs.location()];
+        let resolved = paths.iter().find_map(|path| resolved_by_path.get(path));
+        let Some(&(driver_result, id)) = resolved else {
+            continue;
+        };
+        if let Some(merge) = content_merge_mut(&mut conflict.resolution)
+            && merge.merged_blob_id == driver_result
+        {
+            merge.merged_blob_id = id;
+            merge.resolution = Resolution::CompleteWithAutoResolvedConflict;
+        }
+    }
+    Ok(())
+}
+
+/// Like [`gix::merge::tree::Conflict::content_merge()`], but mutable.
+fn content_merge_mut(
+    resolution: &mut Result<gix::merge::tree::Resolution, gix::merge::tree::ResolutionFailure>,
+) -> Option<&mut gix::merge::tree::ContentMerge> {
+    use gix::merge::tree::{Resolution, ResolutionFailure};
+    match resolution {
+        Ok(Resolution::OursModifiedTheirsModifiedThenBlobContentMerge { merged_blob }) => {
+            Some(merged_blob)
+        }
+        Ok(Resolution::OursModifiedTheirsRenamedAndChangedThenRename { merged_blob, .. }) => {
+            merged_blob.as_mut()
+        }
+        Ok(Resolution::Forced(failure)) | Err(failure) => match failure {
+            ResolutionFailure::ModeConflict { merged_blob }
+            | ResolutionFailure::OursRenamedTheirsRenamedDifferently { merged_blob }
+            | ResolutionFailure::DirectoryRename { merged_blob, .. } => merged_blob.as_mut(),
+            _ => None,
+        },
+        Ok(_) => None,
     }
 }
 
