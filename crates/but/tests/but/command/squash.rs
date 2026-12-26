@@ -3780,7 +3780,7 @@ fn squash_whole_branch_with_message_from_stdin() {
 Commit:    f644bc04b0cc83e4e27c0f30ab163021ea2a9c9a
 Change-ID: unllrlqkktorzunwnukvtrnwtunkoktw
 Author:    author <author@example.com>
-Date:      2000-01-02 00:00:00 +0000 (26y ago)
+Date:      2000-01-02 00:00:00 +0000 ([Y] ago)
 Committer: committer <committer@example.com>
 
 squashed a branch

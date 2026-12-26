@@ -1923,32 +1923,32 @@ Hint: run `but help` for all commands
 "#]]);
 
     // The IDs printed above have to be usable, or the lanes are decoration.
-    env.but("show pwn").assert().success().stdout_eq(
-        snapbox::str![[r#"
+    env.but("show pwn")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
 Commit:    fb0cf2a5252830e6d4697a7c19cd86dd36e323c5
 Author:    author <author@example.com>
-Date:      2000-01-02 00:00:00 +0000 (26y ago)
+Date:      2000-01-02 00:00:00 +0000 ([Y] ago)
 Committer: committer <committer@example.com>
 
 worktree work
 
 
-"#]]
-        .raw(),
-    );
-    env.but("show zum").assert().success().stdout_eq(
-        snapbox::str![[r#"
+"#]]);
+    env.but("show zum")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
 Commit:    ef1fd236b17f3b9238c4f5be50fcfaa93f6a6ba0
 Author:    author <author@example.com>
-Date:      2000-01-02 00:00:00 +0000 (26y ago)
+Date:      2000-01-02 00:00:00 +0000 ([Y] ago)
 Committer: committer <committer@example.com>
 
 off the target
 
 
-"#]]
-        .raw(),
-    );
+"#]]);
     env.but("diff wx").assert().success().stdout_eq(
         snapbox::str![[r#"
 ─────────────────╮
@@ -2166,7 +2166,7 @@ Hint: run `but help` for all commands
         .stdout_eq(snapbox::str![[r#"
 Commit:    c617b8c44fb52ffd8ea574f49a4d940d76757f00
 Author:    author <author@example.com>
-Date:      2000-01-02 00:00:00 +0000 (26y ago)
+Date:      2000-01-02 00:00:00 +0000 ([Y] ago)
 Committer: committer <committer@example.com>
 
 second work

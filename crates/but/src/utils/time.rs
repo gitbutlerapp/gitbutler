@@ -116,6 +116,16 @@ mod tests {
     }
 
     #[test]
+    fn format_relative_time_years() {
+        let year = std::time::Duration::from_secs(365 * 86400);
+        assert_eq!(
+            format_relative_time(std::time::UNIX_EPOCH + 2 * year, 0),
+            "2y ago",
+            "a year counts as 365 days"
+        );
+    }
+
+    #[test]
     fn format_relative_time_verbose_journey() {
         let now = std::time::SystemTime::now();
         let now_ms = now

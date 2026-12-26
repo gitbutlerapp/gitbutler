@@ -60,29 +60,29 @@ fn list_truncates_results_if_they_exceed_default_limit() {
         .success()
         .stdout_eq(snapbox::str![[r#"
 Applied branches
-active  ✓ *A          26y ago    author
+active  ✓ *A          [Y] ago    author
 
 Unapplied Branches
-local   ✓ branch-0  ↑1     26y ago    author
-local   ✓ branch-1  ↑1     26y ago    author
-local   ✓ branch-10 ↑1     26y ago    author
-local   ✓ branch-11 ↑1     26y ago    author
-local   ✓ branch-12 ↑1     26y ago    author
-local   ✓ branch-13 ↑1     26y ago    author
-local   ✓ branch-14 ↑1     26y ago    author
-local   ✓ branch-15 ↑1     26y ago    author
-local   ✓ branch-16 ↑1     26y ago    author
-local   ✓ branch-17 ↑1     26y ago    author
-local   ✓ branch-18 ↑1     26y ago    author
-local   ✓ branch-19 ↑1     26y ago    author
-local   ✓ branch-2  ↑1     26y ago    author
-local   ✓ branch-3  ↑1     26y ago    author
-local   ✓ branch-4  ↑1     26y ago    author
-local   ✓ branch-5  ↑1     26y ago    author
-local   ✓ branch-6  ↑1     26y ago    author
-local   ✓ branch-7  ↑1     26y ago    author
-local   ✓ branch-8  ↑1     26y ago    author
-local   ✓ branch-9  ↑1     26y ago    author
+local   ✓ branch-0  ↑1     [Y] ago    author
+local   ✓ branch-1  ↑1     [Y] ago    author
+local   ✓ branch-10 ↑1     [Y] ago    author
+local   ✓ branch-11 ↑1     [Y] ago    author
+local   ✓ branch-12 ↑1     [Y] ago    author
+local   ✓ branch-13 ↑1     [Y] ago    author
+local   ✓ branch-14 ↑1     [Y] ago    author
+local   ✓ branch-15 ↑1     [Y] ago    author
+local   ✓ branch-16 ↑1     [Y] ago    author
+local   ✓ branch-17 ↑1     [Y] ago    author
+local   ✓ branch-18 ↑1     [Y] ago    author
+local   ✓ branch-19 ↑1     [Y] ago    author
+local   ✓ branch-2  ↑1     [Y] ago    author
+local   ✓ branch-3  ↑1     [Y] ago    author
+local   ✓ branch-4  ↑1     [Y] ago    author
+local   ✓ branch-5  ↑1     [Y] ago    author
+local   ✓ branch-6  ↑1     [Y] ago    author
+local   ✓ branch-7  ↑1     [Y] ago    author
+local   ✓ branch-8  ↑1     [Y] ago    author
+local   ✓ branch-9  ↑1     [Y] ago    author
 
 "#]])
         .stderr_eq(snapbox::str![[]]);
@@ -95,29 +95,29 @@ local   ✓ branch-9  ↑1     26y ago    author
         .success()
         .stdout_eq(snapbox::str![[r#"
 Applied branches
-active  ✓ *A          26y ago    author
+active  ✓ *A          [Y] ago    author
 
 Unapplied Branches
-local   ✓ branch-0  ↑1     26y ago    author
-local   ✓ branch-1  ↑1     26y ago    author
-local   ✓ branch-10 ↑1     26y ago    author
-local   ✓ branch-11 ↑1     26y ago    author
-local   ✓ branch-12 ↑1     26y ago    author
-local   ✓ branch-13 ↑1     26y ago    author
-local   ✓ branch-14 ↑1     26y ago    author
-local   ✓ branch-15 ↑1     26y ago    author
-local   ✓ branch-16 ↑1     26y ago    author
-local   ✓ branch-17 ↑1     26y ago    author
-local   ✓ branch-18 ↑1     26y ago    author
-local   ✓ branch-19 ↑1     26y ago    author
-local   ✓ branch-2  ↑1     26y ago    author
-local   ✓ branch-20 ↑1     26y ago    author
-local   ✓ branch-3  ↑1     26y ago    author
-local   ✓ branch-4  ↑1     26y ago    author
-local   ✓ branch-5  ↑1     26y ago    author
-local   ✓ branch-6  ↑1     26y ago    author
-local   ✓ branch-7  ↑1     26y ago    author
-local   ✓ branch-8  ↑1     26y ago    author
+local   ✓ branch-0  ↑1     [Y] ago    author
+local   ✓ branch-1  ↑1     [Y] ago    author
+local   ✓ branch-10 ↑1     [Y] ago    author
+local   ✓ branch-11 ↑1     [Y] ago    author
+local   ✓ branch-12 ↑1     [Y] ago    author
+local   ✓ branch-13 ↑1     [Y] ago    author
+local   ✓ branch-14 ↑1     [Y] ago    author
+local   ✓ branch-15 ↑1     [Y] ago    author
+local   ✓ branch-16 ↑1     [Y] ago    author
+local   ✓ branch-17 ↑1     [Y] ago    author
+local   ✓ branch-18 ↑1     [Y] ago    author
+local   ✓ branch-19 ↑1     [Y] ago    author
+local   ✓ branch-2  ↑1     [Y] ago    author
+local   ✓ branch-20 ↑1     [Y] ago    author
+local   ✓ branch-3  ↑1     [Y] ago    author
+local   ✓ branch-4  ↑1     [Y] ago    author
+local   ✓ branch-5  ↑1     [Y] ago    author
+local   ✓ branch-6  ↑1     [Y] ago    author
+local   ✓ branch-7  ↑1     [Y] ago    author
+local   ✓ branch-8  ↑1     [Y] ago    author
 
 ... result truncated to 20 matching branches (use --all to show all that match filters)
 
@@ -150,10 +150,10 @@ fn single_branch_mode_lists_checked_out_branch_only_as_applied() {
         .success()
         .stdout_eq(snapbox::str![[r#"
 Applied branches
-active  ✓ *A          26y ago    author
+active  ✓ *A          [Y] ago    author
 
 Unapplied Branches
-local   ✓ feature-branch ↑1     26y ago    author
+local   ✓ feature-branch ↑1     [Y] ago    author
 
 "#]])
         .stderr_eq(snapbox::str![[]]);

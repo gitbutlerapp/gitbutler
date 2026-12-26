@@ -159,6 +159,16 @@ impl Sandbox {
     }
 }
 
+/// Replaces ages in years, like `26y ago`, which change as time passes. The placeholder is as wide
+/// as a two-digit age, so columns stay aligned.
+pub fn age_redactions() -> Redactions {
+    let mut redactions = Redactions::new();
+    redactions
+        .insert("[Y]", regex::Regex::new(r"\b\d+y\b").unwrap())
+        .unwrap();
+    redactions
+}
+
 impl Sandbox {
     /// Create an assert with custom redactions. Adapt as needed.
     pub fn assert_with_uuid_and_timestamp_redactions(&self) -> Assert {

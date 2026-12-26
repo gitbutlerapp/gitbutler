@@ -1,7 +1,7 @@
 use std::{convert::Infallible, path::PathBuf, sync::Arc, time::Duration};
 
 use but_ctx::Context;
-use but_testsupport::Sandbox;
+use but_testsupport::{Sandbox, age_redactions};
 use crossterm::event::*;
 use ratatui::{
     Terminal,
@@ -306,7 +306,7 @@ impl<T> TestTuiInputThenRenderResult<'_, T> {
 
     #[track_caller]
     pub fn assert_rendered_term_svg_eq(self, expected: snapbox::Data) -> Self {
-        let svg = backend_to_svg(self.0.terminal.backend());
+        let svg = age_redactions().redact(&backend_to_svg(self.0.terminal.backend()));
         self.0.svg_snapshot_comparison = write_svg_snapshot_comparison_if_enabled(
             &expected,
             &svg,
