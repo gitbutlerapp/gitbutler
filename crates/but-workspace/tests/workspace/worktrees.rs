@@ -381,6 +381,58 @@ fn lane_chains_follow_what_worktrees_rest_on() -> Result<()> {
     Ok(())
 }
 
+/// The worktrees on top of others are named so that they are listed before them.
+#[test]
+fn a_worktree_branch_owns_its_commits_whatever_the_names_of_the_worktrees_on_it() -> Result<()> {
+    let (repo, _tmp) = writable_scenario_slow("worktree-workspace");
+    but_testsupport::invoke_bash_at_dir(
+        r#"
+        git worktree add -q -b b-middle b-middle wt-outside
+        git -C b-middle commit -q --allow-empty -m MIDDLE
+        git worktree add -q -b a-top a-top b-middle
+        git -C a-top commit -q --allow-empty -m TOP1
+        git -C a-top commit -q --allow-empty -m TOP2
+        git worktree add -q --detach a-detached-above a-top
+        git -C a-detached-above commit -q --allow-empty -m DETACHED
+        git worktree add -q --detach z-detached-inside a-top~1
+        "#,
+        repo.workdir().expect("fixture has a working directory"),
+    );
+    let mut meta = but_meta::VirtualBranchesMetadata::from_path(repo.path())?;
+    add_workspace(&mut meta);
+    add_stack(&mut meta, 1, "A", StackState::InWorkspace);
+    add_stack(&mut meta, 2, "B", StackState::InWorkspace);
+    let ws = workspace_with_worktree_tips(&repo, &meta)?;
+
+    // Each branch has its own commits. The worktree detached at one of `a-top` doesn't take it.
+    snapbox::assert_data_eq!(
+        worktree_lane(&ws, "wt-outside")
+            + &worktree_lane(&ws, "b-middle")
+            + &worktree_lane(&ws, "a-top")
+            + &worktree_lane(&ws, "a-detached-above")
+            + &worktree_lane(&ws, "z-detached-inside"),
+        snapbox::str![[r#"
+├── 📁wt-outside on cad9051
+│   └── :wt-outside[📁]
+│       └── ·4fcfc93
+├── 📁b-middle on 4fcfc93 (🏘️)
+│   └── :b-middle[📁]
+│       └── ·ead8c5a
+├── 📁a-top on ead8c5a (🏘️)
+│   └── :a-top[📁]
+│       ├── ·32d0743
+│       └── ·28a6600
+├── 📁a-detached-above on 32d0743 (🏘️)
+│   └── :anon:
+│       └── ·0d1fa5f
+└── 📁z-detached-inside on 28a6600 (🏘️)
+    └── :anon:
+
+"#]]
+    );
+    Ok(())
+}
+
 #[test]
 fn a_worktree_on_a_padding_commit_rests_on_the_lane_owning_it() -> Result<()> {
     let (repo, _tmp) = writable_scenario_slow("worktree-workspace");

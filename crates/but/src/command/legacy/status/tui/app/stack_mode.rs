@@ -180,6 +180,7 @@ fn line_uses_top_stack_for_stack_mode(line: &StatusOutputLine) -> bool {
         }
         StatusOutputLineData::UpdateNotice
         | StatusOutputLineData::Connector
+        | StatusOutputLineData::LaneJoin
         | StatusOutputLineData::BetweenStacks
         | StatusOutputLineData::StagedChanges { .. }
         | StatusOutputLineData::Branch { .. }
@@ -221,6 +222,7 @@ fn stack_id_for_line(
         StatusOutputLineData::Commit { stack_id, .. } => *stack_id,
         StatusOutputLineData::UpdateNotice
         | StatusOutputLineData::Connector
+        | StatusOutputLineData::LaneJoin
         | StatusOutputLineData::BetweenStacks
         | StatusOutputLineData::UncommittedChanges { .. }
         | StatusOutputLineData::WorktreeUncommitted { .. }
@@ -269,6 +271,7 @@ fn stack_id_for_cli_id(cli_id: &CliId, status_lines: &[StatusOutputLine]) -> Opt
                 },
                 StatusOutputLineData::UpdateNotice
                 | StatusOutputLineData::Connector
+                | StatusOutputLineData::LaneJoin
                 | StatusOutputLineData::BetweenStacks
                 | StatusOutputLineData::StagedChanges { .. }
                 | StatusOutputLineData::StagedFile { .. }
@@ -740,7 +743,9 @@ fn row_stack_ids(lines: &[StatusOutputLine]) -> Vec<Option<StackId>> {
             StatusOutputLineData::StagedFile { .. }
             | StatusOutputLineData::CommitMessage
             | StatusOutputLineData::EmptyCommitMessage => current_stack_id,
-            StatusOutputLineData::Connector | StatusOutputLineData::BetweenStacks => None,
+            StatusOutputLineData::Connector
+            | StatusOutputLineData::LaneJoin
+            | StatusOutputLineData::BetweenStacks => None,
             StatusOutputLineData::File { cli_id } => match &**cli_id {
                 CliId::CommittedFile {
                     committed_file: CommittedFileId { commit_id, .. },
