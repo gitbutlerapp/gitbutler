@@ -1147,6 +1147,31 @@ fn pull_ignores_unreachable_unrelated_remote() {
     env.but("pull").assert().success();
 }
 
+#[test]
+fn pull_follows_a_target_named_differently_than_its_upstream() {
+    let env = Sandbox::open_with_default_settings("repo-with-remote-and-head");
+    let remote = env.app_data_dir().join("origin.git");
+    let remote = shell_words::quote(&remote.display().to_string()).into_owned();
+    env.invoke_bash(format!(
+        "git clone -q --bare . {remote} && git remote set-url origin {remote}
+         git branch -m main trunk"
+    ));
+    env.but("config target trunk").assert().success();
+    env.but("branch new work").assert().success();
+    commit_file(&env, "work");
+    env.invoke_bash(
+        "git push -q origin $(git commit-tree -p trunk -m more trunk^{tree}):refs/heads/main",
+    );
+
+    env.but("pull").assert().success();
+
+    assert_eq!(
+        env.invoke_git("log --format=%s -2 work"),
+        "add work\nmore",
+        "work moves on to what landed on origin/main"
+    );
+}
+
 /// `but pull --check` stands in for `git fetch`, so it also gets what no branch tracks yet.
 #[test]
 fn pull_check_fetches_a_remote_added_just_now() {

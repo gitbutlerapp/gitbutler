@@ -135,6 +135,15 @@ pub(crate) fn graph(
             ref_to_oid.insert(full_name.clone(), id.detach());
             oid_to_refs.entry(id.detach()).or_default().push(full_name);
         }
+        // The target's upstream may be named differently than the target branch.
+        if let Some(upstream_id) = target_upstream_ref.and_then(|name| ref_to_oid.get(name))
+            && let Some(target_id) = ref_to_oid.get(target_ref)
+        {
+            local_tip_to_remote_tips
+                .entry(*target_id)
+                .or_default()
+                .push(*upstream_id);
+        }
         if collect_tags {
             for mut reference in
                 overlay_repo.references_with_prefix("refs/tags/", || Ok(Vec::new()))?
