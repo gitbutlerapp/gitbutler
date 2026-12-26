@@ -1110,6 +1110,74 @@ fn an_attached_worktree_checks_out_a_reference_inserted_above_its_branch() -> Re
 }
 
 #[test]
+fn a_detached_worktree_stays_detached_when_its_commit_is_dropped() -> Result<()> {
+    let (repo, _tmpdir, mut meta, mut db) = worktree_fixture("worktree-checkout-heads")?;
+    let middle = repo.rev_parse_single("middle")?.detach();
+    let base = repo.rev_parse_single("middle~1")?.detach();
+    repo.reference(
+        "refs/heads/below",
+        base,
+        gix::refs::transaction::PreviousValue::MustNotExist,
+        "a branch right below the dropped commit",
+    )?;
+    let graph = graph_with_worktrees(&repo, &*meta, &mut db)?.validated()?;
+    let mut ws = graph.into_workspace()?;
+    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+
+    editor.replace_with_none(editor.select_commit(middle)?)?;
+    editor.rebase()?.materialize(Default::default())?;
+
+    let detached = linked_repo(&repo, "wt-detached")?;
+    assert_eq!(
+        detached.head_name()?,
+        None,
+        "it doesn't check out the branch below, which would move with its next commit"
+    );
+    assert_eq!(
+        detached.head_id()?,
+        base,
+        "the commit below the dropped one takes its place"
+    );
+    // The worktree's files match that commit.
+    snapbox::assert_data_eq!(git_status(&detached)?, snapbox::str![""]);
+    Ok(())
+}
+
+#[test]
+fn a_worktree_on_a_remote_tracking_branch_is_detached() -> Result<()> {
+    let (repo, _tmpdir, mut meta, mut db) = worktree_fixture("worktree-checkout-heads")?;
+    let middle = repo.rev_parse_single("middle")?.detach();
+    repo.reference(
+        "refs/remotes/origin/main",
+        middle,
+        gix::refs::transaction::PreviousValue::MustNotExist,
+        "",
+    )?;
+    std::fs::write(
+        linked_repo(&repo, "wt-detached")?.git_dir().join("HEAD"),
+        "ref: refs/remotes/origin/main\n",
+    )?;
+    let graph = graph_with_worktrees(&repo, &*meta, &mut db)?.validated()?;
+    let mut ws = graph.into_workspace()?;
+    let editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+
+    editor.rebase()?.materialize(Default::default())?;
+
+    let worktree = linked_repo(&repo, "wt-detached")?;
+    assert_eq!(
+        worktree.head_name()?,
+        None,
+        "Git doesn't fetch into a ref that a worktree has checked out"
+    );
+    assert_eq!(
+        worktree.head_id()?,
+        middle,
+        "detaching keeps the same commit checked out"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_detached_worktree_follows_a_commit_inserted_above_its_head() -> Result<()> {
     use but_rebase::graph_rebase::mutate::InsertSide;
 
