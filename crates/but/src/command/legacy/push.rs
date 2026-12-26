@@ -942,22 +942,46 @@ async fn push_single_branch_impl(
         )
         .await
     };
-    // Every push but that of an unpublished target is forced.
-    if let Err(err) = &result
-        && err.downcast_ref() == Some(&but_error::Code::GitNonFastForward)
-        && let Some(target) = ctx.project_meta()?.target_ref
-    {
-        let target = target.shorten();
-        return Err(bad_input(format!(
-            "The remote already has a branch '{target}' with commits you don't have."
-        ))
-        .hint(format!(
-            "To put your commits on top of them, run `but switch {target}`, then `but pull`, \
-             then `but push`"
-        ))
-        .into());
+    result.map_err(|err| explain_refused_target(ctx, branch_name, err))
+}
+
+/// Say what to do if `err` is about commits on the target's upstream that pushing `branch_name`
+/// would replace.
+pub(crate) fn explain_refused_target(
+    ctx: &Context,
+    branch_name: &str,
+    err: anyhow::Error,
+) -> CliError {
+    // Pushes to other branches are forced.
+    if err.downcast_ref() != Some(&but_error::Code::GitNonFastForward) {
+        return err.into();
     }
-    Ok(result?)
+    refused_target(ctx, branch_name).unwrap_or_else(|_| err.into())
+}
+
+fn refused_target(ctx: &Context, branch_name: &str) -> anyhow::Result<CliError> {
+    let project_meta = ctx.project_meta()?;
+    let repo = ctx.repo.get()?;
+    let upstream = project_meta
+        .remote_target_ref(&repo)?
+        .context("the target has no upstream")?;
+    // An unpublished target can be in no lane, and pull then doesn't move it. It's never forced.
+    let hint = match UnpublishedTarget::find(&repo, &project_meta)? {
+        Some(target) => format!(
+            "To put your commits on top of them, run `but switch {}`, then `but pull`, then push \
+             again",
+            target.branch.shorten()
+        ),
+        None => "To put your commits on top of them, run `but pull`, then push again. To replace \
+                 them, push with `-s`"
+            .into(),
+    };
+    Ok(bad_input(format!(
+        "'{}' has commits that '{branch_name}' doesn't.",
+        upstream.shorten()
+    ))
+    .hint(hint)
+    .into())
 }
 
 /// Errors if any attempted branch failed to push, so the process exits

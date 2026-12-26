@@ -8,7 +8,8 @@ pub struct Command {
     /// Force push even if it's not fast-forward. Always on; the flag is kept for
     /// compatibility.
     // Not an alias for `--force-with-lease`, which in Git refuses to overwrite commits that
-    // weren't fetched yet. A push here only does with the project's force push protection on.
+    // weren't fetched yet. A push here only does on the target's upstream, or with the project's
+    // force push protection on.
     #[clap(
         long,
         short = 'f',

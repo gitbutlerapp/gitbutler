@@ -571,6 +571,9 @@ fn said_by_git(stderr: &str) -> String {
 /// ferry prompts and responses between the SSH process and this process. This should be used
 /// carefully as it will unceremoniously override any askpass configuration the user might have,
 /// making it unsuitable for use in e.g. the CLI. It is designed to be used with a GUI/TUI.
+///
+/// With `force`, `expected_tip` is what the remote branch has to be at. `force_push_protection`
+/// is stricter, and takes precedence.
 #[expect(clippy::too_many_arguments)]
 pub async fn push<P, F, Fut, E>(
     repo_path: P,
@@ -579,6 +582,7 @@ pub async fn push<P, F, Fut, E>(
     refspec: RefSpec,
     force: bool,
     force_push_protection: bool,
+    expected_tip: Option<gix::ObjectId>,
     on_prompt: Option<F>,
     push_opts: Vec<String>,
 ) -> Result<String, crate::Error<Error<E>>>
@@ -591,6 +595,8 @@ where
     let mut args = vec!["push", "--quiet", "--no-verify"];
 
     let is_deletion = refspec.source.is_none();
+    let lease = (expected_tip.zip(refspec.destination.as_ref()))
+        .map(|(tip, branch)| format!("--force-with-lease={branch}:{tip}"));
     let refspec = refspec.to_string();
 
     args.push(remote);
@@ -606,7 +612,7 @@ where
                 args.push("--force-if-includes");
             }
         } else {
-            args.push("--force");
+            args.push(lease.as_deref().unwrap_or("--force"));
         }
     }
 

@@ -1064,9 +1064,9 @@ fn publishing_the_target_branch_never_replaces_one_on_the_remote() {
     put_unrelated_main_on_remote(&env, "theirs.txt");
 
     let refusal = str![[r#"
-Error: The remote already has a branch 'main' with commits you don't have.
+Error: 'origin/main' has commits that 'main' doesn't.
 
-Hint: To put your commits on top of them, run `but switch main`, then `but pull`, then `but push`
+Hint: To put your commits on top of them, run `but switch main`, then `but pull`, then push again
 
 "#]];
     env.but("push main")
@@ -1086,6 +1086,114 @@ Hint: To put your commits on top of them, run `but switch main`, then `but pull`
         env.invoke_git("log --format=%s origin/main"),
         "second\nfirst\ntheirs",
         "the commit that was on the remote first is still there"
+    );
+}
+
+/// Move the remote's target branch to a new commit on top of it, as when a teammate pushes.
+fn push_theirs(env: &Sandbox) {
+    env.invoke_bash(
+        r#"cd "$(git config remote.origin.url)"
+        git update-ref refs/heads/main "$(git commit-tree -m theirs -p main main^{tree})""#,
+    );
+}
+
+fn target_push_refusal(branch: &str) -> String {
+    format!(
+        "Error: 'origin/main' has commits that '{branch}' doesn't.\n\n\
+         Hint: To put your commits on top of them, run `but pull`, then push again. \
+         To replace them, push with `-s`\n"
+    )
+}
+
+#[test]
+fn pushing_the_target_branch_never_replaces_commits_it_never_had() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    env.invoke_git("commit -q --allow-empty -m second");
+    env.but("commit --empty -b feature -m third")
+        .assert()
+        .success();
+    push_theirs(&env);
+
+    // The branch is stacked on the target branch, which goes out first.
+    for fetched in [false, true] {
+        if fetched {
+            env.invoke_git("fetch -q");
+        }
+        env.but("push feature")
+            .assert()
+            .failure()
+            .stderr_eq(target_push_refusal("feature"));
+    }
+    env.but("pull").assert().success();
+    env.but("undo").assert().success();
+    env.but("push feature")
+        .assert()
+        .failure()
+        .stderr_eq(target_push_refusal("feature"));
+    env.but("pull").assert().success();
+    env.but("push").assert().success();
+    assert_eq!(
+        env.invoke_git("log --format=%s origin/main"),
+        "second\ntheirs\nfirst"
+    );
+
+    // Rewriting what is on the remote needs no pull, unless there's more by now.
+    env.but("switch main").assert().success();
+    env.invoke_git("commit -q --amend --allow-empty -m amended");
+    env.but("push main").assert().success();
+    env.invoke_git("commit -q --amend --allow-empty -m again");
+    push_theirs(&env);
+    env.but("push main")
+        .assert()
+        .failure()
+        .stderr_eq(target_push_refusal("main"));
+
+    env.but("push main --skip-force-push-protection")
+        .assert()
+        .success();
+    assert_eq!(
+        env.invoke_git("log --format=%s origin/main"),
+        "again\ntheirs\nfirst"
+    );
+}
+
+#[test]
+fn pushing_a_branch_that_tracks_the_target_never_replaces_commits_it_never_had() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    env.invoke_git("switch -q -c work --track origin/main");
+    env.invoke_git("commit -q --allow-empty -m second");
+    env.but("push work").assert().success();
+    env.invoke_git("commit -q --amend --allow-empty -m amended");
+    env.but("push work").assert().success();
+
+    push_theirs(&env);
+    env.invoke_git("commit -q --amend --allow-empty -m again");
+    for fetched in [false, true] {
+        if fetched {
+            env.invoke_git("fetch -q");
+        }
+        env.but("push work")
+            .assert()
+            .failure()
+            .stderr_eq(target_push_refusal("work"));
+    }
+}
+
+#[test]
+fn the_target_branch_goes_to_a_new_empty_remote() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    // As after cloning a template, `origin/main` is still that of the old remote.
+    env.invoke_bash(
+        "git init -q --bare .git/mine.git && git remote set-url origin \"$PWD/.git/mine.git\"",
+    );
+    env.invoke_git("commit -q --allow-empty -m mine");
+    env.but("push").assert().success();
+    assert_eq!(
+        env.invoke_git("--git-dir .git/mine.git log --format=%s main"),
+        "mine\nfirst"
     );
 }
 
