@@ -2284,12 +2284,11 @@ To undo this operation:
     env.but("status").assert().success().stdout_eq(str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ wt [wt-inside]
-┊┊●   nsn add W
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ wt [wt-inside]
+┊ ●   nsn add W
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
@@ -2367,12 +2366,11 @@ To undo this operation:
     env.but("status").assert().success().stdout_eq(str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ wt [wt-inside]
-┊┊●   nsn add W
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ wt [wt-inside]
+┊ ●   nsn add W
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
@@ -2476,12 +2474,11 @@ To undo this operation:
     env.but("status").assert().success().stdout_eq(str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ wt [wt-inside]
-┊┊●   nsn add W
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ wt [wt-inside]
+┊ ●   nsn add W
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
@@ -2498,7 +2495,7 @@ To undo this operation:
 ┊●   swk add W
 ├╯ 526bb83 (origin/main)
 ┊
-┊● 526bb83 (main, upstream: origin/main) 1 new commit[..]
+┊● 526bb83 (main, upstream: origin/main) 1 new commit (checked 0 seconds ago)
 ├╯ 0dc3733 (common base) 2000-01-02 add M
 
 Hint: origin/main moved ahead; run `but pull` to update the workspace

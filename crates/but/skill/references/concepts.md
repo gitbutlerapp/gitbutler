@@ -101,9 +101,10 @@ but split <commit-id>:<file-id> -m "message"              # Extract a file immed
 IDs are positional and space-separated. `but help cli-ids` has more detail on the basic ID kinds.
 
 **Worktrees**: each active worktree is drawn in `but status` as a lane of its own, nested above the commit the
-worktree rests on — except a worktree resting on the tip of a mid-stack branch, whose lane joins
-that branch's header above its commits; another worktree's commit included, lanes nest
-recursively — or standing on its own below the stacks when it rests outside the workspace. The lane opens with the worktree's
+worktree rests on. A worktree resting on the tip of a branch, in a stack or in another worktree,
+goes above that branch instead, so that a branch's name stays next to its commits; above a top
+branch, its lane joins the lower one on `╭╯`. Lanes nest recursively, and one resting outside the
+workspace stands on its own below the stacks. The lane opens with the worktree's
 uncommitted area, `<id>:@ [uncommitted] {<worktree-name>}`, followed by ordinary branch rows
 for the branch checked out there and the branches below it (a detached `HEAD` shows as an
 anonymous segment) and their commits. The top branch's ID and the worktree's name both name the

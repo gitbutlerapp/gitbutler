@@ -547,6 +547,7 @@ impl Cursor {
                 | StatusOutputLineData::UncommittedChanges { .. } => line.data.cli_id(),
                 StatusOutputLineData::UpdateNotice
                 | StatusOutputLineData::Connector
+                | StatusOutputLineData::LaneJoin
                 | StatusOutputLineData::BetweenStacks
                 | StatusOutputLineData::StagedFile { .. }
                 | StatusOutputLineData::UncommittedFile { .. }
@@ -847,6 +848,15 @@ impl Cursor {
                         }
                     }
 
+                    // Always closes a lane, though the heading of a worktree follows it.
+                    StatusOutputLineData::LaneJoin => {
+                        if connectors_before_section_end > 0 {
+                            connectors_before_section_end -= 1;
+                        } else {
+                            inside_current_branch = false;
+                        }
+                    }
+
                     StatusOutputLineData::MergeBase | StatusOutputLineData::Branch { .. } => {
                         inside_current_branch = false;
                     }
@@ -1084,6 +1094,7 @@ fn is_discard_commit_boundary(line: &StatusOutputLine) -> bool {
         | StatusOutputLineData::MergeBase => true,
         StatusOutputLineData::UpdateNotice
         | StatusOutputLineData::Connector
+        | StatusOutputLineData::LaneJoin
         | StatusOutputLineData::BetweenStacks
         | StatusOutputLineData::StagedFile { .. }
         | StatusOutputLineData::UncommittedFile { .. }

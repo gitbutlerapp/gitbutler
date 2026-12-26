@@ -46,6 +46,77 @@ pub(crate) struct WorkspaceGraph {
 
 const UNKNOWN_PARENT_NODE_INDEX: NodeIndex = usize::MAX;
 
+/// Order `tips` so that a worktree comes after the one whose checked-out branch it's stacked on along
+/// the first parent, and as they were otherwise. The first lane to reach a commit owns it, so
+/// each branch then has its own commits, whatever the names of the worktrees.
+///
+/// A detached `HEAD` isn't moved ahead of the worktrees on top of it, as it would take commits
+/// from their branches.
+fn order_stacked_worktrees(
+    repo: &gix::Repository,
+    tips: &mut Vec<crate::init::WorktreeTip>,
+    walked: &HashMap<gix::ObjectId, Flags>,
+    target_commit_id: Option<gix::ObjectId>,
+) -> Result<()> {
+    if tips.len() < 2 {
+        return Ok(());
+    }
+    let mut branch_tips = HashMap::<gix::ObjectId, usize>::new();
+    for (position, tip) in tips.iter().enumerate() {
+        if tip.ref_name.is_some() {
+            branch_tips.entry(tip.id).or_insert(position);
+        }
+    }
+
+    let first_parent = |id: gix::ObjectId| -> Result<Option<gix::ObjectId>> {
+        Ok(repo
+            .find_commit(id)?
+            .parent_ids()
+            .next()
+            .map(gix::Id::detach))
+    };
+    // The nearest branch tip at or below each commit seen, so shared history is walked once.
+    let mut nearest_by_commit = HashMap::<gix::ObjectId, Option<usize>>::new();
+    let mut below = Vec::with_capacity(tips.len());
+    for (position, tip) in tips.iter().enumerate() {
+        let is_in_range =
+            |id: &gix::ObjectId| walked.contains_key(id) && Some(*id) != target_commit_id;
+        if !is_in_range(&tip.id) {
+            below.push(None);
+            continue;
+        }
+        let mut cursor = match branch_tips.get(&tip.id) {
+            Some(&other) if other != position => Some(tip.id),
+            _ => first_parent(tip.id)?,
+        };
+        let mut seen = Vec::new();
+        let nearest = loop {
+            let Some(id) = cursor.filter(is_in_range) else {
+                break None;
+            };
+            if let Some(&branch_tip) = branch_tips.get(&id) {
+                break Some(branch_tip);
+            }
+            if let Some(&nearest) = nearest_by_commit.get(&id) {
+                break nearest;
+            }
+            seen.push(id);
+            cursor = first_parent(id)?;
+        };
+        nearest_by_commit.extend(seen.into_iter().map(|id| (id, nearest)));
+        below.push(nearest);
+    }
+
+    let mut unplaced: Vec<_> = std::mem::take(tips).into_iter().map(Some).collect();
+    for position in 0..unplaced.len() {
+        let stacked: Vec<_> = std::iter::successors(Some(position), |&position| below[position])
+            .map_while(|position| unplaced[position].take())
+            .collect();
+        tips.extend(stacked.into_iter().rev());
+    }
+    Ok(())
+}
+
 #[expect(clippy::too_many_arguments)]
 pub(crate) fn graph(
     repo: &gix::Repository,
@@ -55,7 +126,7 @@ pub(crate) fn graph(
     forked_branches: &BTreeSet<FullName>,
     head_ref: Option<&FullNameRef>,
     head_commit: Option<gix::ObjectId>,
-    worktree_tips: &[crate::init::WorktreeTip],
+    worktree_tips: &mut Vec<crate::init::WorktreeTip>,
     collect_tags: bool,
     mut heads: Vec<gix::ObjectId>,
     target_ref: &FullNameRef,
@@ -274,6 +345,7 @@ pub(crate) fn graph(
     )?;
     let flags_by_commit: HashMap<gix::ObjectId, Flags> = commits.iter().copied().collect();
     let flags_of = |id| flags_by_commit.get(&id).copied().unwrap_or_default();
+    order_stacked_worktrees(repo, worktree_tips, &flags_by_commit, target_commit_id)?;
 
     if let Some(workspace_ref_target_oid) = ref_to_oid.get(workspace_ref_name) {
         let effective_workspace_parent_ids = match workspace_commit.as_ref() {
@@ -2021,7 +2093,7 @@ pub fn segment_graph(
     seen_from_ref: Option<&FullNameRef>,
     seen_from_commit: Option<gix::ObjectId>,
     mut heads: Vec<gix::ObjectId>,
-    worktree_tips: Vec<crate::init::WorktreeTip>,
+    mut worktree_tips: Vec<crate::init::WorktreeTip>,
     target_commit_id: Option<gix::ObjectId>,
     collect_tags: bool,
     commits_limit: Option<usize>,
@@ -2070,7 +2142,7 @@ pub fn segment_graph(
         &forked_branches,
         seen_from_ref,
         seen_from_commit,
-        &worktree_tips,
+        &mut worktree_tips,
         collect_tags,
         heads,
         target_ref,

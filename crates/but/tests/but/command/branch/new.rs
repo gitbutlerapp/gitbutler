@@ -1734,15 +1734,14 @@ fn places_a_branch_in_a_worktree_lane() {
     env.but("status").assert().success().stdout_eq(str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
-┊┊├┄ wt [wt-feature]
-┊┊●   luv add W2
-┊┊│
-┊┊├┄ lo [wt-lower]
-┊┊●   nsn add W
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
+┊ ├┄ wt [wt-feature]
+┊ ●   luv add W2
+┊ │
+┊ ├┄ lo [wt-lower]
+┊ ●   nsn add W
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
@@ -1759,17 +1758,16 @@ Hint: run `but help` for all commands
     env.but("status").assert().success().stdout_eq(str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
-┊┊├┄ wt [wt-upper] (no commits)
-┊┊│
-┊┊├┄ at [wt-feature]
-┊┊●   luv add W2
-┊┊│
-┊┊├┄ lo [wt-lower]
-┊┊●   nsn add W
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
+┊ ├┄ wt [wt-upper] (no commits)
+┊ │
+┊ ├┄ at [wt-feature]
+┊ ●   luv add W2
+┊ │
+┊ ├┄ lo [wt-lower]
+┊ ●   nsn add W
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
