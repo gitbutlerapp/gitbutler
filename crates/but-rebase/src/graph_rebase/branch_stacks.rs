@@ -107,8 +107,11 @@ impl BranchStacks {
         Ok(Some(workspace))
     }
 
-    /// Atomically make the database describe these stacks, returning whether that changed anything.
-    pub(crate) fn persist(&self, db: &mut but_db::DbHandle) -> Result<bool> {
+    /// Stage the metadata and report if the workspace needs refreshing after commit.
+    pub(crate) fn stage_metadata<'db>(
+        &self,
+        db: &'db mut but_db::DbHandle,
+    ) -> Result<(but_db::Transaction<'db>, bool)> {
         let mut tx = db.immediate_transaction()?;
         let mut changed = !self.renamed_references.is_empty();
         for (old, new) in &self.renamed_references {
@@ -130,8 +133,7 @@ impl BranchStacks {
         for branch in &self.removed_references {
             tx.meta_mut()?.remove(branch.as_ref())?;
         }
-        tx.commit()?;
-        Ok(changed)
+        Ok((tx, changed))
     }
 }
 
@@ -164,6 +166,27 @@ fn find_reference(graph: &StepGraph, name: &gix::refs::FullNameRef) -> Option<St
 }
 
 impl SuccessfulRebase<'_, '_> {
+    /// Resolve a reference from before the edit through its pending renames and deletions.
+    pub fn reference_name_after_rebase<'a>(
+        &'a self,
+        mut name: &'a gix::refs::FullNameRef,
+    ) -> Result<Option<&'a gix::refs::FullNameRef>> {
+        for (old, new) in &self.history.branch_renames {
+            if old.as_ref() == name {
+                name = new.as_ref();
+            }
+        }
+        let exists = match self
+            .ref_edits
+            .iter()
+            .find(|edit| edit.name.as_ref() == name)
+        {
+            Some(edit) => matches!(edit.change, gix::refs::transaction::Change::Update { .. }),
+            None => self.repo.try_find_reference(name)?.is_some(),
+        };
+        Ok(exists.then_some(name))
+    }
+
     pub fn branch_stacks(&self) -> Result<BranchStacks> {
         let graph = &self.graph;
         let project_meta = &self.workspace.graph.project_meta;
@@ -343,9 +366,10 @@ mod tests {
             ..Default::default()
         };
 
-        stacks
-            .persist(&mut db)
-            .expect_err("branch-order storage requires UTF-8 refnames");
+        assert!(
+            stacks.stage_metadata(&mut db).is_err(),
+            "branch-order storage requires UTF-8 refnames"
+        );
 
         assert!(
             db.meta().workspace_opt()?.is_none(),

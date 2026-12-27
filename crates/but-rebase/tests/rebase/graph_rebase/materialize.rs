@@ -1326,6 +1326,7 @@ fn materialize_refuses_a_switch_that_overwrites_uncommitted_changes() -> Result<
     let (repo, _tmpdir, mut db) = fixture_writable("four-commits")?;
     let other = gix::refs::FullName::try_from("refs/heads/other")?;
     let head_name = repo.head_name()?;
+    let branch_order = db.branch_order().get_snapshot()?;
     let parent = repo.rev_parse_single("HEAD~")?.detach();
     std::fs::write(
         repo.workdir()
@@ -1358,7 +1359,47 @@ fn materialize_refuses_a_switch_that_overwrites_uncommitted_changes() -> Result<
         repo.try_find_reference(other.as_ref())?.is_none(),
         "nothing is written once the checkout is refused"
     );
+    assert_eq!(
+        db.branch_order().get_snapshot()?,
+        branch_order,
+        "the refused checkout rolls back its staged metadata"
+    );
 
+    Ok(())
+}
+
+#[test]
+#[cfg(unix)]
+fn materialize_refuses_invalid_metadata_before_checkout() -> Result<()> {
+    let (repo, _tmpdir, mut db) = fixture_writable("four-commits")?;
+    let branch = gix::refs::FullName::try_from(gix::bstr::BStr::new(b"refs/heads/\xff"))?;
+    let head_name = repo.head_name()?;
+    let parent = repo.rev_parse_single("HEAD~")?.detach();
+    let worktree = repo.workdir().context("the fixture has a worktree")?;
+    let graph =
+        but_testsupport::graph_from_head(&repo, Default::default(), &mut db, standard_options())?
+            .validated()?;
+    let mut ws = graph.into_workspace()?;
+    let mut editor = Editor::create(&mut ws, &repo, &mut db)?;
+    let reference = editor.add_step(Step::new_reference(branch.clone()))?;
+    editor.add_edge(reference, parent, 0)?;
+    editor.switch_head(reference)?;
+
+    let err = editor
+        .rebase()?
+        .materialize(Default::default())
+        .err()
+        .context("branch order needs a UTF-8 name")?;
+    assert_eq!(repo.head_name()?, head_name, "HEAD stays where it was");
+    assert!(worktree.join("c").try_exists()?, "the checkout never ran");
+    assert!(
+        err.to_string().contains("UTF-8"),
+        "the metadata error takes precedence: {err:#}"
+    );
+    assert!(
+        repo.try_find_reference(branch.as_ref())?.is_none(),
+        "the metadata error must leave the branch uncreated"
+    );
     Ok(())
 }
 

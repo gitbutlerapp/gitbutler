@@ -6,7 +6,10 @@ use but_error::bail_precondition;
 use but_rebase::graph_rebase::{
     Editor, LookupStep as _, Pick, Selector, Step, SuccessfulRebase, mutate::InsertSide,
 };
-use gix::{bstr::ByteSlice as _, refs::Category};
+use gix::{
+    bstr::ByteSlice as _,
+    refs::{Category, FullName},
+};
 use nonempty::NonEmpty;
 
 use crate::{WorkspaceCommit, commit::Stack};
@@ -88,7 +91,11 @@ pub(crate) fn enter_workspace_for_new_stack<'ws, 'meta>(
     }
 
     let rebase = editor.rebase()?;
-    let stacks = previously_applied_stacks(rebase.repo(), rebase.db())?;
+    let stacks = saved_applied_stacks(rebase.db(), |name| {
+        Ok(rebase
+            .reference_name_after_rebase(name.as_ref())?
+            .map(ToOwned::to_owned))
+    })?;
     let rebase =
         switch_to_workspace_with_stacks(rebase.into_editor(), &stacks)?.map_err(|(_, err)| {
             if err
@@ -114,7 +121,16 @@ pub(crate) fn enter_workspace_for_new_stack<'ws, 'meta>(
 pub fn previously_applied_stacks(
     repo: &gix::Repository,
     db: &but_db::DbHandle,
-) -> anyhow::Result<Vec<NonEmpty<gix::refs::FullName>>> {
+) -> anyhow::Result<Vec<NonEmpty<FullName>>> {
+    saved_applied_stacks(db, |name| {
+        Ok(repo.try_find_reference(name.as_ref())?.map(|_| name))
+    })
+}
+
+fn saved_applied_stacks(
+    db: &but_db::DbHandle,
+    mut resolve: impl FnMut(FullName) -> anyhow::Result<Option<FullName>>,
+) -> anyhow::Result<Vec<NonEmpty<FullName>>> {
     let mut existing_stacks = Vec::new();
     for stack in db.meta().workspace()?.stacks {
         if !stack.is_in_workspace() {
@@ -124,9 +140,7 @@ pub fn previously_applied_stacks(
         // Only absence is recoverable; propagate reference lookup errors.
         let mut existing_branches = Vec::new();
         for branch in stack.branches.into_iter().filter(|branch| !branch.archived) {
-            if repo.try_find_reference(branch.ref_name.as_ref())?.is_some() {
-                existing_branches.push(branch.ref_name);
-            }
+            existing_branches.extend(resolve(branch.ref_name)?);
         }
         existing_stacks.extend(NonEmpty::from_vec(existing_branches));
     }

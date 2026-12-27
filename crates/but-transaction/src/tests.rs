@@ -575,6 +575,60 @@ fn create_independent_branch_restores_saved_stacks_from_an_overlapping_checkout(
 }
 
 #[test]
+fn workspace_restoration_respects_pending_edits_to_saved_branches() {
+    for rename in [false, true] {
+        let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+        env.setup_metadata(&["B", "A"]);
+        env.invoke_git("checkout A");
+        let repo = but_testsupport::open_repo(env.projects_root()).unwrap();
+        let mut ctx = Context::from_repo_for_testing(repo)
+            .map(Context::with_memory_app_cache)
+            .unwrap();
+        let saved = FullName::try_from("refs/heads/B").unwrap();
+        let renamed = FullName::try_from("refs/heads/renamed").unwrap();
+        let fresh = FullName::try_from("refs/heads/fresh").unwrap();
+        let mut guard = ctx.exclusive_worktree_access();
+        with_transaction_options(
+            &mut ctx,
+            guard.write_permission(),
+            TransactionOptions {
+                extra_mutable_refs: vec![saved.clone()],
+                ..Default::default()
+            },
+            |mut tx| {
+                if rename {
+                    tx.rename_reference(saved.as_ref(), renamed.as_ref())?;
+                } else {
+                    tx.remove_reference(saved.as_ref())?;
+                }
+                tx.create_reference(fresh.as_ref(), None, None)
+            },
+        )
+        .unwrap();
+        assert_eq!(ref_target(&env, saved.as_ref()), None, "B stays gone");
+        if rename {
+            env.invoke_git("merge-base --is-ancestor renamed gitbutler/workspace");
+            assert!(
+                ctx.db
+                    .get_cache()
+                    .unwrap()
+                    .meta()
+                    .workspace()
+                    .unwrap()
+                    .stacks
+                    .iter()
+                    .any(|stack| stack.is_in_workspace()
+                        && stack
+                            .branches
+                            .iter()
+                            .any(|branch| branch.ref_name == renamed)),
+                "the renamed saved branch was restored"
+            );
+        }
+    }
+}
+
+#[test]
 fn create_reference_records_branch_stack_order_in_single_branch_mode() {
     let env = Sandbox::open_scenario_with_target_and_default_settings("one-stack");
     env.invoke_git("checkout main");

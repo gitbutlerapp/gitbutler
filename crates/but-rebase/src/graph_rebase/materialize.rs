@@ -378,8 +378,9 @@ impl<'ws, 'graph> SuccessfulRebase<'ws, 'graph> {
         let checkouts = self.padded_checkouts()?;
         let mut ref_edits = self.padded_ref_edits(&checkouts)?;
         if !self.updates_references(&checkouts, &ref_edits) {
-            let extra_refs_to_refresh = branch_stacks
-                .persist(self.db)?
+            let (metadata, changed) = branch_stacks.stage_metadata(self.db)?;
+            metadata.commit()?;
+            let extra_refs_to_refresh = changed
                 .then(|| self.extra_refs_after_rebase())
                 .transpose()?;
             return Ok(MaterializeOutcome {
@@ -408,6 +409,7 @@ impl<'ws, 'graph> SuccessfulRebase<'ws, 'graph> {
             head_checkout(&checkouts)?
         };
 
+        let (metadata, _) = branch_stacks.stage_metadata(self.db)?;
         if let Some(memory) = self.repo.objects.take_object_memory() {
             memory.persist(&self.repo)?;
         }
@@ -487,10 +489,10 @@ impl<'ws, 'graph> SuccessfulRebase<'ws, 'graph> {
         }
 
         edit_references_deleting_directory_conflicts_first(&repo, ref_edits)?;
+        metadata.commit()?;
         if let Err(err) = repo.delete_local_branches(deleted_branches) {
             tracing::warn!(?err, "deleted branches kept their local configuration");
         }
-        branch_stacks.persist(self.db)?;
         let extra_refs_to_refresh = Some(self.extra_refs_after_rebase()?);
 
         Ok(MaterializeOutcome {
