@@ -31,11 +31,10 @@ parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
-# Its build compiles Ghostty with Zig 0.17. Targets libghostty-vt 1.0.1, reads
-# the selection back to copy it, and `png` decodes the PNGs programs show with
-# kitty graphics, as pi's images.
-# At vt-1.1.0 or later, remove the aro step in .github/actions/setup-zig.
-libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "483ea3d5247b214060da58ef6037a95f30ae89fb", features = ["png"], optional = true }
+# Its build compiles Ghostty with Zig 0.17. `vendored` has it download Ghostty
+# vt-1.1.0 instead of looking for an installed one, and `png` decodes the PNGs
+# programs show with kitty graphics, as pi's images.
+libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "675952476a348431c333f1c9013e18cfe5e0c640", features = ["png", "vendored"], optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true
