@@ -65,6 +65,9 @@ pub fn spawn(ctx: &Context) -> Result<(FileMonitorHandle, mpsc::UnboundedReceive
         &repo,
         gix::notify::Options {
             watch_pool: Some(Default::default()),
+            // Every batch makes the clients compute a full diff, so send one at most this often
+            // while a build or an agent keeps writing files. The first after a quiet spell isn't held.
+            worktree_batch_interval: Duration::from_secs(1),
             ..Default::default()
         },
         |_| Ok(Default::default()),
