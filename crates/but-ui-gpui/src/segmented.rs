@@ -43,7 +43,7 @@ fn build(small: bool, theme: &Theme, segments: Vec<(Stateful<Div>, Option<Icon>,
         .flex_none()
         .h(dp(height))
         .rounded(dp(theme.shape.control))
-        .bg(theme.canvas)
+        .bg(theme.derived.segment_track)
         .map(|el| if small { el.text_12() } else { el.text_13() })
         .semibold()
         .whitespace_nowrap()
