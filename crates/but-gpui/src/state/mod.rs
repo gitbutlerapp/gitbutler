@@ -1260,7 +1260,7 @@ impl Store {
         if changed_project {
             self.schedule_previews(cx);
         }
-        self.update_status_checkouts();
+        self.update_status_checkouts(cx);
         self.number_tiles();
         self.show_terminals(cx);
         self.save_soon(cx);
