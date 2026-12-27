@@ -216,7 +216,7 @@ impl InputHandler for TerminalInputHandler {
 mod tests {
     use super::*;
 
-    fn event(key: &str) -> KeyDownEvent {
+    fn event(key: &'static str) -> KeyDownEvent {
         KeyDownEvent {
             keystroke: Keystroke::parse(key).unwrap().with_simulated_ime(),
             is_held: false,

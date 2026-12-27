@@ -42,7 +42,7 @@ To use a component:
   installed variable font with an optical size axis (`opsz`) lays out many times slower. The
   exceptions are the fonts the user picks, `theme.diff_font` and `theme.terminal_font`, which
   are checked with `ui::digit_advance` first. Never load a user's font with `add_fonts`, which
-  keeps a variable font at its default instance.
+  draws a variable font only at its named instances.
 - A character the embedded Inter lacks is drawn from another font, heavier and off the
   baseline. Before writing a new symbol into the UI, check it's in `../but-ui-gpui/assets/fonts`
   and add it from the full Inter if not. That folder's `README.md` has the recipe.
@@ -100,8 +100,6 @@ unseen is what a laptop's battery pays for.
 - GPUI calls an element unhovered once the pointer moves with the button down on it, and starts
   a drag only past 2px, so a drag handler attached only while hovered is gone by then unless the
   press keeps it (`grip_held`).
-- After a key press GPUI counts the pointer as over nothing until it moves, so a drop right after
-  Escape is skipped.
 - `list` clips to its own bounds, not to each row, so a line drawn on a row boundary is painted
   over by the next row. Wrap it in `deferred()`.
 - Something drawn later (`deferred`, `window.defer_draw`) inside another is drawn, and takes the
@@ -133,8 +131,6 @@ unseen is what a laptop's battery pays for.
 - An element's own mouse listeners run only while its hitbox is hovered. What follows the
   pointer over the whole window registers with `window.on_mouse_event` from a `canvas`, as the
   scrollbar does.
-- `InteractiveText` maps a click on centered text (`text_center`) as if each line were
-  left-aligned, so its links miss. Let the parent center a block that fits its text instead.
 
 ## GitButler semantics
 

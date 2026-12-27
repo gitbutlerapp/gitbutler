@@ -2430,9 +2430,7 @@ impl Render for NavigatorTabs {
                     .flex()
                     .overflow_x_scroll()
                     .track_scroll(&self.scroll)
-                    .on_scroll_wheel(
-                        cx.listener(|this, _, window, cx| this.strip_scrolled(window, cx)),
-                    )
+                    .on_scroll(cx.listener(|this, _, window, cx| this.strip_scrolled(window, cx)))
                     .on_drag_move(cx.listener(Self::follow_project_drag))
                     .on_drag_move(cx.listener(Self::follow_worktree_drag))
                     .map(|el| Self::takes_drops(el, cx))

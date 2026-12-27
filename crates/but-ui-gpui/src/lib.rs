@@ -123,3 +123,11 @@ pub use text_link::*;
 pub use toast::*;
 pub use toggle_group::*;
 pub use tooltip::*;
+
+/// Draws SVGs in tests, which have no app to take the renderer from. Their text isn't drawn.
+#[cfg(test)]
+fn test_svg_renderer() -> gpui::SvgRenderer {
+    use std::sync::Arc;
+    let no_text = gpui::TextSystem::new(Arc::new(gpui::NoopTextSystem::new()));
+    gpui::SvgRenderer::new(Arc::new(Assets), Arc::new(no_text))
+}

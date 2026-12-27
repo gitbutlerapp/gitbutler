@@ -561,14 +561,6 @@ impl Element for OnTop {
     }
 }
 
-impl IntoElement for OnTop {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 /// What [`OnTop`] draws, cut to `mask` as it's prepainted too. GPUI cuts what's drawn later only
 /// as it paints it, so something on top inside it would otherwise be cut to the whole window,
 /// and drawn, and take the pointer, past the list it's in.
@@ -623,14 +615,6 @@ impl Element for Masked {
         cx: &mut App,
     ) {
         self.child.paint(window, cx);
-    }
-}
-
-impl IntoElement for Masked {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 
@@ -714,14 +698,6 @@ impl Element for Unlisted {
         if *here {
             self.row.paint(window, cx);
         }
-    }
-}
-
-impl IntoElement for Unlisted {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

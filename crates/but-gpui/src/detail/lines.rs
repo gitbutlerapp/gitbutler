@@ -37,10 +37,10 @@ pub(super) enum Pick {
 }
 
 impl Pick {
-    pub(super) fn from(modifiers: Modifiers) -> Self {
+    pub(super) fn from(modifiers: Modifiers, cx: &App) -> Self {
         if modifiers.shift {
             Pick::Run
-        } else if modifiers.secondary() {
+        } else if modifiers.secondary(cx) {
             Pick::Toggle
         } else {
             Pick::Only

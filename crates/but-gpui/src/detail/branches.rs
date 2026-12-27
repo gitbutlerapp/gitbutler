@@ -1460,7 +1460,7 @@ impl Detail {
                                 .aria_label(label)
                                 .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                                     let held = event.modifiers();
-                                    match held.secondary() || held.shift {
+                                    match held.secondary(cx) || held.shift {
                                         true => {
                                             this.pick_branch_commit(&ref_name, id, held.shift, cx)
                                         }

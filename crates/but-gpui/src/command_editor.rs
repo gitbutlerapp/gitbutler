@@ -78,7 +78,7 @@ pub fn open(store: Entity<Store>, cx: &mut App) {
         true => Bounds::new(point(fixed(-10000.), fixed(-10000.)), default_size),
         false => Bounds::centered(None, default_size, cx),
     };
-    let window = cx.open_window(
+    crate::open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -91,11 +91,12 @@ pub fn open(store: Entity<Store>, cx: &mut App) {
             ..Default::default()
         },
         |window, cx| cx.new(|cx| CommandEditor::new(store, window, cx)),
+        |window, cx| match window {
+            Ok(handle) => cx.set_global(EditorWindow(handle)),
+            Err(err) => tracing::error!("couldn't open the command editor: {err:#}"),
+        },
+        cx,
     );
-    match window {
-        Ok(handle) => cx.set_global(EditorWindow(handle)),
-        Err(err) => tracing::error!("couldn't open the command editor: {err:#}"),
-    }
 }
 
 /// What keys being recorded will go to.
@@ -755,7 +756,7 @@ impl CommandEditor {
     /// press on a name takes the keys from it.
     fn copy_action(&mut self, event: &KeyDownEvent, cx: &mut Context<CommandEditor>) {
         let keystroke = &event.keystroke;
-        if keystroke.key != "c" || !keystroke.modifiers.secondary() {
+        if keystroke.key != "c" || !keystroke.modifiers.secondary(cx) {
             return;
         }
         let selected = (self.selection.as_ref()).and_then(|selection| {

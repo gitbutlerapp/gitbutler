@@ -1,6 +1,9 @@
 //! Keys, written as the platform writes them and drawn as but-ui-react's `Kbd`: [`kbd`].
 
-use gpui::{App, Div, Hsla, SharedString, Window, div, prelude::*};
+use gpui::{
+    App, Div, Hsla, InvalidKeystrokeError, Keystroke, OperatingSystem, SharedString, Window, div,
+    prelude::*,
+};
 
 use crate::theme::Theme;
 use crate::*;
@@ -49,10 +52,21 @@ pub fn keys_of(binding: &gpui::KeyBinding) -> SharedString {
     keys.join(" ").into()
 }
 
+/// One keystroke in keymap syntax, its `secondary-` as the platform has it: ⌘ on macOS, Ctrl
+/// elsewhere.
+pub fn parse_keystroke(keys: &str) -> Result<Keystroke, InvalidKeystrokeError> {
+    let os = match cfg!(target_os = "macos") {
+        true => OperatingSystem::Mac,
+        // Any that isn't macOS reads the same.
+        false => OperatingSystem::Linux,
+    };
+    Keystroke::parse_with_os(keys, os)
+}
+
 /// `keys` in keymap syntax (`cmd-shift-p`), as [`shortcut`] writes keys.
 pub fn keys_written(keys: &str) -> SharedString {
     let strokes: Vec<String> = (keys.split_whitespace())
-        .map(|stroke| match gpui::Keystroke::parse(stroke) {
+        .map(|stroke| match parse_keystroke(stroke) {
             Ok(keystroke) => key_text(&keystroke.modifiers, &keystroke.key),
             Err(_) => stroke.to_owned(),
         })

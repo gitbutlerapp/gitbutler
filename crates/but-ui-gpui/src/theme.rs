@@ -3,7 +3,7 @@
 
 use but_tty::{Colors, Ghostty, RgbColor};
 use gpui::{
-    App, Font, FontFeatures, FontWeight, Global, Hsla, Pixels, Rgba, SharedString,
+    App, Font, FontFeatureTag, FontFeatures, FontWeight, Global, Hsla, Pixels, Rgba, SharedString,
     WindowAppearance, rgb, rgba,
 };
 use serde::{Deserialize, Serialize};
@@ -542,8 +542,10 @@ impl Theme {
     }
 
     pub fn with_ligatures(mut self, on: bool) -> Self {
-        let off = [("liga".to_owned(), 0), ("calt".to_owned(), 0)];
-        self.diff_features = FontFeatures(if on { vec![] } else { off.to_vec() }.into());
+        self.diff_features = match on {
+            true => FontFeatures::default(),
+            false => FontFeatures::new([(LIGA, 0), (FontFeatureTag::CALT, 0)]),
+        };
         self
     }
 
@@ -558,7 +560,9 @@ impl Theme {
             self.terminal_font = gpui::font(found.to_owned());
         }
         if family.is_none() {
-            self.terminal_font.features = FontFeatures(ghostty.font_features.clone().into());
+            let features = (ghostty.font_features.iter())
+                .filter_map(|(tag, value)| Some((tag.parse().ok()?, *value)));
+            self.terminal_font.features = FontFeatures::new(features);
             if ghostty.bold_disabled {
                 self.terminal_bold = self.terminal_font.weight;
             }
@@ -1327,6 +1331,9 @@ fn palette_colors(bg: u32, fg: u32, palette: &Colors) -> (ColorTokens, Derived) 
     (colors, derived)
 }
 
+/// The ligatures most fonts have on: `fi`, `ffl`.
+pub const LIGA: FontFeatureTag = FontFeatureTag::expect_valid(*b"liga");
+
 /// but-ui's `--but-opacity-wash(-strong)`, read from its primary washes' alpha.
 const WASHES: [f32; 2] = [
     alpha(tokens::PRIMARY_WASH),
@@ -1530,7 +1537,7 @@ fn rgb_hex(color: Hsla) -> u32 {
 #[cfg(test)]
 mod tests {
     use but_tty::{Colors, Ghostty, RgbColor};
-    use gpui::{FontWeight, WindowAppearance};
+    use gpui::{FontFeatureTag, FontWeight, WindowAppearance};
 
     use super::{
         Accent, Appearance, CodeSize, ColorScheme, Hue, Shade, Theme, WASHES, channels, chroma,
@@ -2007,7 +2014,7 @@ mod tests {
                 followed.terminal_font.family.as_ref(),
                 followed.terminal_font.features.tag_value_list()
             ),
-            ("Menlo", &[("calt".to_owned(), 0)][..]),
+            ("Menlo", &[(FontFeatureTag::CALT, 0)][..]),
             "the first family the machine has, with Ghostty's features"
         );
 

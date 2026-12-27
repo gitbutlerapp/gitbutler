@@ -183,7 +183,7 @@ mod tests {
 
     #[test]
     fn every_mark_draws() {
-        let renderer = gpui::SvgRenderer::new(std::sync::Arc::new(crate::Assets));
+        let renderer = crate::test_svg_renderer();
         for icon in TYPES
             .iter()
             .flat_map(|map| map.values())

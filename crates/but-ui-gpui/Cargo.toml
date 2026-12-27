@@ -7,8 +7,8 @@ authors.workspace = true
 license-file = "../../LICENSE.md"
 description = "GitButler's design system on GPUI: the theme and the components but-ui-react has too"
 publish = false
-# GPUI follows Zed's toolchain.
-rust-version = "1.98"
+# As GPUI's toolchain.
+rust-version = "1.100"
 
 [lints]
 workspace = true

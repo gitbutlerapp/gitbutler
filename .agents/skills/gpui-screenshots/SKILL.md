@@ -123,10 +123,8 @@ origin plus half its pixel offset. `size W H` resizes the window.
 - The window draws only when the script asks, so anything that needs a second frame shows in
   the next step's shot, not this one's. A palette choice that goes nowhere, as New terminal,
   runs once the next frame is drawn, so type what it's for in the next step, not the same one.
-- `click` presses and lets go within one frame. `InteractiveText`, which links in text use,
-  starts listening for the let-go only on the frame after the press, so click those with
-  `press`, then `release`. `dclick` draws a frame between its clicks, so the second click's
-  handler sees what the first one changed.
+- `click` presses and lets go within one frame. `dclick` draws a frame between its clicks, so the
+  second click's handler sees what the first one changed.
 - `drop` moves the pointer before letting go, and that move redraws. `release` lets go in place,
   which catches a drag end that forgets to redraw. `drag` presses and moves with no frame
   between; `press`, then `move`s a step apart, drags with frames between, as a hand does. Make
@@ -145,7 +143,8 @@ origin plus half its pixel offset. `size W H` resizes the window.
 
 A graph opened in a window of its own is a second window to drive. `window graph` sends the
 steps after it there and `window main` back, each printing `WINDOWS n`, how many are open. Its
-coordinates are its own, and it's 1000×720. After a window closes, name one again.
+coordinates are its own, and it's 1000×720. After a window closes, name one again. A window opens
+one step after the input that asks for it, so `wait` before naming it.
 
 - `hide` and `show` act on the window the steps go to. The app counts as hidden only once no
   window shows, so to check a reload, hide them all, and zoom out first: a new commit lands above

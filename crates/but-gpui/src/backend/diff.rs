@@ -3,10 +3,11 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context as _, Result};
 use bstr::{BStr, BString, ByteSlice};
+use gpui::SvgRenderer;
 
 use super::{
     CommitId, Conflict, DiffBody, DiffLine, FileChange, FileDiff, Hunk, HunkKey, LineKind, Picture,
@@ -757,11 +758,18 @@ fn raster(format: image::ImageFormat, bytes: &[u8]) -> Option<Picture> {
     })
 }
 
+/// What draws SVGs here, off the UI thread: the app's own, which it sets as it starts, so their
+/// text has the app's fonts. Without the app, as in tests, their text isn't drawn.
+pub static SVG_RENDERER: OnceLock<SvgRenderer> = OnceLock::new();
+
 /// `bytes` drawn as gpui draws an SVG, sharp on a Retina screen. It keeps its own size
 /// within what a diff shows of an image, 800 points wide and 220 tall, but grows to 64
 /// points across at least: an icon is the usual SVG, and too small to compare as it is.
 fn draw_svg(bytes: &[u8]) -> Option<Picture> {
-    let renderer = gpui::SvgRenderer::new(Arc::new(()));
+    let renderer = SVG_RENDERER.get_or_init(|| {
+        let no_text = gpui::TextSystem::new(Arc::new(gpui::NoopTextSystem::new()));
+        SvgRenderer::new(Arc::new(()), Arc::new(no_text))
+    });
     let svg = renderer.parse_svg(bytes).ok()?;
     // gpui doesn't say how big an SVG is, but drawing it at a sixteenth does: at twice that
     // for the screen, each pixel stands for eight points of it. One too small to draw so
@@ -799,7 +807,7 @@ fn is_svg(path: &str) -> bool {
 }
 
 /// What `draw` makes of an SVG of up to [`SVG_LIMIT`] bytes, or `None` when it panics, as resvg
-/// does on a few. It runs on a thread of its own, as running out of stack would end the app: this
+/// can. It runs on a thread of its own, as running out of stack would end the app: this
 /// one has enough for any that size, short of masks or patterns that lead back to themselves.
 /// Only what it uses of that takes memory.
 pub(super) fn drawing_svg<T: Send>(draw: impl FnOnce() -> T + Send) -> Option<T> {
@@ -1271,12 +1279,11 @@ mod tests {
             );
             super::drawing_svg(|| super::draw_svg(svg.as_bytes()).is_some())
         };
-        let panics = r##"<filter id="f" x="-5" y="-5" width="11" height="11">
-                <feTurbulence baseFrequency=".05" result="t"/>
-                <feDisplacementMap in="SourceGraphic" in2="t" scale="20"/>
-            </filter>
-            <rect width="9" height="9" filter="url(#f)"/>"##;
-        assert_eq!(draw(panics), None, "resvg panics on it");
+        assert_eq!(
+            super::drawing_svg::<()>(|| panic!("as resvg can")),
+            None,
+            "a panic while drawing stays on the drawing's thread"
+        );
         let nested = format!("{}<path/>{}", "<g>".repeat(5000), "</g>".repeat(5000));
         assert_eq!(draw(&nested), Some(false), "resvg takes no more than 1024");
         // Each mask has the next one masking it.

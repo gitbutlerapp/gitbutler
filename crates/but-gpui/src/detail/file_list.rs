@@ -1166,7 +1166,7 @@ impl Detail {
         if let Some(cursor_dir) = (self.page.files_mut()).and_then(|f| f.cursor_dir.as_mut()) {
             cursor_dir.file = path;
         }
-        crate::ui::reveal_row(&self.folder_rows, to as usize, false);
+        self.folder_rows.scroll_to_reveal_item(to as usize);
         cx.notify();
     }
 
@@ -1567,7 +1567,8 @@ impl Detail {
                 el.on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                        let (toggle, shift) = (event.modifiers.secondary(), event.modifiers.shift);
+                        let (toggle, shift) =
+                            (event.modifiers.secondary(cx), event.modifiers.shift);
                         if toggle || shift {
                             return this.pick_file(diff_ix, shift, cx);
                         }
@@ -1579,7 +1580,7 @@ impl Detail {
                 )
                 .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                     let held = event.modifiers();
-                    if picked && !held.secondary() && !held.shift {
+                    if picked && !held.secondary(cx) && !held.shift {
                         this.clear_file_picks(cx);
                     }
                 }))

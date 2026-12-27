@@ -413,7 +413,7 @@ fn binding(entry: &Entry, cx: &App) -> Result<KeyBinding> {
         context.map(Rc::new),
         false,
         None,
-        cx.keyboard_mapper().as_ref(),
+        cx,
     )?)
 }
 
@@ -482,7 +482,7 @@ pub fn kept_by_platform(keys: &str, os: Option<&[String]>) -> Option<&'static st
 mod tests {
     use std::collections::HashSet;
 
-    use gpui::{KeyBindingContextPredicate, Keystroke};
+    use gpui::KeyBindingContextPredicate;
 
     use super::{Entry, Keymap, PLATFORMS, entries, kept_by_platform, normal, reserved};
 
@@ -598,7 +598,7 @@ mod tests {
                         KeyBindingContextPredicate::parse(context).expect(&at);
                     }
                     for keystroke in entry.keys.split_whitespace() {
-                        Keystroke::parse(keystroke).expect(&at);
+                        crate::ui::parse_keystroke(keystroke).expect(&at);
                     }
                     // A key bound to several actions in one place runs the first of them that's
                     // handled, as r rewords a commit and renames a branch; bound to the same one

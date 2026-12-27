@@ -105,7 +105,7 @@ pub fn run() {
                 true => Bounds::new(point(fixed(-10000.), fixed(-10000.)), default_size),
                 false => Bounds::centered(None, default_size, cx),
             };
-            let window = cx.open_window(
+            crate::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(TitlebarOptions {
@@ -117,21 +117,23 @@ pub fn run() {
                     ..Default::default()
                 },
                 |window, cx| cx.new(|cx| Gallery::new(window, cx)),
+                move |window, cx| {
+                    match window {
+                        #[cfg(feature = "dev-script")]
+                        Ok(window) => crate::dev::run_from_env(window.into(), cx),
+                        #[cfg(not(feature = "dev-script"))]
+                        Ok(_) => {}
+                        Err(err) => {
+                            tracing::error!("couldn't open the window: {err:#}");
+                            return cx.quit();
+                        }
+                    }
+                    if !scripted {
+                        cx.activate(true);
+                    }
+                },
+                cx,
             );
-            match window {
-                #[cfg(feature = "dev-script")]
-                Ok(window) => crate::dev::run_from_env(window.into(), cx),
-                #[cfg(not(feature = "dev-script"))]
-                Ok(_) => {}
-                Err(err) => {
-                    tracing::error!("couldn't open the window: {err:#}");
-                    cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
-                    return;
-                }
-            }
-            if !scripted {
-                cx.activate(true);
-            }
         });
 }
 
