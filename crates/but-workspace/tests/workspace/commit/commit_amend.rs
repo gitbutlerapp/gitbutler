@@ -2,7 +2,9 @@ use anyhow::Result;
 use but_core::DiffSpec;
 use but_rebase::graph_rebase::{Editor, LookupStep as _};
 use but_testsupport::git_status;
-use but_workspace::commit::{ChangeSource, Conflicts, commit_amend};
+use but_workspace::commit::{
+    ChangeSource, Conflicts, amend_in_editor, cancel_consumed_changes, commit_amend,
+};
 
 use crate::ref_info::with_workspace_commit::utils::{
     StackState, add_stack_with_segments,
@@ -70,6 +72,37 @@ fn amend_commit_smoke_test() -> Result<()> {
     let object_with_path = repo.rev_parse_single(spec.as_str())?;
     assert_eq!(object_with_path.object()?.kind, gix::objs::Kind::Blob);
 
+    Ok(())
+}
+
+/// The commit is written, and maybe signed, before the worktree is updated.
+#[test]
+fn an_edit_saved_while_amending_is_kept() -> Result<()> {
+    let (_tmp, graph, repo, mut meta, _description, mut db) =
+        writable_scenario("reword-three-commits", |_| {})?;
+    let two_id = repo.rev_parse_single("two")?.detach();
+    let path = repo.workdir_path("amended.txt").expect("non-bare");
+    std::fs::write(&path, "amended\n")?;
+
+    let mut ws = graph.into_workspace()?;
+    let mut editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let amended = amend_in_editor(
+        &mut editor,
+        two_id,
+        worktree_changes_as_specs(&repo)?,
+        0,
+        &ChangeSource::Head,
+        Conflicts::Reject,
+    )?;
+    std::fs::write(&path, "amended\nsaved later\n")?;
+    cancel_consumed_changes(&mut editor, &ChangeSource::Head, amended.consumed, 0)?;
+    editor.rebase()?.materialize(Default::default())?;
+
+    assert_eq!(
+        std::fs::read_to_string(&path)?,
+        "amended\nsaved later\n",
+        "an edit saved after the commit was made isn't part of it, so it stays in the worktree"
+    );
     Ok(())
 }
 

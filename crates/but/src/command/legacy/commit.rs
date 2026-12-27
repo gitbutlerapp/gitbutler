@@ -1315,7 +1315,7 @@ pub fn run_in_unborn_repo(
     let but_workspace::commit_engine::CreateCommitOutcome {
         new_commit,
         rejected_specs,
-        consumed_specs: _,
+        consumed: _,
         references: _,
         rebase_output: _,
         index: _,
