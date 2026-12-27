@@ -8,6 +8,7 @@ pub mod diff;
 pub mod emoji;
 pub mod fold;
 mod format;
+pub mod image_diff;
 pub mod markdown;
 pub mod message_editor;
 pub mod person;

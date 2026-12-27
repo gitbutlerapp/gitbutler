@@ -20,6 +20,7 @@ use super::{Cursor, KeyPane, LoadedDiff, Stop, follow_hunk, hunk_keys};
 use crate::backend::{CommitId, FileDiff, FullName, HunkKey};
 use crate::state::{Picks, ProjectId, ProjectTab, RowKey, Section, Selection, Store, Tile};
 use crate::ui::diff::DiffRow;
+use crate::ui::image_diff::ImageView;
 
 pub(super) struct FilesState {
     /// The file list beside the diff is hidden, for more room.
@@ -39,6 +40,8 @@ pub(super) struct FilesState {
     pub(super) line_picks: Option<LinePicks>,
     /// SVG files shown as text rather than drawn, by path.
     pub(super) svg_text: HashSet<String>,
+    /// How changed images show their two sides, by path, where another way was picked.
+    pub(super) image_views: HashMap<String, ImageView>,
     /// What the file list was filtered by as the page was left, with the filter open.
     pub(super) filter: Option<String>,
     /// What the find bar was finding as the page was left, and which match it was on.
@@ -74,6 +77,7 @@ impl Default for FilesState {
             file_picks: Picks::default(),
             line_picks: None,
             svg_text: HashSet::new(),
+            image_views: HashMap::new(),
             filter: None,
             find: None,
             message_open: None,

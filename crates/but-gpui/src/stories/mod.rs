@@ -35,6 +35,7 @@ mod meta_count;
 mod meta_part;
 mod popover;
 mod radio;
+mod range;
 mod rank;
 mod review;
 mod rows;
@@ -267,6 +268,7 @@ impl Gallery {
             story("Popover and modal", popover::PopoverStory, cx),
             story("Pull request state", review::ReviewStory, cx),
             story("Radio", radio::RadioStory::default(), cx),
+            story("Range", range::RangeStory::default(), cx),
             story("Ranked lists", rank::RankStory, cx),
             story("Segmented", segmented::SegmentedStory::default(), cx),
             story("Select", select::SelectStory, cx),

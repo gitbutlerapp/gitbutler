@@ -17,7 +17,7 @@ use super::{
     text_index, v_flex,
 };
 use crate::backend::{
-    ChangeKind, Conflict, DiffBody, DiffLine, FileDiff, Hunk, LineKind, Picture, scope_name,
+    ChangeKind, Conflict, DiffBody, DiffLine, FileDiff, Hunk, LineKind, scope_name,
 };
 use crate::theme::{Highlight, Theme};
 use crate::ui::Text;
@@ -482,7 +482,7 @@ fn row_id((file, hunk, line): (usize, usize, usize)) -> usize {
 
 /// The sides and ground of a file's card, of which each of its rows draws a slice. A `flat`
 /// file has the ground alone.
-pub(super) fn card(el: gpui::Div, flat: bool, theme: &Theme) -> gpui::Div {
+pub fn card(el: gpui::Div, flat: bool, theme: &Theme) -> gpui::Div {
     el.w_full()
         .when(!flat, |el| el.border_l_1().border_r_1())
         .border_color(theme.border)
@@ -811,25 +811,12 @@ fn conflicted_badge(theme: &Theme) -> gpui::Div {
     badge(BadgeVariant::Warn, BadgeSize::Regular, theme).child("Conflicted")
 }
 
-/// An image's two sides, or an SVG's drawn, in the file's card.
-pub fn drawing(
-    before: Option<Picture>,
-    after: Option<Picture>,
-    flat: bool,
-    theme: &Theme,
-) -> AnyElement {
-    card(image_row(before, after, theme), flat, theme).into_any_element()
-}
-
-/// In place of the lines of a file without any to show: an image's two sides, or why
-/// there's nothing.
+/// In place of the lines of a file without any to show: why there's nothing.
 pub fn note(file: &FileDiff, flat: bool, theme: &Theme) -> AnyElement {
     let text = match &file.body {
-        DiffBody::Image { before, after } => {
-            return drawing(before.clone(), after.clone(), flat, theme);
-        }
         // How big, where it's known, as a server's limit on what it takes goes by it.
-        DiffBody::Binary => match file.file.size {
+        // An image's sides are drawn by `image_diff`.
+        DiffBody::Binary | DiffBody::Image { .. } => match file.file.size {
             Some(bytes) if bytes >= 1_000_000 => {
                 format!("Binary file ({:.1} MB)", bytes as f64 / 1_000_000.)
             }
@@ -1508,70 +1495,6 @@ fn ground(color: Hsla) -> HighlightStyle {
         background_color: Some(color),
         ..Default::default()
     }
-}
-
-/// An image's two sides next to each other, each at most a few lines tall.
-fn image_row(before: Option<Picture>, after: Option<Picture>, theme: &Theme) -> gpui::Div {
-    let side =
-        |label: &'static str, missing: &'static str, image: Option<Picture>, tint: gpui::Hsla| {
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(dp(6.))
-                .items_center()
-                .child(
-                    div()
-                        .text_11()
-                        .text_color(theme.muted_foreground)
-                        .child(label),
-                )
-                .child(match image {
-                    Some(picture) => {
-                        // The frame hugs the image: at its own size but no taller than 220
-                        // points, and narrower as the pane is, its height following its width.
-                        // gpui's img alone keeps its height as the pane squeezes its width.
-                        let ratio = picture.width / picture.height;
-                        let width = picture.width.min(220. * ratio);
-                        // Its padding and border, on both sides.
-                        const AROUND: f32 = 14.;
-                        div()
-                            .w_full()
-                            .max_w(dp(width + AROUND))
-                            .p(dp(6.))
-                            .rounded(dp(theme.shape.control))
-                            .border_1()
-                            .border_color(tint)
-                            .child(
-                                div()
-                                    .w_full()
-                                    .aspect_ratio(ratio)
-                                    .child(gpui::img(picture.image).size_full()),
-                            )
-                            .into_any_element()
-                    }
-                    None => div()
-                        .h(dp(60.))
-                        .flex()
-                        .items_center()
-                        .text_12()
-                        .text_color(theme.subtle_foreground)
-                        .child(missing)
-                        .into_any_element(),
-                })
-        };
-    h_flex()
-        .items_start()
-        .gap(dp(16.))
-        .p(dp(12.))
-        .border_b_1()
-        .rounded_b(dp(theme.shape.card))
-        .child(side(
-            "Before",
-            "New file",
-            before,
-            theme.derived.diff_removed,
-        ))
-        .child(side("After", "Deleted", after, theme.derived.diff_added))
 }
 
 #[cfg(test)]
