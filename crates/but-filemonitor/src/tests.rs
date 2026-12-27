@@ -163,10 +163,23 @@ fn linked_checkout_events_use_the_registration_and_invalidation_scope() -> Resul
         assert!(
             matches!(events.try_recv()?, Event::Worktree(Checkout::Linked(name), paths) if name == "linked" && paths == [Path::new("file")])
         );
-        publish(WorktreeChange::Changed(Changes::index()));
-        assert!(
-            matches!(events.try_recv()?, Event::Worktree(Checkout::Linked(name), paths) if name == "linked" && paths.is_empty())
-        );
+        for changes in [
+            Changes::index(),
+            Changes {
+                attributes: true,
+                ..Default::default()
+            },
+            Changes {
+                ignores: true,
+                ..Changes::worktree_paths([".gitignore"])
+            },
+        ] {
+            publish(WorktreeChange::Changed(changes));
+            assert!(
+                matches!(events.try_recv()?, Event::Worktree(Checkout::Linked(name), paths) if name == "linked" && paths.is_empty()),
+                "index and rule changes refresh the whole checkout"
+            );
+        }
         for kind in [
             WorktreeChange::Changed(Changes {
                 references: true,

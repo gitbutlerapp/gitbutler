@@ -183,7 +183,8 @@ impl State {
 }
 
 fn publish_worktree(out: &mpsc::UnboundedSender<Event>, checkout: Checkout, changes: Changes) {
-    let paths = match (changes.worktree, changes.index) {
+    let refresh_all = changes.index || changes.ignores || changes.attributes;
+    let paths = match (changes.worktree, refresh_all) {
         (Some(Scope::Paths(paths)), false) => paths
             .into_iter()
             .map(|change| gix::path::from_bstring(change.path))
