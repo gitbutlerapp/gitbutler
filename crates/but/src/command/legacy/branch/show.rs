@@ -388,7 +388,6 @@ fn get_commits_ahead(
 
         let files = if show_files {
             changes
-                .clone()
                 .into_tree_changes()
                 .into_iter()
                 .map(|change| super::super::file_change_from_tree_change(&repo, change))

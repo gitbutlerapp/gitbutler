@@ -1626,19 +1626,19 @@ async fn forge_forget(username: Option<String>, out: &mut OutputChannel) -> CliR
 
     for account in known_gh_accounts {
         if username.as_ref().is_none_or(|u| account.username() == u) {
-            accounts_to_delete.push(AccountToForget::GitHub(account.clone()));
+            accounts_to_delete.push(AccountToForget::GitHub(account));
         }
     }
 
     for account in known_gl_accounts {
         if username.as_ref().is_none_or(|u| account.username() == u) {
-            accounts_to_delete.push(AccountToForget::GitLab(account.clone()));
+            accounts_to_delete.push(AccountToForget::GitLab(account));
         }
     }
 
     for account in known_bb_accounts {
         if username.as_ref().is_none_or(|u| account.email() == u) {
-            accounts_to_delete.push(AccountToForget::Bitbucket(account.clone()));
+            accounts_to_delete.push(AccountToForget::Bitbucket(account));
         }
     }
 
