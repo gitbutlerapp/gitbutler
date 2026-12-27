@@ -1832,25 +1832,28 @@ mod lane_tests {
             // `top`, checked out in wt-top, names an empty segment in that lane, which leaves
             // its commit in the stack unnamed, and wt-top resting on it.
             // agent2 is started from a target commit that agent1 runs down through, so it rests
-            // on the target, not on agent1. wt-stacked's chain runs down through wt to the stack.
+            // on the target, not on agent1.
+            // wt-stacked, still on the commit of `wt` it was started from, has that commit, and
+            // the newer one of `wt` rests on it. So wt's chain runs down through wt-stacked to the
+            // stack.
             snapbox::assert_data_eq!(
                 describe(&workspace)
                     + &describe_chain(
                         &workspace,
-                        &crate::backend::model::build::full("refs/heads/wt-stacked")
+                        &crate::backend::model::build::full("refs/heads/wt")
                     ),
                 snapbox::str![[r#"
 Main: [Unnamed branch, middle, bottom]
 Main: [beside]
 agent1: [agent1 (checked out)]
 agent2: [agent2 (checked out)]
-wt: [wt (checked out), t-branch-1] rests on middle
-wt-stacked: [wt-stacked (checked out)] rests on t-branch-1
+wt: [wt (checked out), t-branch-1] rests on wt-stacked
+wt-stacked: [wt-stacked (checked out)] rests on middle
 wt-top: [top (checked out)] rests on Unnamed branch
+wt: [wt (checked out), t-branch-1]
 wt-stacked: [wt-stacked (checked out)]
-wt: [t-branch-1]
 Main: [middle, bottom]
-history: [t-branch-1, middle, bottom]
+history: [wt, wt-stacked, middle, bottom]
 
 "#]]
             );
