@@ -1048,6 +1048,27 @@ impl Detail {
         ))
     }
 
+    /// What [`Self::branches_page_menu`]'s items act on.
+    pub(super) fn selected_branch_name(&self, project: &ProjectId) -> Option<SharedString> {
+        let branches = self.branches_for(project)?;
+        let branch = branches.selected_branch().filter(|_| !branches.stack)?;
+        let Some(id) = branches.commit else {
+            return Some(
+                crate::backend::short_ref(&branch.ref_name)
+                    .into_owned()
+                    .into(),
+            );
+        };
+        if branches.picked.len() > 1 {
+            return Some(plural(branches.picked.len(), "commit").into());
+        }
+        let commit = (branches.listed_commits(&branch.ref_name).iter()).find(|c| c.id == id);
+        Some(commit.map_or_else(
+            || id.short().into(),
+            |commit| crate::ui::commit_title(&commit.title),
+        ))
+    }
+
     /// Select commit `id` of `ref_name`, keeping the picks when it's one of them, and offer
     /// to copy it, or them, into the workspace, or its ID.
     fn branch_commit_menu(

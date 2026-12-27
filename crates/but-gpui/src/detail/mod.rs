@@ -2403,6 +2403,25 @@ impl Detail {
         }
     }
 
+    /// What [`Self::selected_menu`]'s items act on, for ⌘K to name: the file under the cursor or
+    /// how many are picked, or what's selected in a list on a project's page.
+    pub(crate) fn selected_name(&self, window: &Window, cx: &App) -> Option<SharedString> {
+        if let Some(name) = self.focused_file_name(window, cx) {
+            return Some(name);
+        }
+        let Selection::Project(project) = self.selection()? else {
+            return None;
+        };
+        match self.project_tab() {
+            ProjectTab::Branches => self.selected_branch_name(&project),
+            ProjectTab::History => {
+                (self.selected_operation(&project)).map(|operation| operation.title.clone().into())
+            }
+            ProjectTab::Overview => self.selected_target_name(&project),
+            ProjectTab::Graph => None,
+        }
+    }
+
     /// The rows `files` show: files folded by hand show only their header, and uncommitted
     /// files and hunks, or files of the commit shown, that a pending operation takes away are
     /// left out until it's done. `unfolded`, as they would with every file open and one line a

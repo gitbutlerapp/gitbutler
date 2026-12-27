@@ -1,7 +1,7 @@
 //! The command palette (⌘K): every action that applies where focus was, with its keys,
 //! filtered as you type. It doubles as the list of shortcuts, as in Zed. With nothing
 //! typed, the command run last comes first while it still applies, then what right-clicking
-//! the selection offers, worded as there.
+//! the selection offers, worded as there, under what it acts on and where.
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -16,7 +16,7 @@ use gpui::{
     UniformListScrollHandle, Window, actions, div, point, prelude::*, relative, uniform_list,
 };
 
-use crate::app::AppView;
+use crate::app::{AppView, tile_label};
 use crate::backend::{
     Branch, Checkout, Commit, CommitId, FullName, RemoteCommit, Workspace, Worktree, short_ref,
 };
@@ -32,13 +32,13 @@ use crate::state::{
     SelectionKind, Side, Store, Tile, snack,
 };
 use crate::terminal::{NewTerminalWith, TerminalId};
-use crate::theme::{ColorScheme, Shade, Theme};
+use crate::theme::{ColorScheme, Shade, Theme, tokens};
 use crate::ui::Text;
 use crate::ui::scrollbar::{Scroll, scrollbar};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{
-    Icon, commit_title, dp, fixed, h_flex, icon_at, kbd, list_row, matched, muted, popover,
-    popup_search, shortcut_here, tab_after, tab_stop, v_flex,
+    Icon, commit_title, dp, fixed, h_flex, icon_at, kbd, list_row, matched, muted, plural, popover,
+    popup_search, popup_section_label, shortcut_here, tab_after, tab_stop, v_flex,
 };
 
 actions!(
@@ -336,6 +336,41 @@ fn combobox_place(field: (f32, f32), window: f32, full: f32, gap: f32) -> (f32, 
     }
 }
 
+/// What stands over a section of the command palette's choices while nothing's typed.
+#[derive(Debug, Clone, PartialEq)]
+enum Heading {
+    /// What the selection's commands act on, unless its place names it already, and where that
+    /// is, as [`Store::place`] says: "README.md in shop › agent-x".
+    Selected(Option<SharedString>, SharedString),
+    Recent,
+    All,
+}
+
+/// A row of the list as drawn: one of [`Palette::sections`]' headings, which the keys pass over,
+/// or one of [`Palette::found`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ListRow {
+    Heading(usize),
+    Found(usize),
+}
+
+/// The list's rows with `found` choices, those of each section, by how many it has, under its
+/// heading. An empty section has none.
+fn list_rows(sections: impl IntoIterator<Item = usize>, found: usize) -> Vec<ListRow> {
+    let mut rows = Vec::new();
+    let mut listed = 0;
+    for (ix, len) in sections.into_iter().enumerate() {
+        let end = (listed + len).min(found);
+        if listed < end {
+            rows.push(ListRow::Heading(ix));
+            rows.extend((listed..end).map(ListRow::Found));
+        }
+        listed = end;
+    }
+    rows.extend((listed..found).map(ListRow::Found));
+    rows
+}
+
 /// The command palette, or another list to pick from the same way.
 pub struct Palette {
     input: Entity<TextInput>,
@@ -347,6 +382,11 @@ pub struct Palette {
     /// What the query finds in the group shown, best first, worked out as either changes:
     /// nothing else changes it.
     found: Vec<Found>,
+    /// The command palette's: its choices in order, by how many are under each heading. Typing
+    /// ranks them together, so the headings go.
+    sections: Vec<(Heading, usize)>,
+    rows: Vec<ListRow>,
+    /// The choice selected, by its place in `found`.
     selected: usize,
     /// The rows' scroll, which follows the selection.
     scroll: UniformListScrollHandle,
@@ -369,10 +409,25 @@ pub struct Palette {
 }
 
 impl Palette {
-    /// Select the row at `row`, scrolling it into view.
-    fn select(&mut self, row: usize) {
-        self.selected = row;
-        self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+    /// Select the choice at `at` in `found`, scrolling its row into view, the first with the
+    /// heading over it.
+    fn select(&mut self, at: usize) {
+        self.selected = at;
+        let row = match at {
+            0 => 0,
+            at => (self.rows.iter())
+                .position(|row| *row == ListRow::Found(at))
+                .unwrap_or(0),
+        };
+        match self.headed() {
+            true => self.scroll.0.borrow().base_handle.scroll_to_item(row),
+            false => self.scroll.scroll_to_item(row, ScrollStrategy::Nearest),
+        }
+    }
+
+    /// Whether its rows are under headings, which are taller than a choice's row.
+    fn headed(&self) -> bool {
+        matches!(self.rows.first(), Some(ListRow::Heading(_)))
     }
 
     /// Select the first row, or while nothing's typed the one in use, else the first that doesn't
@@ -401,6 +456,10 @@ impl Palette {
             }
             None => found,
         };
+        let sections = (self.sections.iter())
+            .filter(|_| query.is_empty())
+            .map(|(_, len)| *len);
+        self.rows = list_rows(sections, self.found.len());
     }
 }
 
@@ -1352,12 +1411,10 @@ impl AppView {
         };
         // An item that isn't a command holds what it acts on, as the menu's do.
         let holds_ids = items.iter().any(|item| item.command.is_none());
-        // Of the page with the keys, a pinned one's rather than the selected row's.
-        let place = (self.detail_with_keys(window, cx))
-            .and_then(|detail| detail.read(cx).selection())
-            .or_else(|| self.store.read(cx).selection.clone())
-            .filter(|_| !items.is_empty())
-            .map(|row| self.store.read(cx).place(&row));
+        let heading = match items.is_empty() {
+            true => None,
+            false => self.selected_heading(window, cx),
+        };
         // What right-clicking the selection offers, worded as there until something's typed,
         // which finds a command by its title.
         let selected = items.into_iter().map(|item| match item.command {
@@ -1393,13 +1450,20 @@ impl AppView {
             let key = shortcut_here(command, window, cx);
             (Some(command.title()), command_choice(command, key))
         });
-        let mut choices: Vec<(Option<&str>, Choice)> = selected.chain(rest).collect();
+        let mut choices: Vec<(Option<&str>, Choice)> = selected.collect();
+        let of_selection = choices.len();
+        choices.extend(rest);
         // The command run last before them, while it's offered.
+        let mut recent = 0;
         if let Some(&last) = self.recent_commands.first()
             && let Some(at) = choices.iter().position(|(title, _)| *title == Some(last))
         {
             let choice = choices.remove(at);
             choices.insert(0, choice);
+            // The selection's own stays under what it acts on.
+            if at >= of_selection {
+                recent = 1;
+            }
         }
         let mut choices: Vec<Choice> = choices.into_iter().map(|(_, choice)| choice).collect();
         // What an error card offers to try instead, as Pull anyway, found by typing: last,
@@ -1426,7 +1490,7 @@ impl AppView {
         ));
         // For the metrics: what a choice here starts was started from ⌘K, which other pickers'
         // choices weren't.
-        let choices = (choices.into_iter())
+        let choices: Vec<Choice> = (choices.into_iter())
             .map(|mut choice| {
                 let run = choice.run;
                 choice.run = Box::new(move |this, typed, window, cx| {
@@ -1436,10 +1500,43 @@ impl AppView {
                 choice
             })
             .collect();
-        self.open_picker(place, "Search commands", "Run", choices, window, cx);
+        let sections = heading.map(|heading| {
+            let rest = choices.len() - recent - of_selection;
+            Vec::from([
+                (Heading::Recent, recent),
+                (heading, of_selection),
+                (Heading::All, rest),
+            ])
+        });
+        self.open_picker(None, "Search commands", "Run", choices, window, cx);
         if let Some(palette) = &mut self.palette {
             palette.holds_ids = holds_ids;
+            palette.sections = sections.unwrap_or_default();
+            palette.find(self.store.read(cx), cx);
+            palette.select_first(cx);
         }
+    }
+
+    /// What the commands of [`Self::selection_menu`] act on, and where.
+    fn selected_heading(&self, window: &Window, cx: &gpui::App) -> Option<Heading> {
+        let store = self.store.read(cx);
+        // Of the page with the keys, a pinned one's rather than the selected row's.
+        let detail = (self.detail_with_keys(window, cx)).map(|detail| detail.read(cx));
+        let row = (detail.and_then(|detail| detail.selection())).or(store.selection.clone())?;
+        let name = detail
+            .and_then(|detail| detail.selected_name(window, cx))
+            .or_else(|| match &row {
+                // Where they are is what they are.
+                Selection::Project(_)
+                | Selection::Checkout(..)
+                | Selection::Section(..)
+                | Selection::Mesh(..) => None,
+                Selection::Commit(project, id) if store.among_picks(project, *id) => {
+                    Some(plural(store.with_picks(project, *id).len(), "commit").into())
+                }
+                _ => Some(tile_label(store, &store.row_key(&row)).1),
+            });
+        Some(Heading::Selected(name, store.place(&row)))
     }
 
     /// Pick any row of the navigator's, a loaded project's by name, pull request title or
@@ -1719,6 +1816,8 @@ impl AppView {
             choices,
             verb,
             found: Vec::new(),
+            sections: Vec::new(),
+            rows: Vec::new(),
             selected: 0,
             scroll: UniformListScrollHandle::new(),
             restore_focus,
@@ -1902,12 +2001,7 @@ impl AppView {
     }
 
     /// The palette's rows in `range`, those in view.
-    fn palette_rows(
-        &mut self,
-        range: Range<usize>,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<Div> {
+    fn palette_rows(&self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
         let Some(palette) = self.palette.as_ref() else {
             return Vec::new();
         };
@@ -1918,10 +2012,17 @@ impl AppView {
         let ticks = palette.choices.iter().any(|choice| choice.in_use);
         range
             .filter_map(|row| {
-                let found = palette.found.get(row)?;
+                let at = match *palette.rows.get(row)? {
+                    ListRow::Found(at) => at,
+                    ListRow::Heading(section) => {
+                        let (heading, _) = palette.sections.get(section)?;
+                        return Some(heading_row(heading, row > 0, &theme));
+                    }
+                };
+                let found = palette.found.get(at)?;
                 let ix = found.ix;
                 let choice = palette.choices.get(ix)?;
-                let selected = row == palette.selected;
+                let selected = at == palette.selected;
                 let label: SharedString = match (&choice.phrase, typed.is_empty()) {
                     (Some(phrase), true) => phrase.clone(),
                     _ if choice.names && !typed.is_empty() => {
@@ -1943,6 +2044,7 @@ impl AppView {
                 let in_field = palette.field.is_some();
                 let (gap, glyph) = if in_field { (8., 14.) } else { (12., 12.) };
                 let el = list_row(("command", ix), selected, &theme)
+                    .mx(dp(tokens::PADDING_MENU))
                     .gap(dp(gap))
                     .when_some(choice.icon, |el, icon| {
                         el.child(icon_at(icon, glyph).text_color(theme.muted_foreground))
@@ -2057,7 +2159,7 @@ impl AppView {
                     .children((palette.place.clone()).map(|place| muted(place, &theme))),
             )
             .children(group_tabs)
-            .child(Self::palette_list(palette, &theme, cx))
+            .child(self.palette_list(palette, &theme, cx))
             .child(
                 h_flex()
                     .flex_none()
@@ -2094,24 +2196,39 @@ impl AppView {
     }
 
     /// The rows found, scrolling, or that there are none.
-    fn palette_list(palette: &Palette, theme: &Theme, cx: &mut Context<Self>) -> Div {
+    fn palette_list(&self, palette: &Palette, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let rows = match palette.headed() {
+            // All of them, as a `uniform_list`'s rows are one height: only ever the commands.
+            true => v_flex()
+                .id("palette-sections")
+                .flex_1()
+                .min_h_0()
+                .pb(dp(tokens::PADDING_MENU))
+                .overflow_y_scroll()
+                .track_scroll(&palette.scroll.0.borrow().base_handle)
+                .children(
+                    (self.palette_rows(0..palette.rows.len(), cx).into_iter())
+                        .map(|row| row.flex_none()),
+                )
+                .into_any_element(),
+            // Only the rows in view are drawn, as Go to anything can have hundreds.
+            false => uniform_list(
+                "palette-rows",
+                palette.rows.len(),
+                cx.processor(|this, range, _, cx| this.palette_rows(range, cx)),
+            )
+            .with_sizing_behavior(ListSizingBehavior::Infer)
+            .flex_1()
+            .min_h_0()
+            .py(dp(tokens::PADDING_MENU))
+            .track_scroll(&palette.scroll)
+            .into_any_element(),
+        };
         v_flex()
             .relative()
             .flex_1()
             .min_h_0()
-            .child(
-                // Only the rows in view are drawn, as Go to anything can have hundreds.
-                uniform_list(
-                    "palette-rows",
-                    palette.found.len(),
-                    cx.processor(Self::palette_rows),
-                )
-                .with_sizing_behavior(ListSizingBehavior::Infer)
-                .flex_1()
-                .min_h_0()
-                .py(dp(4.))
-                .track_scroll(&palette.scroll),
-            )
+            .child(rows)
             .when(palette.found.is_empty(), |el| {
                 // Under the empty list, whose padding is above it.
                 el.child(
@@ -2157,7 +2274,7 @@ impl AppView {
             .h(fixed(height))
             .overflow_hidden()
             .child(popup_search(palette.input.clone(), theme))
-            .child(Self::palette_list(palette, theme, cx));
+            .child(self.palette_list(palette, theme, cx));
         floating(
             point(field.left(), fixed(top)),
             card,
@@ -2167,11 +2284,32 @@ impl AppView {
     }
 }
 
+/// `heading` over its section, `divided` from one before it.
+fn heading_row(heading: &Heading, divided: bool, theme: &Theme) -> Div {
+    let label = match heading {
+        Heading::Selected(Some(name), place) => h_flex()
+            .min_w_0()
+            // The name is cut first, so where it is still shows.
+            .child(div().min_w_0().truncate().child(name.clone()))
+            .child(
+                div()
+                    .flex_none()
+                    .max_w(relative(0.6))
+                    .truncate()
+                    .child(format!("\u{a0}in {place}")),
+            ),
+        Heading::Selected(None, place) => div().truncate().child(place.clone()),
+        Heading::Recent => div().child("Recent"),
+        Heading::All => div().child("All commands"),
+    };
+    popup_section_label(label, divided, theme).w_full()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        Choice, Found, Groups, ProjectTab, RowKey, Selection, StatusGroup, alias_score,
-        combobox_place, detail_score, find_in, id_starts, rank_selected_project, score,
+        Choice, Found, Groups, ListRow, ProjectTab, RowKey, Selection, StatusGroup, alias_score,
+        combobox_place, detail_score, find_in, id_starts, list_rows, rank_selected_project, score,
         shared_start,
     };
 
@@ -2392,6 +2530,38 @@ mod tests {
             underlined("Über-Änderung", "üänd"),
             Some(vec!["Ü", "Änd"]),
             "ranges are bytes of the label as shown, so a letter two bytes long stays whole"
+        );
+    }
+
+    #[test]
+    fn each_section_is_listed_under_its_heading() {
+        use ListRow::{Found, Heading};
+        assert_eq!(
+            list_rows([1, 2, 1], 4),
+            [
+                Heading(0),
+                Found(0),
+                Heading(1),
+                Found(1),
+                Found(2),
+                Heading(2),
+                Found(3)
+            ],
+            "the choices keep their places in what's found, so the keys pass over headings"
+        );
+        assert_eq!(
+            list_rows([0, 1, 1], 2),
+            [Heading(1), Found(0), Heading(2), Found(1)],
+            "with no recent command there's no heading for one"
+        );
+    }
+
+    #[test]
+    fn without_sections_every_choice_is_a_row() {
+        assert_eq!(
+            list_rows([], 2),
+            [ListRow::Found(0), ListRow::Found(1)],
+            "as other pickers list them, and the palette once something's typed"
         );
     }
 
