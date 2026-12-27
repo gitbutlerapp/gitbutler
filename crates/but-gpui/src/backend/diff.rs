@@ -705,7 +705,7 @@ fn load_file(
 fn decoded(bytes: &[u8], decode: impl FnOnce(&[u8]) -> Option<Picture>) -> Option<Picture> {
     use std::hash::{Hash as _, Hasher as _};
     use std::sync::{LazyLock, Mutex};
-    // About this many bytes of pixels, the oldest going first; one image can be 2.8 MB.
+    // About this many bytes of pixels, the oldest going first; one image can be 7.7 MB.
     const KEPT_BYTES: usize = 32 << 20;
     type Kept = std::collections::VecDeque<(u64, Picture)>;
     static DECODED: LazyLock<Mutex<Kept>> = LazyLock::new(Default::default);
@@ -730,21 +730,21 @@ fn decoded(bytes: &[u8], decode: impl FnOnce(&[u8]) -> Option<Picture>) -> Optio
     Some(render)
 }
 
-/// `bytes` decoded as `format` and shrunk to the most a diff shows of it.
+/// `bytes` decoded as `format`, drawn a point a pixel, with no more pixels than a diff shows.
 fn raster(format: image::ImageFormat, bytes: &[u8]) -> Option<Picture> {
     let mut image = image::load_from_memory_with_format(bytes, format).ok()?;
-    // A diff draws an image at most 220 points tall, 440 pixels on a Retina screen, and half
-    // the pane wide; more pixels would only cost memory.
-    if image.width() > 1600 || image.height() > 440 {
-        image = image.thumbnail(1600, 440);
+    // As big as it is, however much it shrinks, so both sides are drawn to one scale.
+    let (width, height) = (image.width() as f32, image.height() as f32);
+    // A diff draws an image at most 600 points tall, 1200 pixels on a Retina screen, and rarely
+    // wider than 800; more pixels would only cost memory.
+    if image.width() > 1600 || image.height() > 1200 {
+        image = image.thumbnail(1600, 1200);
     }
     let mut buffer = image.into_rgba8();
     // gpui draws BGRA.
     for pixel in buffer.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
-    // gpui draws a decoded image a point a pixel.
-    let (width, height) = (buffer.width() as f32, buffer.height() as f32);
     let image = Arc::new(gpui::RenderImage::new([image::Frame::new(buffer)]));
     Some(Picture {
         image,
@@ -757,9 +757,8 @@ fn raster(format: image::ImageFormat, bytes: &[u8]) -> Option<Picture> {
 /// text has the app's fonts. Without the app, as in tests, their text isn't drawn.
 pub static SVG_RENDERER: OnceLock<SvgRenderer> = OnceLock::new();
 
-/// `bytes` drawn as gpui draws an SVG, sharp on a Retina screen. It keeps its own size
-/// within what a diff shows of an image, 800 points wide and 220 tall, but grows to 64
-/// points across at least: an icon is the usual SVG, and too small to compare as it is.
+/// `bytes` drawn as gpui draws an SVG, sharp on a Retina screen from 64 points across up to 800
+/// wide and 600 tall.
 fn draw_svg(bytes: &[u8]) -> Option<Picture> {
     let renderer = SVG_RENDERER.get_or_init(|| {
         let no_text = gpui::TextSystem::new(Arc::new(gpui::NoopTextSystem::new()));
@@ -780,13 +779,14 @@ fn draw_svg(bytes: &[u8]) -> Option<Picture> {
     let scale = (64. / width.max(height))
         .max(1.)
         .min(800. / width)
-        .min(220. / height);
+        .min(600. / height);
     let image = renderer.render_parsed(&svg, scale).ok()?;
-    // Drawn at twice its size in points, for the screen.
     let size = image.size(0);
+    // Drawn at twice its size in points, for the screen, and as big as it is, as `raster` says.
+    let points = |pixels| i32::from(pixels) as f32 / 2. / scale;
     Some(Picture {
-        width: i32::from(size.width) as f32 / 2.,
-        height: i32::from(size.height) as f32 / 2.,
+        width: points(size.width),
+        height: points(size.height),
         image,
     })
 }
@@ -817,12 +817,21 @@ fn svg_drawing(repo: &gix::Repository, file: &FileChange) -> Option<super::Drawi
     if !is_svg(&file.path) {
         return None;
     }
-    let (before, after) = both_sides(file, |state, path| {
+    let (mut before, mut after) = both_sides(file, |state, path| {
         let data = read_side(repo, state, path).ok()?;
         (data.len() <= SVG_LIMIT)
             .then(|| decoded(&data, |bytes| drawing_svg(|| draw_svg(bytes))?))
             .flatten()
     })?;
+    // An icon is the usual SVG, and too small to compare as it is. Both sides grow alike, so a
+    // change in size still shows.
+    let sides = || [&before, &after].into_iter().flatten();
+    let across = sides().fold(0_f32, |most, side| most.max(side.width).max(side.height));
+    let grown = (64. / across).max(1.);
+    for side in [&mut before, &mut after].into_iter().flatten() {
+        side.width *= grown;
+        side.height *= grown;
+    }
     Some(super::Drawing { before, after })
 }
 
@@ -1228,6 +1237,21 @@ pub(super) fn parse_hunk(hunk: &but_core::unified_diff::DiffHunk) -> Hunk {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+
+    #[test]
+    fn a_shrunk_image_is_still_as_big_as_it_is() {
+        use image::ImageFormat::Png;
+        let mut png = Vec::new();
+        image::RgbaImage::new(3200, 200)
+            .write_to(&mut std::io::Cursor::new(&mut png), Png)
+            .unwrap();
+        let picture = super::raster(Png, &png).unwrap();
+        assert_eq!(
+            (picture.width, picture.height),
+            (3200., 200.),
+            "swipe and onion skin draw both sides to one scale by these"
+        );
+    }
 
     #[test]
     fn scoped_status_refresh_invalidates_a_patch_with_the_same_file_stamp() {

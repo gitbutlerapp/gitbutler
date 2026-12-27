@@ -37,6 +37,7 @@ use crate::ui::diff::{self, DiffRow, HeaderDecor, LineDecor, LineSelect};
 use crate::ui::diff_stats;
 use crate::ui::fold::{MOVING_ROWS, clipped, curtain};
 use crate::ui::illustration::Illustration;
+use crate::ui::image_diff::image_diff;
 use crate::ui::scrollbar::{Scroll, scrollbar, shown_scrollbar};
 use crate::ui::{
     Icon, Tooltip, blink_once, checkbox, commit_title, count_badge, dp, empty_state, fixed, h_flex,
@@ -1665,14 +1666,36 @@ impl Detail {
                     .child(element)
                     .into_any_element()
             }
-            (DiffRow::Note(_), Some(file_diff)) => padded
-                .child(match self.drawing_of(file_diff) {
-                    Some(drawn) => {
-                        diff::drawing(drawn.before.clone(), drawn.after.clone(), flat, theme)
+            (DiffRow::Note(_), Some(file_diff)) => {
+                let (before, after) = match (self.drawing_of(file_diff), &file_diff.body) {
+                    (Some(Drawing { before, after }), _)
+                    | (None, DiffBody::Image { before, after }) => {
+                        (before.as_ref(), after.as_ref())
                     }
-                    None => diff::note(file_diff, flat, theme),
-                })
-                .into_any_element(),
+                    _ => {
+                        let note = diff::note(file_diff, flat, theme);
+                        return padded.child(note).into_any_element();
+                    }
+                };
+                let path = file_diff.file.path.clone();
+                let views = self.page.files().map(|files| &files.image_views);
+                let view = (views.and_then(|views| views.get(&path)).copied()).unwrap_or_default();
+                // Only the diff shows it, so only the diff is drawn again as it's dragged.
+                let pane = window.current_view();
+                let on_view = move |view, cx: &mut App| {
+                    (entity.update(cx, |detail, _| {
+                        if let Some(files) = detail.page.files_mut() {
+                            files.image_views.insert(path.clone(), view);
+                        }
+                    }))
+                    .ok();
+                    cx.notify(pane);
+                };
+                let images = image_diff(ix, before, after, view, on_view, theme);
+                padded
+                    .child(diff::card(images, flat, theme))
+                    .into_any_element()
+            }
             (DiffRow::Message, _) => padded
                 .on_mouse_down(
                     MouseButton::Left,
