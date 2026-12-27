@@ -41,25 +41,42 @@ pub fn popup_section(
     let labelled = label.is_some();
     v_flex()
         .flex_none()
-        // On one line, cut with an ellipsis, as a long name would wrap it.
-        .children(label.map(|label| {
-            div()
-                .pt(dp(8.))
-                // Its text starts where the rows' does: the menu's padding, then an item's own.
-                .px(dp(tokens::PADDING_MENU + 8.))
-                .pb(dp(tokens::PADDING_MENU))
-                .min_w_0()
-                .truncate()
-                .text_12()
-                .text_color(theme.subtle_foreground)
-                .child(label)
-        }))
+        .children(label.map(|label| popup_section_label(label, false, theme)))
         .child(
             v_flex()
                 .p(dp(tokens::PADDING_MENU))
                 .when(labelled, |el| el.pt_0())
                 .children(items),
         )
+}
+
+/// A section's heading on its own, for a list that places its rows itself, as React's
+/// `PopupSectionLabel`: on one line, cut with an ellipsis, as a long name would wrap it.
+/// `divided`, it draws the hairline from the section before, clear of that one's last row.
+pub fn popup_section_label(label: impl IntoElement, divided: bool, theme: &Theme) -> Div {
+    let line = tokens::PADDING_MENU + 2.;
+    div()
+        .relative()
+        .pt(dp(8.))
+        .when(divided, |el| {
+            el.pt(dp(line + 1. + 2. + 8.)).child(
+                div()
+                    .absolute()
+                    .top(dp(line))
+                    .left_0()
+                    .right_0()
+                    .h(fixed(1.))
+                    .bg(theme.border_subtle),
+            )
+        })
+        // Its text starts where the rows' does: the menu's padding, then an item's own.
+        .px(dp(tokens::PADDING_MENU + 8.))
+        .pb(dp(tokens::PADDING_MENU))
+        .min_w_0()
+        .truncate()
+        .text_12()
+        .text_color(theme.subtle_foreground)
+        .child(label)
 }
 
 /// One row of a popup, as React's `PopupItem`: its glyph, its label, which takes the width and

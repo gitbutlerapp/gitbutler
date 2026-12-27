@@ -1695,6 +1695,15 @@ impl Detail {
         ))
     }
 
+    /// What [`Self::target_page_menu`]'s items act on.
+    pub(super) fn selected_target_name(&self, project: &ProjectId) -> Option<SharedString> {
+        let commit = self.selected_target_commit(project)?;
+        match self.upstream_for(project)?.merged_pick {
+            Some(merged) => Some(merged.short().into()),
+            None => Some(label(commit)),
+        }
+    }
+
     /// What right-clicking the target's commit `merge`, or `merged` among its commits, offers.
     fn target_commit_items(
         &self,

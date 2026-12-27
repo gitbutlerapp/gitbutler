@@ -1670,6 +1670,25 @@ impl Detail {
         Some(self.changes_items(payload, at, None, in_list, cx))
     }
 
+    /// What [`Self::focused_file_items`] act on: the file under the cursor by its name, or how
+    /// many are picked with it.
+    pub(super) fn focused_file_name(
+        &self,
+        window: &gpui::Window,
+        cx: &App,
+    ) -> Option<SharedString> {
+        if !(self.files_focus.is_focused(window) || self.focus.is_focused(window)) {
+            return None;
+        }
+        let path = self.shown_cursor_path(cx)?;
+        let picked = self.picked_paths();
+        if picked.len() > 1 && picked.contains(path.as_str()) {
+            return Some(plural(picked.len(), "file").into());
+        }
+        let name = path.rsplit('/').next().unwrap_or(&path);
+        Some(name.to_owned().into())
+    }
+
     /// The path of the file under the cursor while the file list or the diff has the keys,
     /// and the full path to it on disk.
     pub(crate) fn focused_file_paths(
