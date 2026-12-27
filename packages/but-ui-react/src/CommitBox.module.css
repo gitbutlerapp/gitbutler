@@ -3,7 +3,7 @@
 	flex-shrink: 0;
 	min-width: 0;
 	padding: var(--but-padding-panel);
-	border-block-start: 1px solid var(--but-border);
+	border-block-start: 1px solid var(--but-border-subtle);
 	background-color: var(--but-background);
 }
 
