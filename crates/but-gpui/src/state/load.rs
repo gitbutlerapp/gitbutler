@@ -244,9 +244,22 @@ impl Store {
         cx: &mut Context<Self>,
     ) -> Task<()> {
         cx.spawn(async move |this, cx| {
+            // While an agent keeps committing, read again at most this often: the commits and
+            // branches are read whole each time. The first change after a quiet spell shows at
+            // once, and files changing on their own don't wait.
+            const MIN_INTERVAL: Duration = Duration::from_millis(1000);
+            let mut read_commits: Option<Instant> = None;
             while let Some(first) = changed.next().await {
-                let events =
-                    std::iter::once(first).chain(std::iter::from_fn(|| changed.try_recv().ok()));
+                let mut events = vec![first];
+                events.extend(std::iter::from_fn(|| changed.try_recv().ok()));
+                if (events.iter()).any(|(_, change, ..)| *change != WatchChange::Files) {
+                    if let Some(at) = read_commits {
+                        let wait = MIN_INTERVAL.saturating_sub(at.elapsed());
+                        cx.background_executor().timer(wait).await;
+                        events.extend(std::iter::from_fn(|| changed.try_recv().ok()));
+                    }
+                    read_commits = Some(Instant::now());
+                }
                 let Ok(()) = this.update(cx, |store, cx| {
                     let mut reloads: HashMap<ProjectId, Reload> = HashMap::new();
                     let now = crate::ui::now();
