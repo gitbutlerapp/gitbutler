@@ -97,8 +97,15 @@ pub fn worktree_changes_from_status<'a>(
 /// Set application-specific repository monitoring options before constructing the monitor.
 pub fn status_monitor_options(repo: &gix::Repository) -> anyhow::Result<status::monitor::Options> {
     let (tree_index_track_renames, worktree_rewrites) = rename_tracking(RenameTracking::Always);
+    let key = &gix::config::tree::Status::SHOW_UNTRACKED_FILES;
+    let configured =
+        (repo.config_snapshot().string(key)).map(|value| key.try_into_show_untracked_files(value));
     Ok(status::monitor::Options {
-        untracked_files: status::UntrackedFiles::Files,
+        // As `worktree_changes()`, which lists every file unless Git is told to show none.
+        untracked_files: match configured {
+            Some(Ok(status::UntrackedFiles::None)) => status::UntrackedFiles::None,
+            _ => status::UntrackedFiles::Files,
+        },
         submodules: submodule_status(repo)?,
         tree_index_track_renames,
         worktree_rewrites,

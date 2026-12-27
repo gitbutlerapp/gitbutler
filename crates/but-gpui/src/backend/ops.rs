@@ -3201,7 +3201,7 @@ pub(super) mod tests {
             let path = dir.path();
             let (_outside, linked) = agent_worktree(path);
             git(&linked, &["config", "status.showUntrackedFiles", "no"]);
-            std::fs::write(linked.join("seen"), "shown by the monitor\n").unwrap();
+            std::fs::write(linked.join("seen"), "seen\n").unwrap();
             let repo = gix::open(&linked).unwrap();
             let (modified, size) = stamp(&repo, "seen".into());
             let delete = crate::backend::worktrees::DeleteWorktree {

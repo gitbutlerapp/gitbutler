@@ -2807,6 +2807,17 @@ fn monitored_snapshots_keep_rename_tracking_when_configured_off() -> Result<()> 
     assert_status_snapshot_matches(&repo, "status.renames=false")
 }
 
+#[test]
+fn monitored_snapshots_hide_untracked_files_when_configured() -> Result<()> {
+    for value in ["no", "normal"] {
+        let mut repo = repo("untracked-unborn")?;
+        repo.config_snapshot_mut()
+            .set_raw_value("status.showUntrackedFiles", value)?;
+        assert_status_snapshot_matches(&repo, &format!("status.showUntrackedFiles={value}"))?;
+    }
+    Ok(())
+}
+
 fn assert_status_snapshot_matches(repo: &gix::Repository, fixture: &str) -> Result<()> {
     let project = repo.monitor(Default::default())?;
     let mut monitor = project.worktree_status(repo, diff::status_monitor_options(repo)?)?;
