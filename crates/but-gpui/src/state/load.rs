@@ -11,7 +11,8 @@ use gpui::{Context, SharedString, Task, WindowId};
 
 use super::saved::{self, SavedPlace};
 use super::{
-    CodePlace, LinkFrom, ProjectEntry, ProjectId, RowKey, Selection, Store, StoreEvent, Tiling,
+    CodePlace, LinkFrom, NavigatorPlace, ProjectEntry, ProjectId, RowKey, Selection, Store,
+    StoreEvent, Tiling,
 };
 use crate::backend::watch::{Background, Change as WatchChange};
 use crate::backend::{
@@ -175,12 +176,7 @@ impl ProjectEntry {
             .is_some_and(|watcher| !watcher.is_closed())
     }
 
-    /// What the window coming in front does for it when open, as nothing else would.
-    /// An unwatched project nothing has read yet, nor is reading.
-    fn never_read(&self) -> bool {
-        !self.expanded && !self.loading && self.workspace.is_none() && self.error.is_none()
-    }
-
+    /// What the window coming in front does for it, as nothing else would.
     fn recovery(&self) -> Option<Recovery> {
         if self.loading {
             return None;
@@ -190,16 +186,12 @@ impl ProjectEntry {
             // A live monitor reports restoration, even after a failed workspace load.
             return (!watched).then_some(Recovery::CheckFolder);
         }
-        if self.expanded && !watched {
+        if !watched {
             // A successful workspace read doesn't mean the watcher started or stayed alive.
             return Some(Recovery::Reopen);
         }
-        if self.error.is_some() {
-            // A workspace error can be fixed without a Git event.
-            return Some(Recovery::RetryLoad);
-        }
-        // With no watcher, nothing says when its folder goes.
-        (!self.expanded).then_some(Recovery::CheckFolder)
+        // A workspace error can be fixed without a Git event.
+        self.error.is_some().then_some(Recovery::RetryLoad)
     }
 }
 
@@ -219,7 +211,7 @@ fn same_projects(current: &[ProjectEntry], listed: &[Project]) -> bool {
 
 impl Store {
     /// Retain status for selected or split Uncommitted pages, even when off screen.
-    pub(super) fn update_status_checkouts(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn update_status_checkouts(&mut self) {
         let mut wanted = status_checkouts(self.selection.as_ref(), &self.tilings);
         for entry in &mut self.projects {
             if let Some(watcher) = &mut entry.watcher {
@@ -229,12 +221,70 @@ impl Store {
                 }
             }
         }
-        // A pane beside the page can be an unwatched project's, which nothing else reads.
-        let pinned: HashSet<_> = (self.pinned().iter().map(RowKey::project).cloned()).collect();
-        for id in pinned {
-            if self.project(&id).is_some_and(ProjectEntry::never_read) {
-                self.load(&id, Reload::full(), cx);
+    }
+
+    /// The projects the user has open: the selected one, those in panes beside its page, and
+    /// those unfolded in the drawer while it's open itself.
+    fn open_projects(&self) -> HashSet<ProjectId> {
+        let drawer_open = match self.prefs.navigator_place {
+            NavigatorPlace::Top => self.more_open,
+            // With no project watched, it's always open.
+            NavigatorPlace::Side => {
+                !self.prefs.projects_folded || !self.projects.iter().any(|entry| entry.expanded)
             }
+        };
+        (self.selection.iter().map(Selection::project).cloned())
+            .chain(self.pinned().iter().map(RowKey::project).cloned())
+            .chain(self.unfolded.iter().filter(|_| drawer_open).cloned())
+            .collect()
+    }
+
+    /// Keep the projects not watched current while they're open, and only then. Those just opened
+    /// are read a moment later, so arrowing past them doesn't read each one.
+    pub(super) fn watch_open(&mut self, cx: &mut Context<Self>) {
+        let open = self.open_projects();
+        for entry in (self.projects.iter_mut()).filter(|entry| !open.contains(&entry.id)) {
+            entry.open = false;
+            if !entry.expanded {
+                entry.watcher = None;
+            }
+        }
+        self.watch_soon = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(150))
+                .await;
+            this.update(cx, |store, cx| store.watch_opened(cx)).ok();
+        });
+    }
+
+    /// Read and watch the projects opened since the last time.
+    fn watch_opened(&mut self, cx: &mut Context<Self>) {
+        for id in self.open_projects() {
+            if let Some(entry) = self.project_mut(&id)
+                && !std::mem::replace(&mut entry.open, true)
+                && !entry.expanded
+            {
+                self.open_project(&id, cx);
+            }
+        }
+    }
+
+    /// Unfold project `id` in the drawer, or fold it back.
+    pub fn toggle_unfolded(&mut self, id: &ProjectId, cx: &mut Context<Self>) {
+        match self.unfolded.remove(id) {
+            true => self.watch_open(cx),
+            false => {
+                self.unfolded.insert(id.clone());
+                self.watch_opened(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Across the top, the card with the drawer's projects came down or went back up.
+    pub fn set_more_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.more_open, open) != open {
+            self.watch_open(cx);
         }
     }
 
@@ -280,8 +330,8 @@ impl Store {
                         reloads.entry(id).or_default().add(change, checkout);
                     }
                     for (id, reload) in reloads {
-                        // Its watcher's last changes can arrive after it's no longer watched.
-                        if store.project(&id).is_none_or(|entry| !entry.expanded) {
+                        // Its watcher's last changes can arrive after it's no longer kept current.
+                        if !store.project(&id).is_some_and(ProjectEntry::wants_watcher) {
                             continue;
                         }
                         // An operation under way reads these with its own reload, hidden or not.
@@ -376,10 +426,9 @@ impl Store {
                     .map(|id| ProjectId::from(id.as_str())),
             )
             .collect();
-        // Projects to open if they're expanded: the new ones, and the ones whose folder
+        // Projects to open if they're watched or open: the new ones, and the ones whose folder
         // moved.
         let mut open = Vec::new();
-        let mut moved = Vec::new();
         self.projects = projects
             .into_iter()
             .map(|project| {
@@ -392,7 +441,6 @@ impl Store {
                         entry.queued = None;
                         entry.watcher = None;
                         entry.workspace = None;
-                        moved.push(id.clone());
                         open.push(id);
                     }
                     entry.project = project;
@@ -401,6 +449,7 @@ impl Store {
                 open.push(id.clone());
                 ProjectEntry {
                     expanded: restored.expanded.iter().any(|saved| saved == id.as_ref()),
+                    open: false,
                     id,
                     project,
                     workspace: None,
@@ -462,14 +511,11 @@ impl Store {
             self.select(first.map(|entry| Selection::Project(entry.id.clone())), cx);
         }
 
-        // Only the watched are read. GitButler leaves the others alone until they're opened,
-        // as nobody asked for them, and one last used long ago may not even work any more. One
-        // the user just found the folder of is open.
+        // Only the watched and the open are read. GitButler leaves the others alone until they're
+        // opened, as nobody asked for them, and one last used long ago may not even work any more.
         for id in open {
-            if self.project(&id).is_some_and(|entry| entry.expanded) {
+            if self.project(&id).is_some_and(ProjectEntry::wants_watcher) {
                 self.open_project(&id, cx);
-            } else if moved.contains(&id) {
-                self.reload(&id, cx);
             }
         }
         if first_load {
@@ -696,9 +742,6 @@ impl Store {
             return;
         }
         entry.expanded = expanded;
-        if !expanded {
-            entry.watcher = None;
-        }
         // Watched, it goes after the others watched; not, back among the rest by name.
         let mut order = self.expanded_ids();
         if expanded {
@@ -716,6 +759,7 @@ impl Store {
         {
             self.select(Some(Selection::Project(id.clone())), cx);
         }
+        self.watch_open(cx);
         self.save_soon(cx);
         cx.notify();
     }
@@ -786,27 +830,37 @@ impl Store {
         });
     }
 
-    /// Prepare `id` for display and start watching it, then load it.
+    /// Prepare `id` for display and start watching it, then load it. One that's only open is
+    /// loaded and watched and no more: GitButler doesn't set it up, or ask its forge.
     fn open_project(&mut self, id: &ProjectId, cx: &mut Context<Self>) {
-        self.mesh_seed(id, cx);
-        let Some(entry) = self.project_mut(id) else {
+        let Some(entry) = self.project(id) else {
             return;
         };
-        let project = entry.project.clone();
+        let (project, expanded) = (entry.project.clone(), entry.expanded);
+        match expanded {
+            true => self.mesh_seed(id, cx),
+            // Read at once, as a watcher can take seconds to start on a busy system.
+            false => self.load(id, Reload::full(), cx),
+        }
         // Hold off reloads until the project is ready, unless a load runs already, as one an
         // unwatched project's page started: that one holds them off, and lands as usual.
-        let held = !std::mem::replace(&mut entry.loading, true);
+        let held = (self.project_mut(id))
+            .is_some_and(|entry| !std::mem::replace(&mut entry.loading, true));
         let changes = self.changes.clone();
         let id = id.clone();
         cx.spawn(async move |this, cx| {
             let watch_id = id.clone();
             let path = project.path.clone();
             let watcher = backend::run(move || {
-                backend::activate(&project.path)?;
+                if expanded {
+                    backend::activate(&project.path)?;
+                }
                 // Asked before the first commit fails for it, as the desktop app does.
-                let author_missing = backend::settings::author_missing(&project.path)
-                    .is_ok_and(|missing| missing.is_some());
-                // Unwatched, as past the OS limit on watched folders, it still opens and reads.
+                let author_missing = expanded
+                    && backend::settings::author_missing(&project.path)
+                        .is_ok_and(|missing| missing.is_some());
+                // With no watcher, as past the OS limit on watched folders, it still opens and
+                // reads.
                 let watcher = backend::watch::watch(&project, move |change, checkout, paths| {
                     changes
                         .unbounded_send((watch_id.clone(), change, checkout, paths))
@@ -831,9 +885,9 @@ impl Store {
                 }
                 match watcher {
                     Ok((watcher, author_missing)) => {
-                        if entry.expanded {
+                        if entry.wants_watcher() {
                             entry.watcher = watcher;
-                            store.update_status_checkouts(cx);
+                            store.update_status_checkouts();
                         }
                         store.refresh_forge(&id);
                         if author_missing && !std::mem::replace(&mut store.asked_author, true) {
@@ -842,6 +896,8 @@ impl Store {
                     }
                     Err(err) => {
                         tracing::warn!("Couldn't open {}: {err:#}", entry.project.name);
+                        // Without the one from while it was only open, so it's tried again.
+                        entry.watcher = None;
                         entry.failed(&err, failure);
                     }
                 }
@@ -863,10 +919,11 @@ impl Store {
         self.load(id, Reload::full(), cx);
     }
 
-    /// Load `id` again, as after changing its target, opening it first when it's watched but its
-    /// watcher didn't start or stopped: nothing would see what happens in it from then on.
+    /// Load `id` again, as after changing its target, opening it first when it's watched or
+    /// open but its watcher didn't start or stopped: nothing would see what happens in it from
+    /// then on.
     pub fn reload_or_open(&mut self, id: &ProjectId, cx: &mut Context<Self>) {
-        match (self.project(id)).is_some_and(|entry| entry.expanded && !entry.watched()) {
+        match (self.project(id)).is_some_and(|entry| entry.wants_watcher() && !entry.watched()) {
             true => self.open_project(id, cx),
             false => self.reload(id, cx),
         }
@@ -874,9 +931,8 @@ impl Store {
 
     /// On activation, recover only what the project monitors can't.
     pub fn recover_projects(&mut self, cx: &mut Context<Self>) {
-        let selected = self.selection.as_ref().map(Selection::project);
         let recoveries: Vec<_> = (self.projects.iter())
-            .filter(|entry| entry.expanded || selected == Some(&entry.id))
+            .filter(|entry| entry.wants_watcher())
             .filter_map(|entry| Some((entry.id.clone(), entry.recovery()?)))
             .collect();
         if !recoveries.is_empty() {
@@ -1613,6 +1669,7 @@ mod tests {
             },
             id: id.into(),
             expanded: false,
+            open: false,
             workspace: None,
             error: None,
             gone: false,
@@ -1680,16 +1737,6 @@ mod tests {
             None,
             "don't race an open already underway"
         );
-    }
-
-    #[test]
-    fn window_activation_never_opens_a_project_not_watched() {
-        let mut entry = project("project");
-        assert_eq!(entry.recovery(), Some(Recovery::CheckFolder));
-        entry.error = Some("load failed".into());
-        assert_eq!(entry.recovery(), Some(Recovery::RetryLoad));
-        entry.gone = true;
-        assert_eq!(entry.recovery(), Some(Recovery::CheckFolder));
     }
 
     #[test]

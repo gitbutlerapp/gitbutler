@@ -735,7 +735,7 @@ impl Navigator {
         let mut cards = Rows::new(self.row);
         for (entry, _) in &listed {
             let fold = Fold::InDrawer(entry.id.clone());
-            let open = self.drawer_open.contains(&entry.id);
+            let open = store.unfolded.contains(&entry.id);
             cards.push(Row::Item(Selection::Project(entry.id.clone())));
             cards.fold(fold, open, &self.folds, |cards| {
                 let rule = cards.rows.len();
