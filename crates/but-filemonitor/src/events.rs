@@ -61,6 +61,7 @@ pub struct FileMonitorHandle {
 /// computed diffs and hunk assignments can use the gitbutler-watcher adapter.
 pub fn spawn(ctx: &Context) -> Result<(FileMonitorHandle, mpsc::UnboundedReceiver<Event>)> {
     let repo = ctx.repo.get()?;
+    let mut listed = false;
     let monitor = FileMonitor::new(
         &repo,
         gix::notify::Options {
@@ -71,7 +72,18 @@ pub fn spawn(ctx: &Context) -> Result<(FileMonitorHandle, mpsc::UnboundedReceive
             ..Default::default()
         },
         |_| Ok(Default::default()),
-        active_worktree_filter,
+        // A project opens even if its database can't be read, as when it's locked. Until it can
+        // be, only the main checkout is watched.
+        move |repo| match active_worktree_filter(repo) {
+            Err(err) if !listed => {
+                tracing::warn!(?err, "couldn't list linked worktrees to watch");
+                Ok(Some(Vec::new()))
+            }
+            filter => {
+                listed = true;
+                filter
+            }
+        },
     )?;
     let (out, events) = mpsc::unbounded_channel();
     let mut state = State::new(&repo, out.clone());

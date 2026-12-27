@@ -94,6 +94,42 @@ fn head_branch_commits_are_git_activity() -> anyhow::Result<()> {
 }
 
 #[test]
+fn a_project_whose_database_cannot_be_read_is_still_watched() -> anyhow::Result<()> {
+    isolated(async {
+        let tmp = tempfile::tempdir()?;
+        invoke_bash_at_dir(
+            "git init main && cd main && git commit --allow-empty -m init",
+            tmp.path(),
+        );
+        let main = tmp.path().join("main");
+        let data_dir = Context::open(&main)?.project_data_dir();
+        let db = but_db::DbHandle::db_file_path(&data_dir);
+        std::fs::create_dir_all(&data_dir)?;
+        std::fs::write(&db, "not a database")?;
+
+        let mut watched = watch(&main, &tmp.path().join("config"))?;
+        watched.settle().await?;
+        invoke_bash_at_dir("git commit --allow-empty -m second", &main);
+        watched
+            .expect(|change| matches!(change, Change::GitActivity { .. }))
+            .await?;
+        watched.settle().await?;
+
+        std::fs::remove_file(&db)?;
+        watched.ctx()?.worktrees_with_state()?;
+        invoke_bash_at_dir("git worktree add --detach ../linked", &main);
+        watched.settle().await?;
+        invoke_bash_at_dir(
+            "git commit --allow-empty -m detached",
+            &tmp.path().join("linked"),
+        );
+        watched
+            .expect(|change| matches!(change, Change::WorkspaceActivity { .. }))
+            .await
+    })
+}
+
+#[test]
 fn linked_worktree_head_moves_are_workspace_activity() -> anyhow::Result<()> {
     isolated(async {
         let tmp = tempfile::tempdir()?;
