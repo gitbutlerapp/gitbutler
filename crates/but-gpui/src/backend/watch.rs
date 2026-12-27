@@ -711,11 +711,15 @@ mod tests {
                         .expect("the editor saves an existing untracked file");
                     tokio::time::timeout(Duration::from_secs(10), async {
                         while let Some((change, changed, paths)) = received.recv().await {
-                            if change == Change::Files && changed == checkout
-                                && paths.iter().any(|path| path.as_ref() == "untracked")
-                            {
+                            if change != Change::Files || changed != checkout {
+                                continue;
+                            }
+                            if paths.iter().any(|path| path.as_ref() == "untracked") {
                                 return;
                             }
+                            // A rescan names no files, and can take in the save.
+                            std::fs::write(folder.join("untracked"), "edited once more\n")
+                                .expect("the editor saves the file again");
                         }
                         panic!("the native watcher remains connected");
                     })
