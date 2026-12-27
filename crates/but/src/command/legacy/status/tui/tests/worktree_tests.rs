@@ -178,9 +178,8 @@ fn branch_picker_excludes_worktrees_when_marking_files() {
         .assert_current_line_eq(str!["┊┊┊✔︎  ok A wt-file.txt"]);
 }
 
-/// Sibling worktrees nested below a dirty worktree's first commit keep a blank lane between them.
-#[test]
-fn sibling_worktree_lanes_are_separated_after_uncommitted_files() {
+/// Two worktrees on the tip of a dirty worktree.
+fn sibling_worktrees_tui() -> TestTui<App> {
     let env =
         Sandbox::init_scenario_with_target_and_default_settings_slow("one-stack-with-worktree");
     env.setup_metadata(&["A"]);
@@ -191,10 +190,31 @@ fn sibling_worktree_lanes_are_separated_after_uncommitted_files() {
         "worktree add -b wt-child-two .git/gitbutler/test-worktrees/zz-child-two wt-branch",
     );
     unarchive_worktrees(&env);
-    let mut tui = test_status_tui(env);
+    test_status_tui(env)
+}
+
+/// Sibling worktrees on the tip of a dirty worktree keep a blank lane between them.
+#[test]
+fn sibling_worktree_lanes_are_separated_after_uncommitted_files() {
+    let mut tui = sibling_worktrees_tui();
 
     tui.reload().assert_rendered_term_svg_eq(file![
         "snapshots/sibling_worktree_lanes_are_separated_after_uncommitted_files_001.svg"
+    ]);
+}
+
+/// The branch of the last sibling ends with its lane, not in the worktree below it.
+#[test]
+fn branch_below_marker_stays_in_the_last_sibling_worktree() {
+    let mut tui = sibling_worktrees_tui();
+
+    tui.reload();
+    tui.input('/');
+    tui.input("hi");
+    tui.input(KeyCode::Enter);
+    tui.input('b');
+    tui.input('a').assert_current_line_eq(str![
+        "┊┊┊├┄ << branch below >> hi [wt-child-two] (no commits)"
     ]);
 }
 
