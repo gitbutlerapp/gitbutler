@@ -245,7 +245,7 @@ fn notification_options(pool: WatchPool) -> gix::notify::Options {
     gix::notify::Options {
         watch_pool: Some(pool),
         // Deliver the first save immediately, then batch bursts independently per checkout.
-        worktree_batch_interval: Duration::from_millis(60),
+        worktree_batch_interval: Duration::from_millis(250),
         worktree_coverage: Some(WorktreeCoverage::ExcludeIgnoredFiles),
         ..Default::default()
     }
