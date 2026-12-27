@@ -194,7 +194,7 @@ pub fn unknown(menus: &[BarMenu], cx: &App) -> Vec<String> {
 /// first. A chord shows nothing.
 pub fn shortcut(action: &str, cx: &App) -> Option<SharedString> {
     let action = cx.build_action(action, None).ok()?;
-    let mut context = KeyContext::new_with_defaults();
+    let mut context = KeyContext::new_with_defaults(cx.platform_info().os);
     for name in ["Workspace", "Pane", "Editor"] {
         context.add(name);
     }

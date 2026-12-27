@@ -702,7 +702,7 @@ mod tests {
     }
 
     fn keystroke(text: &str) -> Keystroke {
-        Keystroke::parse(text).expect("a keystroke")
+        crate::ui::parse_keystroke(text).expect("a keystroke")
     }
 
     #[test]

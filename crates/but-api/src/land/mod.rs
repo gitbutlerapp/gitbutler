@@ -11,8 +11,7 @@
 //!
 //! The input is the branch's name (a ref, resolved by the caller from whatever identifier it
 //! uses) plus flags; no `StackId` crosses the boundary. The output is a `BranchLandResult`
-//! carrying the standard [`WorkspaceState`](crate::WorkspaceState), so clients reason over graph
-//! state.
+//! carrying the standard [`WorkspaceState`], so clients reason over graph state.
 //!
 //! ## Layering
 //!

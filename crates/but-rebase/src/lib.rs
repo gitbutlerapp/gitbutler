@@ -270,7 +270,7 @@ fn rebase(
                                 EmptyCommit::Keep,
                             )?;
                             if let Some(new_message) = new_message {
-                                new_commit = reword_commit(repo, new_commit, new_message.clone())?;
+                                new_commit = reword_commit(repo, new_commit, new_message)?;
                             }
                             *cursor = new_commit;
                         }

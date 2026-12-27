@@ -171,13 +171,17 @@ where
 
     // TODO(qix-): Get parent PID of connecting processes to make sure they're us.
     // This is a bit of a hack. Under a test environment, Cargo is running a
-    // test runner with a quasi-random suffix. The actual executables live in
-    // the parent directory. Thus, we have to do this under test. It's not
-    // ideal, but it works for now.
+    // test runner in `build/<package>/<hash>/out/`, or in `deps/` before Rust 1.100.
+    // The actual executables live beside that `build` or `deps`. Thus, we have to do
+    // this under test. It's not ideal, but it works for now.
     //
     // TODO: remove this special case once `gitbutler-branch-actions` is gone.
     if current_exe.iter().nth_back(1) == Some("deps".as_ref()) {
         current_exe = current_exe.parent().unwrap().to_path_buf();
+    } else if current_exe.iter().nth_back(1) == Some("out".as_ref())
+        && current_exe.iter().nth_back(4) == Some("build".as_ref())
+    {
+        current_exe = current_exe.ancestors().nth(4).unwrap().to_path_buf();
     }
 
     let askpath_path = current_exe

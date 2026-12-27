@@ -48,7 +48,7 @@ use but_core::{
 };
 use but_ctx::Context;
 
-pub use diff::{DiffSource, blame_lines, commit_paths, file_lines, load_diff};
+pub use diff::{DiffSource, SVG_RENDERER, blame_lines, commit_paths, file_lines, load_diff};
 pub use intent::{Intent, OpKind, apply, now_millis};
 pub use model::*;
 pub use ops::*;

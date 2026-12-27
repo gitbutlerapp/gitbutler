@@ -107,7 +107,7 @@ mod tests {
     #[test]
     fn every_drawing_draws_in_every_theme() {
         use crate::theme::{CodeSize, ColorScheme, Shade, Theme};
-        let renderer = gpui::SvgRenderer::new(std::sync::Arc::new(crate::Assets));
+        let renderer = crate::test_svg_renderer();
         let rgb = |r, g, b| but_tty::RgbColor { r, g, b };
         let dark_scheme = but_tty::Colors {
             background: Some(rgb(0x1e, 0x1e, 0x2e)),

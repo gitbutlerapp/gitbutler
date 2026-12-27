@@ -401,7 +401,11 @@ fn click_opens(
         let held = event.modifiers();
         let store = this.store.read(cx);
         let on = store.prefs.click_opens_branch && store.moving.is_none();
-        if on && event.click_count() == 1 && !held.secondary() && !held.shift && !this.filtering(cx)
+        if on
+            && event.click_count() == 1
+            && !held.secondary(cx)
+            && !held.shift
+            && !this.filtering(cx)
         {
             this.click_just_opened = !this.is_open(&branch);
             this.open_on_click(branch.clone(), cx)
@@ -1613,15 +1617,15 @@ impl Navigator {
         let at = |rows: &[Row]| rows.iter().position(&wanted);
         match (at(&self.built.rows), at(&self.built.drawer.rows)) {
             (Some(ix), _) => {
-                let covered = self.under_stuck_heading(ix, f32::from(row) / self.row);
                 // Rows not drawn since the list's width changed, as zooming changes it,
                 // count as one row tall rather than none, so the reveal lands on it.
                 self.list.clone().with_uniform_item_height(row);
-                crate::ui::reveal_row(&self.list, ix, covered);
+                self.list.scroll_to_reveal_item(ix);
+                self.uncover(ix, f32::from(row) / self.row);
                 true
             }
             (None, Some(ix)) => {
-                crate::ui::reveal_row(&self.drawer_list, ix, false);
+                self.drawer_list.scroll_to_reveal_item(ix);
                 self.reveal_in_drawer(ix, row);
                 true
             }
@@ -1629,23 +1633,28 @@ impl Navigator {
         }
     }
 
-    /// Whether row `ix` starts under the heading kept at the list's top, at `scale`, counting the
-    /// rows above it as [`Row::height`] does: the list hasn't measured rows that just changed.
-    fn under_stuck_heading(&self, ix: usize, scale: f32) -> bool {
+    /// Scroll row `ix` out from under the heading its card keeps at the list's top, at `scale`,
+    /// counting the rows above it as [`Row::height`] does: the list hasn't measured rows that
+    /// just changed.
+    fn uncover(&self, ix: usize, scale: f32) {
         let ListTop::Stuck(stuck) = self.list_top(scale) else {
-            return false;
+            return;
         };
+        if ix <= stuck.first {
+            return;
+        }
         let top = self.list.logical_scroll_top();
         let starts = span_height(&self.built.rows, top.item_ix..ix, self.row)
             - f32::from(top.offset_in_item) / scale;
-        starts < stuck.at + stuck.height
+        let covered = (stuck.at + stuck.height - starts).max(0.);
+        self.list.scroll_by(-fixed(covered * scale));
     }
 
     /// Scroll the hidden projects' row `ix` into view: the list does, as their card is its last
     /// item, as tall as its rows; with no cards, the card's own list does.
     fn reveal_in_drawer(&self, ix: usize, row: Pixels) {
         if self.built.rows.is_empty() {
-            return crate::ui::reveal_row(&self.drawer_list, ix, false);
+            return self.drawer_list.scroll_to_reveal_item(ix);
         }
         let scale = f32::from(row) / self.row;
         let above: f32 = (0..ix).map(|ix| self.drawer_row_height(ix)).sum();
@@ -2636,7 +2645,7 @@ impl Navigator {
         cx: &mut Context<Self>,
     ) {
         match item {
-            Selection::Commit(project, id) if held.secondary() || held.shift => {
+            Selection::Commit(project, id) if held.secondary(cx) || held.shift => {
                 let range = held.shift.then(|| self.commit_order(project, *id, cx));
                 self.store
                     .update(cx, |store, cx| store.pick(project, *id, range, cx));
@@ -4158,7 +4167,7 @@ impl Navigator {
                     el.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         let held = event.modifiers();
                         let moving = this.store.read(cx).moving.is_some();
-                        if !moving && !held.secondary() && !held.shift {
+                        if !moving && !held.secondary(cx) && !held.shift {
                             this.select(item.clone(), window, cx)
                         }
                     }))

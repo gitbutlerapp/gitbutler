@@ -96,9 +96,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, FileDropEvent, KeyUpEvent, Keystroke, Modifiers,
+    AnyWindowHandle, App, AppContext as _, FileDropEvent, KeyUpEvent, Modifiers,
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent,
-    Pixels, PlatformInput, Point, ScrollDelta, ScrollWheelEvent, TouchPhase, Window, point,
+    Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, Window,
+    point,
 };
 use image::RgbaImage;
 use parking_lot::Mutex;
@@ -901,6 +902,9 @@ fn trailing_numbers<const N: usize>(rest: &str) -> Option<(&str, [f32; N])> {
 /// is where to click it, or a region of it at the display's, for a closer look.
 fn capture(region: Option<[f32; 4]>, window: &mut Window) -> Result<RgbaImage> {
     let image = window.render_to_image()?;
+    let (size, bgra) = (image.size(), image.into_bytes());
+    let image = RgbaImage::from_raw_bgra(size.width.into(), size.height.into(), bgra)
+        .context("the frame's pixels don't fill it")?;
     let scale = window.scale_factor();
     Ok(match region {
         None => image::imageops::resize(
@@ -953,7 +957,7 @@ fn dispatch(command: &str, rest: &str, window: &mut Window, cx: &mut App) -> Res
         "key" => {
             // Hold the modifiers around the key, as a keyboard does, so code that reads
             // `window.modifiers()` sees them.
-            let keystroke = Keystroke::parse(rest)?;
+            let keystroke = crate::ui::parse_keystroke(rest)?;
             let hold = |modifiers| {
                 PlatformInput::ModifiersChanged(ModifiersChangedEvent {
                     modifiers,
@@ -980,7 +984,7 @@ fn dispatch(command: &str, rest: &str, window: &mut Window, cx: &mut App) -> Res
                 } else {
                     ch.to_string()
                 };
-                let mut keystroke = Keystroke::parse(&key)?;
+                let mut keystroke = crate::ui::parse_keystroke(&key)?;
                 keystroke.key_char = Some(ch.to_string());
                 window.dispatch_keystroke(keystroke, cx);
             }
@@ -1017,11 +1021,12 @@ fn dispatch(command: &str, rest: &str, window: &mut Window, cx: &mut App) -> Res
                 _ => bail!("scroll takes x y dy, and dx to scroll sideways"),
             };
             window.dispatch_event(
-                PlatformInput::ScrollWheel(ScrollWheelEvent {
+                PlatformInput::Scroll(ScrollEvent {
                     position: point(Pixels::from(x), Pixels::from(y)),
                     delta: ScrollDelta::Pixels(point(Pixels::from(-dx), Pixels::from(-dy))),
                     modifiers: Modifiers::default(),
                     touch_phase: TouchPhase::Moved,
+                    source: ScrollSource::Pointer,
                 }),
                 cx,
             );
@@ -1031,7 +1036,7 @@ fn dispatch(command: &str, rest: &str, window: &mut Window, cx: &mut App) -> Res
                 bail!("wheel takes x y notches");
             };
             window.dispatch_event(
-                PlatformInput::ScrollWheel(ScrollWheelEvent {
+                PlatformInput::Scroll(ScrollEvent {
                     position: point(Pixels::from(x), Pixels::from(y)),
                     // As the platform sends a notch: a line, or on Windows the three lines its
                     // setting gives one unless changed.
@@ -1041,6 +1046,7 @@ fn dispatch(command: &str, rest: &str, window: &mut Window, cx: &mut App) -> Res
                     )),
                     modifiers: Modifiers::default(),
                     touch_phase: TouchPhase::Moved,
+                    source: ScrollSource::Pointer,
                 }),
                 cx,
             );

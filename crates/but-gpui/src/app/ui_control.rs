@@ -137,7 +137,7 @@ fn pieces(input: Vec<Input>, to_terminal: bool) -> Result<Vec<Piece>, RpcError> 
 
 /// The key `name` names, as keymaps write keys: `enter`, `up`, `ctrl-c`.
 fn key_named(name: &str, to_terminal: bool) -> Result<Keystroke, RpcError> {
-    let mut keystroke = Keystroke::parse(name).map_err(|err| {
+    let mut keystroke = crate::ui::parse_keystroke(name).map_err(|err| {
         RpcError::new(code::INVALID_PARAMS, format!("Can't press {name:?}: {err}"))
     })?;
     if keystroke.key.contains(' ') || !crate::terminal::has_key(&keystroke) {
@@ -611,7 +611,7 @@ impl AppView {
                         let keys: Vec<String> = binding
                             .keystrokes()
                             .iter()
-                            .map(|key| key.unparse())
+                            .map(|key| key.unparse(cx.platform_info().os))
                             .collect();
                         keys.join(" ")
                     });
@@ -828,7 +828,7 @@ fn keystroke_for(ch: char) -> Result<Keystroke, RpcError> {
         ' ' => "space".to_owned(),
         ch => ch.to_string(),
     };
-    let mut keystroke = Keystroke::parse(&key)
+    let mut keystroke = crate::ui::parse_keystroke(&key)
         .map_err(|err| RpcError::new(code::INVALID_PARAMS, format!("Can't type {ch:?}: {err}")))?;
     if !ch.is_control() {
         keystroke.key_char = Some(ch.to_string());

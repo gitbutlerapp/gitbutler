@@ -1904,13 +1904,15 @@ pub(super) fn reveal_side_row(
     }
     match middle {
         false => {
-            // A row not drawn since the list changed goes where GPUI puts it, below the label.
-            crate::ui::reveal_row(scroll, ix, scroll.bounds_for_item(ix).is_none());
+            scroll.scroll_to_reveal_item(ix);
             let row = match scroll.bounds_for_item(ix) {
                 Some(row) => row.top() - scroll.viewport_bounds().top(),
-                None if scroll.logical_scroll_top().item_ix == ix => Pixels::ZERO,
-                // Not drawn yet, and at the list's bottom now.
-                None => return,
+                // Not drawn yet, so as far down as the rows over it are, each a row tall.
+                None => {
+                    let top = scroll.logical_scroll_top();
+                    let over = ix.saturating_sub(top.item_ix) as f32;
+                    theme.scaled(theme.sizes.control * over) - top.offset_in_item
+                }
             };
             // The label pinned over the list's top covers a row and its rule there.
             let covered = theme.scaled(theme.sizes.control + 1.) - row;

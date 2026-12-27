@@ -283,10 +283,10 @@ pub fn fetch(url: &str) -> Result<Vec<u8>> {
 pub fn picture(bytes: Vec<u8>) -> Result<std::sync::Arc<gpui::Image>> {
     use gpui::ImageFormat as F;
     let format = match bytes.as_slice() {
-        [0x89, b'P', b'N', b'G', ..] => F::Png,
-        [0xFF, 0xD8, ..] => F::Jpeg,
-        [b'G', b'I', b'F', ..] => F::Gif,
-        b if b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WEBP".as_slice()) => F::Webp,
+        [0x89, b'P', b'N', b'G', ..] => F::PNG,
+        [0xFF, 0xD8, ..] => F::JPEG,
+        [b'G', b'I', b'F', ..] => F::GIF,
+        b if b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WEBP".as_slice()) => F::WEBP,
         _ => anyhow::bail!("Not a picture GitButler can draw"),
     };
     Ok(std::sync::Arc::new(gpui::Image::from_bytes(format, bytes)))

@@ -140,12 +140,9 @@ edition = "2024"
 rust-version = "1.95"
 
 [workspace.dependencies]
-but-debug = { path = "crates/but-debug" }
 but = { path = "crates/but" }
-but-debugging = { path = "crates/but-debugging" }
 but-testsupport = { path = "crates/but-testsupport" }
 but-rebase = { path = "crates/but-rebase" }
-but-evo = { path = "crates/but-evo" }
 but-core = { path = "crates/but-core" }
 but-ctx = { path = "crates/but-ctx" }
 but-workspace = { path = "crates/but-workspace" }
@@ -183,12 +180,11 @@ but-utils = { path = "crates/but-utils" }
 but-forge = { path = "crates/but-forge" }
 but-oplog = { path = "crates/but-oplog" }
 but-llm = { path = "crates/but-llm" }
-but-server = { path = "crates/but-server" }
 but-agentlog = { path = "crates/but-agentlog" }
 but-transaction = { path = "crates/but-transaction" }
 but-tty = { path = "crates/but-tty", default-features = false }
 but-ui-gpui = { path = "crates/but-ui-gpui" }
-gpui = { git = "https://github.com/zed-industries/zed", rev = "28d0a3547f16b9609b301b48ab363bfca649c864" }
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "ae352876787d0f3ec39592b7ba8fc6186eb4700e" }
 
 gitbutler-git = { path = "crates/gitbutler-git" }
 gitbutler-watcher = { path = "crates/gitbutler-watcher" }
@@ -269,8 +265,6 @@ reqwest = { version = "0.13.3", default-features = false, features = [
 ] }
 rustls-native-certs = "0.8.4"
 rustls = { version = "0.23.41", default-features = false, features = ["std"] }
-rust-embed = { version = "8", features = ["axum"] }
-mime_guess = "2"
 chrono = { version = "0.4.42", default-features = false, features = ["std"] }
 hex = "0.4.3"
 indexmap = "2"
@@ -398,9 +392,10 @@ serde = { opt-level = 3 }
 serde_json = { opt-level = 3 }
 # The GPUI client's layout, drawing, images and diff highlighting are slow unoptimised.
 gpui = { opt-level = 3 }
-gpui_macos = { opt-level = 3 }
-gpui_apple = { opt-level = 3 }
-sum_tree = { opt-level = 3 }
+gpui_platform_macos = { opt-level = 3 }
+gpui_platform_apple = { opt-level = 3 }
+gpui_renderer_metal = { opt-level = 3 }
+gpui_sum_tree = { opt-level = 3 }
 taffy = { opt-level = 3 }
 resvg = { opt-level = 3 }
 usvg = { opt-level = 3 }
@@ -434,18 +429,20 @@ but-gpui = { opt-level = 3 }
 but-ui-gpui = { opt-level = 3 }
 libghostty-vt-sys = { opt-level = 3, debug = false }
 gpui = { opt-level = 3 }
-gpui_apple = { opt-level = 3 }
-gpui_macos = { opt-level = 3 }
 gpui_platform = { opt-level = 3 }
+gpui_platform_apple = { opt-level = 3 }
+gpui_platform_macos = { opt-level = 3 }
+gpui_refineable = { opt-level = 3 }
+gpui_renderer_metal = { opt-level = 3 }
+gpui_scheduler = { opt-level = 3 }
 gpui_shared_string = { opt-level = 3 }
+gpui_sum_tree = { opt-level = 3 }
 gpui_util = { opt-level = 3 }
-scheduler = { opt-level = 3 }
-sum_tree = { opt-level = 3 }
-collections = { opt-level = 3 }
-refineable = { opt-level = 3 }
 taffy = { opt-level = 3 }
 etagere = { opt-level = 3 }
-rustybuzz = { opt-level = 3 }
+harfrust = { opt-level = 3 }
+read-fonts = { opt-level = 3 }
+skrifa = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }
 zed-font-kit = { opt-level = 3 }
 resvg = { opt-level = 3 }

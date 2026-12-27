@@ -4765,8 +4765,6 @@ fn usage_notice(theme: &Theme) -> AnyElement {
     };
     let styled = gpui::StyledText::new(text)
         .with_highlights([(policy.clone(), linked), (opt_out.clone(), linked)]);
-    // One line the column centers, not `text_center`: GPUI maps a click on centered text as if
-    // the line were left-aligned, so the links would miss.
     div()
         .text_12()
         .text_color(theme.subtle_foreground)

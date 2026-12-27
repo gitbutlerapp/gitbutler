@@ -118,7 +118,7 @@ pub(super) fn slot_gestures(
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                let (shift, toggle) = (event.modifiers.shift, event.modifiers.secondary());
+                let (shift, toggle) = (event.modifiers.shift, event.modifiers.secondary(cx));
                 let press = SlotGesture::Press {
                     slot,
                     shift,

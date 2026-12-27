@@ -25,9 +25,9 @@ use gpui::{
     AnyElement, App, Bounds, BoxShadow, ClickEvent, ContentMask, Context, Corners, CursorStyle,
     DispatchPhase, Div, Entity, EventEmitter, Font, FontWeight, Hitbox, HitboxBehavior, Hsla,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PinchEvent, Pixels,
-    Point, ScrollDelta, ScrollWheelEvent, SharedString, Size, Stateful, Subscription, Task,
-    TextAlign, TextRun, Toggled, TransformationMatrix, WeakEntity, Window, actions, canvas, div,
-    fill, font, point, prelude::*, quad, size,
+    Point, ScrollDelta, ScrollEvent, SharedString, Size, Stateful, Subscription, Task, TextAlign,
+    TextRun, Toggled, TransformationMatrix, WeakEntity, Window, actions, canvas, div, fill, font,
+    point, prelude::*, quad, size,
 };
 
 use crate::backend::{
@@ -1398,7 +1398,7 @@ impl GraphView {
 
     /// A trackpad's two fingers pan, as does a mouse's wheel with shift; the wheel zooms, as do
     /// two fingers with ⌘ or ctrl.
-    fn scrolled(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+    fn scrolled(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         let at = self.local(event.position);
         let zooms = event.modifiers.platform || event.modifiers.control;
         match event.delta {
@@ -3393,7 +3393,7 @@ fn listen(view: &WeakEntity<GraphView>, hitbox: &Hitbox, window: &mut Window) {
     });
     window.on_mouse_event({
         let (view, hitbox) = (view.clone(), hitbox.clone());
-        move |event: &ScrollWheelEvent, phase, window, cx| {
+        move |event: &ScrollEvent, phase, window, cx| {
             // Over the pinned card too, which passes them through.
             if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
                 view.update(cx, |this, cx| this.scrolled(event, cx)).ok();

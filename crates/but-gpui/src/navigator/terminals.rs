@@ -11,7 +11,8 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable, ListAlignment,
-    ListState, MouseButton, MouseDownEvent, Role, Subscription, Window, div, list, prelude::*,
+    ListState, MouseButton, MouseDownEvent, Pixels, Role, Subscription, Window, div, list,
+    prelude::*,
 };
 
 use super::cursor::{Step, Stops, step_to};
@@ -523,7 +524,7 @@ impl TerminalOverview {
             }
             None => return,
         }
-        crate::ui::reveal_row(&self.list, next, self.under_stuck_heading(next, cx));
+        self.reveal_row(next, cx);
     }
 
     /// Whether `item`'s row is the one selected: the heading the keys stepped onto, else the
@@ -641,7 +642,7 @@ impl TerminalOverview {
             }
         });
         if let Some(ix) = (self.items.iter()).position(|item| *item == Item::Terminal(id)) {
-            crate::ui::reveal_row(&self.list, ix, self.under_stuck_heading(ix, cx));
+            self.reveal_row(ix, cx);
         }
         window.focus(&input.focus_handle(cx), cx);
         self.renaming = Some(Renaming {
@@ -777,13 +778,17 @@ impl TerminalOverview {
         -f32::from(self.list.scroll_px_offset_for_scrollbar().y) / Theme::get(cx).scale
     }
 
-    /// Whether row `ix` can start where a group's heading kept at the list's top covers it: as it
-    /// was last drawn, and when it hasn't been since it changed.
-    fn under_stuck_heading(&self, ix: usize, cx: &App) -> bool {
+    /// Scroll row `ix` into view, out from under the heading its group keeps at the list's top.
+    fn reveal_row(&self, ix: usize, cx: &App) {
+        self.list.scroll_to_reveal_item(ix);
+        if self.scrolled_by(cx) <= 0. || matches!(self.items.get(ix), Some(Item::Heading(_))) {
+            return;
+        }
         let theme = Theme::get(cx);
         let pinned = self.list.viewport_bounds().top() + theme.scaled(stuck_height(theme));
-        self.scrolled_by(cx) > 0.
-            && (self.list.bounds_for_item(ix)).is_none_or(|row| row.top() < pinned)
+        if let Some(row) = self.list.bounds_for_item(ix) {
+            self.list.scroll_by((row.top() - pinned).min(Pixels::ZERO));
+        }
     }
 
     /// The heading of the group the list's top cuts, kept at the top as the navigator keeps a

@@ -22,7 +22,7 @@ use gpui::{
     App, AvailableSpace, Bounds, ClipboardEntry, Context, CursorStyle, DispatchPhase, Entity,
     EventEmitter, ExternalPaths, FocusHandle, Focusable, Font, FontWeight, HitboxBehavior, Hsla,
     KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Rgba, ScrollWheelEvent, SharedString,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Rgba, ScrollEvent, SharedString,
     StrikethroughStyle, Task, TextAlign, TextRun, UnderlineStyle, WeakEntity, Window, actions,
     canvas, div, prelude::*,
 };
@@ -404,7 +404,7 @@ impl Terminal {
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         if event.button == MouseButton::Left
-            && follows_links(event.modifiers)
+            && follows_links(event.modifiers, cx)
             && let Some(link) = self.link_at(event.position)
         {
             cx.open_url(&link);
@@ -488,7 +488,7 @@ impl Terminal {
         cx: &mut Context<Self>,
     ) {
         let link = position
-            .filter(|_| follows_links(modifiers))
+            .filter(|_| follows_links(modifiers, cx))
             .and_then(|position| self.link_at(position));
         if link != self.link {
             self.link = link;
@@ -655,7 +655,7 @@ impl Terminal {
         self.typed(cx);
     }
 
-    fn scroll(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let line = self.grid.get().cell.height;
         self.scrolled += event.delta.pixel_delta(line).y;
         let lines = (self.scrolled / line).trunc();
@@ -875,7 +875,7 @@ impl Render for Terminal {
             .on_drop(cx.listener(Self::dropped))
             .on_drop(cx.listener(Self::dropped_row))
             .on_drop(cx.listener(Self::dropped_project))
-            .on_scroll_wheel(cx.listener(Self::scroll))
+            .on_scroll(cx.listener(Self::scroll))
             .cursor(pointer_style)
             .size_full()
             // As far in as its bar's icon, so the text lines up under it.
@@ -971,8 +971,8 @@ fn windows_quoted(word: &str) -> String {
 
 /// Whether ⌘ alone is held, ⌃ alone off macOS, for a click to open the link under the
 /// pointer, as in Ghostty.
-fn follows_links(modifiers: Modifiers) -> bool {
-    modifiers == Modifiers::secondary_key()
+fn follows_links(modifiers: Modifiers, cx: &App) -> bool {
+    modifiers == Modifiers::secondary_key(cx)
 }
 
 /// `theme`'s terminal colours, with the app's own ground and ink for what they leave unset.

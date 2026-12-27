@@ -162,7 +162,7 @@ eleven
         let discarded_patch = std::mem::take(&mut last_hunk.diff);
         let discard_spec = DiffSpec {
             previous_path: None,
-            path: change.path.clone(),
+            path: change.path,
             hunk_headers: vec![last_hunk.into()],
         };
         let dropped = discard_workspace_changes(&repo, Some(discard_spec), CONTEXT_LINES)?;
@@ -240,7 +240,7 @@ fn from_beginning() -> anyhow::Result<()> {
         let discarded_patch = std::mem::take(&mut first_hun_hunk.diff);
         let discard_spec = DiffSpec {
             previous_path: None,
-            path: change.path.clone(),
+            path: change.path,
             hunk_headers: vec![first_hun_hunk.into()],
         };
         let dropped = discard_workspace_changes(&repo, Some(discard_spec), CONTEXT_LINES)?;

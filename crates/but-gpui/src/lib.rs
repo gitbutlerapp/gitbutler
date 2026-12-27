@@ -109,6 +109,21 @@ fn off_screen(size: gpui::Size<gpui::Pixels>) -> gpui::WindowBounds {
     ))
 }
 
+/// Open a window and give it to `then`. GPUI opens it from the event loop, once the caller is done.
+fn open_window<V: gpui::Render>(
+    options: gpui::WindowOptions,
+    build: impl FnOnce(&mut gpui::Window, &mut gpui::App) -> gpui::Entity<V> + 'static,
+    then: impl FnOnce(anyhow::Result<gpui::WindowHandle<V>>, &mut gpui::App) + 'static,
+    cx: &mut gpui::App,
+) {
+    let window = cx.open_window(options, build);
+    cx.spawn(async move |cx| {
+        let window = window.await;
+        cx.update(|cx| then(window, cx));
+    })
+    .detach();
+}
+
 /// How a window of the app opens, its headers standing in for a title bar.
 fn window_options(
     title: gpui::SharedString,
@@ -316,6 +331,7 @@ pub fn run(embedded: Option<Embedded>) {
             if let Err(err) = cx.text_system().add_fonts(ui::fonts()) {
                 tracing::error!("couldn't load the bundled fonts: {err:#}");
             }
+            backend::SVG_RENDERER.set(cx.svg_renderer()).ok();
             #[cfg(target_os = "linux")]
             ui::prewarm_fonts(cx);
             match embedded {
@@ -368,7 +384,7 @@ pub fn run(embedded: Option<Embedded>) {
                     WindowBounds::Windowed(Bounds::centered(None, default_size, cx)),
                 ),
             };
-            let window = cx.open_window(
+            open_window(
                 window_options(
                     "GitButler".into(),
                     bounds,
@@ -376,40 +392,40 @@ pub fn run(embedded: Option<Embedded>) {
                     size(fixed(LEAST_WINDOW_WIDTH), fixed(LEAST_WINDOW_HEIGHT)),
                 ),
                 |window, cx| cx.new(|cx| AppView::new(store, window, cx)),
-            );
-            let window = match window {
-                Ok(window) => window,
-                Err(err) => {
-                    tracing::error!("couldn't open the window: {err:#}");
-                    // As when the GPU's drivers can't draw it. Started by the desktop app,
-                    // GitButler then opens as its web app: with the setting that opens this
-                    // client on, quitting alone would keep it from opening at all.
-                    if cx.has_global::<Embedded>() {
-                        backend::metrics::fell_back_to_web(&err);
-                        if let Err(err) = relaunch(true) {
-                            tracing::error!("couldn't open the web app instead: {err:#}");
+                move |window, cx| {
+                    let window = match window {
+                        Ok(window) => window,
+                        Err(err) => {
+                            tracing::error!("couldn't open the window: {err:#}");
+                            // As when the GPU's drivers can't draw it. Started by the desktop app,
+                            // GitButler then opens as its web app: with the setting that opens this
+                            // client on, quitting alone would keep it from opening at all.
+                            if cx.has_global::<Embedded>() {
+                                backend::metrics::fell_back_to_web(&err);
+                                if let Err(err) = relaunch(true) {
+                                    tracing::error!("couldn't open the web app instead: {err:#}");
+                                }
+                            }
+                            return cx.quit();
                         }
+                    };
+                    // With the window minimized no window is active, so the menu's Quit comes here.
+                    // It asks the window first, as ⌘Q does.
+                    cx.on_action(move |_: &app::Quit, cx| {
+                        window
+                            .update(cx, |app, window, cx| app.quit(&app::Quit, window, cx))
+                            .unwrap_or_else(|_| cx.quit())
+                    });
+                    links::follow(links, window, cx);
+                    #[cfg(unix)]
+                    control::listen(window.into(), cx);
+                    #[cfg(feature = "dev-script")]
+                    dev::run_from_env(window.into(), cx);
+                    if !scripted {
+                        cx.activate(true);
                     }
-                    // Once the event loop runs: on Linux it only starts after this returns, and
-                    // forgets a quit asked for before.
-                    cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
-                    return;
-                }
-            };
-            // With the window minimized no window is active, so the menu's Quit comes here.
-            // It asks the window first, as ⌘Q does.
-            cx.on_action(move |_: &app::Quit, cx| {
-                window
-                    .update(cx, |app, window, cx| app.quit(&app::Quit, window, cx))
-                    .unwrap_or_else(|_| cx.quit())
-            });
-            links::follow(links, window, cx);
-            #[cfg(unix)]
-            control::listen(window.into(), cx);
-            #[cfg(feature = "dev-script")]
-            dev::run_from_env(window.into(), cx);
-            if !scripted {
-                cx.activate(true);
-            }
+                },
+                cx,
+            );
         });
 }

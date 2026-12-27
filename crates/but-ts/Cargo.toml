@@ -31,3 +31,6 @@ snapbox.workspace = true
 serde_json.workspace = true
 schemars.workspace = true
 serde.workspace = true
+
+[lints]
+workspace = true

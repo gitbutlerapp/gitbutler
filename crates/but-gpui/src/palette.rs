@@ -1311,7 +1311,6 @@ impl AppView {
             .filter_map(|item| item.command.map(type_of))
             .collect();
         // Commands the app handles everywhere, as the Help menu's, count too.
-        // `is_action_available` only looks at the focused element's.
         let available: Vec<std::any::TypeId> = (window.available_actions(cx).iter())
             .map(|action| action.as_any().type_id())
             .collect();

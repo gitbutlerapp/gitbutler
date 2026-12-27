@@ -1377,12 +1377,7 @@ fn text(
         .collect();
     let chars = SharedString::from(block.text.clone());
     let styled = StyledText::new(chars.clone()).with_runs(runs);
-    // GPUI finds the character under the pointer in centred text as if its lines were
-    // left-aligned, so a press doesn't look in a centred block: a selection across it takes it
-    // whole.
-    if !block.centered {
-        texts.push((ix, styled.layout().clone(), chars));
-    }
+    texts.push((ix, styled.layout().clone(), chars));
     match block.links.is_empty() {
         true => styled.into_any_element(),
         false => {

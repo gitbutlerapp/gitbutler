@@ -31,7 +31,7 @@ use crate::state::{
     StoreEvent, Tile, Tiling, Zones, along_edge, snack, tile_beside, up_to_date,
 };
 use crate::terminal::{NewTerminal, TerminalId};
-use crate::theme::{ColorScheme, Hue, Shade, Theme, UiScale};
+use crate::theme::{ColorScheme, Hue, LIGA, Shade, Theme, UiScale};
 use crate::transfer::{
     Changes, Dragged, Move, Moving, Op, Place, ProjectDrag, TerminalDrag, Transfer,
     terminal_preview,
@@ -4596,7 +4596,7 @@ impl AppView {
             let saved = backend::run(move || backend::screenshot::window(number)).await;
             cx.update(|cx| match saved {
                 Ok((path, png)) => {
-                    let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, png);
+                    let image = gpui::Image::from_bytes(gpui::ImageFormat::PNG, png);
                     let name = path
                         .file_name()
                         .map(|name| name.to_string_lossy().into_owned());
@@ -6129,7 +6129,7 @@ impl Render for AppView {
             .font_family(theme.ui_font.clone())
             // Only a font the user picks has ligatures (`liga`), so this leaves ours as they are.
             .when(!ligatures, |el| {
-                el.font_features(FontFeatures(std::sync::Arc::new(vec![("liga".into(), 0)])))
+                el.font_features(FontFeatures::new([(LIGA, 0)]))
             })
             .text_13()
             // Keeping its height as it slides, the bottom edge coming down over the panes.

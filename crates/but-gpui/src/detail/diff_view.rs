@@ -10,7 +10,7 @@ use std::time::Instant;
 use gpui::{
     Action, AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, DispatchPhase, Div, Entity,
     HitboxBehavior, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
-    ScrollDelta, ScrollHandle, ScrollWheelEvent, SharedString, Stateful, Subscription, WeakEntity,
+    ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Stateful, Subscription, WeakEntity,
     Window, anchored, canvas, deferred, div, list, point, prelude::*, relative,
 };
 
@@ -883,7 +883,7 @@ impl Detail {
                     // Only the diff's pane redraws, as for the list's own scrolling: the file
                     // list and the rest of the detail stay as they are.
                     let pane = window.current_view();
-                    window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+                    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                         if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
                             return;
                         }
@@ -1970,7 +1970,7 @@ impl Detail {
                     false => {
                         detail.picking_lines = true;
                         window.focus(&detail.focus, cx);
-                        detail.pick_line(place, Pick::from(modifiers), cx)
+                        detail.pick_line(place, Pick::from(modifiers, cx), cx)
                     }
                 }))
                 .ok();
@@ -2429,11 +2429,11 @@ impl WheelLines {
 /// for a notch, as deltoids and terminals scroll. None for what the list scrolls by itself: a
 /// trackpad's or a smooth wheel's pixels, which have no notches, a sideways scroll, which long
 /// lines take, and a scroll with a modifier held.
-fn wheel_lines(event: &ScrollWheelEvent) -> Option<f32> {
+fn wheel_lines(event: &ScrollEvent) -> Option<f32> {
     wheel_lines_on(event, WheelLines::HERE)
 }
 
-fn wheel_lines_on(event: &ScrollWheelEvent, counted: WheelLines) -> Option<f32> {
+fn wheel_lines_on(event: &ScrollEvent, counted: WheelLines) -> Option<f32> {
     let ScrollDelta::Lines(delta) = event.delta else {
         return None;
     };
@@ -2453,7 +2453,7 @@ fn wheel_lines_on(event: &ScrollWheelEvent, counted: WheelLines) -> Option<f32> 
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Modifiers, ScrollDelta, ScrollWheelEvent, point};
+    use gpui::{Modifiers, ScrollDelta, ScrollEvent, point};
 
     use super::WheelLines::{Accelerated, PerNotch, Set};
     use super::{nothing_committed_in, wheel_lines, wheel_lines_on};
@@ -2461,8 +2461,8 @@ mod tests {
     use crate::backend::model::build::{branch, full, workspace, worktree};
     use crate::state::{ProjectId, Selection};
 
-    fn wheel(delta: ScrollDelta, modifiers: Modifiers) -> ScrollWheelEvent {
-        ScrollWheelEvent {
+    fn wheel(delta: ScrollDelta, modifiers: Modifiers) -> ScrollEvent {
+        ScrollEvent {
             delta,
             modifiers,
             ..Default::default()
