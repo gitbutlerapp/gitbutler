@@ -1,6 +1,10 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, SystemTime},
 };
 
@@ -61,7 +65,8 @@ pub struct FileMonitorHandle {
 /// computed diffs and hunk assignments can use the gitbutler-watcher adapter.
 pub fn spawn(ctx: &Context) -> Result<(FileMonitorHandle, mpsc::UnboundedReceiver<Event>)> {
     let repo = ctx.repo.get()?;
-    let mut listed = false;
+    let listed = Arc::new(AtomicBool::new(false));
+    let was_listed = listed.clone();
     let monitor = FileMonitor::new(
         &repo,
         gix::notify::Options {
@@ -75,12 +80,12 @@ pub fn spawn(ctx: &Context) -> Result<(FileMonitorHandle, mpsc::UnboundedReceive
         // A project opens even if its database can't be read, as when it's locked. Until it can
         // be, only the main checkout is watched.
         move |repo| match active_worktree_filter(repo) {
-            Err(err) if !listed => {
+            Err(err) if !was_listed.load(Ordering::Relaxed) => {
                 tracing::warn!(?err, "couldn't list linked worktrees to watch");
                 Ok(Some(Vec::new()))
             }
             filter => {
-                listed = true;
+                was_listed.store(true, Ordering::Relaxed);
                 filter
             }
         },
@@ -88,6 +93,29 @@ pub fn spawn(ctx: &Context) -> Result<(FileMonitorHandle, mpsc::UnboundedReceive
     let (out, events) = mpsc::unbounded_channel();
     let mut state = State::new(&repo, out.clone());
     let (requests, requested) = mpsc::unbounded_channel();
+    // Nothing reports that the database can be read again, so keep trying until it can. A locked
+    // one takes seconds to fail, so try outside the monitor, where that would hold back events.
+    let retry = requests.downgrade();
+    let sync_repo = repo.clone().into_sync();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            if listed.load(Ordering::Relaxed) {
+                return;
+            }
+            let repo = sync_repo.clone();
+            let readable = tokio::task::spawn_blocking(move || {
+                active_worktree_filter(&repo.to_thread_local()).is_ok()
+            });
+            let readable = readable.await.unwrap_or(false);
+            let Some(requests) = retry.upgrade() else {
+                return;
+            };
+            if readable {
+                requests.send(Request::ReconcileSubscriptions).ok();
+            }
+        }
+    });
     tokio::spawn(async move {
         tokio::select! {
             result = monitor.run_with(
