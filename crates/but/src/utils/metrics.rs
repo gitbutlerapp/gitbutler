@@ -465,6 +465,11 @@ impl Props {
             {
                 self.insert("errorCode", context.code.to_string());
             }
+            // What kind of failure is at the bottom, such as `PermissionDenied`. It's a fixed word,
+            // while the error's text can name paths and branches.
+            if let Some(class) = gix::error::classify(error.as_ref()).dominant_class() {
+                self.insert("errorClass", format!("{class:?}"));
+            }
         }
     }
 

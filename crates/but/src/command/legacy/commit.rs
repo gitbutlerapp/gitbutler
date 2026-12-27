@@ -422,7 +422,7 @@ pub fn run(
     commit_selection: CommitSelection,
     reword_op: CommitMessageSource,
     run_hooks: bool,
-) -> anyhow::Result<(CommitOutcome, WorkspaceState)> {
+) -> CliResult<(CommitOutcome, WorkspaceState)> {
     // Owned for the whole operation: the `ChangeSource` handed to the transaction
     // below borrows from it.
     let source_repo = ChangeSourceRepo::open(ctx, &commit_selection.source())?;
@@ -474,7 +474,8 @@ pub fn run(
         let repo = ctx.repo.get()?;
         if repo.head()?.is_unborn() {
             drop(repo);
-            return run_in_unborn_repo(ctx, perm, commit_op, changes, reword_op, run_hooks);
+            let outcome = run_in_unborn_repo(ctx, perm, commit_op, changes, reword_op, run_hooks)?;
+            return Ok(outcome);
         }
     }
 
@@ -522,6 +523,7 @@ pub fn run(
                 reword_op,
                 hooks_ctx.as_ref(),
             )
+            .map_err(CliError::carry)
         },
     )
     .map_err(|err| rejection::explain_after_rollback(ctx, perm, "commit", rejection_target, err))?;
@@ -543,7 +545,7 @@ fn commit_with_transaction(
     source: ChangeSource<'_>,
     reword_op: CommitMessageSource,
     hooks_ctx: Option<&Context>,
-) -> anyhow::Result<but_transaction::Commit<(CommitId, Option<BranchNameTarget>)>> {
+) -> CliResult<but_transaction::Commit<(CommitId, Option<BranchNameTarget>)>> {
     let (
         IntermediateCommitCreateResult {
             new_commit,
@@ -1060,7 +1062,7 @@ impl CommitOperation {
         tx: &mut Transaction<'_, '_>,
         changes: Vec<DiffSpec>,
         source: ChangeSource<'_>,
-    ) -> anyhow::Result<(IntermediateCommitCreateResult, Option<BranchNameTarget>)> {
+    ) -> CliResult<(IntermediateCommitCreateResult, Option<BranchNameTarget>)> {
         let (relative_to, side, branch_name) = self.create_target(tx)?;
         let commit_create_result = tx.create_commit(
             relative_to,

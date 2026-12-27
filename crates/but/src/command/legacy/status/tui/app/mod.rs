@@ -15,7 +15,7 @@ use nonempty::NonEmpty;
 use ratatui::prelude::*;
 
 use crate::{
-    ChangeSourceId, CliId, CliResult,
+    ChangeSourceId, CliId, CliResult, CliResultExt,
     args::atoms::ResolvedCliIdArg,
     command::{
         legacy::{
@@ -1708,7 +1708,8 @@ impl App {
                     CommitSelection::Nothing,
                     CommitMessageSource::Empty,
                     false,
-                )?;
+                )
+                .into_internal_error()?;
 
                 messages.push(Message::Reload(
                     Some(SelectAfterReload::Commit(outcome.new_commit.commit_id)),
@@ -1734,7 +1735,8 @@ impl App {
                     CommitSelection::Nothing,
                     CommitMessageSource::Empty,
                     false,
-                )?;
+                )
+                .into_internal_error()?;
 
                 messages.push(Message::Reload(
                     Some(SelectAfterReload::Commit(outcome.new_commit.commit_id)),
