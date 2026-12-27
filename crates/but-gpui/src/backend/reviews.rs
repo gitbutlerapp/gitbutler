@@ -216,6 +216,12 @@ fn summarize_checks(checks: &[but_forge::CiCheck]) -> Checks {
 fn check_state(check: &but_forge::CiCheck) -> CheckState {
     use but_forge::{CiConclusion as C, CiStatus as S};
     match &check.status {
+        // A GitLab job that waits for someone to start it hasn't run, so it has no end. One
+        // GitHub reports has ended, and blocks the pull request as a failure does.
+        S::Complete {
+            conclusion: C::ActionRequired,
+            completed_at: None,
+        } => CheckState::Queued,
         S::Complete { conclusion, .. } => match conclusion {
             C::Success => CheckState::Passed,
             C::Neutral | C::Skipped => CheckState::Skipped,
@@ -831,6 +837,7 @@ mod tests {
 
     use super::{
         Remark, Verdict, cached_reviews, excerpt, grouped, may_pass, remarks, repository_url,
+        summarize_checks,
     };
     use crate::backend::ops::tests::{git, repo_with, target_origin_main};
     use crate::backend::{LineKind, Note, Workspace, load_workspace, open, reviews_fingerprint};
@@ -874,6 +881,32 @@ mod tests {
             let err = err.context("Failed to list open pull requests");
             assert_eq!(may_pass(&err), passes, "{what}");
         }
+    }
+
+    #[test]
+    fn a_job_nobody_started_is_not_a_failure() {
+        let gitlab: but_gitlab::GitLabPipelineJob = serde_json::from_value(serde_json::json!({
+            "id": 1, "name": "deploy", "status": "manual", "pipeline": { "id": 1 },
+        }))
+        .unwrap();
+        let checks = summarize_checks(&[gitlab.into()]);
+        assert_eq!(
+            (checks.failed, checks.running),
+            (0, 1),
+            "GitLab's waits for someone to start it"
+        );
+
+        let github: but_github::CheckRun = serde_json::from_value(serde_json::json!({
+            "id": 1, "name": "DCO", "status": "completed", "conclusion": "action_required",
+            "completed_at": "2026-12-01T12:00:00Z",
+        }))
+        .unwrap();
+        let checks = summarize_checks(&[github.into()]);
+        assert_eq!(
+            (checks.failed, checks.running),
+            (1, 0),
+            "GitHub's ran and blocks the pull request"
+        );
     }
 
     #[test]
