@@ -50,12 +50,14 @@ struct Move {
     height: Rc<Cell<Option<Pixels>>>,
 }
 
-/// Where a row of a flat list is in a fold moving now: the fold, how many rows down it, and
-/// how many rows it moves.
+/// Where a row of a flat list is in a fold moving now: the fold, how many rows down it, how
+/// many rows it moves, and how tall the row is if it isn't as tall as the list's others.
+#[derive(Clone)]
 pub struct Place<K> {
-    fold: K,
-    at: usize,
-    of: usize,
+    pub fold: K,
+    pub at: usize,
+    pub of: usize,
+    pub tall: Option<f32>,
 }
 
 impl<K: Eq + Hash> Default for Folds<K> {
@@ -201,6 +203,7 @@ impl<K: Eq + Hash + Clone> Folds<K> {
                     fold: fold.clone(),
                     at: ix - from,
                     of: *of,
+                    tall: None,
                 });
             if place.as_ref().is_some_and(|p| p.at >= p.of) {
                 continue;
@@ -217,29 +220,33 @@ impl<K: Eq + Hash + Clone> Folds<K> {
 
     /// How the fold a flat list's row is `placed` in moves it; `None` at rest.
     pub fn moved(&self, placed: Option<&Place<K>>) -> Option<Moved> {
-        let Place { fold, at, of } = placed?;
+        let Place { fold, at, of, tall } = placed?;
         Some(Moved {
             open: self.openness(fold)?,
             at: *at,
             of: *of,
+            tall: *tall,
             closing: self.closing(fold),
         })
     }
 }
 
 /// A flat list's row in a moving fold: how far open that is, how many rows down it the row is
-/// and how many it moves, and whether it's closing.
+/// and how many it moves, how tall it is if not as the others, and whether it's closing.
 #[derive(Clone, Copy)]
 pub struct Moved {
     open: f32,
     at: usize,
     of: usize,
+    tall: Option<f32>,
     pub closing: bool,
 }
 
 impl Moved {
-    /// How much of the row shows, each of the fold's rows `height` tall.
+    /// How much of the row shows, each of the fold's rows `height` tall, unless the row says how
+    /// tall it is.
     pub fn shown(&self, height: f32) -> f32 {
+        let height = self.tall.unwrap_or(height);
         curtain(
             self.open,
             self.of as f32 * height,

@@ -12,6 +12,7 @@ use gpui::{
 };
 
 mod changed_path;
+mod reload;
 mod shipped;
 
 use super::panes::{
@@ -204,6 +205,8 @@ struct View {
     open_merges: HashSet<CommitId>,
     /// The Shipped lists Show all has listed in full.
     open_lists: HashSet<shipped::ShippedList>,
+    /// The rows to draw while [`PageFold::Came`] and [`PageFold::Went`] move.
+    moving: reload::Moving,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -214,6 +217,7 @@ enum Paging {
     Failed,
 }
 
+#[derive(Clone, PartialEq)]
 enum Row {
     /// A day's label, and whether a group goes before it, so a gap goes over it.
     Heading(String, bool),
@@ -370,6 +374,7 @@ impl Detail {
                         return cx.notify();
                     }
                 };
+                let listed = this.listed(&project, cx);
                 let mut previous = this.upstream.remove(&project);
                 let view =
                     (previous.as_mut().map(|u| std::mem::take(&mut u.view))).unwrap_or_default();
@@ -446,6 +451,7 @@ impl Detail {
                         view,
                     },
                 );
+                this.follow_reload(&project, &listed, cx);
                 if selected != was {
                     this.open_at_path_filtered(&project);
                 }
@@ -2267,31 +2273,33 @@ impl Detail {
             }
             Some(upstream) => {
                 let target = target.unwrap_or_else(|| "the target".into());
-                let rows = self.upstream_rows(upstream, &target, cx);
                 let merge_at =
                     |ix: usize| upstream.commits.get(ix).filter(|c| c.merge).map(|c| c.id);
-                let (rows, places) = self.page_folds.place(
-                    rows,
-                    |row| match *row {
-                        Row::Commit(ix) => merge_at(ix).map(PageFold::Merge),
-                        _ => None,
-                    },
-                    |merge, row| match (merge, row) {
-                        (Row::Commit(ix), Row::Merged(of, _)) => ix == of,
-                        (Row::Commit(_), Row::Note(_)) => true,
-                        _ => false,
-                    },
-                    |merge| rows_under(&self.upstream_scroll, merge, theme),
-                );
+                let reloaded = self.page_folds.openness(&PageFold::Came(project.clone()));
+                let (rows, places) = match reloaded {
+                    Some(_) => upstream.view.moving.clone(),
+                    None => self.page_folds.place(
+                        self.upstream_rows(upstream, &target, cx),
+                        |row| match *row {
+                            Row::Commit(ix) => merge_at(ix).map(PageFold::Merge),
+                            _ => None,
+                        },
+                        |merge, row| match (merge, row) {
+                            (Row::Commit(ix), Row::Merged(of, _)) => ix == of,
+                            (Row::Commit(_), Row::Note(_)) => true,
+                            _ => false,
+                        },
+                        |merge| rows_under(&self.upstream_scroll, merge, theme),
+                    ),
+                };
                 let shown = project.clone();
                 self.restore_side_top(&self.upstream_scroll, rows.len(), cx);
                 // The label of the group scrolled into, pinned over the list's top once its own
                 // has scrolled away; at rest, none.
-                let heads = |row: &Row| matches!(row, Row::Heading(..) | Row::Incoming);
                 let (pinned, push, scrolled) = pinned_label(
                     &self.upstream_scroll,
                     &rows,
-                    heads,
+                    reload::is_label,
                     |row| row_height(row, theme),
                     |row| match row {
                         Row::Heading(_, true) => GROUP_GAP,
