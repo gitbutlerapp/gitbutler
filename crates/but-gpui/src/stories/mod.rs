@@ -170,6 +170,7 @@ fn examples() -> impl Iterator<Item = Example> {
         .chain(meta_count::STATUS_EXAMPLES)
         .chain(meta_part::EXAMPLES)
         .chain(rank::EXAMPLES)
+        .chain(segmented::EXAMPLES)
         .chain(selectable_card::EXAMPLES)
         .chain(sidebar_rows::EXAMPLES)
         .chain(sidebar_tree::EXAMPLES)
