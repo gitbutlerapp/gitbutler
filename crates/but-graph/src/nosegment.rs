@@ -107,6 +107,10 @@ pub(crate) fn graph(
                 )
                 .then_some(commit);
             }
+            // Left out like one that can't be read, or walking it would fail.
+            if !repo.has_object(id)? && !needed_branches()?.contains(&full_name) {
+                continue;
+            }
             ref_to_oid.insert(full_name.clone(), id.detach());
             oid_to_refs.entry(id.detach()).or_default().push(full_name);
         }
@@ -127,6 +131,10 @@ pub(crate) fn graph(
                 && !is_workspace_ref_name(local_name.as_ref())
                 && let Some(local_id) = ref_to_oid.get(&local_name)
             {
+                // A needed branch would lose the remote that it's pushed to.
+                if !repo.has_object(id)? && !needed_branches()?.contains(&local_name) {
+                    continue;
+                }
                 local_tip_to_remote_tips
                     .entry(*local_id)
                     .or_default()
