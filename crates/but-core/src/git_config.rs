@@ -31,6 +31,28 @@ pub fn open_repo_local_config_for_reading(repo: &gix::Repository) -> Result<gix:
         .with_context(|| format!("failed to open {source:?} git config at {}", path.display()))
 }
 
+/// Commit `config`, then flush it to disk.
+///
+/// `gix` renames the new file into place without flushing it, so a system crash or power loss soon after can leave a
+/// config of nothing but NUL bytes on filesystems that journal only metadata, like NTFS. Git can't read such a
+/// repository.
+pub fn commit_and_flush(config: gix::config::FileTransaction) -> Result<()> {
+    let path = config.meta().path.clone();
+    config.commit()?;
+    // The edit is already in place, and some network filesystems can't flush, so a failure isn't an error.
+    if let Some(path) = path
+        && let Err(err) = std::fs::File::options()
+            .read(true)
+            // Windows flushes only files opened for writing.
+            .write(cfg!(windows))
+            .open(&path)
+            .and_then(|file| file.sync_all())
+    {
+        tracing::warn!(?err, path = %path.display(), "couldn't flush the git config to disk");
+    }
+    Ok(())
+}
+
 /// Open the Git config for `source` using `repo` when needed, let `edit` mutate it, and
 /// write it back if the edited configuration differs from its original state.
 /// Return `true` if the file changed and was written, `false` otherwise.
@@ -55,8 +77,7 @@ pub fn edit_config(
     edit(&mut config)?;
     let changed = config.to_bstring() != previous_contents;
     if changed {
-        config
-            .commit()
+        commit_and_flush(config)
             .with_context(|| format!("failed to commit git config at {}", path.display()))?;
     }
     Ok(changed)

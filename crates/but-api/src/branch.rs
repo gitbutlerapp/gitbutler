@@ -1342,7 +1342,7 @@ pub fn branch_checkout_with_perm_only(
                 gix::refs::transaction::PreviousValue::MustNotExist,
                 format!("GitButler creates local tracking for {}", branch.as_bstr()),
             )?;
-            config.commit()?;
+            but_core::git_config::commit_and_flush(config)?;
         }
         update_head_reference(
             &repo,
