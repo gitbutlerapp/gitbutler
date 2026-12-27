@@ -22,7 +22,7 @@ fn ground(theme: &Theme) -> Div {
         .flex_none()
         .p(dp(PADDING))
         .border_t_1()
-        .border_color(theme.border)
+        .border_color(theme.border_subtle)
         .bg(theme.background)
 }
 

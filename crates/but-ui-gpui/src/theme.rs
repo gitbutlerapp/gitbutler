@@ -98,6 +98,9 @@ pub struct Derived {
     /// dark fill only, as a faint light edge on it reads fainter than a dark edge on a light one;
     /// 35% reads as the coloured outlines' edges do there.
     pub inverse_input: Hsla,
+    /// `secondary` in light, `selected-inactive` in dark: a segmented control's track, as
+    /// `SegmentedControl`'s.
+    pub segment_track: Hsla,
     /// `muted-foreground` at 20%: a tree's guide, as but-ui-react's `--guide-color`, faint so
     /// the glyphs and names read first.
     pub guide: Hsla,
@@ -201,6 +204,10 @@ impl Derived {
                 true => 0.35,
                 false => 0.26,
             }),
+            segment_track: match dark {
+                true => c.selected_inactive,
+                false => c.secondary,
+            },
             guide: c.muted_foreground.opacity(0.2),
             inverse_guide: c.inverse_muted_foreground.opacity(0.4),
             inverse_node: c.inverse_muted_foreground.opacity(0.7),

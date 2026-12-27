@@ -9,8 +9,9 @@
 	align-items: center;
 	/* The picked segment fills the track's height, so the two share a corner. */
 	border-radius: var(--but-radius-control);
-	/* A faint tint of the ground it sits on, so the track reads on any panel. */
-	background-color: color-mix(in srgb, var(--but-inverse) var(--but-opacity-bg-hover), transparent);
+	/* A tint of the ground it sits on, so the track reads on any panel: 8% in light, and 10% in
+	   dark, where the same tint reads fainter. */
+	background-color: light-dark(var(--but-secondary), var(--but-selected-inactive));
 
 	/* The raised ground under the picked segment: one per control, placed by the component from
 	   the segment's box, so it can slide to the next. */
