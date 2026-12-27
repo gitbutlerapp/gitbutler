@@ -664,7 +664,10 @@ mod tests {
             })
         };
         let was = [None, came(1), came(1), came(2)];
-        assert!(forget_folded(&list, &was, &[None, None, None, came(2)]));
+        assert!(
+            forget_folded(&list, &was, &[None, None, None, came(2)]),
+            "a fold that's over has the list forget the heights it measured on the way"
+        );
         let list = list.with_uniform_item_height(full);
         assert_eq!(
             list.max_offset_for_scrollbar().y,
