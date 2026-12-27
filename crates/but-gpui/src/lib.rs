@@ -269,6 +269,30 @@ pub use backend::rebuild::run_from_dev_app;
 #[cfg(feature = "stories")]
 pub use stories::run as run_stories;
 
+/// X11 to start on, when Wayland's socket is dead and the environment names both. GPUI would
+/// try only Wayland, and panic. `WAYLAND_DISPLAY` can outlive its session, as in tmux.
+#[cfg(target_os = "linux")]
+fn x11_for_dead_wayland() -> Option<gpui::WindowingRequest> {
+    use gpui::{GraphicalEnvironment, WindowingRequest};
+
+    // A connection the launcher opened itself, which GPUI uses over the one named.
+    if std::env::var_os("WAYLAND_SOCKET").is_some() {
+        return None;
+    }
+    let named = GraphicalEnvironment::detect();
+    let wayland = named.wayland_display.as_ref().filter(|it| !it.is_empty())?;
+    named.x11_display.as_ref().filter(|it| !it.is_empty())?;
+    // `WAYLAND_DISPLAY` can be a whole path too, which `join` then takes as it is.
+    let folder = named.xdg_runtime_dir.clone().unwrap_or_default();
+    let socket = std::path::PathBuf::from(folder).join(wayland);
+    let err = std::os::unix::net::UnixStream::connect(&socket).err()?;
+    tracing::warn!("no Wayland at {socket:?}, so starting on X11: {err}");
+    Some(WindowingRequest::Windowed(GraphicalEnvironment {
+        wayland_display: None,
+        ..named
+    }))
+}
+
 /// Run the app until it quits: open its window on this thread, which must be the process's
 /// main thread, as macOS draws windows from there. `embedded` when the desktop app's binary
 /// starts it. Call [`init_logging`] first.
@@ -306,10 +330,18 @@ pub fn run(embedded: Option<Embedded>) {
     #[cfg(unix)]
     let handed = but_tty::handed();
 
+    // Before the platform, which takes `WAYLAND_SOCKET` out of the environment.
+    #[cfg(target_os = "linux")]
+    let x11 = x11_for_dead_wayland();
     let platform = gpui_platform::current_platform(false);
     let app = match state::screen_reader_on() {
         true => gpui::Application::with_platform(platform),
         false => gpui::Application::new_inaccessible(platform),
+    };
+    #[cfg(target_os = "linux")]
+    let app = match x11 {
+        Some(x11) => app.with_windowing(x11),
+        None => app,
     };
     // Before `run`, as the link that launched the app can arrive while it starts.
     let links = links::listen(&app, incoming_links);
