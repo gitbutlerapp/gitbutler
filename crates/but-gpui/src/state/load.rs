@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{Context, SharedString, Task, WindowId};
-use indexmap::IndexMap;
 
 use super::saved::{self, SavedPlace};
 use super::{
@@ -162,114 +161,6 @@ impl LockRead {
     }
 }
 
-/// A drawer can be shown in more than one window. Count its painted rows, not the
-/// rows the list builds to measure or animate. A failed watch gets one try per visit.
-#[derive(Default)]
-pub(super) struct Previews {
-    visible: HashMap<ProjectId, usize>,
-    pinned: HashSet<ProjectId>,
-    /// Open splits retain their status baselines while another page is selected.
-    status_projects: HashSet<ProjectId>,
-    activity: usize,
-    started: HashSet<ProjectId>,
-    scheduled: Option<Task<()>>,
-}
-
-impl Previews {
-    fn has_open_page(&self, id: &ProjectId, selected: Option<&ProjectId>) -> bool {
-        selected == Some(id) || self.pinned.contains(id)
-    }
-
-    /// Git's timestamps can establish that a project is active, but only status can
-    /// reveal more recent edits. Don't scan the rest for a name search.
-    fn needs_activity(&self, entry: &ProjectEntry, prefs: &super::Prefs) -> bool {
-        if self.activity == 0 || entry.workspace.is_some() || entry.error.is_some() {
-            return false;
-        }
-        let active = entry
-            .project
-            .last_active
-            .is_some_and(ProjectEntry::active_lately);
-        prefs.projects_by_activity || (prefs.active_projects_only && !active)
-    }
-
-    /// Register the other newly visible rows with `first`. Their rechecks still go through `next`.
-    fn registrations(
-        &mut self,
-        first: ProjectId,
-        projects: &[ProjectEntry],
-        selected: Option<&ProjectId>,
-    ) -> Vec<ProjectId> {
-        let mut ids = vec![first];
-        for entry in projects {
-            if !entry.expanded
-                && !self.has_open_page(&entry.id, selected)
-                && self.visible.contains_key(&entry.id)
-                && !entry.watched()
-                && self.started.insert(entry.id.clone())
-            {
-                ids.push(entry.id.clone());
-            }
-        }
-        ids
-    }
-
-    /// Reconsider the current viewport after each pass. An offscreen preview can retire
-    /// after its last batch if no split needs its status.
-    fn next(
-        &mut self,
-        projects: &mut [ProjectEntry],
-        selected: Option<&ProjectId>,
-        prefs: &super::Prefs,
-        unseen: &mut IndexMap<ProjectId, Reload>,
-        hidden: bool,
-    ) -> Option<ProjectId> {
-        // A covered window may temporarily stop painting its rows. Keep their subscriptions.
-        if hidden {
-            return None;
-        }
-        let mut busy = false;
-        let mut first_read = None;
-        // Keep the ID, not its queue position: retiring offscreen rows shifts positions.
-        let mut refresh: Option<&ProjectId> = None;
-        let mut activity = None;
-        for entry in projects {
-            let id = &entry.id;
-            if entry.expanded || self.has_open_page(id, selected) {
-                continue;
-            }
-            busy |= entry.loading;
-            if self.visible.contains_key(id) {
-                if !entry.watched() && !self.started.contains(id) {
-                    first_read.get_or_insert_with(|| id.clone());
-                } else if let Some(place) = unseen.get_index_of(id)
-                    && refresh.is_none_or(|other| unseen.get_index_of(other) > Some(place))
-                {
-                    refresh = Some(id);
-                }
-            } else if self.needs_activity(entry, prefs)
-                || (self.activity > 0
-                    && (entry.loading
-                        || unseen
-                            .get(id)
-                            .is_some_and(|reload| !reload.background.names.is_empty())))
-            {
-                activity.get_or_insert_with(|| id.clone());
-            } else if !self.status_projects.contains(id) {
-                entry.watcher = None;
-                self.started.remove(id);
-                unseen.shift_remove(id);
-            }
-        }
-        if busy {
-            return None;
-        }
-        let id = first_read.or_else(|| refresh.cloned()).or(activity)?;
-        self.started.insert(id.clone());
-        Some(id)
-    }
-}
-
 #[derive(Debug, PartialEq, Eq)]
 enum Recovery {
     RetryLoad,
@@ -278,46 +169,20 @@ enum Recovery {
 }
 
 impl ProjectEntry {
-    /// Whether the drawer's “Active in the last 7 days” filter includes this timestamp.
-    pub fn active_lately(at: i64) -> bool {
-        crate::ui::now() - at <= 7 * 24 * 60 * 60
-    }
-
     fn watched(&self) -> bool {
         self.watcher
             .as_ref()
             .is_some_and(|watcher| !watcher.is_closed())
     }
 
-    fn begin_watch(&mut self) -> bool {
-        if self.registering || self.watched() {
-            return false;
-        }
-        self.registering = true;
-        true
+    /// What the window coming in front does for it when open, as nothing else would.
+    /// An unwatched project nothing has read yet, nor is reading.
+    fn never_read(&self) -> bool {
+        !self.expanded && !self.loading && self.workspace.is_none() && self.error.is_none()
     }
 
-    /// Activation can set a target. Keep the preview's file lists unless a tree or files changed.
-    fn activation_reload(&mut self, held: bool) -> Reload {
-        let mut reload = if self.watched() && self.workspace.is_some() && self.error.is_none() {
-            Reload::commits()
-        } else {
-            Reload {
-                full: true,
-                ..Reload::default()
-            }
-        };
-        if held {
-            self.loading = false;
-            if let Some(queued) = self.queued.take() {
-                reload.merge(queued);
-            }
-        }
-        reload
-    }
-
-    fn recovery(&self, has_open_page: bool) -> Option<Recovery> {
-        if self.loading || (!self.expanded && !has_open_page) {
+    fn recovery(&self) -> Option<Recovery> {
+        if self.loading {
             return None;
         }
         let watched = self.watched();
@@ -325,7 +190,7 @@ impl ProjectEntry {
             // A live monitor reports restoration, even after a failed workspace load.
             return (!watched).then_some(Recovery::CheckFolder);
         }
-        if !watched {
+        if self.expanded && !watched {
             // A successful workspace read doesn't mean the watcher started or stayed alive.
             return Some(Recovery::Reopen);
         }
@@ -333,7 +198,8 @@ impl ProjectEntry {
             // A workspace error can be fixed without a Git event.
             return Some(Recovery::RetryLoad);
         }
-        None
+        // With no watcher, nothing says when its folder goes.
+        (!self.expanded).then_some(Recovery::CheckFolder)
     }
 }
 
@@ -355,9 +221,6 @@ impl Store {
     /// Retain status for selected or split Uncommitted pages, even when off screen.
     pub(super) fn update_status_checkouts(&mut self, cx: &mut Context<Self>) {
         let mut wanted = status_checkouts(self.selection.as_ref(), &self.tilings);
-        let status_projects = wanted.keys().cloned().collect();
-        let status_changed = self.previews.status_projects != status_projects;
-        self.previews.status_projects = status_projects;
         for entry in &mut self.projects {
             if let Some(watcher) = &mut entry.watcher {
                 let checkouts = wanted.remove(&entry.id).unwrap_or_default();
@@ -366,28 +229,16 @@ impl Store {
                 }
             }
         }
-        // Only the selected split's panes need foreground reloads.
-        let pinned = self
-            .pinned()
-            .iter()
-            .map(|row| row.project().clone())
-            .collect();
-        let previously_pinned = std::mem::replace(&mut self.previews.pinned, pinned);
-        if status_changed || self.previews.pinned != previously_pinned {
-            let newly_pinned: Vec<_> = self
-                .previews
-                .pinned
-                .difference(&previously_pinned)
-                .cloned()
-                .collect();
-            for id in newly_pinned {
-                self.preview_project(&id, cx);
+        // A pane beside the page can be an unwatched project's, which nothing else reads.
+        let pinned: HashSet<_> = (self.pinned().iter().map(RowKey::project).cloned()).collect();
+        for id in pinned {
+            if self.project(&id).is_some_and(ProjectEntry::never_read) {
+                self.load(&id, Reload::full(), cx);
             }
-            self.schedule_previews(cx);
         }
     }
 
-    /// Coalesce available watcher events and reload affected projects.
+    /// Load the projects whose watchers saw changes, those waiting together at once.
     pub(super) fn reload_on_change(
         mut changed: mpsc::UnboundedReceiver<Change>,
         cx: &mut Context<Self>,
@@ -397,16 +248,9 @@ impl Store {
                 let events =
                     std::iter::once(first).chain(std::iter::from_fn(|| changed.try_recv().ok()));
                 let Ok(()) = this.update(cx, |store, cx| {
-                    let mut reloads: IndexMap<ProjectId, Reload> = IndexMap::new();
+                    let mut reloads: HashMap<ProjectId, Reload> = HashMap::new();
                     let now = crate::ui::now();
                     for (id, change, checkout, paths) in events {
-                        // The monitor may have been retired while its last event was in flight.
-                        if !store
-                            .project(&id)
-                            .is_some_and(|entry| entry.watcher.is_some())
-                        {
-                            continue;
-                        }
                         // What the app's own operations write isn't activity in the checkout,
                         // nor is what a repository cloned inside it writes to its own .git.
                         let own = store.busy_in(&id) || store.own_write(&id, now);
@@ -423,21 +267,16 @@ impl Store {
                         reloads.entry(id).or_default().add(change, checkout);
                     }
                     for (id, reload) in reloads {
+                        // Its watcher's last changes can arrive after it's no longer watched.
+                        if store.project(&id).is_none_or(|entry| !entry.expanded) {
+                            continue;
+                        }
                         // An operation under way reads these with its own reload, hidden or not.
                         let busy = store.loads_wait_on(&id).is_some();
-                        // A settings page can request a first read outside the drawer.
-                        let settings = reload.full
-                            && !store.previews.started.contains(&id)
-                            && store
-                                .project(&id)
-                                .is_some_and(|entry| entry.workspace.is_none());
-                        match !busy && (store.hidden || (!settings && !store.foreground(&id))) {
+                        match store.hidden && !busy {
                             true => store.unseen.entry(id).or_default().merge(reload),
                             false => store.load(&id, reload, cx),
                         }
-                    }
-                    if !store.hidden && !store.unseen.is_empty() {
-                        store.schedule_previews(cx);
                     }
                 }) else {
                     break;
@@ -471,32 +310,13 @@ impl Store {
             return;
         }
         for (id, reload) in std::mem::take(&mut self.unseen) {
-            if self.foreground(&id) {
-                self.load(&id, reload, cx);
-            } else {
-                self.unseen.insert(id, reload);
-            }
+            self.load(&id, reload, cx);
         }
-        self.schedule_previews(cx);
         if self.forge_skipped > 0 {
             self.ask_forges(cx);
         }
         // The mesh isn't read while hidden.
         if shown {
-            let selected = self.selection.as_ref().map(Selection::project);
-            let missing: Vec<_> = self
-                .projects
-                .iter()
-                .filter(|entry| {
-                    !entry.expanded
-                        && !entry.watched()
-                        && self.previews.has_open_page(&entry.id, selected)
-                })
-                .map(|entry| entry.id.clone())
-                .collect();
-            for id in missing {
-                self.preview_project(&id, cx);
-            }
             self.mesh_read_now();
         }
     }
@@ -546,6 +366,7 @@ impl Store {
         // Projects to open if they're expanded: the new ones, and the ones whose folder
         // moved.
         let mut open = Vec::new();
+        let mut moved = Vec::new();
         self.projects = projects
             .into_iter()
             .map(|project| {
@@ -556,9 +377,9 @@ impl Store {
                         entry.read();
                         entry.loading = false;
                         entry.queued = None;
-                        entry.registering = false;
                         entry.watcher = None;
                         entry.workspace = None;
+                        moved.push(id.clone());
                         open.push(id);
                     }
                     entry.project = project;
@@ -576,7 +397,6 @@ impl Store {
                     commits_above: None,
                     loading: false,
                     queued: None,
-                    registering: false,
                     watcher: None,
                 }
             })
@@ -606,8 +426,7 @@ impl Store {
             );
         }
         for removed in old {
-            self.previews.started.remove(&removed.id);
-            self.unseen.shift_remove(&removed.id);
+            self.unseen.remove(&removed.id);
             self.lock_reads.remove(&removed.id);
         }
         if let [only] = self.projects.as_mut_slice()
@@ -630,13 +449,15 @@ impl Store {
             self.select(first.map(|entry| Selection::Project(entry.id.clone())), cx);
         }
 
-        open.retain(|id| {
-            self.previews.started.remove(id);
-            self.foreground(id)
-        });
-        self.open_projects(open, cx);
-        if changed {
-            self.schedule_previews(cx);
+        // Only the watched are read. GitButler leaves the others alone until they're opened,
+        // as nobody asked for them, and one last used long ago may not even work any more. One
+        // the user just found the folder of is open.
+        for id in open {
+            if self.project(&id).is_some_and(|entry| entry.expanded) {
+                self.open_project(&id, cx);
+            } else if moved.contains(&id) {
+                self.reload(&id, cx);
+            }
         }
         if first_load {
             let place = saved::place_to_restore(&restored, |id| {
@@ -862,8 +683,9 @@ impl Store {
             return;
         }
         entry.expanded = expanded;
-        // Rows can leave the clip and return while the cards and drawer trade space.
-        self.schedule_previews_after(crate::ui::fold::REORDER, cx);
+        if !expanded {
+            entry.watcher = None;
+        }
         // Watched, it goes after the others watched; not, back among the rest by name.
         let mut order = self.expanded_ids();
         if expanded {
@@ -951,132 +773,72 @@ impl Store {
         });
     }
 
+    /// Prepare `id` for display and start watching it, then load it.
     fn open_project(&mut self, id: &ProjectId, cx: &mut Context<Self>) {
-        self.open_projects(vec![id.clone()], cx);
-    }
-
-    /// Discover coverage together. Status reads follow the monitors' initial rechecks.
-    fn open_projects(&mut self, ids: Vec<ProjectId>, cx: &mut Context<Self>) {
-        let mut batch = None;
-        let mut openings = Vec::new();
-        for id in ids {
-            let activate = self.project(&id).is_some_and(|entry| entry.expanded);
-            let preview = !self.foreground(&id) && self.previews.started.contains(&id);
-            if activate {
-                self.mesh_seed(&id, cx);
-            }
-            let Some(entry) = self.project_mut(&id) else {
-                continue;
-            };
-            let project = entry.project.clone();
-            let start_watch = entry.begin_watch();
-            // Hold reloads until registration, unless an earlier load already holds them.
-            let held = !std::mem::replace(&mut entry.loading, true);
-            let changes = self.changes.clone();
-            let pool = start_watch.then(|| {
-                batch
-                    .get_or_insert_with(backend::watch::defer_registrations)
-                    .pool()
-            });
-            openings.push(async move {
-                let watch_id = id.clone();
-                let path = project.path.clone();
-                let watcher = backend::run(move || {
-                    // A preview must not set up the target, prompt for an author or contact a forge.
-                    if activate {
-                        backend::activate(&project.path)?;
-                    }
-                    let author_missing = activate
-                        && backend::settings::author_missing(&project.path)
-                            .is_ok_and(|missing| missing.is_some());
-                    let watcher = if let Some(pool) = pool {
-                        backend::watch::prepare(&project, pool, move |change, checkout, paths| {
-                            changes
-                                .unbounded_send((watch_id.clone(), change, checkout, paths))
-                                .ok();
-                        })
-                        .inspect_err(|err| {
-                            tracing::warn!("Couldn't watch {}: {err:#}", project.path.display())
-                        })
-                        .ok()
-                    } else {
-                        None
-                    };
-                    Ok((watcher, author_missing))
-                })
-                .await;
-                let failure = backend::load_failure(path.clone(), watcher.as_ref().err()).await;
-                move |store: &mut Store, cx: &mut Context<Store>| {
-                    let foreground = store.foreground(&id);
-                    // If the window was covered during registration, queue the first recheck
-                    // in unseen like any later change instead of tearing down the batch.
-                    let skip = preview
-                        && !foreground
-                        && !store.busy_in(&id)
-                        && !store.previews.started.contains(&id);
-                    let Some(entry) = store.project_mut(&id).filter(|e| e.project.path == path)
-                    else {
-                        store.schedule_previews(cx);
-                        return;
-                    };
-                    if start_watch {
-                        entry.registering = false;
-                    }
-                    let reload = entry.activation_reload(held);
-                    if skip {
-                        store.schedule_previews(cx);
-                        return;
-                    }
-                    match watcher {
-                        Ok((watcher, author_missing)) => {
-                            let start = watcher.filter(|_| !entry.watched());
-                            let started = start.is_some();
-                            if let Some(start) = start {
-                                entry.watcher = Some(start());
-                            }
-                            if activate && entry.expanded {
-                                store.refresh_forge(&id);
-                                if author_missing
-                                    && !std::mem::replace(&mut store.asked_author, true)
-                                {
-                                    cx.emit(StoreEvent::AuthorMissing(id.clone()));
-                                }
-                            }
-                            if started {
-                                return;
-                            }
-                        }
-                        Err(err) => {
-                            tracing::warn!("Couldn't open {}: {err:#}", entry.project.name);
-                            entry.failed(&err, failure);
-                        }
-                    }
-                    // Existing or unavailable monitors won't emit an initial recheck.
-                    if preview && !foreground && !store.busy_in(&id) {
-                        store.unseen.entry(id).or_default().merge(reload);
-                        store.schedule_previews(cx);
-                    } else {
-                        store.load(&id, reload, cx);
-                    }
-                }
-            });
-        }
-        if openings.is_empty() {
+        self.mesh_seed(id, cx);
+        let Some(entry) = self.project_mut(id) else {
             return;
-        }
+        };
+        let project = entry.project.clone();
+        // Hold off reloads until the project is ready, unless a load runs already, as one an
+        // unwatched project's page started: that one holds them off, and lands as usual.
+        let held = !std::mem::replace(&mut entry.loading, true);
+        let changes = self.changes.clone();
+        let id = id.clone();
         cx.spawn(async move |this, cx| {
-            let ready = futures::future::join_all(openings).await;
-            if let Some(batch) = batch
-                && let Err(err) = backend::run(move || Ok(batch.finish()?)).await
-            {
-                // Gix queues failures on affected monitors so they can retry coverage.
-                tracing::warn!(?err, "couldn't install all project watches");
-            }
+            let watch_id = id.clone();
+            let path = project.path.clone();
+            let watcher = backend::run(move || {
+                backend::activate(&project.path)?;
+                // Asked before the first commit fails for it, as the desktop app does.
+                let author_missing = backend::settings::author_missing(&project.path)
+                    .is_ok_and(|missing| missing.is_some());
+                // Unwatched, as past the OS limit on watched folders, it still opens and reads.
+                let watcher = backend::watch::watch(&project, move |change, checkout, paths| {
+                    changes
+                        .unbounded_send((watch_id.clone(), change, checkout, paths))
+                        .ok();
+                })
+                .inspect_err(|err| {
+                    tracing::warn!("Couldn't watch {}: {err:#}", project.path.display())
+                })
+                .ok();
+                Ok((watcher, author_missing))
+            })
+            .await;
+            let failure = backend::load_failure(path.clone(), watcher.as_ref().err()).await;
             this.update(cx, |store, cx| {
-                for start in ready {
-                    start(store, cx);
+                let Some(entry) = store.project_mut(&id).filter(|e| e.project.path == path) else {
+                    return;
+                };
+                // The full reload below reads whatever was asked for meanwhile.
+                if held {
+                    entry.loading = false;
+                    entry.queued = None;
                 }
-                store.update_status_checkouts(cx);
+                match watcher {
+                    Ok((watcher, author_missing)) => {
+                        if entry.expanded {
+                            entry.watcher = watcher;
+                            store.update_status_checkouts(cx);
+                        }
+                        store.refresh_forge(&id);
+                        if author_missing && !std::mem::replace(&mut store.asked_author, true) {
+                            cx.emit(StoreEvent::AuthorMissing(id.clone()));
+                        }
+                    }
+                    Err(err) => {
+                        tracing::warn!("Couldn't open {}: {err:#}", entry.project.name);
+                        entry.failed(&err, failure);
+                    }
+                }
+                // Behind a load still running, if one is. The files of worktrees not on screen
+                // can follow the rest.
+                let reload = Reload {
+                    full: true,
+                    ..Reload::default()
+                };
+                store.load(&id, reload, cx);
             })
             .ok();
         })
@@ -1088,45 +850,21 @@ impl Store {
         self.load(id, Reload::full(), cx);
     }
 
-    /// Reload `id` after recovering a folder or changing its target, restarting its watcher
-    /// if necessary.
+    /// Load `id` again, as after changing its target, opening it first when it's watched but its
+    /// watcher didn't start or stopped: nothing would see what happens in it from then on.
     pub fn reload_or_open(&mut self, id: &ProjectId, cx: &mut Context<Self>) {
-        if let Some(entry) = self.project_mut(id)
-            && !entry.loading
-            && !entry.watched()
-        {
-            entry.watcher = None;
-            self.open_project(id, cx);
-        } else {
-            self.reload(id, cx);
+        match (self.project(id)).is_some_and(|entry| entry.expanded && !entry.watched()) {
+            true => self.open_project(id, cx),
+            false => self.reload(id, cx),
         }
     }
 
     /// On activation, recover only what the project monitors can't.
     pub fn recover_projects(&mut self, cx: &mut Context<Self>) {
-        // Retry stopped preview monitors through the serial scheduler as well.
-        for entry in &self.projects {
-            if !entry.loading
-                && self.previews.visible.contains_key(&entry.id)
-                && !self.foreground(&entry.id)
-            {
-                if !entry.watched() {
-                    self.previews.started.remove(&entry.id);
-                } else if entry.error.is_some() && !entry.gone {
-                    self.unseen.entry(entry.id.clone()).or_default();
-                }
-            }
-        }
-        self.schedule_previews(cx);
         let selected = self.selection.as_ref().map(Selection::project);
-        let recoveries: Vec<_> = self
-            .projects
-            .iter()
-            .filter_map(|entry| {
-                entry
-                    .recovery(self.previews.has_open_page(&entry.id, selected))
-                    .map(|action| (entry.id.clone(), action))
-            })
+        let recoveries: Vec<_> = (self.projects.iter())
+            .filter(|entry| entry.expanded || selected == Some(&entry.id))
+            .filter_map(|entry| Some((entry.id.clone(), entry.recovery()?)))
             .collect();
         if !recoveries.is_empty() {
             tracing::debug!(
@@ -1144,17 +882,15 @@ impl Store {
         }
     }
 
-    /// A project missing at startup has no watcher.
+    /// Load `id` again if its folder went or came back.
     fn check_folder(&self, id: ProjectId, cx: &mut Context<Self>) {
         let Some(path) = self.path(&id) else { return };
         cx.spawn(async move |this, cx| {
             let gone = backend::folder_gone(path.clone()).await;
             this.update(cx, |store, cx| {
-                let selected = store.selection.as_ref().map(Selection::project);
                 if let Some(entry) = store.project(&id)
                     && entry.project.path == path
-                    && entry.recovery(store.previews.has_open_page(&id, selected))
-                        == Some(Recovery::CheckFolder)
+                    && entry.recovery() == Some(Recovery::CheckFolder)
                     && gone != entry.gone
                 {
                     store.reload_or_open(&id, cx);
@@ -1165,104 +901,10 @@ impl Store {
         .detach();
     }
 
-    fn foreground(&self, id: &ProjectId) -> bool {
-        self.previews
-            .has_open_page(id, self.selection.as_ref().map(Selection::project))
-            || self.project(id).is_some_and(|entry| entry.expanded)
-    }
-
-    /// The selected page and settings don't wait behind a slow drawer preview.
-    pub fn preview_project(&mut self, id: &ProjectId, cx: &mut Context<Self>) {
-        let Some(entry) = self.project(id) else {
-            return;
-        };
-        if self.hidden || entry.expanded {
-            return;
-        }
-        if !entry.loading && !entry.watched() {
-            self.open_project(id, cx);
-        } else if let Some(reload) = self.unseen.shift_remove(id) {
-            self.load(id, reload, cx);
-        } else if self.foreground(id) {
-            self.read_locks(id, cx);
-        }
-    }
-
-    /// Track a painted drawer project, or the empty result of an activity filter.
-    pub fn drawer_visibility(
-        &mut self,
-        id: Option<ProjectId>,
-        activity: bool,
-        shown: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(id) = id {
-            if shown {
-                *self.previews.visible.entry(id).or_default() += 1;
-            } else if let Some(count) = self.previews.visible.get_mut(&id) {
-                *count -= 1;
-                if *count == 0 {
-                    self.previews.visible.remove(&id);
-                    // A brief scroll or resize can otherwise rebuild the shared pool twice.
-                    self.schedule_previews_after(crate::ui::fold::REORDER, cx);
-                }
-            }
-        }
-        if activity {
-            if shown {
-                self.previews.activity += 1;
-            } else {
-                self.previews.activity -= 1;
-            }
-        }
-        self.schedule_previews(cx);
-    }
-
-    /// Let all the rows from this frame arrive and leave before choosing the next read.
-    pub(super) fn schedule_previews(&mut self, cx: &mut Context<Self>) {
-        if self.previews.scheduled.is_none() {
-            self.schedule_previews_after(Duration::ZERO, cx);
-        }
-    }
-
-    fn schedule_previews_after(&mut self, delay: Duration, cx: &mut Context<Self>) {
-        self.previews.scheduled = Some(cx.spawn(async move |this, cx| {
-            if !delay.is_zero() {
-                cx.background_executor().timer(delay).await;
-            }
-            this.update(cx, |store, cx| {
-                store.previews.scheduled = None;
-                store.service_previews(cx);
-            })
-            .ok();
-        }));
-    }
-
-    fn service_previews(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.previews.next(
-            &mut self.projects,
-            self.selection.as_ref().map(Selection::project),
-            &self.prefs,
-            &mut self.unseen,
-            self.hidden,
-        ) {
-            if let Some(reload) = self.unseen.shift_remove(&id) {
-                self.load(&id, reload, cx);
-            } else {
-                let ids = self.previews.registrations(
-                    id,
-                    &self.projects,
-                    self.selection.as_ref().map(Selection::project),
-                );
-                self.open_projects(ids, cx);
-            }
-        }
-    }
-
     /// Load `id` again: all of it; or its commits and branches, keeping the files shown but
     /// for those `reload` names; or just those files, on top of the commits shown.
     pub(super) fn load(&mut self, id: &ProjectId, mut reload: Reload, cx: &mut Context<Self>) {
-        if let Some(pending) = self.unseen.shift_remove(id) {
+        if let Some(pending) = self.unseen.remove(id) {
             reload.merge(pending);
         }
         // While an operation changes `id`, the reload after it reads this too, and loading
@@ -1354,12 +996,10 @@ impl Store {
                 if settles {
                     store.run_done(&id, cx);
                 }
-                let foreground = store.foreground(&id);
                 let Some(entry) = store
                     .project_mut(&id)
                     .filter(|entry| entry.project.path == folder)
                 else {
-                    store.schedule_previews(cx);
                     store.settled(&id, cx);
                     return;
                 };
@@ -1369,7 +1009,7 @@ impl Store {
                 match result {
                     Ok((workspace, pending)) => {
                         if entry.watcher.is_some() && !pending.names.is_empty() {
-                            let next = if store.hidden || !foreground {
+                            let next = if store.hidden {
                                 store.unseen.entry(id.clone()).or_default()
                             } else {
                                 queued.get_or_insert_default()
@@ -1377,7 +1017,7 @@ impl Store {
                             next.background.merge(pending);
                         }
                         store.workspace_loaded(&id, workspace, fresh, cx);
-                        if read_locks && foreground {
+                        if read_locks {
                             store.read_locks(&id, cx);
                         }
                     }
@@ -1407,9 +1047,6 @@ impl Store {
                 if let Some(queued) = queued {
                     store.load(&id, queued, cx);
                 }
-                if !foreground {
-                    store.schedule_previews(cx);
-                }
             })
             .ok();
         })
@@ -1438,9 +1075,6 @@ impl Store {
             return;
         }
         self.lock_reads.remove(id);
-        if !self.foreground(id) {
-            return;
-        }
         if self.hidden {
             self.unseen.entry(id.clone()).or_default().locks = true;
             return;
@@ -1953,8 +1587,7 @@ mod tests {
     use crate::backend::{CommitId, Workspace, short_ref};
     use crate::state::Selection;
 
-    use super::{Previews, Project, ProjectEntry, Recovery, Reload};
-    use crate::state::Prefs;
+    use super::{Project, ProjectEntry, Recovery, Reload};
 
     fn project(id: &'static str) -> ProjectEntry {
         ProjectEntry {
@@ -1974,334 +1607,8 @@ mod tests {
             commits_above: None,
             loading: false,
             queued: None,
-            registering: false,
             watcher: None,
         }
-    }
-
-    #[test]
-    fn previews_follow_the_current_viewport_one_at_a_time() {
-        let mut previews = Previews::default();
-        let mut projects = [project("a"), project("b"), project("c")];
-        let mut unseen = Default::default();
-        let prefs = Prefs::default();
-        let mut next = |previews: &mut Previews, projects: &mut [ProjectEntry], hidden| {
-            previews.next(projects, None, &prefs, &mut unseen, hidden)
-        };
-        assert_eq!(
-            next(&mut previews, &mut projects, false),
-            None,
-            "a closed drawer does not read projects"
-        );
-        previews.visible.insert("b".into(), 1);
-        assert_eq!(
-            next(&mut previews, &mut projects, true),
-            None,
-            "hidden windows don't start previews"
-        );
-        assert_eq!(
-            next(&mut previews, &mut projects, false).as_deref(),
-            Some("b"),
-            "only the visible project opens"
-        );
-        projects[1].loading = true;
-        previews.visible.clear();
-        previews.visible.insert("a".into(), 1);
-        assert_eq!(
-            next(&mut previews, &mut projects, false),
-            None,
-            "a read already underway holds off the next one"
-        );
-        previews.visible.clear();
-        previews.visible.insert("c".into(), 1);
-        projects[1].loading = false;
-        assert_eq!(
-            next(&mut previews, &mut projects, false).as_deref(),
-            Some("c"),
-            "rows scrolled past are not queued"
-        );
-        assert_eq!(
-            next(&mut previews, &mut projects, false),
-            None,
-            "a failed watcher doesn't cause a retry loop"
-        );
-    }
-
-    #[test]
-    fn covering_the_window_retains_preview_watches_and_pending_changes() {
-        let mut previews = Previews::default();
-        let mut projects = [project("ready"), project("registering")];
-        let (watcher, receiver) = Watcher::channel();
-        projects[0].watcher = Some(watcher);
-        for entry in &projects {
-            previews.started.insert(entry.id.clone());
-        }
-        let mut unseen = indexmap::IndexMap::from([(projects[0].id.clone(), Reload::commits())]);
-        assert_eq!(
-            previews.next(&mut projects, None, &Prefs::default(), &mut unseen, true),
-            None
-        );
-        assert!(!receiver.is_closed());
-        assert!(previews.started.contains(&projects[1].id));
-        previews.visible.insert(projects[0].id.clone(), 1);
-        assert_eq!(
-            previews
-                .next(&mut projects, None, &Prefs::default(), &mut unseen, false)
-                .as_deref(),
-            Some("ready")
-        );
-        assert!(!receiver.is_closed());
-        assert!(
-            !previews.started.contains(&projects[1].id),
-            "the visible window decides which rows left"
-        );
-    }
-
-    #[test]
-    fn visible_previews_register_together_and_recheck_one_at_a_time() {
-        let mut previews = Previews::default();
-        let mut projects = ["a", "b", "hidden", "selected", "expanded"].map(project);
-        projects[4].expanded = true;
-        let selected = "selected".into();
-        for id in ["a", "b", "selected", "expanded"] {
-            previews.visible.insert(id.into(), 1);
-        }
-        let mut unseen = indexmap::IndexMap::new();
-        let next = |previews: &mut Previews, projects: &mut [ProjectEntry], unseen: &mut _| {
-            previews.next(projects, Some(&selected), &Prefs::default(), unseen, false)
-        };
-        let first =
-            next(&mut previews, &mut projects, &mut unseen).expect("a first visible preview");
-        let ids = previews.registrations(first, &projects, Some(&selected));
-        assert_eq!(ids, vec![projects[0].id.clone(), projects[1].id.clone()]);
-        for id in ids {
-            let mut recheck = Reload::default();
-            recheck.add(Change::Full, crate::backend::Checkout::Main);
-            unseen.insert(id, recheck);
-        }
-        let first = next(&mut previews, &mut projects, &mut unseen).expect("initial recheck");
-        assert_eq!(first.as_ref(), "a");
-        unseen.shift_remove(&first);
-        projects[0].loading = true;
-        assert_eq!(next(&mut previews, &mut projects, &mut unseen), None);
-        projects[0].loading = false;
-        assert_eq!(
-            next(&mut previews, &mut projects, &mut unseen).as_deref(),
-            Some("b")
-        );
-    }
-
-    #[test]
-    fn visible_previews_start_before_a_busy_project_refreshes() {
-        let mut previews = Previews::default();
-        let mut projects = [project("busy"), project("new")];
-        let (watcher, _requests) = Watcher::channel();
-        projects[0].watcher = Some(watcher);
-        previews.visible.insert("busy".into(), 1);
-        previews.visible.insert("new".into(), 1);
-        let mut unseen = indexmap::IndexMap::from([("busy".into(), Reload::commits())]);
-        let mut next = || previews.next(&mut projects, None, &Prefs::default(), &mut unseen, false);
-        assert_eq!(
-            next().as_deref(),
-            Some("new"),
-            "watcher events cannot starve a visible project's first read"
-        );
-        assert_eq!(
-            next().as_deref(),
-            Some("busy"),
-            "the pending refresh still gets its turn"
-        );
-    }
-
-    #[test]
-    fn visible_previews_refresh_in_request_order_even_when_every_read_gets_an_event() {
-        let mut previews = Previews::default();
-        let mut projects = [project("a"), project("b"), project("c")];
-        let mut unseen = indexmap::IndexMap::new();
-        for entry in &projects {
-            previews.visible.insert(entry.id.clone(), 1);
-            previews.started.insert(entry.id.clone());
-            unseen.insert(entry.id.clone(), Reload::commits());
-        }
-        for expected in ["a", "b", "c", "a", "b", "c"] {
-            let id = previews
-                .next(&mut projects, None, &Prefs::default(), &mut unseen, false)
-                .unwrap();
-            assert_eq!(id.as_ref(), expected);
-            unseen.shift_remove(&id);
-            unseen.entry(id).or_default().merge(Reload::commits());
-        }
-    }
-
-    #[test]
-    fn activity_reads_follow_visible_rows_and_release_their_monitors() {
-        let mut previews = Previews::default();
-        let mut projects = [project("offscreen"), project("visible")];
-        let mut unseen = Default::default();
-        let prefs = Prefs {
-            projects_by_activity: true,
-            ..Default::default()
-        };
-        assert_eq!(
-            previews.next(&mut projects, None, &prefs, &mut unseen, false),
-            None,
-            "sorting alone does nothing with the drawer closed"
-        );
-        previews.activity = 1;
-        previews.visible.insert("visible".into(), 1);
-        assert_eq!(
-            previews
-                .next(&mut projects, None, &prefs, &mut unseen, false)
-                .as_deref(),
-            Some("visible"),
-            "sort keys wait for visible rows"
-        );
-        let (watcher, visible) = Watcher::channel();
-        projects[1].watcher = Some(watcher);
-        assert_eq!(
-            previews
-                .next(&mut projects, None, &prefs, &mut unseen, false)
-                .as_deref(),
-            Some("offscreen"),
-            "status can reveal activity not recorded by Git"
-        );
-        let (watcher, offscreen) = Watcher::channel();
-        projects[0].watcher = Some(watcher);
-        projects[0].workspace = Some(workspace(vec![], vec![]).into());
-        assert_eq!(
-            previews.next(&mut projects, None, &prefs, &mut unseen, false),
-            None,
-            "a cached activity value needs no second read"
-        );
-        assert!(
-            offscreen.is_closed() && !visible.is_closed(),
-            "only visible rows keep streaming status"
-        );
-        unseen.insert("visible".into(), Reload::commits());
-        previews.visible.clear();
-        previews.activity = 0;
-        assert_eq!(
-            previews.next(&mut projects, None, &prefs, &mut unseen, false),
-            None,
-            "leaving discards delayed monitor events"
-        );
-        assert!(
-            visible.is_closed() && unseen.is_empty(),
-            "no preview watcher or postponed read remains"
-        );
-    }
-
-    #[test]
-    fn filtering_only_reads_projects_whose_activity_is_unknown() {
-        let mut entry = project("filtered");
-        let previews = Previews {
-            activity: 1,
-            ..Default::default()
-        };
-        let prefs = Prefs {
-            active_projects_only: true,
-            ..Default::default()
-        };
-        assert!(
-            previews.needs_activity(&entry, &prefs),
-            "a recent working file could bring the project into view"
-        );
-        entry.project.last_active = Some(crate::ui::now());
-        assert!(
-            !previews.needs_activity(&entry, &prefs),
-            "recent Git activity is enough for the filter"
-        );
-    }
-
-    #[test]
-    fn watching_a_preview_reuses_pending_and_live_registrations() {
-        let mut entry = project("preview");
-        assert!(entry.begin_watch());
-        entry.expanded = true;
-        assert!(
-            !entry.begin_watch(),
-            "the preview batch is still installing"
-        );
-        let (watcher, receiver) = Watcher::channel();
-        entry.registering = false;
-        entry.watcher = Some(watcher);
-        entry.workspace = Some(workspace(vec![], vec![]).into());
-        assert!(!entry.begin_watch());
-        let reload = entry.activation_reload(true);
-        assert!(reload.commits && !reload.full && !reload.main);
-        entry.loading = true;
-        entry.queued = Some(Reload::files(crate::backend::Checkout::Main));
-        let reload = entry.activation_reload(true);
-        assert!(
-            reload.main,
-            "an edit during activation still requests status"
-        );
-        assert!(!entry.loading && entry.queued.is_none());
-
-        drop(receiver);
-        assert!(entry.activation_reload(true).full);
-        assert!(entry.begin_watch(), "a stopped monitor must be replaced");
-    }
-
-    #[test]
-    fn projects_keep_their_monitors_for_visible_pages_and_split_status() {
-        let mut projects = [project("selected"), project("watched"), project("pinned")];
-        let (watcher, selected) = Watcher::channel();
-        projects[0].watcher = Some(watcher);
-        let (watcher, watched) = Watcher::channel();
-        projects[1].watcher = Some(watcher);
-        projects[1].expanded = true;
-        let (watcher, pinned) = Watcher::channel();
-        projects[2].watcher = Some(watcher);
-        let mut previews = Previews {
-            pinned: ["pinned".into()].into(),
-            status_projects: ["pinned".into()].into(),
-            ..Default::default()
-        };
-        let selected_id = "selected".into();
-        let prefs = Prefs::default();
-        let mut unseen = Default::default();
-        previews.next(
-            &mut projects,
-            Some(&selected_id),
-            &prefs,
-            &mut unseen,
-            false,
-        );
-        assert!(
-            !selected.is_closed() && !watched.is_closed() && !pinned.is_closed(),
-            "the drawer doesn't own foreground monitors"
-        );
-        previews.pinned.clear();
-        let pinned_id = projects[2].id.clone();
-        unseen.insert(pinned_id.clone(), Reload::commits());
-        assert_eq!(
-            previews.next(
-                &mut projects,
-                Some(&selected_id),
-                &prefs,
-                &mut unseen,
-                false
-            ),
-            None,
-            "the inactive split can defer its reload"
-        );
-        assert!(
-            !pinned.is_closed() && unseen.contains_key(&pinned_id),
-            "the inactive split keeps its monitor and pending reload"
-        );
-        previews.status_projects.clear();
-        previews.next(
-            &mut projects,
-            Some(&selected_id),
-            &prefs,
-            &mut unseen,
-            false,
-        );
-        assert!(
-            pinned.is_closed() && unseen.is_empty(),
-            "closing the last pane releases its watcher and pending reload"
-        );
     }
 
     #[test]
@@ -2323,55 +1630,53 @@ mod tests {
         let mut entry = project("project");
         entry.expanded = true;
         entry.watcher = Some(watcher);
-        assert_eq!(entry.recovery(false), None, "a live monitor needs no help");
+        assert_eq!(entry.recovery(), None, "a live monitor needs no help");
         entry.error = Some("load failed".into());
         assert_eq!(
-            entry.recovery(false),
+            entry.recovery(),
             Some(Recovery::RetryLoad),
             "a workspace error need not produce a Git event"
         );
         entry.gone = true;
         assert_eq!(
-            entry.recovery(false),
+            entry.recovery(),
             None,
             "gix reports restoration even after a failed load"
         );
         drop(receiver);
         assert_eq!(
-            entry.recovery(false),
+            entry.recovery(),
             Some(Recovery::CheckFolder),
             "don't reopen a missing project until its folder returns"
         );
         entry.read();
         assert_eq!(
-            entry.recovery(false),
+            entry.recovery(),
             Some(Recovery::Reopen),
             "a stopped watcher needs replacing even after a successful read"
         );
         entry.watcher = None;
         assert_eq!(
-            entry.recovery(false),
+            entry.recovery(),
             Some(Recovery::Reopen),
             "retry a watcher that failed to start"
         );
         entry.loading = true;
         assert_eq!(
-            entry.recovery(false),
+            entry.recovery(),
             None,
             "don't race an open already underway"
         );
-        entry.loading = false;
-        entry.expanded = false;
-        assert_eq!(
-            entry.recovery(false),
-            None,
-            "leave collapsed projects alone"
-        );
-        assert_eq!(
-            entry.recovery(true),
-            Some(Recovery::Reopen),
-            "a selected or pinned preview also needs its monitor replaced"
-        );
+    }
+
+    #[test]
+    fn window_activation_never_opens_a_project_not_watched() {
+        let mut entry = project("project");
+        assert_eq!(entry.recovery(), Some(Recovery::CheckFolder));
+        entry.error = Some("load failed".into());
+        assert_eq!(entry.recovery(), Some(Recovery::RetryLoad));
+        entry.gone = true;
+        assert_eq!(entry.recovery(), Some(Recovery::CheckFolder));
     }
 
     #[test]

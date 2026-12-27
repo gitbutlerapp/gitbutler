@@ -9,7 +9,6 @@ use std::time::{Duration, Instant, SystemTime};
 
 use futures::channel::mpsc;
 use gpui::{App, Context, Entity, EventEmitter, SharedString, Subscription, Task, WindowId};
-use indexmap::IndexMap;
 
 use crate::backend::upstream::TargetCommit;
 use crate::backend::watch::Watcher;
@@ -394,8 +393,6 @@ pub struct ProjectEntry {
     loading: bool,
     /// What to read again once the running load lands, if anything was asked for meanwhile.
     queued: Option<Reload>,
-    /// A preview being registered can become a watched project before the batch lands.
-    registering: bool,
     watcher: Option<Watcher>,
 }
 
@@ -596,7 +593,6 @@ pub struct Store {
     save_task: Task<()>,
     save_queued: bool,
     _save_on_quit: Subscription,
-    previews: load::Previews,
     /// Where the watchers send what changed.
     changes: mpsc::UnboundedSender<Change>,
     _change_listener: Task<()>,
@@ -633,8 +629,7 @@ pub struct Store {
     hidden: bool,
     /// The windows any of which shows.
     shown_windows: HashSet<WindowId>,
-    /// In request order, so another event during a preview read queues behind waiting rows.
-    unseen: IndexMap<ProjectId, Reload>,
+    unseen: HashMap<ProjectId, Reload>,
     /// Minute forge polls skipped while hidden since the forge was last asked: see
     /// [`Store::poll_forge`].
     forge_skipped: u32,
@@ -662,8 +657,7 @@ pub fn snack(store: &Entity<Store>, message: impl Into<SharedString>, cx: &mut A
 
 impl Store {
     /// Projects listed and nothing loading or mutating, for the dev script's timings.
-    /// Queued loads wait on a load in flight, but hidden projects waiting to be read at launch
-    /// don't count.
+    /// Queued loads wait on a load in flight.
     #[cfg(feature = "dev-script")]
     pub fn is_settled(&self) -> bool {
         self.projects_loaded && self.running.is_empty() && self.projects.iter().all(|p| !p.loading)
@@ -761,7 +755,6 @@ impl Store {
                 store.save();
                 async {}
             }),
-            previews: Default::default(),
             changes,
             _change_listener: Self::reload_on_change(changed, cx),
             forge_requests,
@@ -769,7 +762,7 @@ impl Store {
             forge_failed: HashMap::new(),
             hidden: false,
             shown_windows: HashSet::new(),
-            unseen: IndexMap::new(),
+            unseen: HashMap::new(),
             forge_skipped: 0,
             forge_checking: None,
             forge_synced: HashMap::new(),
@@ -1214,10 +1207,9 @@ impl Store {
         {
             self.mark_read(selection.project(), [id], true, cx);
         }
-        let changed_project = self.selection.as_ref().map(Selection::project)
-            != selection.as_ref().map(Selection::project);
-        if changed_project
-            && let Some(project) = selection.as_ref().map(Selection::project)
+        // An unwatched project's page reads it once, unwatched, so it can say whether the
+        // target moved on and update it.
+        if let Some(Selection::Project(project)) = &selection
             && self.project(project).is_some_and(|entry| !entry.expanded)
         {
             // A moment later, so arrowing past unwatched projects doesn't read each one.
@@ -1227,8 +1219,8 @@ impl Store {
                     .timer(std::time::Duration::from_millis(150))
                     .await;
                 this.update(cx, |store, cx| {
-                    if store.selection.as_ref().map(Selection::project) == Some(&project) {
-                        store.preview_project(&project, cx);
+                    if store.selection == Some(Selection::Project(project.clone())) {
+                        store.load(&project, Reload::full(), cx)
                     }
                 })
                 .ok();
@@ -1257,9 +1249,6 @@ impl Store {
             self.history.left(left);
         }
         self.selection = selection;
-        if changed_project {
-            self.schedule_previews(cx);
-        }
         self.update_status_checkouts(cx);
         self.number_tiles();
         self.show_terminals(cx);

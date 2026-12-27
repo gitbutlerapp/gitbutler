@@ -3148,63 +3148,13 @@ impl Navigator {
     }
 
     /// Unfold project `id` in the drawer, a card of its own there over the rest, or fold it back.
+    /// Not watched, it's read as it unfolds and only then.
     fn toggle_in_drawer(&mut self, id: &ProjectId, cx: &mut Context<Self>) {
         if !self.drawer_open.remove(id) {
             self.drawer_open.insert(id.clone());
+            self.store.update(cx, |store, cx| store.reload(id, cx));
         }
         cx.notify();
-    }
-
-    /// Both the nested list and the More tab build rows beyond their parent's clip.
-    /// Keyed state survives cached frames and goes away even if the whole tab closes.
-    fn drawer_preview(&self, rows: &[Row], ix: usize, cx: &App) -> impl IntoElement + use<> {
-        // An unfolded card's heading may be above the viewport. The empty result of
-        // an activity filter, on the other hand, has no project at all.
-        let id = rows.iter().take(ix + 1).rev().find_map(|row| match row {
-            Row::Item(item) => Some(item.project().clone()),
-            _ => None,
-        });
-        let prefs = &self.store.read(cx).prefs;
-        let (mode, activity) = if self.filtering(cx) {
-            ("drawer-search", false)
-        } else if prefs.projects_by_activity {
-            ("drawer-activity", true)
-        } else if prefs.active_projects_only {
-            ("drawer-active", true)
-        } else {
-            ("drawer-name", false)
-        };
-        let store = self.store.downgrade();
-        let report = move |id: Option<ProjectId>, shown, cx: &mut App| {
-            let store = store.clone();
-
-            cx.defer(move |cx| {
-                store
-                    .update(cx, |store, cx| {
-                        store.drawer_visibility(id, activity, shown, cx)
-                    })
-                    .ok();
-            });
-        };
-        gpui::canvas(
-            |_, _, _| (),
-            move |bounds, (), window, cx| {
-                if !bounds.intersect(&window.content_mask().bounds).is_empty() {
-                    window.with_element_namespace(mode, |window| {
-                        window.use_keyed_state(
-                            id.clone().unwrap_or_default(),
-                            cx,
-                            |_, cx: &mut Context<()>| {
-                                report(id.clone(), true, cx);
-                                cx.on_release(move |_, cx| report(id, false, cx)).detach();
-                            },
-                        );
-                    });
-                }
-            },
-        )
-        .absolute()
-        .inset_0()
     }
 
     /// Row `ix` of the drawer, set in as a card's rows are.
@@ -3270,14 +3220,7 @@ impl Navigator {
             .collect();
         let tip = drawer.tips.get(ix).copied().unwrap_or_default();
         let guides = row_guides(&levels, tip, self.solid_in(rows, ix, cx), theme);
-        let mut row = div().relative().child(el).children(guides);
-        let prefs = &self.store.read(cx).prefs;
-        if !(self.drawer_toggles(cx) && prefs.projects_folded)
-            && !matches!(rows.get(ix), None | Some(Row::Leaving(_)))
-            && !folding.is_some_and(|(height, closing)| closing || height <= 0.)
-        {
-            row = row.child(self.drawer_preview(rows, ix, cx));
-        }
+        let row = div().relative().child(el).children(guides);
         let row = match folding {
             Some((height, closing)) => clipped(row, dp(height), closing),
             None => row,
@@ -3325,7 +3268,6 @@ impl Navigator {
         let store = self.store.read(cx);
         let theme = style.theme;
         let entry = store.project(id)?;
-        let workspace = entry.workspace.as_ref();
         let expanded = entry.expanded;
         // A watched project whose card is folded to this row. The filter lists what it finds,
         // folded or not.
@@ -3333,6 +3275,9 @@ impl Navigator {
         let card_folded = expanded && store.project_folded(id) && !filtering;
         // One not watched, unfolded in the drawer: a card's heading there, over its rows.
         let open_here = !expanded && !filtering && self.drawer_open.contains(id);
+        // Not watched, it says what's in it only unfolded there: nobody asked to follow it, and
+        // what was read of it before may be long out of date.
+        let workspace = (entry.workspace.as_ref()).filter(|_| expanded || open_here);
         let manual = store.prefs.watched_order == WatchedOrder::Manual;
         // Folded, the row sums up the whole card; open, it leaves out what the rows under it
         // say: their uncommitted files and unpushed commits. How far behind the target it is
@@ -3365,32 +3310,11 @@ impl Navigator {
         let glyph = div()
             .text_12()
             .child(project_glyph_at(store, id, style.muted(), 14., theme));
-        // In the drawer, how many branches and worktrees it has, as the cards would list them.
-        let held = workspace.filter(|_| !expanded && !open_here).map(|ws| {
-            let branches = (ws.lanes.iter()).flat_map(|lane| &lane.branches).count();
-            let worktrees = ws.worktrees.len();
-            let branches = count(
-                MetaCountType::Branch,
-                branches,
-                plural(branches, "branch"),
-                style,
-            );
-            let worktrees = count(
-                MetaCountType::Worktrees,
-                worktrees,
-                plural(worktrees, "worktree"),
-                style,
-            );
-            branches.into_iter().chain(worktrees)
-        });
         // A repository with no commits reads `empty` and nothing else, as an empty branch does;
         // only folded, as open its card says so.
         let open = (expanded && !card_folded) || open_here;
         let unborn = workspace.is_some_and(|ws| ws.unborn) && !entry.gone && !open;
-        let (summary, held) = match unborn {
-            true => (None, None),
-            false => (summary, held),
-        };
+        let summary = summary.filter(|_| !unborn);
         // However narrow the navigator, the name stays: what the row sums up gives way first,
         // a whole item at a time from its end. Each item that doesn't fit wraps to a second
         // line, which is cut off. What stays keeps to the row's end, as every other row's counts.
@@ -3414,7 +3338,6 @@ impl Navigator {
                         count(MetaCountType::Behind, t.behind, tip, style)
                     }),
             )
-            .children(held.into_iter().flatten())
             .when(unborn, |el| {
                 el.child(meta_count_on(
                     MetaCountType::Empty,
@@ -3428,7 +3351,7 @@ impl Navigator {
                 entry.is_loading() && !(expanded && !card_folded && !filtering) && !open_here,
                 |el| el.child(small_icon(Icon::Clock).text_color(theme.subtle_foreground)),
             );
-        // Only folded, or in the drawer: open, the rows under it carry the dot.
+        // Only folded: open, the rows under it carry the dot.
         // As but-ui's repo_item, wearing the project's own icon; one whose folder is gone
         // takes its missing row, the crossed-out glyph in red, over what says so.
         let row_id = ElementId::Name(format!("project-{id}").into());
@@ -3437,7 +3360,7 @@ impl Navigator {
             false => repo_item(row_id, entry.project.name.clone(), style.theme).glyph(glyph),
         }
         .found(style.found(&entry.project.name))
-        .unread(unread && (card_folded || !expanded) && !open_here)
+        .unread(unread && card_folded)
         .meta(summary)
         .meta_gives_way();
         let row = match expanded || filtering {

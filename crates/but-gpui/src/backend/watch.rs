@@ -11,7 +11,7 @@ use bstr::ByteSlice as _;
 use but_filemonitor::{Request, StatusResult, active_worktree_filter};
 use gix::notify::{
     Changes, Outcome, Scope, WorktreeChange, WorktreeCoverage,
-    plumbing::{PathKind, RegistrationBatch, WatchPool},
+    plumbing::{PathKind, WatchPool},
 };
 use gix::status::monitor::subscriptions::{CheckoutId, RefreshMode};
 use indexmap::IndexSet;
@@ -240,11 +240,7 @@ impl From<CheckoutId> for Checkout {
     }
 }
 
-pub fn defer_registrations() -> RegistrationBatch {
-    static POOL: LazyLock<WatchPool> = LazyLock::new(WatchPool::default);
-    POOL.defer_registrations()
-}
-
+/// The projects share `pool`, as macOS limits how many streams an app watches with.
 fn notification_options(pool: WatchPool) -> gix::notify::Options {
     gix::notify::Options {
         watch_pool: Some(pool),
@@ -255,51 +251,50 @@ fn notification_options(pool: WatchPool) -> gix::notify::Options {
     }
 }
 
-/// Collect coverage on the blocking worker. Only start delivery after the batch is installed.
-pub fn prepare<F: Fn(Change, Checkout, Vec<Arc<str>>) + Send + Sync + 'static>(
+/// Call `on_change` with what to load again whenever something changes in `project`'s active
+/// checkouts or its Git directory, with the checkout it's in and the files of it that changed.
+/// It runs on a background task, so it should only signal. Load the project once this returns,
+/// as what changed before it isn't reported.
+pub fn watch(
     project: &Project,
-    pool: WatchPool,
-    on_change: F,
-) -> Result<impl FnOnce() -> Watcher + use<F>> {
+    on_change: impl Fn(Change, Checkout, Vec<Arc<str>>) + Send + Sync + 'static,
+) -> Result<Watcher> {
+    static POOL: LazyLock<WatchPool> = LazyLock::new(WatchPool::default);
     let ctx = open(&project.path)?;
     let repo = ctx.repo.get()?;
     let mut monitor = but_filemonitor::FileMonitor::new(
         &repo,
-        notification_options(pool),
+        notification_options(POOL.clone()),
         but_core::diff::status_monitor_options,
         active_worktree_filter,
     )?;
-    // Fold the initial invalidations for all checkouts into one workspace recheck.
     let path = project.path.clone();
     let initial = monitor.start();
     tracing::debug!(project = %path.display(), added = initial.statistics.added, "registering file watcher");
     for err in initial.errors {
         tracing::warn!(project = %path.display(), ?err, "file watcher reported an error during registration");
     }
-    Ok(move || {
-        on_change(Change::Full, Checkout::Main, Vec::new());
-        let (watcher, requested) = Watcher::channel();
-        runtime().spawn(async move {
-            if let Err(err) = monitor
-                .run(
-                    requested,
-                    |outcome| {
-                        for err in &outcome.errors {
-                            tracing::warn!(project = %path.display(), ?err, "file watcher reported an error");
-                        }
-                        forward(outcome, &on_change);
-                    },
-                    |checkout| on_change(Change::Files, checkout.into(), Vec::new()),
-                )
-                .await
-            {
-                tracing::warn!(project = %path.display(), ?err, "file watcher stopped");
-            } else {
-                tracing::debug!(project = %path.display(), "file watcher stopped");
-            }
-        });
-        watcher
-    })
+    let (watcher, requested) = Watcher::channel();
+    runtime().spawn(async move {
+        if let Err(err) = monitor
+            .run(
+                requested,
+                |outcome| {
+                    for err in &outcome.errors {
+                        tracing::warn!(project = %path.display(), ?err, "file watcher reported an error");
+                    }
+                    forward(outcome, &on_change);
+                },
+                |checkout| on_change(Change::Files, checkout.into(), Vec::new()),
+            )
+            .await
+        {
+            tracing::warn!(project = %path.display(), ?err, "file watcher stopped");
+        } else {
+            tracing::debug!(project = %path.display(), "file watcher stopped");
+        }
+    });
+    Ok(watcher)
 }
 
 fn forward(outcome: Outcome, mut on_change: impl FnMut(Change, Checkout, Vec<Arc<str>>)) {
@@ -670,21 +665,10 @@ mod tests {
                 last_fetch: None,
             };
             let (events, mut received) = mpsc::unbounded_channel();
-            let batch = defer_registrations();
-            let start = prepare(&project, batch.pool(), move |change, checkout, paths| {
+            let mut watcher = watch(&project, move |change, checkout, paths| {
                 events.send((change, checkout, paths)).ok();
             })
             .expect("GPUI's actual watcher can be constructed");
-            assert!(
-                received.is_empty(),
-                "registration cannot request status before coverage"
-            );
-            batch.finish().expect("install initial watches");
-            let mut watcher = start();
-            assert_eq!(
-                received.try_recv().expect("initial recheck"),
-                (Change::Full, Checkout::Main, Vec::new())
-            );
             runtime().block_on(async {
                 let mut initial = watcher.status_requests(Some(HashMap::new()));
                 let folder = path.to_owned();
