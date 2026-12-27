@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use anyhow::Context as _;
 use but_core::ref_metadata::ProjectMeta;
+use itertools::Itertools as _;
 
 /// Remove unapplied stacks only when all their heads are missing or integrated into the target.
 pub fn garbage_collect(
@@ -12,19 +13,20 @@ pub fn garbage_collect(
     let Some(target) = project_meta.target_commit_id else {
         return Ok(());
     };
-    let mut tx = db.transaction()?;
+    let mut tx = db.immediate_transaction()?;
     let Some(mut snapshot) = tx.virtual_branches().get_snapshot()? else {
         return Ok(());
     };
+    let heads_by_stack = snapshot
+        .heads
+        .iter()
+        .rev()
+        .filter(|head| !head.archived)
+        .into_group_map_by(|head| head.stack_id.as_str());
     let mut graph = repo.revision_graph()?;
     let mut to_remove = HashSet::new();
     'stacks: for stack in snapshot.stacks.iter().filter(|stack| !stack.in_workspace) {
-        for head in snapshot
-            .heads
-            .iter()
-            .rev()
-            .filter(|head| head.stack_id == stack.id && !head.archived)
-        {
+        for head in heads_by_stack.get(stack.id.as_str()).into_iter().flatten() {
             let Ok(oid) = stack_head_oid(repo, head) else {
                 // A lookup error isn't evidence that the branch is gone.
                 continue 'stacks;
@@ -35,8 +37,8 @@ pub fn garbage_collect(
             }
             let base = repo
                 .merge_base_with_graph(oid, target, &mut graph)?
-                .context("Could not find a merge-base between stack head and target")?;
-            if oid != base.detach() {
+                .map(gix::Id::detach);
+            if base != Some(oid) {
                 continue 'stacks;
             }
         }

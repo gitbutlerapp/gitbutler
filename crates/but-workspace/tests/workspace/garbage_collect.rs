@@ -28,6 +28,39 @@ fn garbage_collect_removes_outside_workspace_stack_at_target() -> anyhow::Result
 }
 
 #[test]
+fn garbage_collect_keeps_unrelated_stacks_and_prunes_integrated_ones() -> anyhow::Result<()> {
+    let (repo, _tmp) = but_testsupport::writable_scenario("single-branch-three-branch-stack");
+    let target = repo.head_id()?.detach();
+    let orphan = repo
+        .commit(
+            "refs/heads/orphan",
+            "unrelated root",
+            repo.object_hash().empty_tree(),
+            std::iter::empty::<gix::ObjectId>(),
+        )?
+        .detach();
+    let mut db = db_with_stacks(&[
+        ("orphan", orphan, WorkspaceCommitRelation::Outside),
+        ("collected", target, WorkspaceCommitRelation::Outside),
+    ])?;
+
+    but_workspace::garbage_collect(&repo, &project_meta(target), &mut db)?;
+    assert!(
+        db.meta()
+            .branch_opt("refs/heads/orphan".try_into()?)?
+            .is_some(),
+        "an unrelated stack has unintegrated history"
+    );
+    assert!(
+        db.meta()
+            .branch_opt("refs/heads/collected".try_into()?)?
+            .is_none(),
+        "unrelated history doesn't stop collection of another stack"
+    );
+    Ok(())
+}
+
+#[test]
 fn garbage_collect_keeps_unintegrated_lower_branch_after_tip_deletion() -> anyhow::Result<()> {
     let (repo, _tmp) = but_testsupport::writable_scenario("single-branch-three-branch-stack");
     let target = repo.rev_parse_single("refs/heads/main")?.detach();
