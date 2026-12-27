@@ -1584,7 +1584,7 @@ fn print_worktree_lane(
         output.lane_join(in_lanes(lanes, [Span::raw("╭╯")]))?;
     } else {
         let lanes = lanes.strip_suffix(LANE).unwrap_or(lanes);
-        output.connector(in_lanes(
+        output.lane_join(in_lanes(
             lanes,
             std::iter::once(Span::raw("├╯"))
                 .chain(worktree_base_label(status_ctx, &repo, worktree)),

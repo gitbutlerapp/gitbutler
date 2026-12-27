@@ -43,7 +43,7 @@ impl StatusOutput<'_> {
         )
     }
 
-    /// The connector on which a lane ends and the one below it starts.
+    /// The connector on which a worktree's lane ends and joins the lane it rests on.
     pub fn lane_join(&mut self, connector: Vec<Span<'static>>) -> anyhow::Result<()> {
         self.push_line(
             Some(connector),
@@ -395,8 +395,7 @@ impl StatusOutputLine {
 pub enum StatusOutputLineData {
     UpdateNotice,
     Connector,
-    /// Ends a lane and starts the one below it, which is a worktree's that the ended one is
-    /// stacked on.
+    /// Ends a worktree's lane, also when the heading of the worktree it rests on follows.
     LaneJoin,
     BetweenStacks,
     StagedChanges {
