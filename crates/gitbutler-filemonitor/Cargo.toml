@@ -8,3 +8,6 @@ rust-version.workspace = true
 
 [dev-dependencies]
 but-filemonitor.workspace = true
+
+[lints]
+workspace = true

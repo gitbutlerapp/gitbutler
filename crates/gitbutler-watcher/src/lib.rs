@@ -1,6 +1,6 @@
 //! Turn but-filemonitor invalidations into frontend events with diffs and hunk assignments.
 //!
-//! This crate is due for removal once all downstream usrs are ported to `but-filemonitor`.
+//! This crate is due for removal once all downstream users are ported to `but-filemonitor`.
 #![deny(unsafe_code)]
 #![allow(clippy::doc_markdown, clippy::missing_errors_doc)]
 
