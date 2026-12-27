@@ -10,19 +10,3 @@ runs:
         version: 0.17.0
         # Rust Cache already keeps Zig's build output, which lives in libghostty-vt-sys's OUT_DIR.
         use-cache: false
-    # Ghostty's translate_c downloads aro from Codeberg, and Zig 0.17 crashes if that fails. Zig
-    # looks in this folder first, so put the copy from Ghostty's own server there. The file name
-    # and URL are aro's hash and URL in the pinned Ghostty's build.zig.zon. Zig ignores the file
-    # if the hash is out of date.
-    # Ghostty fixed this in vt-1.1.0, so remove this step once libghostty-vt's pin gets there.
-    - name: Cache aro for Zig
-      shell: bash
-      run: |
-        aro="$ZIG_GLOBAL_CACHE_DIR/p/aro-0.0.0-JSD1QtuBNwCASyBtNF3pqTl_W3oAJQGEVyFAtrBSE_Pa.tar.gz"
-        # Zig fails on a partial file, so delete it.
-        curl --fail --silent --show-error --location --max-time 30 \
-          --retry 5 --retry-all-errors --retry-max-time 60 --create-dirs --output "$aro" \
-          https://deps.files.ghostty.org/aro-d0c8c4d9c55daa7ef6e40cf0f630a5b5e900989b.tar.gz || {
-          rm -f "$aro"
-          echo "::warning::Could not get aro from Ghostty's server. Zig will use Codeberg, and crash if that fails."
-        }
