@@ -278,13 +278,16 @@ struct FoldRows {
 
 /// What folds on the pages beside the diff: a folder of a tree of files, a stack's branches or
 /// a branch's commits on the Branches page, the commits a merge on the target brought in, the
-/// People card's rest, or on a pull request, a thread or the checks that passed.
+/// rows a reload brought to a project's history or took from it, or on a pull request, a thread
+/// or the checks that passed.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum PageFold {
     Dir(String),
     Stack(FullName),
     Branch(FullName),
     Merge(CommitId),
+    Came(ProjectId),
+    Went(ProjectId),
     Thread(String),
     Checks,
 }
