@@ -1786,7 +1786,8 @@ impl Store {
             self.validate_selection(&project.clone(), cx);
         }
         self.number_tiles();
-        self.update_status_checkouts(cx);
+        self.update_status_checkouts();
+        self.watch_open(cx);
         cx.emit(StoreEvent::TilingChanged);
     }
 

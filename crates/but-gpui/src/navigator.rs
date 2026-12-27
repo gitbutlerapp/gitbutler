@@ -674,8 +674,6 @@ pub struct Navigator {
     /// The room above the drawer at the list's end, and its card's height, as last worked out:
     /// see [`Self::fit_footer`].
     footer: Cell<(f32, f32)>,
-    /// The projects unfolded in the drawer, each in a card of its own there.
-    pub(super) drawer_open: HashSet<ProjectId>,
     /// Whether the row being drawn is the drawer's, so what reads a row's place by its index
     /// reads it there.
     drawing_drawer: Cell<bool>,
@@ -944,7 +942,6 @@ impl Navigator {
             list: ListState::new(1, ListAlignment::Top, fixed(56.)),
             drawer_list: ListState::new(0, ListAlignment::Top, fixed(56.)),
             footer: Cell::new((0., 0.)),
-            drawer_open: HashSet::new(),
             drawing_drawer: Cell::new(false),
             drawing_left: Cell::new(None),
             drawn_height: Cell::new(Pixels::ZERO),
@@ -3147,16 +3144,6 @@ impl Navigator {
             .into_any_element()
     }
 
-    /// Unfold project `id` in the drawer, a card of its own there over the rest, or fold it back.
-    /// Not watched, it's read as it unfolds and only then.
-    fn toggle_in_drawer(&mut self, id: &ProjectId, cx: &mut Context<Self>) {
-        if !self.drawer_open.remove(id) {
-            self.drawer_open.insert(id.clone());
-            self.store.update(cx, |store, cx| store.reload(id, cx));
-        }
-        cx.notify();
-    }
-
     /// Row `ix` of the drawer, set in as a card's rows are.
     fn render_drawer_row(&self, ix: usize, cx: &Context<Self>) -> AnyElement {
         let theme = Theme::get(cx);
@@ -3274,7 +3261,7 @@ impl Navigator {
         let filtering = self.filtering(cx);
         let card_folded = expanded && store.project_folded(id) && !filtering;
         // One not watched, unfolded in the drawer: a card's heading there, over its rows.
-        let open_here = !expanded && !filtering && self.drawer_open.contains(id);
+        let open_here = !expanded && !filtering && store.unfolded.contains(id);
         // Not watched, it says what's in it only unfolded there: nobody asked to follow it, and
         // what was read of it before may be long out of date.
         let workspace = (entry.workspace.as_ref()).filter(|_| expanded || open_here);
@@ -3372,7 +3359,9 @@ impl Navigator {
             // there, a card of its own over the rest, and its button shows it among the cards.
             false => self.folding(row, Some(open_here), cx, {
                 let id = id.clone();
-                move |this, _, cx| this.toggle_in_drawer(&id, cx)
+                move |this, _, cx| {
+                    (this.store).update(cx, |store, cx| store.toggle_unfolded(&id, cx))
+                }
             }),
         };
         // Only a watched project's: an unwatched one updates from its page or its menu, which

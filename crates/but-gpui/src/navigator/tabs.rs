@@ -1386,6 +1386,8 @@ impl NavigatorTabs {
         if self.moved_tab.is_some() {
             return;
         }
+        let more = key == TabKey::More;
+        (self.store).update(cx, |store, cx| store.set_more_open(more, cx));
         // A worktree's tab not out yet goes by its project's.
         let index = |key: &TabKey, order: &[TabKey]| {
             let at = |key: &TabKey| order.iter().position(|tab| tab == key);
@@ -1458,6 +1460,7 @@ impl NavigatorTabs {
     /// the navigator, which isn't drawn here, shut what was kept open for it and scroll to what's
     /// current if that waited for it.
     fn hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        (self.store).update(cx, |store, cx| store.set_more_open(false, cx));
         self.shut_kept_open(cx);
         if std::mem::take(&mut self.reveal_later) {
             self.scroll_to_current(cx);

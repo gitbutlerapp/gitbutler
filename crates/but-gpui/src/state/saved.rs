@@ -175,6 +175,8 @@ impl Store {
 
     pub fn set_prefs(&mut self, update: impl FnOnce(&mut Prefs), cx: &mut Context<Self>) {
         update(&mut self.prefs);
+        // They say whether the drawer is open, and so the projects unfolded in it.
+        self.watch_open(cx);
         self.save_soon(cx);
         cx.notify();
     }

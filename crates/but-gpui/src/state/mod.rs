@@ -378,6 +378,8 @@ pub struct ProjectEntry {
     pub project: Project,
     pub id: ProjectId,
     pub expanded: bool,
+    /// The user has it open, watched or not: see [`Store::watch_open`].
+    open: bool,
     /// Shared, so the navigator can still draw a row this no longer has while it closes up.
     pub workspace: Option<Rc<Workspace>>,
     pub error: Option<SharedString>,
@@ -399,6 +401,11 @@ pub struct ProjectEntry {
 impl ProjectEntry {
     pub fn is_loading(&self) -> bool {
         self.loading && self.workspace.is_none()
+    }
+
+    /// Whether it's kept current: it's watched, or open.
+    fn wants_watcher(&self) -> bool {
+        self.expanded || self.open
     }
 
     /// Keep why it couldn't be read, `err` or its folder being gone, and what to choose when
@@ -630,6 +637,12 @@ pub struct Store {
     /// The windows any of which shows.
     shown_windows: HashSet<WindowId>,
     unseen: HashMap<ProjectId, Reload>,
+    /// The projects unfolded in the navigator's drawer, each in a card of its own there.
+    pub unfolded: HashSet<ProjectId>,
+    /// The drawer's card is down from its tab, with the navigator across the top.
+    more_open: bool,
+    /// Reads what was just opened, a moment after: see [`Store::watch_open`].
+    watch_soon: Task<()>,
     /// Minute forge polls skipped while hidden since the forge was last asked: see
     /// [`Store::poll_forge`].
     forge_skipped: u32,
@@ -763,6 +776,9 @@ impl Store {
             hidden: false,
             shown_windows: HashSet::new(),
             unseen: HashMap::new(),
+            unfolded: HashSet::new(),
+            more_open: false,
+            watch_soon: Task::ready(()),
             forge_skipped: 0,
             forge_checking: None,
             forge_synced: HashMap::new(),
@@ -1040,7 +1056,7 @@ impl Store {
         }
     }
 
-    /// The projects open in the navigator.
+    /// The projects watched.
     pub(crate) fn expanded_ids(&self) -> Vec<ProjectId> {
         (self.projects.iter())
             .filter(|entry| entry.expanded)
@@ -1207,26 +1223,6 @@ impl Store {
         {
             self.mark_read(selection.project(), [id], true, cx);
         }
-        // An unwatched project's page reads it once, unwatched, so it can say whether the
-        // target moved on and update it.
-        if let Some(Selection::Project(project)) = &selection
-            && self.project(project).is_some_and(|entry| !entry.expanded)
-        {
-            // A moment later, so arrowing past unwatched projects doesn't read each one.
-            let project = project.clone();
-            cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(150))
-                    .await;
-                this.update(cx, |store, cx| {
-                    if store.selection == Some(Selection::Project(project.clone())) {
-                        store.load(&project, Reload::full(), cx)
-                    }
-                })
-                .ok();
-            })
-            .detach();
-        }
         if let Some(left) = &self.selection
             && selection
                 .as_ref()
@@ -1249,7 +1245,8 @@ impl Store {
             self.history.left(left);
         }
         self.selection = selection;
-        self.update_status_checkouts(cx);
+        self.update_status_checkouts();
+        self.watch_open(cx);
         self.number_tiles();
         self.show_terminals(cx);
         self.save_soon(cx);
