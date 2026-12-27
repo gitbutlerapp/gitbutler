@@ -98,13 +98,16 @@ fn a_project_whose_database_cannot_be_read_is_still_watched() -> anyhow::Result<
     isolated(async {
         let tmp = tempfile::tempdir()?;
         invoke_bash_at_dir(
-            "git init main && cd main && git commit --allow-empty -m init",
+            "git init main && cd main && git commit --allow-empty -m init && git worktree add ../linked",
             tmp.path(),
         );
         let main = tmp.path().join("main");
-        let data_dir = Context::open(&main)?.project_data_dir();
-        let db = but_db::DbHandle::db_file_path(&data_dir);
-        std::fs::create_dir_all(&data_dir)?;
+        let ctx = Context::open(&main)?;
+        ctx.set_worktree_archived("linked".into(), false)?;
+        let db = but_db::DbHandle::db_file_path(ctx.project_data_dir());
+        drop(ctx);
+        let readable = tmp.path().join("readable");
+        std::fs::rename(&db, &readable)?;
         std::fs::write(&db, "not a database")?;
 
         let mut watched = watch(&main, &tmp.path().join("config"))?;
@@ -115,16 +118,12 @@ fn a_project_whose_database_cannot_be_read_is_still_watched() -> anyhow::Result<
             .await?;
         watched.settle().await?;
 
-        std::fs::remove_file(&db)?;
-        watched.ctx()?.worktrees_with_state()?;
-        invoke_bash_at_dir("git worktree add --detach ../linked", &main);
-        watched.settle().await?;
-        invoke_bash_at_dir(
-            "git commit --allow-empty -m detached",
-            &tmp.path().join("linked"),
-        );
+        // Once the database can be read, the linked worktree is watched with nothing else changing.
+        std::fs::rename(&readable, &db)?;
         watched
-            .expect(|change| matches!(change, Change::WorkspaceActivity { .. }))
+            .expect(|change| {
+                matches!(change, Change::LinkedWorktreeChanges { worktree, .. } if worktree == "linked")
+            })
             .await
     })
 }
