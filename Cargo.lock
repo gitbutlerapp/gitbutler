@@ -5238,6 +5238,7 @@ dependencies = [
  "but-graph",
  "but-hunk-assignment",
  "but-hunk-dependency",
+ "but-project-handle",
  "but-settings",
  "but-testsupport",
  "gitbutler-operating-modes",
