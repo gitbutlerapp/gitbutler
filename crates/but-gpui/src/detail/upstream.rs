@@ -1482,12 +1482,20 @@ impl Detail {
 
     /// Coming back to the project's page, which shows what was picked on it last: a read cut
     /// short as it was left isn't still going.
-    pub(super) fn resume_project_page(&mut self, project: &ProjectId) {
+    pub(super) fn resume_project_page(&mut self, project: &ProjectId, cx: &Context<Self>) {
         let Some(upstream) = self.upstream.get_mut(project) else {
             return;
         };
         upstream.paging.set(Paging::Idle);
         upstream.pending = None;
+        // An Update since then may have brought in what the list has as new. Reading the list
+        // again can take a while, as it waits for a worktree being deleted.
+        let target = (self.store.read(cx).workspace(project)).and_then(|ws| ws.target.as_ref());
+        if target.is_some_and(|target| target.behind == 0) {
+            for commit in &mut upstream.commits {
+                commit.incoming = false;
+            }
+        }
     }
 
     /// Back to what the page opens on, as when it's picked again.
