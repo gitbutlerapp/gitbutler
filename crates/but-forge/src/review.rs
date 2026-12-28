@@ -1780,6 +1780,37 @@ pub async fn merge_review(
     }
 }
 
+/// Merge a whole stack of reviews at once, `review_numbers` ordered bottom-to-top. Only GitHub
+/// can, where it has them as a native stack; it refuses rather than merging anything else.
+pub async fn merge_review_stack(
+    preferred_forge_user: &Option<crate::ForgeUser>,
+    forge_repo_info: &crate::forge::ForgeRepoInfo,
+    review_numbers: &[i64],
+    merge_method: Option<ReviewMergeMethod>,
+    storage: &but_forge_storage::Controller,
+) -> Result<()> {
+    let crate::forge::ForgeRepoInfo {
+        forge, owner, repo, ..
+    } = forge_repo_info;
+    if *forge != ForgeName::GitHub {
+        return Err(Error::msg(format!(
+            "Merging a stack of reviews for forge {forge:?} is not implemented yet.",
+        )));
+    }
+    let top = *review_numbers.last().context("No reviews to merge")?;
+    let preferred_forge_user = resolve_account(preferred_forge_user, forge_repo_info, storage)?;
+    let preferred_account = preferred_forge_user.as_ref().and_then(|user| user.github());
+    let params = but_github::MergePullRequestParams {
+        owner,
+        repo,
+        pr_number: top,
+        commit_message: None,
+        commit_title: None,
+        merge_method: merge_method.as_ref().map(Into::into),
+    };
+    but_github::stacks::merge(preferred_account, params, review_numbers, storage).await
+}
+
 /// Set a review to automatically merge when all prerequisites are met. GitHub merges it by
 /// `merge_method`, or with `None` the way its merge box offers the user first. GitLab merges
 /// as the project is set up to.

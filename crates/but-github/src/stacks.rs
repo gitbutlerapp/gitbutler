@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use crate::client::{GitHubClient, response_error};
+use crate::client::{GitHubClient, MergePullRequestParams, response_error};
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct Stack {
@@ -141,7 +141,61 @@ pub async fn create(
         .context("Failed to create GitHub native stack")
 }
 
+/// Merge the native stack up to the pull request in `params`, which GitHub merges together with
+/// every open one below it. `pull_requests` are the ones expected to merge, ordered
+/// bottom-to-top and ending with that one.
+///
+/// Refuses unless GitHub has exactly these as a stack: it would merge a pull request outside of
+/// one into the branch below it instead, and one in another stack along with others.
+pub async fn merge(
+    preferred_account: Option<&crate::GithubAccountIdentifier>,
+    params: MergePullRequestParams<'_>,
+    pull_requests: &[i64],
+    storage: &but_forge_storage::Controller,
+) -> Result<()> {
+    GitHubClient::from_storage(storage, preferred_account)?
+        .merge_stack(&params, pull_requests)
+        .await
+}
+
+/// Whether merging `top` merges exactly `expected`, ordered bottom-to-top, by what GitHub has
+/// as its `stacks`. The ones already closed or merged stay members, and don't merge again.
+fn merges_exactly(stacks: &[Stack], top: i64, expected: &[i64]) -> bool {
+    stacks.iter().any(|stack| {
+        let members = &stack.pull_requests;
+        (members.iter().position(|review| review.number == top)).is_some_and(|at| {
+            (members.iter().take(at + 1))
+                .filter(|review| !review.is_closed())
+                .map(|review| review.number)
+                .eq(expected.iter().copied())
+        })
+    })
+}
+
 impl GitHubClient {
+    pub(crate) async fn merge_stack(
+        &self,
+        params: &MergePullRequestParams<'_>,
+        pull_requests: &[i64],
+    ) -> Result<()> {
+        let stacks = self
+            .stacks_for_pull_request(params.owner, params.repo, params.pr_number)
+            .await?;
+        let Some(stacks) = stacks else {
+            bail!(
+                "This repository doesn't have GitHub's stacked pull requests, so merge them one \
+                 at a time from the bottom"
+            );
+        };
+        if !merges_exactly(&stacks, params.pr_number, pull_requests) {
+            bail!(
+                "GitHub doesn't have these pull requests as one stack, so nothing was merged. \
+                 Push the stack to update it there"
+            );
+        }
+        self.merge_pull_request(params).await
+    }
+
     async fn existing_stacks(
         &self,
         owner: &str,
@@ -371,6 +425,29 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn a_stack_merges_only_as_github_has_it() {
+        let stacks = [stack(7, &[1, 2, 3])];
+        assert!(merges_exactly(&stacks, 3, &[1, 2, 3]));
+        assert!(
+            merges_exactly(&stacks, 2, &[1, 2]),
+            "the ones above it stay open"
+        );
+        assert!(
+            !merges_exactly(&stacks, 3, &[2, 3]),
+            "it would merge one that wasn't asked about"
+        );
+        assert!(!merges_exactly(&stacks, 3, &[2, 1, 3]), "another order");
+        assert!(!merges_exactly(&[], 3, &[1, 2, 3]), "not a stack there");
+
+        let mut landed = stack(7, &[1, 2, 3]);
+        landed.pull_requests[0].state = Some("closed".into());
+        assert!(
+            merges_exactly(&[landed], 3, &[2, 3]),
+            "one merged before stays a member"
+        );
     }
 
     #[test]

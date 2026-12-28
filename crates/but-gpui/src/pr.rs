@@ -9,7 +9,7 @@ use gpui::{
 use crate::app::AppView;
 use crate::backend::ai;
 use crate::backend::reviews::{self, MergeMethod, MergeOutcome, MergeStatus};
-use crate::backend::{self, Forge, FullName, Review, ReviewState, short_ref};
+use crate::backend::{self, Branch, Forge, FullName, Review, ReviewState, short_ref};
 use crate::overlays::branch_went;
 use crate::state::{Overlay, ProjectId, Selection, Store, StoreEvent, snack};
 use crate::theme::Theme;
@@ -23,6 +23,7 @@ actions!(
     [
         CreatePullRequest,
         MergePullRequest,
+        MergeStack,
         EnableAutoMerge,
         DisableAutoMerge,
         ConvertToDraft,
@@ -405,6 +406,12 @@ impl AppView {
     /// branch, or the selected commit's branch: what the navigator's menu offers for it.
     pub fn pr_actions(&self, el: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         let store = self.store.read(cx);
+        if let Some(Selection::Stack(project, bottom)) = &store.selection {
+            return el.when(
+                stack_merge(store, project, bottom.as_ref()).is_some(),
+                |el| el.on_action(cx.listener(Self::merge_stack)),
+            );
+        }
         let Some((selection, branch)) = (store.selection.as_ref())
             .filter(|s| on_forge(store, s))
             .and_then(|s| Some((s, store.branch_for(s)?)))
@@ -512,7 +519,7 @@ impl AppView {
                 &project,
                 "Merge pull request",
                 Overlay {
-                    merges: Some(number),
+                    merges: vec![number],
                     ..Overlay::default()
                 },
                 reviews::Merge { number, method },
@@ -550,6 +557,68 @@ impl AppView {
                 cx,
             )
         });
+    }
+
+    /// Merge every pull request of the selected stack at once, the way its project last picked,
+    /// after asking: it takes several, and can't be undone.
+    fn merge_stack(&mut self, _: &MergeStack, window: &mut Window, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        let Some(at @ Selection::Stack(project, bottom)) = &store.selection else {
+            return;
+        };
+        let (at, project, bottom) = (at.clone(), project.clone(), bottom.clone());
+        let Some(merge) = stack_merge(store, &project, bottom.as_ref()) else {
+            return;
+        };
+        if let Some(why) = push_first(store, &project, &merge.top) {
+            return snack(&self.store, why, cx);
+        }
+        let count = merge.reviews.len();
+        let mut detail: Vec<String> = (merge.reviews.iter())
+            .map(|(number, title)| format!("#{number} {title}"))
+            .collect();
+        detail.push("They merge on GitHub from the bottom up. This can't be undone.".to_owned());
+        self.confirm_then(
+            Some(at),
+            format!("Merge {count} pull requests into {}?", merge.target),
+            &detail.join("\n"),
+            "Merge stack",
+            window,
+            cx,
+            move |this, cx| {
+                // Only what was asked about: an agent may have changed the stack meanwhile.
+                let store = this.store.read(cx);
+                if stack_merge(store, &project, bottom.as_ref()).as_ref() != Some(&merge)
+                    || push_first(store, &project, &merge.top).is_some()
+                {
+                    return snack(&this.store, "The stack changed, so it wasn't merged", cx);
+                }
+                let method = merge_method(store, &project).unwrap_or(MergeMethod::Merge);
+                let numbers: Vec<u64> = merge.reviews.iter().map(|(number, _)| *number).collect();
+                this.store.update(cx, |store, cx| {
+                    store.apply(
+                        &project,
+                        "Merge stack",
+                        Overlay {
+                            merges: numbers.clone(),
+                            ..Overlay::default()
+                        },
+                        reviews::MergeStack { numbers, method },
+                        |store, merged, cx| {
+                            let said = match merged {
+                                true => "Merged the stack, Update brings it into your workspace",
+                                false => {
+                                    "The stack is in the merge queue, it merges when the queue \
+                                     gets to it"
+                                }
+                            };
+                            store.snack(said, cx)
+                        },
+                        cx,
+                    )
+                });
+            },
+        );
     }
 
     pub fn enable_auto_merge(
@@ -635,6 +704,61 @@ impl AppView {
             )
         });
     }
+}
+
+/// What merging a whole stack on the forge merges.
+#[derive(Debug, Clone, PartialEq)]
+struct StackMerge {
+    top: FullName,
+    /// Each pull request's number and title, from the bottom up.
+    reviews: Vec<(u64, String)>,
+    /// The branch they merge into, without its remote.
+    target: String,
+}
+
+/// What merging the stack ending in branch `bottom` merges, if it can as far as the app knows:
+/// on GitHub, the only forge that merges a stack at once.
+fn stack_merge(
+    store: &Store,
+    project: &ProjectId,
+    bottom: Option<&FullName>,
+) -> Option<StackMerge> {
+    let workspace = (store.workspace(project)).filter(|ws| ws.forge == Some(Forge::GitHub))?;
+    let target = workspace.target.as_ref()?.branch.as_str();
+    let branches = &workspace.lane(bottom)?.branches;
+    Some(StackMerge {
+        top: branches.first()?.ref_name.clone()?,
+        reviews: stack_reviews(branches, target, |review| {
+            store.review_state(project, review)
+        })?,
+        target: target.to_owned(),
+    })
+}
+
+/// The pull requests of a stack's `branches`, top first, that merge together into `target`,
+/// from the bottom up: every branch has one that's open, but for those merged already, and
+/// there's more than one left. One without, or with a draft, would be left out or refused.
+fn stack_reviews(
+    branches: &[Branch],
+    target: &str,
+    state: impl Fn(&Review) -> ReviewState,
+) -> Option<Vec<(u64, String)>> {
+    let mut open = Vec::new();
+    for branch in branches.iter().rev() {
+        let review = branch.review.as_ref()?;
+        match state(review) {
+            ReviewState::Merged => {}
+            // Without a title it's not read from the forge yet, so its state is a guess.
+            ReviewState::Open if !review.title.is_empty() => open.push(review),
+            ReviewState::Open | ReviewState::Draft | ReviewState::Closed => return None,
+        }
+    }
+    let into_target = open.first()?.target_branch == target;
+    (into_target && open.len() > 1).then(|| {
+        (open.into_iter())
+            .map(|review| (review.number, review.title.clone()))
+            .collect()
+    })
 }
 
 /// Turn auto-merge of pull request `number` of `project` on or off, merging the way the project
@@ -835,7 +959,60 @@ pub fn create_offer(store: &Store, selection: &Selection) -> Option<Result<(), &
 
 #[cfg(test)]
 mod tests {
-    use super::{MergeStatus, Mergeability, Offer};
+    use super::{MergeStatus, Mergeability, Offer, stack_reviews};
+    use crate::backend::model::build;
+    use crate::backend::{Branch, Review, ReviewState};
+
+    #[test]
+    fn a_stack_merges_when_all_that_is_left_of_it_is_open() {
+        use ReviewState::{Closed, Draft, Merged, Open};
+        let branch = |number: u64, state, into: &str| Branch {
+            review: Some(Review {
+                number,
+                state,
+                title: format!("PR {number}"),
+                target_branch: into.into(),
+                ..Review::default()
+            }),
+            ..build::branch("", &[])
+        };
+        let merges = |branches: &[Branch]| -> Option<Vec<u64>> {
+            let reviews = stack_reviews(branches, "main", |review| review.state)?;
+            Some(reviews.into_iter().map(|(number, _)| number).collect())
+        };
+        assert_eq!(
+            merges(&[branch(2, Open, "one"), branch(1, Open, "main")]),
+            Some(vec![1, 2]),
+            "from the bottom up"
+        );
+        assert_eq!(
+            merges(&[
+                branch(3, Open, "two"),
+                branch(2, Open, "main"),
+                branch(1, Merged, "main")
+            ]),
+            Some(vec![2, 3]),
+            "one merged already doesn't merge again"
+        );
+        for state in [Draft, Closed] {
+            assert_eq!(
+                merges(&[branch(2, Open, "one"), branch(1, state, "main")]),
+                None,
+                "{state:?}"
+            );
+        }
+        assert_eq!(
+            merges(&[build::branch("", &[]), branch(1, Open, "main")]),
+            None,
+            "a branch without a pull request would be left out"
+        );
+        assert_eq!(
+            merges(&[branch(2, Open, "one"), branch(1, Open, "release")]),
+            None,
+            "it merges into another branch than the target"
+        );
+        assert_eq!(merges(&[branch(1, Open, "main")]), None, "only one");
+    }
 
     #[test]
     fn offers_one_thing_as_github_does() {

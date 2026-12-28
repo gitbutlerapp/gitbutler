@@ -2818,6 +2818,51 @@ mod tests {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_stack_merges_through_its_top_pull_request_only_when_github_has_it() {
+        let params = MergePullRequestParams {
+            owner: "o",
+            repo: "r",
+            pr_number: 7,
+            commit_title: None,
+            commit_message: None,
+            merge_method: Some(MergeMethod::Merge),
+        };
+        let members = r#"[{"number":1,"pull_requests":[{"number":6,"state":"open"},{"number":7,"state":"open"}]}]"#;
+        let merge = [
+            (
+                "PUT /repos/o/r/pulls/7/merge ",
+                "403 Forbidden",
+                r#"{"message":"Use the asynchronous merge endpoint instead."}"#,
+            ),
+            (
+                "PUT /repos/o/r/pulls/7/merge-async ",
+                "202 Accepted",
+                r#"{"status":"merged","details":{"message":"Merged","uuid":"m-1"}}"#,
+            ),
+        ];
+        for (status, stacks, merges) in [
+            ("200 OK", members, true),
+            ("200 OK", "[]", false),
+            ("404 Not Found", "{}", false),
+        ] {
+            let mut responses = vec![("GET /repos/o/r/stacks?pull_request=7 ", status, stacks)];
+            responses.extend(merge.iter().copied().filter(|_| merges));
+            let (base_url, server) = serve(responses);
+            let client = GitHubClient {
+                client: reqwest::Client::new(),
+                base_url,
+            };
+            let merged = client.merge_stack(&params, &[6, 7]).await;
+            server.join().unwrap();
+            assert_eq!(
+                merged.is_ok(),
+                merges,
+                "outside a stack, GitHub would merge it into the branch below: {merged:?}"
+            );
+        }
+    }
+
     #[test]
     fn graphql_refusal_reports_githubs_message_not_a_decoding_failure() {
         // How GitHub refuses a mutation: the field it would have returned is
