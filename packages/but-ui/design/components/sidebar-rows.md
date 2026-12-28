@@ -86,6 +86,14 @@ count's colour.
 - **Open rows leave counts to the rows under them.** An open branch drops ⟜ and
   conflicts; an open machine or repository card header drops its age.
 
+## Names too long for the row
+
+A name that doesn't fit fades out at its end instead of taking an ellipsis. Rest
+the pointer on the row and the name runs to its end and back, holding at each so
+both can be read; an end with text hidden past it is faded. It snaps back once
+the pointer leaves, and stays put when the system asks for less motion. The
+counts and the step never move.
+
 ## Glyph colours
 
 A commit's glyph and the heading over upstream commits take the commit tokens,
