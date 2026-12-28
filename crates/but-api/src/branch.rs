@@ -989,14 +989,12 @@ pub fn branch_create_with_perm(
         }
     };
 
-    // The snapshot lists `new_ref` so that undo deletes it again: left behind, it would join
-    // a stack on the next change.
     let workspace = but_transaction::with_transaction_with_perm(
         ctx,
         perm,
         SnapshotDetails::new(OperationKind::CreateBranch)
             .with_trailers([Trailer::Name(new_ref.to_string())]),
-        &[new_ref.as_ref()],
+        &[],
         DryRun::No,
         |mut tx| tx.create_reference(new_ref.as_ref(), anchor, order),
     )?;
@@ -1040,15 +1038,12 @@ pub fn branch_name_segment_with_perm(
         None => unique_canned_refname(&*ctx.repo.get()?)?,
     };
 
-    // The snapshot lists `new_ref` so that undo deletes it again. Not when a linked worktree
-    // gets it checked out: undo can't restore that worktree, and won't delete a ref it has.
-    let undone_ref = matches!(checkout, but_graph::WorktreeKind::Main).then_some(new_ref.as_ref());
     let workspace = but_transaction::with_transaction_with_perm(
         ctx,
         perm,
         SnapshotDetails::new(OperationKind::CreateBranch)
             .with_trailers([Trailer::Name(new_ref.to_string())]),
-        undone_ref.as_slice(),
+        &[],
         DryRun::No,
         |mut tx| tx.name_segment(&checkout, commit_id, new_ref.as_ref()),
     )?;
@@ -1085,7 +1080,6 @@ pub fn branch_remove_with_perm(
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<BranchRemoveResult> {
     but_workspace::worktrees::prune_gone(&*ctx.repo.get()?, ref_name.as_ref())?;
-    let recreated_on_undo = [ref_name.as_ref()];
     let workspace = but_transaction::with_transaction_options(
         ctx,
         perm,
@@ -1094,7 +1088,6 @@ pub fn branch_remove_with_perm(
                 SnapshotDetails::new(OperationKind::DeleteBranch)
                     .with_trailers([Trailer::Name(ref_name.to_string())]),
             ),
-            snapshot_refs: &recreated_on_undo,
             extra_mutable_refs: vec![ref_name.clone()],
             ..Default::default()
         },
@@ -1168,29 +1161,6 @@ pub fn branch_rename_with_perm(
         return Ok(BranchRenameResult { workspace, new_ref });
     }
 
-    // The snapshot lists `new_ref` so that undo deletes it again, and `ref_name` so that undo
-    // brings it back even when no applied stack holds it, as with the target branch. Not when a
-    // linked worktree has the branch checked out: it follows the rename, and undo won't delete a
-    // ref it has. Nor when one name is the other's directory, as `foo` and `foo/bar`: undo
-    // recreates the old name before it deletes the new one, which git can't hold at once, and
-    // would lose both.
-    let nested = |inner: &gix::refs::FullName, outer: &gix::refs::FullName| {
-        let inner = inner.as_bstr();
-        inner.starts_with(outer.as_bstr()) && inner.get(outer.as_bstr().len()) == Some(&b'/')
-    };
-    let in_linked_worktree = {
-        let repo = ctx.repo.get()?;
-        let worktrees = but_core::branch::SafeDelete::new(&repo)?;
-        repo.try_find_reference(ref_name.as_ref())?
-            .and_then(|reference| worktrees.worktree_dirs_with_ref(&reference))
-            .is_some_and(|dirs| dirs.iter().any(|dir| Some(dir.as_path()) != repo.workdir()))
-    };
-    let names = [ref_name.as_ref(), new_ref.as_ref()];
-    let listed: &[&gix::refs::FullNameRef] =
-        match !in_linked_worktree && !nested(&new_ref, &ref_name) && !nested(&ref_name, &new_ref) {
-            true => &names,
-            false => &[],
-        };
     ctx.repo
         .get()?
         .find_reference(ref_name.as_ref())
@@ -1216,7 +1186,6 @@ pub fn branch_rename_with_perm(
                     Trailer::Name(new_ref.to_string()),
                 ]),
             ),
-            snapshot_refs: listed,
             extra_mutable_refs: vec![ref_name.clone()],
             ..Default::default()
         },

@@ -20,7 +20,7 @@ use but_transaction::{IntermediateCommitCreateResult, Transaction};
 use but_workspace::{RefInfo, branch::create_reference::Anchor, commit::ChangeSource};
 use gitbutler_oplog::entry::{OperationKind, SnapshotDetails};
 use gitbutler_repo::hooks::{ErrorData, HookResult, MessageData, MessageHookResult};
-use gix::refs::{FullName, FullNameRef};
+use gix::refs::FullName;
 use nonempty::NonEmpty;
 use serde::Serialize;
 
@@ -43,7 +43,7 @@ use crate::{
         change_source::{ChangeSourceId, ChangeSourceRepo, InvokedFrom, UncommittedSelection},
         diff_specs::DiffSpecBuilder,
         merged_upstream::MergedUpstream,
-        name_new_branch, rejection,
+        rejection,
         targeting::Side,
         worktrees::{worktree_branch, worktree_tip_target},
     },
@@ -426,7 +426,7 @@ fn unresolved_change_error(change: &CliIdArg, repo: &gix::Repository, id_map: &I
 pub fn run(
     ctx: &mut Context,
     perm: &mut RepoExclusive,
-    mut commit_op: CommitOperation,
+    commit_op: CommitOperation,
     commit_selection: CommitSelection,
     reword_op: CommitMessageSource,
     run_hooks: bool,
@@ -497,32 +497,13 @@ pub fn run(
         }
     }
 
-    // Before the new branch is named: a made-up name goes with the rollback, so a hint can't
-    // suggest it.
     let rejection_target = commit_op.rejection_target();
-    let new_branch = commit_op.name_new_branch(&*ctx.repo.get()?)?;
     if commit_op.switch() {
         refuse_switch_with_detached_head(&*ctx.repo.get()?)?;
     }
 
     let changed_path_count = changes.len();
     let snapshot_details = SnapshotDetails::new(OperationKind::CreateCommit);
-    // Undo can't detach a linked worktree again, but naming the branch it now has checked out
-    // makes undo refuse instead of reporting a restore that left the commit in place.
-    let worktree_branch = match &commit_op {
-        CommitOperation::CommitAt(CommitAtOperation {
-            target:
-                CommitRelativeToTarget::DetachedWorktree {
-                    new_branch_name, ..
-                },
-        }) => Some(new_branch_name.clone()),
-        _ => None,
-    };
-    // Named so undo deletes the new branch again.
-    let snapshot_refs: Vec<&FullNameRef> = (new_branch.iter())
-        .chain(worktree_branch.iter())
-        .map(AsRef::as_ref)
-        .collect();
     // The transaction borrows `ctx`, so the commit-msg hook gets a context of its own.
     let hooks_ctx = run_hooks.then(|| ctx.to_sync().into_thread_local());
 
@@ -530,7 +511,7 @@ pub fn run(
         ctx,
         perm,
         snapshot_details,
-        &snapshot_refs,
+        &[],
         DryRun::No,
         |tx| {
             commit_with_transaction(
@@ -990,13 +971,6 @@ pub enum CommitOperation {
 }
 
 impl CommitOperation {
-    /// Name the branch it makes, if it makes one, as [`name_new_branch`] does in `repo`.
-    pub fn name_new_branch(&mut self, repo: &gix::Repository) -> anyhow::Result<Option<FullName>> {
-        self.new_branch_name()
-            .map(|name| name_new_branch(name, repo))
-            .transpose()
-    }
-
     /// The name of the branch it makes, if it makes one, which is `None` until it's named.
     pub fn new_branch_name(&mut self) -> Option<&mut Option<FullName>> {
         match self {

@@ -300,6 +300,68 @@ fn head_checkout(checkouts: &[PaddedCheckout<'_>]) -> Result<Option<HeadCheckout
 }
 
 impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
+    /// The local branches that materializing creates or deletes, which a snapshot taken before
+    /// lists so that undo deletes each again or brings it back. Left out are:
+    ///
+    /// - GitButler's own branches, under `refs/heads/gitbutler/`, which snapshots handle
+    ///   separately.
+    /// - A branch that a linked worktree ends on, if this creates it and the worktree's commit
+    ///   stays the same, and the branch that worktree was on before: it only got a new name for
+    ///   what it has checked out. Undo can't restore that worktree, and would refuse with them
+    ///   listed. Had its commit changed, the branch is listed, so undo refuses rather than claims
+    ///   a restore.
+    /// - A created and a deleted branch where one name is the other's directory, as `foo` and
+    ///   `foo/bar`. Undo recreates before it deletes, and would lose both.
+    pub fn branches_to_restore(&self) -> Result<Vec<gix::refs::FullName>> {
+        let is_users_branch = |name: &gix::refs::FullName| {
+            name.category() == Some(Category::LocalBranch)
+                && !name.as_bstr().starts_with(b"refs/heads/gitbutler/")
+        };
+        let mut created = Vec::new();
+        let mut deleted = Vec::new();
+        for edit in self
+            .ref_edits
+            .iter()
+            .filter(|edit| is_users_branch(&edit.name))
+        {
+            match &edit.change {
+                Change::Update {
+                    expected: PreviousValue::MustNotExist,
+                    ..
+                } => created.push(edit.name.clone()),
+                Change::Delete { .. } => deleted.push(edit.name.clone()),
+                Change::Update { .. } => {}
+            }
+        }
+        let specs = linked_checkout_specs(&self.padded_checkouts()?)?;
+        let renamed_in_place: Vec<_> = specs
+            .iter()
+            .filter(|spec| spec.target == spec.initial_head)
+            .filter(|spec| {
+                spec.ref_name
+                    .as_ref()
+                    .is_some_and(|name| created.contains(name))
+            })
+            .flat_map(|spec| spec.ref_name.iter().chain(&spec.initial_ref_name))
+            .collect();
+        let nests_with_any = |name: &gix::refs::FullName, others: &[gix::refs::FullName]| {
+            others
+                .iter()
+                .any(|other| names_nest(name.as_ref(), other.as_ref()))
+        };
+        Ok(created
+            .iter()
+            .filter(|name| !nests_with_any(name, &deleted))
+            .chain(
+                deleted
+                    .iter()
+                    .filter(|name| !nests_with_any(name, &created)),
+            )
+            .filter(|name| !renamed_in_place.contains(name))
+            .cloned()
+            .collect())
+    }
+
     /// Materializes a history rewrite, and records how its branches stack in the metadata.
     ///
     /// The editor's own checkout and the visible linked worktrees move off a branch the rewrite

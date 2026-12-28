@@ -8,7 +8,6 @@ use but_core::sync::RepoExclusive;
 use but_oplog::legacy::SnapshotDetails;
 use but_transaction::{Transaction, TransactionOutcome};
 use gix::notify::Changes;
-use gix::refs::FullNameRef;
 
 use super::{Checkout, FullName, SnapshotId, history, open, worktrees};
 
@@ -151,23 +150,14 @@ impl Run {
         self.watched(|ctx| work(ctx, guard.write_permission()))
     }
 
-    /// Run `work` as one transaction under [`Self::locked`], recorded for undo with `details`
-    /// and `snapshot_refs`.
+    /// Run `work` as one transaction under [`Self::locked`], recorded for undo with `details`.
     pub(super) fn transaction<T: TransactionOutcome>(
         &mut self,
         details: SnapshotDetails,
-        snapshot_refs: &[&FullNameRef],
         work: impl FnOnce(Transaction<'_, '_>) -> Result<T>,
     ) -> Result<T::Outcome> {
         self.locked(|ctx, perm| {
-            but_transaction::with_transaction_with_perm(
-                ctx,
-                perm,
-                details,
-                snapshot_refs,
-                DryRun::No,
-                work,
-            )
+            but_transaction::with_transaction_with_perm(ctx, perm, details, &[], DryRun::No, work)
         })
     }
 

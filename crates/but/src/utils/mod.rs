@@ -3,7 +3,6 @@ use std::io::Write;
 mod output_channel;
 use but_api::json::{ChangeIdString, HexHash};
 use but_ctx::Context;
-use gix::refs::FullName;
 pub(crate) use output_channel::PromptLine;
 pub use output_channel::{
     CliOutput, CliOutputHuman, Confirm, ConfirmDefault, ConfirmOrEmpty, InputOutputChannel,
@@ -155,21 +154,6 @@ pub fn in_single_branch_mode_with_perm(
         but_graph::workspace::WorkspaceKind::Managed { .. }
         | but_graph::workspace::WorkspaceKind::ManagedMissingWorkspaceCommit { .. } => false,
     })
-}
-
-/// The name of the branch an operation makes: `name`, or a made-up one from `repo` it's filled in
-/// with when none was given. It's picked before the operation's transaction, so its snapshot can
-/// name it for undo to delete.
-pub(crate) fn name_new_branch(
-    name: &mut Option<FullName>,
-    repo: &gix::Repository,
-) -> anyhow::Result<FullName> {
-    let named = match name.take() {
-        Some(named) => named,
-        None => but_core::branch::unique_canned_refname(repo)?,
-    };
-    *name = Some(named.clone());
-    Ok(named)
 }
 
 #[cfg(test)]

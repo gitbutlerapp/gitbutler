@@ -415,7 +415,7 @@ fn create_reference_and_checkout_are_undoable_together() {
 }
 
 #[test]
-fn undo_deletes_a_reference_the_snapshot_names() {
+fn undo_deletes_a_reference_the_transaction_created() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
     env.setup_metadata(&["branch"]);
 
@@ -430,7 +430,7 @@ fn undo_deletes_a_reference_the_snapshot_names() {
         &mut ctx,
         guard.write_permission(),
         SnapshotDetails::new(OperationKind::CreateBranch),
-        &[new_branch.as_ref()],
+        &[],
         DryRun::No,
         |mut tx| {
             tx.create_reference(new_branch.as_ref(), None, None)?;

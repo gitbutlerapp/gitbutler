@@ -1100,11 +1100,6 @@ fn commit_locked(
         Some(name) => ctx.worktree_head(name)?.and_then(|head| head.ref_name),
         None => None,
     };
-    // Named so undo deletes it again.
-    let new_branch = new_at.as_ref().map(|_| branch.as_ref());
-    let refs: Vec<&gix::refs::FullNameRef> = (new_branch.into_iter())
-        .chain(worktree_branch.as_ref().map(|name| name.as_ref()))
-        .collect();
     let details = SnapshotDetails::new(OperationKind::CreateCommit);
     let at = (&branch, below);
     let order = match &new_at {
@@ -1115,7 +1110,10 @@ fn commit_locked(
         ctx,
         perm,
         details,
-        &refs,
+        worktree_branch
+            .as_ref()
+            .map(|name| name.as_ref())
+            .as_slice(),
         DryRun::No,
         |mut tx| {
             stack_in(&mut tx, restack.as_ref())?;
@@ -1237,14 +1235,13 @@ impl Intent for CreateBranch {
                 Some(name) => name,
                 None => but_core::branch::unique_canned_refname(&*ctx.repo.get()?)?,
             };
-            // It lists the new branch, so undo deletes it again.
             let details = SnapshotDetails::new(OperationKind::CreateBranch)
                 .with_trailers([Trailer::Name(new_ref.to_string())]);
             but_transaction::with_transaction_with_perm(
                 ctx,
                 perm,
                 details,
-                &[new_ref.as_ref()],
+                &[],
                 DryRun::No,
                 |mut tx| tx.create_reference(new_ref.as_ref(), None, None),
             )?;
@@ -1265,14 +1262,13 @@ impl Intent for CreateDependentBranch {
     fn apply(self, run: &mut Run) -> Result<FullName> {
         run.locked(|ctx, perm| {
             let new_ref = but_core::branch::unique_canned_refname(&*ctx.repo.get()?)?;
-            // It lists the new branch, so undo deletes it again.
             let details = SnapshotDetails::new(OperationKind::CreateBranch)
                 .with_trailers([Trailer::Name(new_ref.to_string())]);
             but_transaction::with_transaction_with_perm(
                 ctx,
                 perm,
                 details,
-                &[new_ref.as_ref()],
+                &[],
                 DryRun::No,
                 |mut tx| {
                     let above = Anchor::at_segment(self.below.as_ref(), position(false));
@@ -1306,14 +1302,13 @@ impl Intent for CreateBranchAtCommit {
         };
         run.locked(|ctx, perm| {
             let new_ref = but_core::branch::unique_canned_refname(&*ctx.repo.get()?)?;
-            // It lists the new branch, so undo deletes it again.
             let details = SnapshotDetails::new(OperationKind::CreateBranch)
                 .with_trailers([Trailer::Name(new_ref.to_string())]);
             but_transaction::with_transaction_with_perm(
                 ctx,
                 perm,
                 details,
-                &[new_ref.as_ref()],
+                &[],
                 DryRun::No,
                 |mut tx| tx.create_reference(new_ref.as_ref(), anchor, None),
             )?;
@@ -1481,7 +1476,6 @@ impl Intent for InsertEmptyCommit {
         let (relative_to, side) = self.at.relative_to();
         let (made, _workspace) = run.transaction(
             SnapshotDetails::new(OperationKind::InsertBlankCommit),
-            &[],
             |mut tx| {
                 let made = tx.insert_blank_commit(relative_to, side)?;
                 Ok(but_transaction::Commit(CommitId(made.id)))
@@ -1507,7 +1501,6 @@ impl Intent for CherryPick {
         let (relative_to, side) = to.relative_to();
         let (newest, workspace) = run.transaction(
             SnapshotDetails::new(OperationKind::CherryPick).with_count(commits.len()),
-            &[],
             |mut tx| {
                 let oldest_first = commits.iter().rev().map(|id| id.0);
                 let copies = tx.cherry_pick_commits(oldest_first, relative_to, side, false)?;
@@ -1615,7 +1608,7 @@ impl Intent for DeleteBranchAndCommits {
                 perm,
                 SnapshotDetails::new(OperationKind::DeleteBranch)
                     .with_trailers([Trailer::Name(branch.to_string())]),
-                &[branch.as_ref()],
+                &[],
                 DryRun::No,
                 |mut tx| {
                     if !commits.is_empty() {
@@ -1801,7 +1794,6 @@ impl Intent for MoveCommits {
         let (relative_to, side) = to.relative_to();
         let workspace = run.transaction(
             SnapshotDetails::new(OperationKind::MoveCommit).with_count(commits.len()),
-            &[],
             |mut tx| tx.move_commits(commits.iter().map(|id| id.0), relative_to, side),
         )?;
         Ok(rewritten(&workspace))
@@ -1845,8 +1837,6 @@ impl Intent for Squash {
         };
         let (made, workspace) = run.transaction(
             SnapshotDetails::new(OperationKind::SquashCommit),
-            // Named so undo brings the branch back.
-            emptied.as_ref().map(|name| name.as_ref()).as_slice(),
             |mut tx| {
                 if let Some(branch) = &emptied {
                     tx.remove_reference(branch.as_ref())?;
@@ -1879,8 +1869,6 @@ impl Intent for Uncommit {
             SnapshotDetails::new(OperationKind::UndoCommit)
                 .with_count(commits.len())
                 .with_trailers(commits.iter().map(|id| Trailer::Sha(id.0))),
-            // Named so undo brings the branch back.
-            emptied.as_ref().map(|name| name.as_ref()).as_slice(),
             |mut tx| {
                 refuse_buried_merges(tx.repo(), &commits)?;
                 tx.uncommit_commits(commits.iter().map(|id| id.0))?;
@@ -2045,7 +2033,6 @@ impl Intent for MoveFiles {
         let changes = taken_specs(&files)?;
         let workspace = run.transaction(
             SnapshotDetails::new(OperationKind::MoveCommitFile),
-            &[],
             |mut tx| {
                 gather(&mut tx, &files)?;
                 tx.move_committed_changes_between(from.0, to.0, changes)?;
@@ -2071,7 +2058,6 @@ impl Intent for DiscardFromCommit {
         let workspace = run.transaction(
             SnapshotDetails::new(OperationKind::DiscardChanges)
                 .with_trailers([Trailer::Sha(commit.0)]),
-            &[],
             |mut tx| {
                 gather(&mut tx, &files)?;
                 tx.discard_changes_from_commit(commit.0, changes)?;
@@ -2098,7 +2084,6 @@ impl Intent for SplitOff {
         let (new, workspace) = run.transaction(
             // There's no kind for a split; it makes a commit, rather than moving a file.
             SnapshotDetails::new(OperationKind::CreateCommit),
-            &[],
             |mut tx| {
                 let split_off = tx.split_commit(
                     commit.0,
@@ -2146,7 +2131,7 @@ impl Intent for MoveToNewBranch {
                 ctx,
                 perm,
                 details,
-                &[name.as_ref()],
+                &[],
                 DryRun::No,
                 |mut tx| {
                     match &beside {
@@ -2190,7 +2175,7 @@ impl Intent for Revert {
                 ctx,
                 perm,
                 SnapshotDetails::new(OperationKind::RevertCommit),
-                &[name.as_ref()],
+                &[],
                 DryRun::No,
                 |mut tx| {
                     tx.create_reference(name.as_ref(), None, None)?;
@@ -2217,7 +2202,6 @@ impl Intent for Reword {
         let Self { commit, message } = self;
         let (made, workspace) = run.transaction(
             SnapshotDetails::new(OperationKind::UpdateCommitMessage),
-            &[],
             |mut tx| {
                 let made = tx.reword_commit(commit.0, message.as_str().into())?;
                 Ok(but_transaction::Commit(CommitId(made.id)))
@@ -2243,7 +2227,6 @@ impl Intent for DiscardCommits {
             SnapshotDetails::new(OperationKind::DiscardCommit)
                 .with_count(commits.len())
                 .with_trailers(commits.iter().map(|id| Trailer::Sha(id.0))),
-            &[],
             |mut tx| {
                 refuse_buried_merges(tx.repo(), &commits)?;
                 tx.discard_commits(commits.iter().map(|id| id.0))
