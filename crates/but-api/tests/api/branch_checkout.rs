@@ -56,6 +56,56 @@ fn checkout_remote_ref_creates_local_tracking_branch() -> anyhow::Result<()> {
 }
 
 #[test]
+#[cfg(unix)]
+fn tracking_config_failure_leaves_head_on_the_checked_out_branch() -> anyhow::Result<()> {
+    use but_testsupport::{git, git_status, writable_scenario};
+
+    let (mut repo, _tmp) = writable_scenario("checkout-head-info");
+    git(&repo)
+        .args(["update-ref", "refs/remotes/origin/topic", "feature"])
+        .run();
+    // Unlink the open lock during checkout so the real config transaction fails on rename.
+    std::fs::write(
+        repo.git_dir().join("info/attributes"),
+        "feature.txt filter=unlink-lock\n",
+    )?;
+    git(&repo)
+        .args([
+            "config",
+            "filter.unlink-lock.smudge",
+            r#"sh -c 'rm "${GIT_DIR:?}/config.lock" && cat'"#,
+        ])
+        .run();
+    repo.reload()?;
+    let target = repo.rev_parse_single("feature")?.detach();
+    let mut ctx = but_ctx::Context::from_repo_for_testing(repo)?.with_memory_app_cache();
+    let branch = "refs/remotes/origin/topic".try_into()?;
+    let err = but_api::branch::branch_checkout(&mut ctx, branch)
+        .expect_err("the tracking configuration could not be published");
+    assert!(
+        err.to_string().contains("configuration file lock"),
+        "expected a config commit error, got {err:#}"
+    );
+    let repo = ctx.repo.get()?;
+    assert_eq!(
+        repo.head_name()?.expect("symbolic HEAD"),
+        "refs/heads/topic",
+        "HEAD follows the checked-out branch despite the error"
+    );
+    assert_eq!(
+        repo.head_id()?.detach(),
+        target,
+        "the new branch is at the remote tip"
+    );
+    assert_eq!(
+        git_status(&repo)?,
+        "",
+        "the index and worktree match the new HEAD"
+    );
+    Ok(())
+}
+
+#[test]
 fn refused_checkout_of_remote_ref_creates_no_local_branch() -> anyhow::Result<()> {
     let (repo, tmp) = repo_with_feature_branch()?;
     git_at_dir(tmp.path())
@@ -70,8 +120,19 @@ fn refused_checkout_of_remote_ref_creates_no_local_branch() -> anyhow::Result<()
     let mut ctx = but_ctx::Context::from_repo_for_testing(repo)?.with_memory_app_cache();
     let branch = gix::refs::FullName::try_from("refs/remotes/origin/topic")?;
 
+    let config = tmp.path().join(".git/config");
+    let before = std::fs::read(&config)?;
     but_api::branch::branch_checkout(&mut ctx, branch.clone())
         .expect_err("the checkout would overwrite uncommitted changes");
+    assert_eq!(
+        std::fs::read(&config)?,
+        before,
+        "a refused checkout must not publish the prepared tracking configuration"
+    );
+    assert!(
+        !tmp.path().join(".git/config.lock").exists(),
+        "a refused checkout releases the config lock"
+    );
     assert!(
         (ctx.repo.get()?.try_find_reference("refs/heads/topic")?).is_none(),
         "the branch is only created once its files are checked out"

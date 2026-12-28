@@ -1303,7 +1303,7 @@ pub fn branch_checkout_with_perm_only(
             )
         })?;
         // Like Git, only now, so that a refused checkout leaves no new branch behind.
-        if let Some(config) = tracking_config {
+        if is_new {
             // At `target`, as a fetch can have moved the remote's branch since.
             repo.reference(
                 reference_name.as_ref(),
@@ -1311,7 +1311,6 @@ pub fn branch_checkout_with_perm_only(
                 gix::refs::transaction::PreviousValue::MustNotExist,
                 format!("GitButler creates local tracking for {}", branch.as_bstr()),
             )?;
-            config.commit()?;
         }
         update_head_reference(
             &repo,
@@ -1322,6 +1321,12 @@ pub fn branch_checkout_with_perm_only(
             target_commit.parent_ids().count(),
         )
         .with_context(|| format!("Could not update HEAD to '{}'", reference_name.as_bstr()))?;
+
+        // If saving the upstream fails, leave HEAD matching the index and worktree rather
+        // than leaving the target's changes staged on the previous branch.
+        if let Some(config) = tracking_config {
+            but_core::git_config::commit_config(config)?;
+        }
     }
 
     ctx.reload_repo_and_invalidate_workspace(perm)?;
