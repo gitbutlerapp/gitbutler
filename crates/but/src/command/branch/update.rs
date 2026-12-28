@@ -9,14 +9,16 @@ use but_api::branch::{
 };
 use but_api::json as api_json;
 use but_core::{DryRun, ref_metadata::StackKind};
+use but_workspace::branch::integrate_branch_upstream::BranchNotApplied;
 use gix::refs::{Category, FullName, FullNameRef};
 #[cfg(not(feature = "graph-workspace"))]
 use std::collections::HashSet;
 
 use crate::{
-    CliResult,
+    CliError, CliResult,
     args::branch::IntegrationStrategy,
     bad_input,
+    legacy::workspace::is_edit_mode,
     theme::{self, Paint},
     tui::get_text,
     tui::text::strip_ansi_codes,
@@ -38,8 +40,23 @@ pub fn update(
     if relation == Relation::Level || (relation == Relation::Ahead && keeps_own_commits) {
         return Ok(up_to_date(ctx, branch_ref, upstream_ref)?);
     }
-    let initial =
-        branch::get_initial_branch_integration(ctx, branch_ref.as_ref(), Some(strategy.into()))?;
+    let initial = match branch::get_initial_branch_integration(
+        ctx,
+        branch_ref.as_ref(),
+        Some(strategy.into()),
+    ) {
+        Err(err) if err.is::<BranchNotApplied>() => {
+            if is_edit_mode(&*ctx.repo.get()?) {
+                return Err(bad_input(format!(
+                    "Cannot update '{branch}' in conflict resolution mode"
+                ))
+                .hint("Run `but resolve finish` or `but resolve cancel`, then this command again")
+                .into());
+            }
+            return Err(CliError::from(err).hint(not_applied_hint(ctx, &branch_ref)?));
+        }
+        initial => initial?,
+    };
     if relation == Relation::Ahead && !interactive && initial.integration.steps.is_empty() {
         return Err(bad_input(format!(
             "Nothing to pick: '{branch}' already has every commit of '{}'",
@@ -114,6 +131,38 @@ fn compare_with_upstream(
         Relation::Behind
     };
     Ok((upstream_ref, relation))
+}
+
+/// What to run so that an update can move `branch_ref`, which isn't applied.
+fn not_applied_hint(ctx: &but_ctx::Context, branch_ref: &FullName) -> anyhow::Result<String> {
+    let (_guard, repo, ws, _db) = ctx.workspace_and_db()?;
+    let branch = branch_ref.shorten().to_string();
+    let branch = shell_quote(&branch);
+    // Applied and updated from here, a branch that another worktree has checked out would move
+    // without the files there following.
+    let checkouts = but_core::branch::SafeDelete::new(&repo)?;
+    let checkout = checkouts
+        .worktree_dirs_with_ref(&repo.find_reference(branch_ref.as_ref())?)
+        .and_then(|dirs| dirs.iter().find(|dir| dir.is_dir()));
+    if let Some(dir) = checkout {
+        return Ok(format!(
+            "Run `but -C {} branch update {branch}` to update it in the worktree that has it checked out",
+            shell_quote(&dir.display().to_string())
+        ));
+    }
+    // `but apply` fails for the target, and for a branch that others are stacked on.
+    let is_below_another = ws.metadata.as_ref().is_some_and(|meta| {
+        meta.find_owner_indexes_by_name(branch_ref.as_ref(), StackKind::Applied)
+            .is_some_and(|(_, at)| at > 0)
+    });
+    let command = if is_below_another || ws.is_target_or_upstream(branch_ref.as_ref(), &repo)? {
+        "switch"
+    } else {
+        "apply"
+    };
+    Ok(format!(
+        "Run `but {command} {branch}`, then this command again"
+    ))
 }
 
 /// The outcome when the branch already has everything `upstream_ref` has.
