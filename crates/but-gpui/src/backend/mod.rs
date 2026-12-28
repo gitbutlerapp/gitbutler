@@ -1941,6 +1941,15 @@ mod status_snapshot_tests {
         let dir = repo_with("one\n");
         let path = dir.path().join("file");
         std::fs::write(&path, "staged\n").unwrap();
+        // An entry as old as the index is rechecked once the index is newer, as it is after a commit
+        // a second later. An older file never is.
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(hour_ago)
+            .unwrap();
         git(dir.path(), &["add", "file"]);
         std::fs::write(&path, "one\n").unwrap();
         let repo = gix::open_opts(dir.path(), gix::open::Options::isolated()).unwrap();

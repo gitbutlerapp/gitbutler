@@ -3,6 +3,7 @@
 //! this checkout or another worktree of it, and run the new binary in this process's place, so
 //! `cargo run` and its terminal keep it, or the Dock keeps the dev app.
 
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -31,12 +32,14 @@ const PROGRESS_WIDTH: u16 = 100;
 #[cfg(unix)]
 const TILINGS: &str = "GITBUTLER_GPUI_TILINGS";
 
+/// The toolchain rustup uses whatever a checkout's `rust-toolchain.toml` says.
+const RUSTUP_TOOLCHAIN: &str = "RUSTUP_TOOLCHAIN";
+
 /// How this binary was built, to build it again. A global once the app starts, when `cargo
 /// run` started it.
 #[derive(Clone)]
 pub struct Rebuild {
-    /// The `cargo` that ran it, of the toolchain that built it.
-    cargo: PathBuf,
+    cargo: Cargo,
     /// The checkout it was built from: the worktree's root.
     checkout: PathBuf,
     /// The repository's common Git folder, which outlives the checkout when that's deleted.
@@ -53,6 +56,38 @@ pub struct Rebuild {
 
 impl gpui::Global for Rebuild {}
 
+/// The `cargo` to build with.
+#[derive(Clone, Debug, PartialEq)]
+enum Cargo {
+    /// rustup's, which picks the toolchain the checkout it builds in asks for.
+    Rustup(PathBuf),
+    /// The one that ran this binary, as Nix's.
+    Ran(PathBuf),
+}
+
+impl Cargo {
+    /// `ran` is the `cargo` that ran this binary. rustup's names `toolchain`, the one it picked,
+    /// to all it starts, and that would hold here after the checkout moves to another.
+    fn new(ran: PathBuf, toolchain: Option<OsString>, home: Option<PathBuf>) -> Self {
+        toolchain
+            .and(home)
+            .map(|home| home.join("bin/cargo"))
+            .filter(|cargo| cargo.is_file())
+            .map_or(Self::Ran(ran), Self::Rustup)
+    }
+
+    fn command(&self) -> Command {
+        match self {
+            Self::Rustup(cargo) => {
+                let mut command = Command::new(cargo);
+                command.env_remove(RUSTUP_TOOLCHAIN);
+                command
+            }
+            Self::Ran(cargo) => Command::new(cargo),
+        }
+    }
+}
+
 /// A worktree of the repository to build from.
 pub struct Source {
     pub dir: PathBuf,
@@ -66,7 +101,11 @@ impl Rebuild {
     /// the desktop app started. Windows locks a running binary, so a build couldn't replace it,
     /// and has no exec.
     pub fn detect() -> Option<Self> {
-        let cargo = PathBuf::from(std::env::var_os("CARGO")?);
+        let cargo = Cargo::new(
+            PathBuf::from(std::env::var_os("CARGO")?),
+            std::env::var_os(RUSTUP_TOOLCHAIN),
+            std::env::var_os("CARGO_HOME").map(PathBuf::from),
+        );
         let started_as = std::env::current_exe().ok()?;
         let dev_app = DevApp::of(&started_as);
         let manifest_dir = match dev_app {
@@ -163,7 +202,7 @@ impl Rebuild {
     /// Start building the client in checkout `dir`, as `args` says, there and with its config.
     pub fn start(&self, dir: &Path) -> Result<Build> {
         let crate_dir = dir.join(&self.crate_dir);
-        let mut cargo = Command::new(&self.cargo);
+        let mut cargo = self.cargo.command();
         cargo
             .args(self.args())
             .arg("--manifest-path")
@@ -560,7 +599,35 @@ fn close_on_exec(keep: &[std::os::fd::RawFd]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Printed, built_binary, read_printed};
+    use super::{Cargo, Printed, RUSTUP_TOOLCHAIN, built_binary, read_printed};
+
+    #[test]
+    fn a_rebuild_leaves_the_toolchain_to_the_checkout() {
+        let home = tempfile::tempdir().unwrap();
+        let rustup = home.path().join("bin/cargo");
+        std::fs::create_dir(home.path().join("bin")).unwrap();
+        std::fs::write(&rustup, "").unwrap();
+        let ran = std::path::PathBuf::from("/toolchains/1.98/bin/cargo");
+        let home = Some(home.path().to_owned());
+
+        let cargo = Cargo::new(ran.clone(), Some("1.98".into()), home.clone());
+        assert_eq!(cargo, Cargo::Rustup(rustup));
+        assert!(
+            (cargo.command().get_envs())
+                .any(|(name, value)| name == RUSTUP_TOOLCHAIN && value.is_none()),
+            "the toolchain that ran this binary isn't passed on"
+        );
+
+        assert_eq!(
+            Cargo::new(ran.clone(), None, home),
+            Cargo::Ran(ran.clone()),
+            "without rustup, the cargo that ran it is the only one known to work"
+        );
+        assert_eq!(
+            Cargo::new(ran.clone(), Some("1.98".into()), None),
+            Cargo::Ran(ran)
+        );
+    }
 
     #[test]
     #[cfg(unix)]
@@ -642,7 +709,7 @@ mod tests {
         std::fs::write(&cargo, "#!/bin/sh\nsleep 60 &\necho $! > compiler\nwait\n").unwrap();
         std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
         let rebuild = Rebuild {
-            cargo,
+            cargo: Cargo::Ran(cargo),
             checkout: dir.path().to_owned(),
             common_dir: dir.path().join(".git"),
             bin: super::BIN,
@@ -696,7 +763,7 @@ mod tests {
         git(&["-C", "main", "commit", "-qm", "client"]);
         git(&["-C", "main", "worktree", "add", "-q", "../linked"]);
         let rebuild = Rebuild {
-            cargo: "cargo".into(),
+            cargo: Cargo::Ran("cargo".into()),
             common_dir: gix::open(&linked).unwrap().common_dir().to_owned(),
             checkout: linked.clone(),
             bin: super::BIN,
@@ -828,7 +895,7 @@ mod tests {
         use super::Rebuild;
 
         let rebuild = Rebuild {
-            cargo: "cargo".into(),
+            cargo: Cargo::Ran("cargo".into()),
             checkout: "/checkout".into(),
             common_dir: "/checkout/.git".into(),
             bin: super::BIN,
@@ -856,7 +923,7 @@ mod tests {
     #[test]
     fn the_stories_build_alone_with_their_feature() {
         let rebuild = super::Rebuild {
-            cargo: "cargo".into(),
+            cargo: Cargo::Ran("cargo".into()),
             checkout: "/checkout".into(),
             common_dir: "/checkout/.git".into(),
             bin: super::STORIES_BIN,
