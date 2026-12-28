@@ -19,6 +19,7 @@ use but_hunk_dependency::rejection::{
 };
 
 use crate::{
+    CliError,
     id::CommitId,
     theme::{self, Paint},
 };
@@ -75,17 +76,24 @@ pub enum Target {
 ///
 /// Must be called after the transaction rolled back: the workspace is then
 /// unchanged, which is exactly the state the dependencies are computed against.
+#[track_caller]
 pub fn explain_after_rollback(
     ctx: &Context,
     perm: &mut RepoExclusive,
     verb: &str,
     target: Target,
     err: anyhow::Error,
-) -> anyhow::Error {
+) -> CliError {
+    let (err, location) = match CliError::from(err) {
+        CliError::Internal(err, location) => (err, location),
+        refusal => return refusal,
+    };
     let rejected = match err.downcast::<RejectedChanges>() {
         Ok(rejected) => rejected,
-        Err(other) => return other,
+        Err(other) => return CliError::Internal(other, location),
     };
+    let explained =
+        |message| CliError::Internal(anyhow::Error::new(ExplainedRejection(message)), location);
 
     // Explaining a failure must never mask it: without a workspace projection,
     // fall back to the plain rejection count.
@@ -94,14 +102,14 @@ pub fn explain_after_rollback(
     // re-obtain it.
     if let Err(err) = ctx.invalidate_workspace_cache() {
         tracing::warn!(?err, "Failed to load workspace to explain rejections");
-        return anyhow::Error::new(ExplainedRejection(format!("Cannot {verb}: {rejected}")));
+        return explained(format!("Cannot {verb}: {rejected}"));
     }
 
     let (repo, ws, _db) = match ctx.workspace_and_db_with_perm(perm.read_permission()) {
         Ok(loaded) => loaded,
         Err(load_err) => {
             tracing::warn!(?load_err, "Failed to load workspace to explain rejections");
-            return anyhow::Error::new(ExplainedRejection(format!("Cannot {verb}: {rejected}")));
+            return explained(format!("Cannot {verb}: {rejected}"));
         }
     };
     let (repo, ws) = (&repo, &ws);
@@ -133,7 +141,7 @@ pub fn explain_after_rollback(
         target_branch.as_deref(),
         dependency.as_deref(),
     );
-    anyhow::Error::new(ExplainedRejection(message.trim_end().to_string()))
+    explained(message.trim_end().to_string())
 }
 
 /// The per-change lines and, when there is a `dependency` branch other than

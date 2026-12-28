@@ -1700,7 +1700,7 @@ pub fn run(
                         AmendUncommittedDiffSpecsOperation { target, .. },
                     ) => {
                         let target = rejection::Target::Commit(target.clone());
-                        rejection::explain_after_rollback(ctx, perm, "amend", target, err).into()
+                        rejection::explain_after_rollback(ctx, perm, "amend", target, err)
                     }
                     TransactionCompatibleOperation::Commits(op) if err.is::<SquashConflicts>() => {
                         squash_conflicts_error(ctx, perm, op)

@@ -36,7 +36,7 @@ pub fn split(
         &MergedUpstream::from_ctx(ctx, allow_merged)?,
     )?;
 
-    Ok(r#move::run(ctx, guard.write_permission(), move_op, false)?)
+    r#move::run(ctx, guard.write_permission(), move_op, false)
 }
 
 fn resolve(

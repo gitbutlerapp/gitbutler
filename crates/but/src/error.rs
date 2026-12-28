@@ -164,7 +164,10 @@ where
     /// call. Passing `CliError::from` or `Into::into` to `map_err` records a line in `core`.
     #[track_caller]
     fn from(value: E) -> Self {
-        let error = value.into();
+        let error = match value.into().downcast::<Carried>() {
+            Ok(Carried(error)) => return error,
+            Err(error) => error,
+        };
         if error.downcast_ref::<but_error::Code>()
             == Some(&but_error::Code::ConflictedCommitCheckout)
         {
@@ -284,7 +287,26 @@ where
     }
 }
 
+/// A [`CliError`] inside an [`anyhow::Error`], see [`CliError::carry()`].
+#[derive(Debug)]
+struct Carried(CliError);
+
+impl Display for Carried {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for Carried {}
+
 impl CliError {
+    /// Pass this through a callback that has to return [`anyhow::Error`], such as a transaction's.
+    ///
+    /// Converting the callback's error into a `CliError` returns this one, with its location.
+    pub(crate) fn carry(self) -> anyhow::Error {
+        anyhow::Error::new(Carried(self))
+    }
+
     /// The `file:line` that raised this, with `/` separators on every platform, if it's known.
     ///
     /// Lines move between builds, so sites only compare within one version. A failure that
