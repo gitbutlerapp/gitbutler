@@ -3,7 +3,7 @@ use bstr::BStr;
 use but_core::DiffSpec;
 
 use crate::{
-    id::{CommittedHunk, IdAndHunk, UncommittedHunkOrFile},
+    id::{CommittedHunk, UncommittedHunkOrFile},
     utils::change_source::{ChangeSourceId, ChangeSourceRepo},
 };
 
@@ -59,25 +59,22 @@ impl<'a> DiffSpecBuilder<'a> {
         // worktree sources validate the selection and construct the builder via
         // [`Self::for_change_source`]; the rest read the main worktree and refuse
         // worktree hunks here.
-        if uncommitted.source != self.source {
-            if let Some(name) = uncommitted.source.worktree_name() {
+        if *uncommitted.source() != self.source {
+            if let Some(name) = uncommitted.source().worktree_name() {
                 anyhow::bail!("Cannot operate on uncommitted changes in worktree {name} yet");
             }
             anyhow::bail!(
                 "BUG: a change from {} was pushed into a builder reading {}",
-                uncommitted.source.describe(),
+                uncommitted.source().describe(),
                 self.source.describe()
             );
         }
-        let hunks = uncommitted.hunks.iter().cloned();
-        self.push_hunks(hunks.map(|id_and_hunk| id_and_hunk.hunk))
-    }
-
-    pub fn push_changes_from_path_prefix(
-        &mut self,
-        hunks: &nonempty::NonEmpty<IdAndHunk>,
-    ) -> anyhow::Result<()> {
-        self.push_hunks(hunks.iter().map(|id_and_hunk| id_and_hunk.hunk.clone()))
+        self.worktree_changes()?;
+        let changes = self.worktree_changes.as_deref().unwrap_or_default();
+        let hunks = uncommitted.hunks().map(|hunk| hunk.hunk.clone());
+        self.diff_specs
+            .extend(but_core::diff_specs_with_changes(hunks, changes));
+        Ok(())
     }
 
     pub fn push_changes_from_committed_file(
@@ -132,15 +129,6 @@ impl<'a> DiffSpecBuilder<'a> {
     pub fn push_changes_from_uncommitted_area(&mut self) -> anyhow::Result<()> {
         let changes = self.worktree_changes()?.to_vec();
         let hunks = but_core::hunks_from_changes(self.repo, changes.clone(), self.context_lines);
-        self.push_hunks_with_changes(hunks, &changes);
-        Ok(())
-    }
-
-    pub fn push_hunks(
-        &mut self,
-        hunks: impl IntoIterator<Item = but_core::SingleHunk>,
-    ) -> anyhow::Result<()> {
-        let changes = self.worktree_changes()?.to_vec();
         self.push_hunks_with_changes(hunks, &changes);
         Ok(())
     }

@@ -640,16 +640,16 @@ fn build_status_context(
             worktree_changes.worktree_changes.changes.clone(),
         )?
     };
-    // Kept for the tree status letters; the hunks move into the ID map.
+    // Kept for the tree status letters; the changes move into the ID map.
     let changes_by_source = sources
         .iter()
         .map(|source| {
             (
                 source.source.clone(),
                 source
-                    .changes_with_hunks
+                    .changes
                     .iter()
-                    .map(|(change, _)| change.clone().into())
+                    .map(|change| change.clone().into())
                     .collect(),
             )
         })
@@ -662,6 +662,10 @@ fn build_status_context(
         ctx.settings.context_lines,
         invoked_from.as_ref().map(InvokedFrom::checkout),
     )?;
+    if let StatusRenderMode::Tui(_) = render_mode {
+        // A file or hunk picked in the TUI is what was on screen, not what the file has by then.
+        id_map.diff_uncommitted_files();
+    }
 
     let stacks = id_map.stacks();
     let has_branches = resolved_target.is_some() && !stacks.is_empty();

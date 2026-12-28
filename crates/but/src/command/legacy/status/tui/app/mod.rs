@@ -341,7 +341,7 @@ impl App {
         clipboard: Clipboard,
     ) -> CliResult<Self> {
         let initial_hunk = initial_target.as_ref().and_then(|target| match target {
-            ResolvedCliIdArg::UncommittedHunkOrFile(hunk) if !hunk.is_entire_file => {
+            ResolvedCliIdArg::UncommittedHunkOrFile(hunk) if !hunk.is_entire_file() => {
                 Some(CliId::UncommittedHunkOrFile((**hunk).clone()))
             }
             ResolvedCliIdArg::AnonymousSegment(..)
@@ -1293,7 +1293,7 @@ impl App {
                             let details_selection_changed =
                                 changed_paths_affect_uncommitted_details(
                                     &changed_paths,
-                                    [hunk.hunks.head.hunk.path.as_ref()],
+                                    [hunk.path()],
                                     [],
                                 );
                             messages.push(Message::Reload(
@@ -1314,7 +1314,7 @@ impl App {
                                     StatusOutputLineData::UncommittedFile { cli_id } => {
                                         match &**cli_id {
                                             CliId::UncommittedHunkOrFile(uncommitted) => {
-                                                Some(&uncommitted.hunks)
+                                                Some(uncommitted)
                                             }
                                             CliId::AnonymousSegment(..)
                                             | CliId::PathPrefix { .. }
@@ -1345,8 +1345,7 @@ impl App {
                                     | StatusOutputLineData::Hint
                                     | StatusOutputLineData::NoAssignmentsUnstaged => None,
                                 })
-                                .flat_map(|hunks| hunks.iter())
-                                .map(|id_and_hunk| id_and_hunk.hunk.path.as_ref());
+                                .map(|uncommitted| uncommitted.path());
                             let current_uncommitted_paths = changes
                                 .worktree_changes
                                 .changes
@@ -1397,7 +1396,7 @@ impl App {
                 let details_selection_changed = self.is_details_visible
                     && self.details.selection().is_some_and(|selection| {
                         let source = match selection {
-                            CliId::UncommittedHunkOrFile(uncommitted) => &uncommitted.source,
+                            CliId::UncommittedHunkOrFile(uncommitted) => uncommitted.source(),
                             CliId::UncommittedArea { source, .. } => source,
                             CliId::AnonymousSegment(..)
                             | CliId::PathPrefix { .. }
@@ -1788,9 +1787,7 @@ impl App {
                 committed_file: CommittedFileId { path, .. },
                 id: _,
             } => path.to_str_lossy(),
-            CliId::UncommittedHunkOrFile(uncommitted) => {
-                uncommitted.hunks.first().hunk.path.to_str_lossy()
-            }
+            CliId::UncommittedHunkOrFile(uncommitted) => uncommitted.path().to_str_lossy(),
             CliId::AnonymousSegment(..)
             | CliId::CommittedHunk(..)
             | CliId::PathPrefix { .. }
@@ -1840,7 +1837,7 @@ impl App {
                     };
                     copy_selection_picker::details_hunk_picker(
                         hunk.id.clone(),
-                        hunk.hunks.head.hunk.path.as_ref(),
+                        hunk.path(),
                         text,
                         self.theme,
                     )
@@ -1925,9 +1922,7 @@ impl App {
             }
             mark::MarksRef::Hunks { head, tail } => openable_from_paths(
                 ctx,
-                std::iter::once(head)
-                    .chain(tail)
-                    .map(|hunk| hunk.hunks.head.hunk.path.as_bstr()),
+                std::iter::once(head).chain(tail).map(|hunk| hunk.path()),
             ),
             mark::MarksRef::Committed { head, tail } => openable_from_paths(
                 ctx,

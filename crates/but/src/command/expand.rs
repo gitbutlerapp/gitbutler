@@ -179,14 +179,13 @@ fn resources_from_cli_id(cli_id: CliId) -> Vec<Resource> {
         CliId::AnonymousSegment(_) => {
             unreachable!("anonymous segments are rejected before resource conversion")
         }
-        CliId::UncommittedHunkOrFile(uncommitted) if uncommitted.is_entire_file => {
+        CliId::UncommittedHunkOrFile(uncommitted) if uncommitted.is_entire_file() => {
             vec![Resource::UncommittedFile {
-                path: uncommitted.hunks.first().hunk.path.to_string(),
+                path: uncommitted.path().to_string(),
             }]
         }
         CliId::UncommittedHunkOrFile(uncommitted) => uncommitted
-            .hunks
-            .into_iter()
+            .hunks()
             .map(|id_and_hunk| Resource::UncommittedHunk {
                 path: id_and_hunk.hunk.path.to_string(),
                 hunk_header: id_and_hunk
@@ -195,7 +194,7 @@ fn resources_from_cli_id(cli_id: CliId) -> Vec<Resource> {
                     .map(format_hunk_header)
                     .unwrap_or_else(|| "<no hunk header>".to_string()),
             })
-            .collect(),
+            .into(),
         CliId::CommittedFile {
             committed_file: CommittedFileId {
                 commit_id, path, ..

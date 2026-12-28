@@ -16,7 +16,7 @@ use crate::{
     },
     id::{
         BranchId, BranchIdRef, CommitId, CommitIdRef, CommittedFileId, CommittedFileIdRef,
-        CommittedHunk, IdAndHunk, UncommittedHunkOrFile,
+        CommittedHunk, UncommittedHunkOrFile,
     },
     utils::change_source::ChangeSourceId,
 };
@@ -374,7 +374,7 @@ impl<'a> MarksRef<'a> {
     pub fn contains_child_of(self, cli_id: &CliId) -> bool {
         match cli_id {
             CliId::UncommittedHunkOrFile(parent) => {
-                if !parent.is_entire_file {
+                if !parent.is_entire_file() {
                     return false;
                 }
 
@@ -421,14 +421,10 @@ impl<'a> MarksRef<'a> {
 }
 
 pub fn hunk_is_child_of(parent: &UncommittedHunkOrFile, child: &UncommittedHunkOrFile) -> bool {
-    parent.is_entire_file
-        && !child.is_entire_file
-        && child.hunks.iter().any(|child_hunk| {
-            parent
-                .hunks
-                .iter()
-                .any(|parent_hunk| parent_hunk.hunk.identifies_same_hunk(&child_hunk.hunk))
-        })
+    parent.is_entire_file()
+        && parent.source() == child.source()
+        && parent.path() == child.path()
+        && (child.hunk.as_ref()).is_some_and(|child_hunk| parent.hunks().contains(&child_hunk))
 }
 
 pub trait MarkStore<T> {
@@ -906,56 +902,6 @@ fn handle_mark_cli_id(commit: &CliId, mode: &mut Mode) -> anyhow::Result<bool> {
     Ok(true)
 }
 
-// Create a fake synthetic hunk that makes the parent (entire-file) hunk or child (individual hunks
-// inside a multi hunk change) hunk get marked/unmarked.
-//
-// When you mark an uncommitted file in the status that should be equivalent to marking all the
-// individual hunks in the detail view. We do that by creating synthetic child hunks and also
-// insert those into the mark store, when marking the parent. The detail view does the inverse when
-// marking a child hunk.
-//
-// This relies on the fact that `UncommittedHunkOrFile::eq` just uses `hunks` and
-// `is_entire_file` and _not_ `id`. So we're free to invent a fake id for our synthetic hunk and
-// it'll still match the real hunk and which will then appear marked. This check is made by the
-// rendering when deciding to show the checkmark or not.
-//
-// When the hunks are actually used later they'll be deduplicated so duplicates or overlapping
-// hunks don't break mutations.
-fn synthetic_hunk(
-    base_id: &str,
-    idx: usize,
-    hunks: NonEmpty<IdAndHunk>,
-    is_entire_file: bool,
-    source: ChangeSourceId,
-) -> UncommittedHunkOrFile {
-    UncommittedHunkOrFile {
-        id: format!("{base_id}:synthetic-id-{idx}"),
-        hunks,
-        is_entire_file,
-        // Inherited from the hunk this was derived from, so equality against the
-        // real hunk - which does compare the source - still holds.
-        source,
-    }
-}
-
-pub fn synthetic_parent_hunk(
-    base_id: &str,
-    idx: usize,
-    hunks: NonEmpty<IdAndHunk>,
-    source: ChangeSourceId,
-) -> UncommittedHunkOrFile {
-    synthetic_hunk(base_id, idx, hunks, true, source)
-}
-
-pub fn synthetic_child_hunk(
-    base_id: &str,
-    idx: usize,
-    hunks: NonEmpty<IdAndHunk>,
-    source: ChangeSourceId,
-) -> UncommittedHunkOrFile {
-    synthetic_hunk(base_id, idx, hunks, false, source)
-}
-
 fn handle_mark_uncommitted(
     marks: &mut Marks,
     status_lines: &[StatusOutputLine],
@@ -1071,17 +1017,14 @@ fn propagate_marks_from_parent_to_children(
             }
             Markable::Commit(..) | Markable::CommittedHunk(..) | Markable::Branch(..) => continue,
         };
-        if !hunk.is_entire_file {
+        if !hunk.is_entire_file() {
             continue;
         }
 
-        for (idx, child) in hunk.hunks.iter().enumerate() {
-            let child_hunk = synthetic_child_hunk(
-                &hunk.id,
-                idx,
-                NonEmpty::new(child.clone()),
-                hunk.source.clone(),
-            );
+        // Marking a file is the same as marking each of its hunks in the detail view, which does the
+        // inverse. Duplicates don't matter, as the hunks are deduplicated before they are used.
+        for child in hunk.hunks() {
+            let child_hunk = UncommittedHunkOrFile::single_hunk(&hunk.file, child);
             match outcome {
                 ToggleMarkablesOutcome::Marked => marks.insert_mark(child_hunk)?,
                 ToggleMarkablesOutcome::Unmarked => marks.remove_mark(&child_hunk),

@@ -106,7 +106,7 @@ fn watcher_refreshes_the_selected_file_diff_on_broad_changes() {
     let rendered = tui.input(KeyCode::Down);
     assert!(matches!(
         rendered.app().details.selection(),
-        Some(CliId::UncommittedHunkOrFile(file)) if file.hunks.head.hunk.path == "dir/file.txt"
+        Some(CliId::UncommittedHunkOrFile(file)) if file.path() == "dir/file.txt"
     ));
     rendered.assert_rendered_contains("initial-content");
 

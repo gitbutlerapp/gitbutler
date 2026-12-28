@@ -23,7 +23,7 @@ use crate::{
         diff::Platform,
     },
     bad_input,
-    id::{CommitId, CommittedFileId, CommittedHunk, IdAndHunk, UncommittedHunkOrFile},
+    id::{CommitId, CommittedFileId, CommittedHunk, UncommittedHunkOrFile},
     theme::{Paint as _, Theme},
     utils::{
         CliOutput, CliOutputHuman, IntermediateChannel, WriteWithUtils,
@@ -167,10 +167,10 @@ impl CliOutputHuman for DiffOutcome<'_> {
                 DiffOperation::CommittedHunk { hunk } => {
                     diff_rendering::render_committed_hunk(*hunk, theme, &mut id_gen, &mut writer)?;
                 }
-                DiffOperation::PathPrefix { id, hunks } => {
+                DiffOperation::PathPrefix { id, files } => {
                     diff_rendering::render_path_prefix(
                         &id,
-                        hunks,
+                        files,
                         ctx,
                         theme,
                         &mut id_gen,
@@ -311,6 +311,17 @@ fn hunk_to_change(id: Option<&str>, hunk: &but_core::SingleHunk, status: TreeSta
     }
 }
 
+fn uncommitted_changes<'a>(
+    selection: impl IntoIterator<Item = &'a UncommittedHunkOrFile>,
+) -> Vec<Change> {
+    hunk_changes(
+        (selection.into_iter())
+            .flat_map(UncommittedHunkOrFile::hunks)
+            .map(|hunk| (hunk.id.as_str(), &hunk.hunk, hunk.tree_status))
+            .collect(),
+    )
+}
+
 fn hunk_changes(mut hunks: Vec<(&str, &but_core::SingleHunk, TreeStatusKind)>) -> Vec<Change> {
     hunks.sort_by(|(_, a_hunk, _), (_, b_hunk, _)| {
         a_hunk
@@ -422,20 +433,12 @@ fn target_changes(
             .filter(|change| diff_rendering::is_change_in(change, paths))
             .map(|change| tree_change_to_change(ctx, change))
             .collect(),
-        DiffOperation::Uncommitted(source) => hunk_changes(
-            id_map
-                .uncommitted_hunks
-                .iter()
-                .filter(|(_, hunk)| hunk.source == *source)
-                .map(|(id, hunk)| (id.as_str(), &hunk.hunk, hunk.tree_status))
-                .collect(),
-        ),
-        DiffOperation::UncommittedHunkOrFile { hunk } => hunk_changes(
-            hunk.hunks
-                .iter()
-                .map(|hunk| (hunk.id.as_str(), &hunk.hunk, hunk.tree_status))
-                .collect(),
-        ),
+        DiffOperation::Uncommitted(source) => {
+            uncommitted_changes(&id_map.uncommitted_files_in(source))
+        }
+        DiffOperation::UncommittedHunkOrFile { hunk } => {
+            uncommitted_changes(std::slice::from_ref(&**hunk))
+        }
         DiffOperation::CommittedFile { commit, path } => commit_changes(ctx, commit.commit_id)?
             .into_iter()
             .filter(|change| change.path_bytes == *path)
@@ -444,12 +447,7 @@ fn target_changes(
         DiffOperation::CommittedHunk { hunk } => {
             hunk_changes(vec![(hunk.id.as_str(), &hunk.hunk, hunk.tree_status)])
         }
-        DiffOperation::PathPrefix { hunks, .. } => hunk_changes(
-            hunks
-                .iter()
-                .map(|hunk| (hunk.id.as_str(), &hunk.hunk, hunk.tree_status))
-                .collect(),
-        ),
+        DiffOperation::PathPrefix { files, .. } => uncommitted_changes(files.iter()),
         DiffOperation::CleanPath { .. } => Vec::new(),
     })
 }
@@ -930,9 +928,9 @@ pub(super) fn resolve_target(
         ResolvedCliIdArg::CommittedHunk(hunk) => DiffOperation::CommittedHunk { hunk },
         ResolvedCliIdArg::PathPrefix {
             id,
-            hunks,
+            files,
             source: _,
-        } => DiffOperation::PathPrefix { id, hunks },
+        } => DiffOperation::PathPrefix { id, files },
         ResolvedCliIdArg::Stack { .. } => {
             return Err(bad_input("viewing diffs for stack assignments is not supported").into());
         }
@@ -1208,7 +1206,7 @@ pub(crate) enum DiffOperation {
     },
     PathPrefix {
         id: String,
-        hunks: NonEmpty<IdAndHunk>,
+        files: NonEmpty<UncommittedHunkOrFile>,
     },
     /// A path that exists, as named on the command line, without uncommitted changes.
     CleanPath {

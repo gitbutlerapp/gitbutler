@@ -39,7 +39,7 @@ use crate::{
     },
     bad_input,
     command::legacy::reword2::CommitMessageSource,
-    id::{CommitId, CommitIdRef, CommittedFileId, CommittedHunk, IdAndHunk, UncommittedHunkOrFile},
+    id::{CommitId, CommitIdRef, CommittedFileId, CommittedHunk, UncommittedHunkOrFile},
     theme::{self, Theme},
     utils::{
         CliOutput, CliOutputHuman, IntermediateChannel, WriteWithUtils,
@@ -226,15 +226,19 @@ fn resolve_args(
         json: _,
     } = args;
 
-    let reword = resolve_reword(
-        message,
-        no_message,
-        file.as_ref(),
-        current_dir,
-        use_target_message,
-        use_source_message,
-        format,
-    )?;
+    // Called once the sources are resolved, as they name what the files have at that point, and the
+    // message can take a while to arrive on stdin.
+    let resolve_reword = || {
+        resolve_reword(
+            message,
+            no_message,
+            file.as_ref(),
+            current_dir,
+            use_target_message,
+            use_source_message,
+            format,
+        )
+    };
 
     if let Some(target) = target {
         let resolved_sources = if sources.is_empty() {
@@ -266,7 +270,7 @@ fn resolve_args(
         let target = match resolve_target(
             resolved_target.as_ref(),
             &sources,
-            reword,
+            resolve_reword()?,
             head_info,
             repo,
         ) {
@@ -322,6 +326,7 @@ fn resolve_args(
         match &sources[..] {
             [source] => {
                 let branch = source.resolve_branch_in_workspace(repo, id_map)?;
+                let reword = resolve_reword()?;
                 Ok(ResolvedSquashArgs::SingleBranchSourceAndTarget { branch, reword })
             }
             _ => {
@@ -439,8 +444,8 @@ pub fn resolve<'a>(
                 match source {
                     Squashable::Commit(object_id) => commit_sources.push(object_id),
                     Squashable::Branch(branch_arg) => branch_sources.push(branch_arg),
-                    Squashable::UncommittedChange(change) => {
-                        uncommitted_change_sources.push(change)
+                    Squashable::UncommittedChanges(changes) => {
+                        uncommitted_change_sources.extend(changes)
                     }
                     Squashable::Uncommitted(uncommitted) => uncommitted_sources.push(uncommitted),
                     Squashable::CommittedFile(committed_file) => {
@@ -1019,7 +1024,7 @@ pub enum BranchSquashTarget {
 #[derive(Clone, Debug)]
 pub struct AmendUncommittedHunks<'a> {
     pub target: CommitId,
-    pub sources: NonEmpty<UncommittedSquashSource<'a>>,
+    pub sources: NonEmpty<Cow<'a, UncommittedHunkOrFile>>,
     pub reword: HowToRewordTargetNoSource,
     /// The checkout every source was read from, established by [`Self::new`] so
     /// nothing downstream needs to re-derive or re-validate it.
@@ -1030,13 +1035,11 @@ impl<'a> AmendUncommittedHunks<'a> {
     /// Errors when `sources` span several checkouts.
     pub fn new(
         target: CommitId,
-        sources: NonEmpty<UncommittedSquashSource<'a>>,
+        sources: NonEmpty<Cow<'a, UncommittedHunkOrFile>>,
         reword: HowToRewordTargetNoSource,
     ) -> CliResult<Self> {
-        let source = change_source::single_source(sources.iter().map(|source| match source {
-            UncommittedSquashSource::HunkOrFile(source) => source.source.clone(),
-            UncommittedSquashSource::PathPrefix { source, .. } => source.clone(),
-        }))?;
+        let source =
+            change_source::single_source(sources.iter().map(|change| change.source().clone()))?;
         Ok(Self {
             target,
             sources,
@@ -1050,34 +1053,9 @@ impl AmendUncommittedHunks<'_> {
     pub fn into_fully_owned(self) -> AmendUncommittedHunks<'static> {
         AmendUncommittedHunks {
             target: self.target,
-            sources: self.sources.map(UncommittedSquashSource::into_owned),
+            sources: (self.sources).map(|change| Cow::Owned(change.into_owned())),
             reword: self.reword,
             source: self.source,
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub enum UncommittedSquashSource<'a> {
-    HunkOrFile(Cow<'a, UncommittedHunkOrFile>),
-    PathPrefix {
-        hunks: Cow<'a, NonEmpty<IdAndHunk>>,
-        source: ChangeSourceId,
-    },
-}
-
-impl UncommittedSquashSource<'_> {
-    fn into_owned(self) -> UncommittedSquashSource<'static> {
-        match self {
-            UncommittedSquashSource::HunkOrFile(source) => {
-                UncommittedSquashSource::HunkOrFile(Cow::Owned(source.into_owned()))
-            }
-            UncommittedSquashSource::PathPrefix { hunks, source } => {
-                UncommittedSquashSource::PathPrefix {
-                    hunks: Cow::Owned(hunks.into_owned()),
-                    source,
-                }
-            }
         }
     }
 }
@@ -1382,7 +1360,7 @@ impl HowToRewordTargetNoSource {
 enum Squashable<'a> {
     Commit(CommitId),
     Branch(BranchArg),
-    UncommittedChange(UncommittedSquashSource<'a>),
+    UncommittedChanges(Vec<Cow<'a, UncommittedHunkOrFile>>),
     Uncommitted(ChangeSourceId),
     CommittedFile(CommittedFileId),
     CommittedHunk(CommittedHunk),
@@ -1399,9 +1377,7 @@ impl<'a> Squashable<'a> {
                 return Err(crate::args::atoms::anonymous_segment_error(&segment.id));
             }
             ResolvedCliIdArgRef::UncommittedHunkOrFile(hunk) => {
-                return Ok(Self::UncommittedChange(
-                    UncommittedSquashSource::HunkOrFile(Cow::Borrowed(hunk)),
-                ));
+                return Ok(Self::UncommittedChanges(vec![Cow::Borrowed(hunk)]));
             }
             ResolvedCliIdArgRef::Uncommitted(source) => {
                 return Ok(Self::Uncommitted(source.clone()));
@@ -1412,16 +1388,9 @@ impl<'a> Squashable<'a> {
             ResolvedCliIdArgRef::CommittedHunk(committed_hunk) => {
                 return Ok(Self::CommittedHunk(committed_hunk.clone()));
             }
-            ResolvedCliIdArgRef::PathPrefix {
-                id: _,
-                hunks,
-                source,
-            } => {
-                return Ok(Self::UncommittedChange(
-                    UncommittedSquashSource::PathPrefix {
-                        hunks: Cow::Borrowed(hunks),
-                        source: source.clone(),
-                    },
+            ResolvedCliIdArgRef::PathPrefix { files, .. } => {
+                return Ok(Self::UncommittedChanges(
+                    files.iter().map(Cow::Borrowed).collect(),
                 ));
             }
             ResolvedCliIdArgRef::Stack { .. } => "a stack",
@@ -1436,7 +1405,7 @@ impl<'a> Squashable<'a> {
 enum ClassifiedSquashables<'a> {
     Commits(NonEmpty<CommitId>),
     Branches(NonEmpty<BranchArg>),
-    UncommittedChanges(NonEmpty<UncommittedSquashSource<'a>>),
+    UncommittedChanges(NonEmpty<Cow<'a, UncommittedHunkOrFile>>),
     Uncommitted(ChangeSourceId),
     CommittedChanges(NonEmpty<CommittedChange>),
 }
@@ -1445,7 +1414,7 @@ impl<'a> ClassifiedSquashables<'a> {
     fn try_from_sources(
         commit_sources: Vec<CommitId>,
         branch_sources: Vec<BranchArg>,
-        uncommitted_change_sources: Vec<UncommittedSquashSource<'a>>,
+        uncommitted_change_sources: Vec<Cow<'a, UncommittedHunkOrFile>>,
         uncommitted_sources: Vec<ChangeSourceId>,
         committed_change_sources: Vec<CommittedChange>,
     ) -> CliResult<Self> {
@@ -1548,14 +1517,7 @@ pub fn run(
             let mut builder =
                 DiffSpecBuilder::for_change_source(&source_repo, &repo, context_lines);
             for source in &sources {
-                match source {
-                    UncommittedSquashSource::HunkOrFile(source) => {
-                        builder.push_changes_from_uncommitted(source)?;
-                    }
-                    UncommittedSquashSource::PathPrefix { hunks, source: _ } => {
-                        builder.push_changes_from_path_prefix(hunks)?;
-                    }
-                }
+                builder.push_changes_from_uncommitted(source)?;
             }
             builder.reconcile_worktree_diff_specs()?;
             let changes = builder.into_diff_specs();

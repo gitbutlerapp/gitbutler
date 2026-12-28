@@ -268,6 +268,49 @@ fn commit_from_unstaged_changes_with_multiple_hunks_in_same_file_commits_all_cha
 }
 
 #[test]
+fn commit_leaves_out_what_a_file_gained_since_it_was_shown() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+    let lines = |edited: &[usize]| {
+        let line = |n| {
+            let edit = if edited.contains(&n) { " edited" } else { "" };
+            format!("line {n}{edit}\n")
+        };
+        (1..=20).map(line).collect::<String>()
+    };
+    env.file("file.txt", lines(&[]));
+
+    let mut tui = test_status_tui(env);
+    tui.input('c');
+    tui.input('e');
+    tui.input([KeyCode::Down, KeyCode::Enter]);
+
+    tui.env().file("file.txt", lines(&[2]));
+    tui.reload();
+    tui.input('g');
+    tui.input(KeyCode::Down)
+        .assert_current_line_eq(str!["┊   uv M file.txt"]);
+    tui.env().file("file.txt", lines(&[2, 18]));
+    tui.input('c');
+    tui.input('e');
+    tui.input([KeyCode::Down, KeyCode::Enter]);
+
+    // The edit that came after the reload is still uncommitted.
+    snapbox::assert_data_eq!(
+        tui.env().invoke_git("diff A --unified=0 -- file.txt"),
+        str![[r#"
+diff --git a/file.txt b/file.txt
+index 8b672b5..3cb6676 100644
+--- a/file.txt
++++ b/file.txt
+@@ -18 +18 @@ line 17
+-line 18
++line 18 edited
+"#]]
+    );
+}
+
+#[test]
 fn commit_mode_shows_commit_below_on_commit_rows() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
     env.setup_metadata(&["A"]);

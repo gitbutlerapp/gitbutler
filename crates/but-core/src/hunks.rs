@@ -171,54 +171,58 @@ pub fn hunks_from_changes(
     changes: impl IntoIterator<Item = impl Into<TreeChange>>,
     context_lines: u32,
 ) -> Vec<SingleHunk> {
-    changes_with_hunks(repo, changes, context_lines)
-        .flat_map(|(_, hunks)| hunks)
+    let mut differ = HunkDiffer::new(repo.clone(), context_lines);
+    (changes.into_iter())
+        .flat_map(|change| differ.hunks(&change.into()))
         .collect()
 }
 
-/// Extracts hunks for the provided `changes`, retaining the association between each change and its
-/// constituent hunks.
-pub fn changes_with_hunks<'a, I>(
-    repo: &'a gix::Repository,
-    changes: I,
+/// Splits one change at a time into its hunks, sharing the filters that are costly to set up.
+pub struct HunkDiffer {
+    repo: gix::Repository,
     context_lines: u32,
-) -> impl Iterator<Item = (TreeChange, NonEmpty<SingleHunk>)> + 'a
-where
-    I: IntoIterator,
-    I::Item: Into<TreeChange>,
-    I::IntoIter: 'a,
-{
     // Object-backed changes use index attributes; worktree-backed changes also read
     // worktree attributes. Keep their pipelines separate to preserve that distinction.
-    let mut object_filter = None;
-    let mut worktree_filter = None;
-    changes.into_iter().map(move |change| {
-        let change = change.into();
+    object_filter: Option<anyhow::Result<gix::diff::blob::Platform>>,
+    worktree_filter: Option<anyhow::Result<gix::diff::blob::Platform>>,
+}
+
+impl HunkDiffer {
+    /// Diff changes in `repo`, with `context_lines` of context in each patch.
+    pub fn new(repo: gix::Repository, context_lines: u32) -> Self {
+        Self {
+            repo,
+            context_lines,
+            object_filter: None,
+            worktree_filter: None,
+        }
+    }
+
+    /// The hunks of `change`, which are read from the worktree if that's where it was found.
+    pub fn hunks(&mut self, change: &TreeChange) -> NonEmpty<SingleHunk> {
         let state = change.status.state();
         let filter = if state.is_some_and(|state| state.id.is_null()) {
-            &mut worktree_filter
+            &mut self.worktree_filter
         } else {
-            &mut object_filter
+            &mut self.object_filter
         };
         let patch = match filter.get_or_insert_with(|| {
-            crate::unified_diff::filter_from_state(repo, state, UnifiedPatch::CONVERSION_MODE)
+            crate::unified_diff::filter_from_state(&self.repo, state, UnifiedPatch::CONVERSION_MODE)
         }) {
             Ok(filter) => {
                 let patch = change
-                    .unified_patch_with_filter(repo, context_lines, filter)
+                    .unified_patch_with_filter(&self.repo, self.context_lines, filter)
                     .ok()
                     .flatten();
                 // Retain long-running filters (e.g. Git LFS), not every file's contents.
                 filter.clear_resource_cache_keep_allocation();
                 patch
             }
-            // As before, failed diffs fall back to whole-file hunks.
+            // A change that can't be diffed is a single hunk, the whole file.
             Err(_) => None,
         };
-
-        let hunks = SingleHunk::from_tree_change(&change, patch);
-        (change, hunks)
-    })
+        SingleHunk::from_tree_change(change, patch)
+    }
 }
 
 /// Convert `hunk` into a diff spec, completing it with the rename, addition and deletion
