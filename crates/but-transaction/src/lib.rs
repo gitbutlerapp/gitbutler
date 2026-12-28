@@ -57,24 +57,23 @@ pub struct WorkspaceState {
 /// Note this isn't fully ACID compliant database transactions but rather a "best effort" version
 /// using our in-memory repositories and rebases. Its scope is the rebase and the refs and metadata
 /// it writes; project-database rows are *not* part of it, so anything an operation writes there
-/// stands whether the transaction commits or rolls back.
+/// stands whether the transaction lands or rolls back.
 ///
-/// # Committing
+/// # Finishing
 ///
-/// The transaction will be committed if:
+/// Returning from the callback ends the transaction, and what it returns says how:
 ///
-/// - The callback doesn't return an error.
-/// - The success value is either `()` or [`DynamicOutcome::Commit`].
+/// - [`Done`] lands it.
+/// - [`Rollback`] or an error rolls it back.
+/// - [`DynamicOutcome`] does either, for a callback that decides while running.
 ///
-/// Use [`DynamicOutcome::Rollback`] to conditionally rollback the transaction without returning
-/// an error.
+/// A transaction that lands records [`Done::undo`] as its one oplog entry, however many operations
+/// it ran, so a single `but undo` undoes all of it. The entry's snapshot lists the branches the
+/// transaction creates or deletes, as [`SuccessfulRebase::branches_to_restore()`] says, so undo
+/// deletes or brings back each.
 ///
-/// Use [`Transaction::rollback`] to rollback unconditionally without returning an error.
-///
-/// When the transaction is committed a single oplog entry with `snapshot_details` will be created.
-/// This enables a single `but undo` to undo the whole transaction. Its snapshot lists the branches
-/// the transaction creates or deletes, as [`SuccessfulRebase::branches_to_restore()`] says, so
-/// undo deletes or brings back each.
+/// Outside dry runs that snapshot is prepared before the callback runs, which reads the worktree,
+/// and dropped if there turns out to be nothing to record.
 ///
 /// # Commit mapping
 ///
@@ -96,7 +95,6 @@ pub struct WorkspaceState {
 /// Commits can still manually be mapped using [`Transaction::get_mapped_commit`] if necessary.
 pub fn with_transaction<F, T>(
     ctx: &mut Context,
-    snapshot_details: SnapshotDetails,
     dry_run: DryRun,
     f: F,
 ) -> anyhow::Result<T::Outcome>
@@ -110,7 +108,6 @@ where
         ctx,
         perm,
         TransactionOptions {
-            snapshot_details: Some(snapshot_details),
             dry_run,
             ..Default::default()
         },
@@ -118,13 +115,10 @@ where
     )
 }
 
-/// Like [`with_transaction`] but allows the caller to provide the lock, and records
-/// `snapshot_refs` as [`TransactionOptions::snapshot_refs`] does.
+/// Like [`with_transaction`] but allows the caller to provide the lock.
 pub fn with_transaction_with_perm<F, T>(
     ctx: &mut Context,
     perm: &mut RepoExclusive,
-    snapshot_details: SnapshotDetails,
-    snapshot_refs: &[&FullNameRef],
     dry_run: DryRun,
     f: F,
 ) -> anyhow::Result<T::Outcome>
@@ -136,8 +130,6 @@ where
         ctx,
         perm,
         TransactionOptions {
-            snapshot_details: Some(snapshot_details),
-            snapshot_refs,
             dry_run,
             ..Default::default()
         },
@@ -148,11 +140,6 @@ where
 /// How [`with_transaction_options()`] runs a transaction.
 #[derive(Default)]
 pub struct TransactionOptions<'a> {
-    /// The oplog entry a committed transaction records, or `None` to record none.
-    ///
-    /// Recording it is best-effort: a transaction that landed succeeds even when its oplog entry
-    /// can't be written, so it can't be undone.
-    pub snapshot_details: Option<SnapshotDetails>,
     /// Branches that the transaction moves and that undo may move back, which the snapshot also
     /// preserves. See [`but_oplog::UnmaterializedOplogSnapshot::from_details_with_refs_and_perm`].
     ///
@@ -186,7 +173,6 @@ where
     T: TransactionOutcome,
 {
     let TransactionOptions {
-        snapshot_details,
         snapshot_refs,
         dry_run,
         extra_mutable_refs,
@@ -195,15 +181,14 @@ where
     // Opening reads the metadata, so it must happen before the snapshot is prepared, and
     // dropping writes it back, so it must happen after the snapshot is committed.
     let mut meta = ctx.meta()?;
-    let maybe_oplog_entry = snapshot_details.and_then(|snapshot_details| {
-        but_oplog::UnmaterializedOplogSnapshot::from_details_with_refs_and_perm(
-            ctx,
-            snapshot_details,
-            snapshot_refs,
-            perm.read_permission(),
-            dry_run,
-        )
-    });
+    // Preparing needs `ctx`, which the transaction borrows, and the files as they were before the
+    // callback, so it can't wait for the callback to say whether it wants an entry.
+    let prepared_snapshot = but_oplog::UndescribedOplogSnapshot::from_refs_with_perm(
+        ctx,
+        snapshot_refs,
+        perm.read_permission(),
+        dry_run,
+    );
 
     let (maybe_oplog_entry, outcome) = run_transaction(
         ctx,
@@ -212,7 +197,7 @@ where
         dry_run,
         extra_mutable_refs,
         extra_immutable_refs,
-        maybe_oplog_entry,
+        prepared_snapshot,
         f,
     )?;
 
@@ -226,8 +211,8 @@ where
     Ok(outcome)
 }
 
-/// Run `f` as one transaction, and return `maybe_oplog_entry` if it is to be recorded, with the
-/// branches that undo must restore added.
+/// Run `f` as one transaction, and return the oplog entry to record, if any: `prepared_snapshot`
+/// with the undo entry `f` returned and the branches that undo must restore added.
 #[expect(clippy::too_many_arguments)]
 fn run_transaction<F, T>(
     ctx: &mut Context,
@@ -236,67 +221,69 @@ fn run_transaction<F, T>(
     dry_run: DryRun,
     extra_mutable_refs: Vec<FullName>,
     extra_immutable_refs: Vec<FullName>,
-    mut maybe_oplog_entry: Option<but_oplog::UnmaterializedOplogSnapshot>,
+    prepared_snapshot: Option<but_oplog::UndescribedOplogSnapshot>,
     f: F,
 ) -> anyhow::Result<(Option<but_oplog::UnmaterializedOplogSnapshot>, T::Outcome)>
 where
     F: FnOnce(Transaction<'_, '_>) -> anyhow::Result<T>,
     T: TransactionOutcome,
 {
-    let outcome = {
-        let context_lines = ctx.settings.context_lines;
-        let (repo, mut ws, mut db) = ctx.workspace_mut_and_db_mut_with_perm(perm)?;
+    let context_lines = ctx.settings.context_lines;
+    let (repo, mut ws, mut db) = ctx.workspace_mut_and_db_mut_with_perm(perm)?;
 
-        if !extra_mutable_refs.is_empty() || !extra_immutable_refs.is_empty() {
-            ws.graph.options.extra_refs = (extra_mutable_refs.iter())
-                .chain(&extra_immutable_refs)
-                .cloned()
-                .collect();
-            let project_meta = ws.graph.project_meta.clone();
-            ws.refresh_from_head(&repo, &*meta, project_meta, &mut db)?;
-        }
-        let editor = Editor::create_with_opts(
-            &mut ws,
-            meta,
-            &repo,
-            &mut db,
-            &GraphEditorOptions {
-                extra_mutable_refs,
-                ..Default::default()
-            },
-        )?;
-        let rebase = editor.rebase()?;
+    if !extra_mutable_refs.is_empty() || !extra_immutable_refs.is_empty() {
+        ws.graph.options.extra_refs = (extra_mutable_refs.iter())
+            .chain(&extra_immutable_refs)
+            .cloned()
+            .collect();
+        let project_meta = ws.graph.project_meta.clone();
+        ws.refresh_from_head(&repo, &*meta, project_meta, &mut db)?;
+    }
+    let editor = Editor::create_with_opts(
+        &mut ws,
+        meta,
+        &repo,
+        &mut db,
+        &GraphEditorOptions {
+            extra_mutable_refs,
+            ..Default::default()
+        },
+    )?;
+    let rebase = editor.rebase()?;
 
-        let mut inner = Inner {
-            rebase: Some(rebase),
-            commit_mappings: CommitMappings::default(),
-            context_lines,
-        };
-
-        let callback_outcome = f(Transaction { inner: &mut inner })?;
-        let rebase = inner.rebase.take().expect("rebase is always Some(_)");
-
-        // A rolled-back transaction never materializes, so it has no workspace to report.
-        let workspace = if callback_outcome.should_rollback() {
-            maybe_oplog_entry = None;
-            None
-        } else {
-            if let Some(snapshot) = &mut maybe_oplog_entry
-                && let Err(err) = rebase
-                    .branches_to_restore()
-                    .and_then(|branches| snapshot.add_refs(&repo, &branches))
-            {
-                tracing::warn!(?err, "couldn't list the branches undo must restore");
-                maybe_oplog_entry = None;
-            }
-            Some(WorkspaceState::from_successful_rebase(
-                rebase, &repo, dry_run,
-            )?)
-        };
-        callback_outcome.into_outcome(workspace)
+    let mut inner = Inner {
+        rebase: Some(rebase),
+        commit_mappings: CommitMappings::default(),
+        context_lines,
     };
 
-    Ok((maybe_oplog_entry, outcome))
+    let mut callback_outcome = f(Transaction { inner: &mut inner })?;
+    let rebase = inner.rebase.take().expect("rebase is always Some(_)");
+
+    // A rolled-back transaction never materializes, so it has no workspace to report.
+    if callback_outcome.should_rollback() {
+        return Ok((None, callback_outcome.into_outcome(None)));
+    }
+
+    let maybe_oplog_entry = prepared_snapshot
+        .zip(callback_outcome.take_undo())
+        .and_then(|(snapshot, details)| {
+            let mut snapshot = snapshot.with_details(details);
+            rebase
+                .branches_to_restore()
+                .and_then(|branches| snapshot.add_refs(&repo, &branches))
+                .inspect_err(|err| {
+                    tracing::warn!(?err, "couldn't list the branches undo must restore")
+                })
+                .ok()?;
+            Some(snapshot)
+        });
+    let workspace = WorkspaceState::from_successful_rebase(rebase, &repo, dry_run)?;
+
+    Ok((
+        maybe_oplog_entry,
+        callback_outcome.into_outcome(Some(workspace)),
+    ))
 }
 
 /// A workspace transaction that allows changing multiple operations and having them all succeed or
@@ -304,9 +291,6 @@ where
 ///
 /// See [`with_transaction`] for more details.
 pub struct Transaction<'inner, 'rebase> {
-    // Store a mutable reference so the callback for `with_transaction` can get an owned
-    // `Transaction`. It needs to be owned to verify statically that `Transaction::rollback` is
-    // only called once.
     inner: &'inner mut Inner<'rebase>,
 }
 
@@ -324,14 +308,6 @@ struct Inner<'rebase> {
 }
 
 impl<'rebase> Transaction<'_, 'rebase> {
-    /// Rollback the transaction, without returning an error.
-    ///
-    /// If the transaction needs to be rolled back conditionally use [`DynamicOutcome::Rollback`].
-    // TODO(david): not sure if we actually need this
-    pub fn rollback<T>(self, outcome: T) -> Rollback<T> {
-        Rollback(outcome)
-    }
-
     pub fn squash_commits(
         &mut self,
         subjects: impl IntoIterator<Item = ObjectId>,
@@ -496,7 +472,7 @@ impl<'rebase> Transaction<'_, 'rebase> {
 
     /// Remove the local branch `ref_name` as [`but_workspace::branch::drop_reference()`] does.
     /// The branch, its metadata and its `branch.<name>` Git configuration are deleted when the
-    /// transaction commits. A branch outside the workspace needs to be one of the transaction's
+    /// transaction lands. A branch outside the workspace needs to be one of the transaction's
     /// [extra mutable refs](TransactionOptions::extra_mutable_refs).
     pub fn remove_reference(&mut self, ref_name: &FullNameRef) -> anyhow::Result<()> {
         self.rebase(|editor, _| {
@@ -966,16 +942,20 @@ impl<'rebase> Transaction<'_, 'rebase> {
 
 mod sealed {
     pub trait Sealed {}
-    impl Sealed for () {}
+    impl<T> Sealed for super::Done<T> {}
     impl<T> Sealed for super::Rollback<T> {}
-    impl<T, K> Sealed for super::DynamicOutcome<T, K> {}
-    impl<T> Sealed for super::Commit<T> {}
+    impl<T, K> Sealed for super::DynamicOutcome<super::Done<T>, K> {}
 }
 
+/// What the callback of [`with_transaction`] may return: [`Done`], [`Rollback`] or
+/// [`DynamicOutcome`].
 pub trait TransactionOutcome: sealed::Sealed {
     type Outcome;
 
     fn should_rollback(&self) -> bool;
+
+    /// Take [`Done::undo`], which is `None` for a transaction that rolls back.
+    fn take_undo(&mut self) -> Option<SnapshotDetails>;
 
     /// Package the callback's value together with the workspace the transaction produced.
     ///
@@ -994,27 +974,37 @@ fn current_relative_to(
     })
 }
 
-/// The workspace state that [`TransactionOutcome::into_outcome`] is handed whenever the
-/// transaction commits.
-fn committed_workspace(workspace: Option<WorkspaceState>) -> WorkspaceState {
-    workspace.expect("a committed transaction always materializes a workspace")
+/// Land the transaction, with `undo` as its oplog entry.
+#[must_use = "`Done` must be returned from the transaction's callback"]
+pub struct Done<T> {
+    /// The oplog entry that undoes the transaction, or `None` to record none.
+    ///
+    /// Recording it is best-effort: a transaction that landed succeeds even when its oplog entry
+    /// can't be written, so it can't be undone. A dry run records none either way.
+    pub undo: Option<SnapshotDetails>,
+    pub value: T,
 }
 
-impl TransactionOutcome for () {
-    type Outcome = WorkspaceState;
+impl<T> TransactionOutcome for Done<T> {
+    type Outcome = (T, WorkspaceState);
 
     fn should_rollback(&self) -> bool {
         false
     }
 
+    fn take_undo(&mut self) -> Option<SnapshotDetails> {
+        self.undo.take()
+    }
+
     fn into_outcome(self, workspace: Option<WorkspaceState>) -> Self::Outcome {
-        committed_workspace(workspace)
+        let workspace = workspace.expect("a transaction that lands always has a workspace");
+        (self.value, workspace)
     }
 }
 
 /// Statically roll back the current transaction.
 #[must_use = "`Rollback` must be returned from `with_transaction` for the transaction to be rolled back"]
-pub struct Rollback<T>(T);
+pub struct Rollback<T>(pub T);
 
 impl<T> TransactionOutcome for Rollback<T> {
     type Outcome = T;
@@ -1023,46 +1013,42 @@ impl<T> TransactionOutcome for Rollback<T> {
         true
     }
 
+    fn take_undo(&mut self) -> Option<SnapshotDetails> {
+        None
+    }
+
     fn into_outcome(self, _workspace: Option<WorkspaceState>) -> Self::Outcome {
         self.0
     }
 }
 
-/// Always commit the transaction.
-#[must_use]
-pub struct Commit<T>(pub T);
-
-impl<T> TransactionOutcome for Commit<T> {
-    type Outcome = (T, WorkspaceState);
-
-    fn should_rollback(&self) -> bool {
-        false
-    }
-
-    fn into_outcome(self, workspace: Option<WorkspaceState>) -> Self::Outcome {
-        (self.0, committed_workspace(workspace))
-    }
-}
-
-/// Dynamically either commit or roll back the current transaction.
-#[must_use = "`DynamicOutcome` must be returned from `with_transaction` otherwise the transaction will be committed"]
+/// Dynamically either land or roll back the current transaction.
+///
+/// A callback returns it with a [`Done`] in [`Self::Done`], and the transaction hands it back with
+/// the value and the workspace there instead.
+#[must_use = "`DynamicOutcome` must be returned from the transaction's callback, or says whether the transaction landed"]
 pub enum DynamicOutcome<T, K> {
-    Commit(T),
+    Done(T),
     Rollback(K),
 }
 
-impl<T, K> TransactionOutcome for DynamicOutcome<T, K> {
+impl<T, K> TransactionOutcome for DynamicOutcome<Done<T>, K> {
     type Outcome = DynamicOutcome<(T, WorkspaceState), K>;
 
     fn should_rollback(&self) -> bool {
         matches!(self, Self::Rollback(_))
     }
 
+    fn take_undo(&mut self) -> Option<SnapshotDetails> {
+        match self {
+            DynamicOutcome::Done(done) => done.take_undo(),
+            DynamicOutcome::Rollback(_) => None,
+        }
+    }
+
     fn into_outcome(self, workspace: Option<WorkspaceState>) -> Self::Outcome {
         match self {
-            DynamicOutcome::Commit(value) => {
-                DynamicOutcome::Commit((value, committed_workspace(workspace)))
-            }
+            DynamicOutcome::Done(done) => DynamicOutcome::Done(done.into_outcome(workspace)),
             DynamicOutcome::Rollback(value) => DynamicOutcome::Rollback(value),
         }
     }

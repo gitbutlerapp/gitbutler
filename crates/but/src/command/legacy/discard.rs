@@ -8,7 +8,7 @@ use but_api::{
 };
 use but_core::{DiffSpec, DryRun, sync::RepoExclusive};
 use but_ctx::Context;
-use but_transaction::Commit;
+use but_transaction::Done;
 use gitbutler_oplog::entry::{OperationKind, SnapshotDetails};
 use gix::{ObjectId, refs::FullName};
 use itertools::Itertools;
@@ -640,18 +640,13 @@ pub fn run(
             }
         };
 
-        Ok(Commit(outcome))
+        Ok(Done {
+            undo: snapshot.then(|| SnapshotDetails::new(oplog_operation_kind)),
+            value: outcome,
+        })
     };
-    let (mut outcome, mut ws) = but_transaction::with_transaction_options(
-        ctx,
-        perm,
-        but_transaction::TransactionOptions {
-            snapshot_details: snapshot.then(|| SnapshotDetails::new(oplog_operation_kind)),
-            dry_run: DryRun::No,
-            ..Default::default()
-        },
-        transaction,
-    )?;
+    let (mut outcome, mut ws) =
+        but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, transaction)?;
 
     if let DiscardOutcome::Commits {
         replaced_commits, ..

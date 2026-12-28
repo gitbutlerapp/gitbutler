@@ -10,6 +10,7 @@ use but_ctx::Context;
 use but_hunk_dependency::rejection::{branch_of_commit, branches_touching_paths};
 use but_oplog::legacy::{OperationKind, SnapshotDetails};
 use but_rebase::merge::ConflictErrorContext;
+use but_transaction::Done;
 use but_workspace::{RefInfo, commit::revert_commits::NotInHistory};
 use gix::ObjectId;
 use itertools::Itertools as _;
@@ -371,20 +372,17 @@ pub fn run(
     if commit_op.switch() {
         refuse_switch_with_detached_head(&*ctx.repo.get()?)?;
     }
-    let snapshot_details =
-        SnapshotDetails::new(OperationKind::RevertCommit).with_count(sources.len());
-    let ((new_commits, branch_name), ws) = but_transaction::with_transaction_with_perm(
-        ctx,
-        perm,
-        snapshot_details,
-        &[],
-        DryRun::No,
-        |mut tx| {
+    let ((new_commits, branch_name), ws) =
+        but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |mut tx| {
             let (relative_to, side, branch_name) = commit_op.create_target(&mut tx)?;
             let new_commits = tx.revert_commits(sources.iter().copied(), relative_to, side)?;
-            Ok(but_transaction::Commit((new_commits, branch_name)))
-        },
-    )?;
+            Ok(Done {
+                undo: Some(
+                    SnapshotDetails::new(OperationKind::RevertCommit).with_count(sources.len()),
+                ),
+                value: (new_commits, branch_name),
+            })
+        })?;
 
     let repo = ctx.repo.get()?;
     let newest_first = (ws.conflicted_commits.iter())

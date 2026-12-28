@@ -2,7 +2,7 @@ use but_api_macros::but_api;
 use but_core::{DryRun, sync::RepoExclusive};
 use but_oplog::legacy::{OperationKind, SnapshotDetails};
 use but_rebase::graph_rebase::mutate::{InsertSide, RelativeTo};
-use but_transaction::with_transaction_with_perm;
+use but_transaction::{Done, with_transaction_with_perm};
 use tracing::instrument;
 
 use super::types::CommitMoveResult;
@@ -51,14 +51,15 @@ pub fn commit_move_with_perm(
     dry_run: DryRun,
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<CommitMoveResult> {
-    let workspace = with_transaction_with_perm(
-        ctx,
-        perm,
-        SnapshotDetails::new(OperationKind::MoveCommit).with_count(subject_commit_ids.len()),
-        &[],
-        dry_run,
-        |mut tx| tx.move_commits(subject_commit_ids, relative_to, side),
-    )?;
+    let details =
+        SnapshotDetails::new(OperationKind::MoveCommit).with_count(subject_commit_ids.len());
+    let ((), workspace) = with_transaction_with_perm(ctx, perm, dry_run, |mut tx| {
+        tx.move_commits(subject_commit_ids, relative_to, side)?;
+        Ok(Done {
+            undo: Some(details),
+            value: (),
+        })
+    })?;
 
     Ok(CommitMoveResult { workspace })
 }

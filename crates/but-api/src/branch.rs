@@ -17,6 +17,7 @@ use but_ctx::Context;
 use but_error::bail_precondition;
 use but_oplog::legacy::{OperationKind, SnapshotDetails, Trailer};
 use but_rebase::graph_rebase::mutate::{InsertSide, RelativeTo};
+use but_transaction::Done;
 use but_workspace::branch::{
     BranchIntegrationStrategy, InitialBranchIntegration,
     integrate_branch_upstream::InteractiveIntegration,
@@ -989,15 +990,17 @@ pub fn branch_create_with_perm(
         }
     };
 
-    let workspace = but_transaction::with_transaction_with_perm(
-        ctx,
-        perm,
-        SnapshotDetails::new(OperationKind::CreateBranch)
-            .with_trailers([Trailer::Name(new_ref.to_string())]),
-        &[],
-        DryRun::No,
-        |mut tx| tx.create_reference(new_ref.as_ref(), anchor, order),
-    )?;
+    let ((), workspace) =
+        but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |mut tx| {
+            tx.create_reference(new_ref.as_ref(), anchor, order)?;
+            Ok(Done {
+                undo: Some(
+                    SnapshotDetails::new(OperationKind::CreateBranch)
+                        .with_trailers([Trailer::Name(new_ref.to_string())]),
+                ),
+                value: (),
+            })
+        })?;
     Ok(BranchCreateResult { workspace, new_ref })
 }
 
@@ -1038,15 +1041,17 @@ pub fn branch_name_segment_with_perm(
         None => unique_canned_refname(&*ctx.repo.get()?)?,
     };
 
-    let workspace = but_transaction::with_transaction_with_perm(
-        ctx,
-        perm,
-        SnapshotDetails::new(OperationKind::CreateBranch)
-            .with_trailers([Trailer::Name(new_ref.to_string())]),
-        &[],
-        DryRun::No,
-        |mut tx| tx.name_segment(&checkout, commit_id, new_ref.as_ref()),
-    )?;
+    let ((), workspace) =
+        but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |mut tx| {
+            tx.name_segment(&checkout, commit_id, new_ref.as_ref())?;
+            Ok(Done {
+                undo: Some(
+                    SnapshotDetails::new(OperationKind::CreateBranch)
+                        .with_trailers([Trailer::Name(new_ref.to_string())]),
+                ),
+                value: (),
+            })
+        })?;
     Ok(BranchCreateResult { workspace, new_ref })
 }
 
@@ -1080,18 +1085,23 @@ pub fn branch_remove_with_perm(
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<BranchRemoveResult> {
     but_workspace::worktrees::prune_gone(&*ctx.repo.get()?, ref_name.as_ref())?;
-    let workspace = but_transaction::with_transaction_options(
+    let ((), workspace) = but_transaction::with_transaction_options(
         ctx,
         perm,
         but_transaction::TransactionOptions {
-            snapshot_details: Some(
-                SnapshotDetails::new(OperationKind::DeleteBranch)
-                    .with_trailers([Trailer::Name(ref_name.to_string())]),
-            ),
             extra_mutable_refs: vec![ref_name.clone()],
             ..Default::default()
         },
-        |mut tx| tx.remove_reference(ref_name.as_ref()),
+        |mut tx| {
+            tx.remove_reference(ref_name.as_ref())?;
+            Ok(Done {
+                undo: Some(
+                    SnapshotDetails::new(OperationKind::DeleteBranch)
+                        .with_trailers([Trailer::Name(ref_name.to_string())]),
+                ),
+                value: (),
+            })
+        },
     )?;
     Ok(BranchRemoveResult { workspace })
 }
@@ -1174,22 +1184,27 @@ pub fn branch_rename_with_perm(
             bail_precondition!("A branch named '{}' already exists", new_ref.shorten());
         }
     }
-    let workspace = but_transaction::with_transaction_options(
+    let ((), workspace) = but_transaction::with_transaction_options(
         ctx,
         perm,
         but_transaction::TransactionOptions {
-            snapshot_details: Some(
-                SnapshotDetails::new(OperationKind::UpdateBranchName).with_trailers([
-                    // Distinct keys (`previous_name` / `name`) so both survive `.find(key)` lookups on the
-                    // consumer side; two `Name` trailers would collide and drop the second.
-                    Trailer::PreviousName(ref_name.to_string()),
-                    Trailer::Name(new_ref.to_string()),
-                ]),
-            ),
             extra_mutable_refs: vec![ref_name.clone()],
             ..Default::default()
         },
-        |mut tx| tx.rename_reference(ref_name.as_ref(), new_ref.as_ref()),
+        |mut tx| {
+            tx.rename_reference(ref_name.as_ref(), new_ref.as_ref())?;
+            Ok(Done {
+                undo: Some(
+                    SnapshotDetails::new(OperationKind::UpdateBranchName).with_trailers([
+                        // Distinct keys (`previous_name` / `name`) so both survive `.find(key)` lookups on the
+                        // consumer side; two `Name` trailers would collide and drop the second.
+                        Trailer::PreviousName(ref_name.to_string()),
+                        Trailer::Name(new_ref.to_string()),
+                    ]),
+                ),
+                value: (),
+            })
+        },
     )?;
     Ok(BranchRenameResult { workspace, new_ref })
 }
@@ -1559,14 +1574,14 @@ pub fn move_branch_with_perm(
     dry_run: DryRun,
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<MoveBranchResult> {
-    let workspace = but_transaction::with_transaction_with_perm(
-        ctx,
-        perm,
-        SnapshotDetails::new(OperationKind::MoveBranch),
-        &[],
-        dry_run,
-        |mut tx| tx.move_branch(subject_branch, relative_to, side),
-    )?;
+    let ((), workspace) =
+        but_transaction::with_transaction_with_perm(ctx, perm, dry_run, |mut tx| {
+            tx.move_branch(subject_branch, relative_to, side)?;
+            Ok(Done {
+                undo: Some(SnapshotDetails::new(OperationKind::MoveBranch)),
+                value: (),
+            })
+        })?;
     Ok(MoveBranchResult { workspace })
 }
 
@@ -1603,15 +1618,14 @@ pub fn tear_off_branch_with_perm(
     dry_run: DryRun,
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<MoveBranchResult> {
-    let snapshot_details = SnapshotDetails::new(OperationKind::TearOffBranch);
-    let workspace = but_transaction::with_transaction_with_perm(
-        ctx,
-        perm,
-        snapshot_details,
-        &[],
-        dry_run,
-        |mut tx| tx.tear_off_branch(subject_branch, None),
-    )?;
+    let ((), workspace) =
+        but_transaction::with_transaction_with_perm(ctx, perm, dry_run, |mut tx| {
+            tx.tear_off_branch(subject_branch, None)?;
+            Ok(Done {
+                undo: Some(SnapshotDetails::new(OperationKind::TearOffBranch)),
+                value: (),
+            })
+        })?;
     Ok(MoveBranchResult { workspace })
 }
 

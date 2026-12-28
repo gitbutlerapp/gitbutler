@@ -175,7 +175,7 @@ The same applies to the workspace and metadata borrows: an operation that wants 
 
 ### Transactions compose editor operations
 
-`but_transaction::Transaction` runs several editor operations as one rebase. It records at most one undo step for all of them. Between operations, the transaction keeps only the rebase and the commit mappings. Each new method must call one editor-backed `but_workspace` operation, or call other methods of the transaction.
+`but_transaction::Transaction` runs several editor operations as one rebase. It records at most one undo step for all of them, which the callback returns in `Done::undo`. Between operations, the transaction keeps only the rebase and the commit mappings. Each new method must call one editor-backed `but_workspace` operation, or call other methods of the transaction.
 
 - Put the behavior that callers need in the `but_workspace` operation, not in the transaction. This includes entering and leaving the workspace, the place of a new branch, and which branch removals to refuse. The API, the CLI and GPUI then get the same behavior from one place.
 - Make each decision inside the edit. If a later operation in the same transaction changes the decision, that operation changes the graph back. For example, `switch_to_branch` removes a workspace that the same transaction entered. Do not keep work in the transaction for the end of the callback.

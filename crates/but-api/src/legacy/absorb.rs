@@ -17,6 +17,7 @@ use but_rebase::graph_rebase::{
     Editor,
     mutate::{InsertSide, RelativeTo},
 };
+use but_transaction::Done;
 use but_workspace::{RefInfo, branch::Stack};
 use but_workspace::{
     commit::{ChangeSource, amend_in_editor, cancel_consumed_changes},
@@ -395,18 +396,14 @@ fn insert_blank_commit_below(
     reference: gix::refs::FullName,
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<()> {
-    but_transaction::with_transaction_options(
-        ctx,
-        perm,
-        but_transaction::TransactionOptions {
-            dry_run: DryRun::No,
-            ..Default::default()
-        },
-        |mut tx| {
-            tx.insert_blank_commit(RelativeTo::Reference(reference), InsertSide::Below)?;
-            Ok(())
-        },
-    )?;
+    but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |mut tx| {
+        tx.insert_blank_commit(RelativeTo::Reference(reference), InsertSide::Below)?;
+        Ok(Done {
+            // The absorb takes one snapshot for the whole operation.
+            undo: None,
+            value: (),
+        })
+    })?;
     Ok(())
 }
 

@@ -2,7 +2,7 @@ use but_api_macros::but_api;
 use but_core::{DryRun, sync::RepoExclusive};
 use but_oplog::legacy::{OperationKind, SnapshotDetails};
 use but_rebase::graph_rebase::mutate::{InsertSide, RelativeTo};
-use but_transaction::{Commit, with_transaction_with_perm};
+use but_transaction::{Done, with_transaction_with_perm};
 use tracing::instrument;
 
 use super::types::CommitInsertBlankResult;
@@ -41,14 +41,12 @@ pub fn commit_insert_blank_with_perm(
     dry_run: DryRun,
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<CommitInsertBlankResult> {
-    let (new_commit, workspace) = with_transaction_with_perm(
-        ctx,
-        perm,
-        SnapshotDetails::new(OperationKind::InsertBlankCommit),
-        &[],
-        dry_run,
-        |mut tx| Ok(Commit(tx.insert_blank_commit(relative_to, side)?.id)),
-    )?;
+    let (new_commit, workspace) = with_transaction_with_perm(ctx, perm, dry_run, |mut tx| {
+        Ok(Done {
+            value: tx.insert_blank_commit(relative_to, side)?.id,
+            undo: Some(SnapshotDetails::new(OperationKind::InsertBlankCommit)),
+        })
+    })?;
 
     Ok(CommitInsertBlankResult {
         new_commit,

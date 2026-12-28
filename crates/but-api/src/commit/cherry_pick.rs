@@ -4,7 +4,7 @@ use but_api_macros::but_api;
 use but_core::{DryRun, sync::RepoExclusive};
 use but_oplog::legacy::{OperationKind, SnapshotDetails};
 use but_rebase::graph_rebase::mutate::{InsertSide, RelativeTo};
-use but_transaction::{Commit, with_transaction_with_perm};
+use but_transaction::{Done, with_transaction_with_perm};
 use tracing::instrument;
 
 use super::types::CommitCherryPickResult;
@@ -47,17 +47,15 @@ pub fn commit_cherry_pick_with_perm(
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<CommitCherryPickResult> {
     let source_commit_count = source_commit_ids.iter().collect::<HashSet<_>>().len();
-    let (new_commits, workspace) = with_transaction_with_perm(
-        ctx,
-        perm,
-        SnapshotDetails::new(OperationKind::CherryPick).with_count(source_commit_count),
-        &[],
-        dry_run,
-        |mut tx| {
-            let picked = tx.cherry_pick_commits(source_commit_ids, relative_to, side, false)?;
-            Ok(Commit(picked.into_iter().map(|commit| commit.id).collect()))
-        },
-    )?;
+    let (new_commits, workspace) = with_transaction_with_perm(ctx, perm, dry_run, |mut tx| {
+        let picked = tx.cherry_pick_commits(source_commit_ids, relative_to, side, false)?;
+        Ok(Done {
+            undo: Some(
+                SnapshotDetails::new(OperationKind::CherryPick).with_count(source_commit_count),
+            ),
+            value: picked.into_iter().map(|commit| commit.id).collect(),
+        })
+    })?;
 
     Ok(CommitCherryPickResult {
         new_commits,

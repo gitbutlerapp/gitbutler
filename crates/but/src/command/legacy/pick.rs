@@ -8,7 +8,7 @@ use but_core::{
     sync::{RepoExclusive, RepoShared},
 };
 use but_ctx::Context;
-use but_transaction::Transaction;
+use but_transaction::{Done, Transaction};
 use but_workspace::RefInfo;
 use gitbutler_oplog::entry::{OperationKind, SnapshotDetails};
 use gix::ObjectId;
@@ -288,16 +288,10 @@ pub fn run(
     if commit_op.switch() {
         refuse_switch_with_detached_head(&*ctx.repo.get()?)?;
     }
-    let snapshot_details =
-        SnapshotDetails::new(OperationKind::CherryPick).with_count(sources.len());
-    let ((new_commits, branch_name_target), ws) = but_transaction::with_transaction_with_perm(
-        ctx,
-        perm,
-        snapshot_details,
-        &[],
-        DryRun::No,
-        |tx| pick_with_transaction(tx, commit_op, &sources, order_commits_by_parentage),
-    )?;
+    let ((new_commits, branch_name_target), ws) =
+        but_transaction::with_transaction_with_perm(ctx, perm, DryRun::No, |tx| {
+            pick_with_transaction(tx, commit_op, &sources, order_commits_by_parentage)
+        })?;
 
     let new_commits = new_commits.into_iter().map(Into::into).collect();
 
@@ -316,7 +310,7 @@ fn pick_with_transaction(
     commit_op: CommitOperation,
     sources: &[ObjectId],
     order_commits_by_parentage: bool,
-) -> anyhow::Result<but_transaction::Commit<(Vec<CommitIdentifiers>, Option<BranchNameTarget>)>> {
+) -> anyhow::Result<Done<(Vec<CommitIdentifiers>, Option<BranchNameTarget>)>> {
     let (relative_to, side, branch_name_target) = commit_op.create_target(&mut tx)?;
     let new_commits = tx.cherry_pick_commits(
         sources.iter().copied(),
@@ -325,5 +319,8 @@ fn pick_with_transaction(
         order_commits_by_parentage,
     )?;
 
-    Ok(but_transaction::Commit((new_commits, branch_name_target)))
+    Ok(Done {
+        undo: Some(SnapshotDetails::new(OperationKind::CherryPick).with_count(sources.len())),
+        value: (new_commits, branch_name_target),
+    })
 }
