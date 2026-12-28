@@ -31,8 +31,8 @@ use unicode_width::UnicodeWidthStr as _;
 use crate::{
     CliId, IdMap,
     id::{
-        CommitId, CommitWithId, CommittedFileId, CommittedHunk, IdAndHunk, TreeChangeWithId,
-        UncommittedHunk, UncommittedHunkOrFile, identify_hunks,
+        CommitId, CommitWithId, CommittedFileId, CommittedHunk, TreeChangeWithId,
+        UncommittedHunkOrFile, identify_hunks,
     },
     theme::Theme,
     utils::{
@@ -691,49 +691,11 @@ pub fn render_uncommitted_source(
 ) -> anyhow::Result<()> {
     let mut id_gen = id_gen.scoped("uncommitted");
 
-    let id_map = IdMap::legacy_new_from_context(ctx)?;
-    let uncommitted_hunks = filter_uncommitted_hunks(ctx, &id_map, |hunk| hunk.source == source)?;
-
-    if !options.skip_line_stats {
-        let line_stats = render_line_stats(compute_line_stats_from_uncommitted_hunks(
-            uncommitted_hunks.iter().map(|(_, _, hunk)| &hunk.hunk),
-        ));
-        out.write_selectable_text(id_gen.new_id("line_stats"), None, line_stats)?;
-        out.write_section_separator()?;
-    }
-
-    for (
-        pos,
-        (
-            raw_id,
-            cli_id,
-            UncommittedHunk {
-                hunk,
-                tree_status,
-                source: _,
-            },
-        ),
-    ) in uncommitted_hunks.into_iter().with_position()
-    {
-        let id = id_gen.new_id(raw_id);
-
-        render_hunk_path_header(
-            id,
-            Some(Arc::clone(&cli_id)),
-            hunk.path.as_ref(),
-            Some(StatusLine::ShortIdAndTreeStatus(raw_id, *tree_status)),
-            out,
-            theme,
-        )?;
-
-        render_hunk(id, Some(Arc::clone(&cli_id)), hunk, theme, out)?;
-
-        if pos.needs_padding_below() {
-            out.write_section_separator()?;
-        }
-    }
-
-    Ok(())
+    let files = {
+        let guard = ctx.shared_worktree_access();
+        IdMap::new_from_context(ctx, guard.read_permission(), None)?.uncommitted_files_in(&source)
+    };
+    render_id_and_hunks(&files, theme, &mut id_gen, options, out)
 }
 
 pub fn render_uncommitted_hunk(
@@ -745,10 +707,8 @@ pub fn render_uncommitted_hunk(
 ) -> anyhow::Result<()> {
     let mut id_gen = id_gen.scoped("hunk");
     let mut id_gen = id_gen.scoped(&hunk.id);
-    let source = hunk.source.clone();
     render_id_and_hunks(
-        hunk.hunks.into_iter().collect(),
-        source,
+        std::slice::from_ref(&hunk),
         theme,
         &mut id_gen,
         options,
@@ -758,7 +718,7 @@ pub fn render_uncommitted_hunk(
 
 pub fn render_path_prefix(
     id: &str,
-    hunks: NonEmpty<IdAndHunk>,
+    files: NonEmpty<UncommittedHunkOrFile>,
     _ctx: &mut Context,
     theme: &'static Theme,
     id_gen: &mut IdGen<'_>,
@@ -767,26 +727,20 @@ pub fn render_path_prefix(
 ) -> anyhow::Result<()> {
     let mut id_gen = id_gen.scoped("path_prefix");
     let mut id_gen = id_gen.scoped(id);
-    render_id_and_hunks(
-        hunks.into_iter().collect(),
-        // A path prefix only ever covers the main worktree.
-        ChangeSourceId::Head,
-        theme,
-        &mut id_gen,
-        options,
-        out,
-    )
+    render_id_and_hunks(&files, theme, &mut id_gen, options, out)
 }
 
-fn render_id_and_hunks(
-    mut hunks: Vec<IdAndHunk>,
-    source: ChangeSourceId,
+fn render_id_and_hunks<'a>(
+    selection: impl IntoIterator<Item = &'a UncommittedHunkOrFile>,
     theme: &'static Theme,
     id_gen: &mut IdGen<'_>,
     options: Options,
     out: &mut dyn DiffLineWriter,
 ) -> anyhow::Result<()> {
-    hunks.sort_by(|a, b| {
+    let mut hunks: Vec<_> = (selection.into_iter())
+        .flat_map(|selected| selected.hunks().map(|hunk| (&selected.file, hunk)))
+        .collect();
+    hunks.sort_by(|(_, a), (_, b)| {
         (
             &a.hunk.path,
             a.hunk.hunk_header.as_ref().map(|header| header.old_start),
@@ -801,21 +755,18 @@ fn render_id_and_hunks(
 
     if !options.skip_line_stats {
         let line_stats = render_line_stats(compute_line_stats_from_uncommitted_hunks(
-            hunks.iter().map(|hunk| &hunk.hunk),
+            hunks.iter().map(|(_, hunk)| &hunk.hunk),
         ));
         out.write_selectable_text(id_gen.new_id("line_stats"), None, line_stats)?;
         out.write_section_separator()?;
     }
 
-    for (pos, id_and_hunk) in hunks.into_iter().with_position() {
+    for (pos, (file, id_and_hunk)) in hunks.into_iter().with_position() {
         let raw_id = &id_and_hunk.id;
         let id = id_gen.new_id(raw_id);
-        let cli_id = Arc::new(CliId::UncommittedHunkOrFile(UncommittedHunkOrFile {
-            id: raw_id.clone(),
-            hunks: NonEmpty::new(id_and_hunk.clone()),
-            is_entire_file: false,
-            source: source.clone(),
-        }));
+        let cli_id = Arc::new(CliId::UncommittedHunkOrFile(
+            UncommittedHunkOrFile::single_hunk(file, id_and_hunk),
+        ));
 
         render_hunk_path_header(
             id,
@@ -1088,7 +1039,7 @@ fn render_tree_changes_with_id(
             }
             patch @ UnifiedPatch::Patch { .. } => {
                 let mut id_gen = id_gen.scoped("hunks");
-                let hunks = identify_hunks(&tree_change, patch)?;
+                let hunks = identify_hunks(&tree_change, patch);
                 for (hunk_pos, (j, hunk)) in hunks.into_iter().enumerate().with_position() {
                     let hunk_id = id_gen.new_id(j);
 
@@ -1465,57 +1416,6 @@ fn compute_line_stats_from_uncommitted_hunks<'a>(
     line_stats
 }
 
-fn filter_uncommitted_hunks<'a, F>(
-    ctx: &'a Context,
-    id_map: &'a IdMap,
-    mut filter: F,
-) -> anyhow::Result<Vec<(&'a str, Arc<CliId>, &'a UncommittedHunk)>>
-where
-    F: FnMut(&UncommittedHunk) -> bool,
-{
-    let mut uncommitted_hunks = id_map
-        .uncommitted_hunks
-        .iter()
-        .filter(move |(_, hunk)| filter(hunk))
-        .map(|(raw_id, hunk)| {
-            let mut cli_ids = id_map.parse_using_context(raw_id, ctx)?;
-            if cli_ids.len() == 1 {
-                Ok((&**raw_id, Arc::new(cli_ids.remove(0)), hunk))
-            } else if cli_ids.is_empty() {
-                bail!("'{raw_id}' no found")
-            } else {
-                bail!(
-                    "'{raw_id}' resolved to more than one hunk ({})",
-                    cli_ids.len()
-                )
-            }
-        })
-        .collect::<anyhow::Result<Vec<_>>>()?;
-
-    uncommitted_hunks.sort_by(|(id_a, _, hunk_a), (id_b, _, hunk_b)| {
-        (
-            &hunk_a.hunk.path,
-            hunk_a
-                .hunk
-                .hunk_header
-                .as_ref()
-                .map(|header| header.old_start),
-            id_a,
-        )
-            .cmp(&(
-                &hunk_b.hunk.path,
-                hunk_b
-                    .hunk
-                    .hunk_header
-                    .as_ref()
-                    .map(|header| header.old_start),
-                id_b,
-            ))
-    });
-
-    Ok(uncommitted_hunks)
-}
-
 trait PositionExt {
     fn needs_padding_below(self) -> bool;
 }
@@ -1603,8 +1503,7 @@ mod tests {
     };
     use crate::{
         CliId,
-        id::{IdAndHunk, UncommittedHunkOrFile},
-        utils::change_source::ChangeSourceId,
+        id::{UncommittedFile, UncommittedHunkOrFile},
         utils::string_interning::Strings,
     };
 
@@ -1620,15 +1519,11 @@ mod tests {
         }
     }
 
-    fn id_and_hunk(id: &str, path: &str) -> IdAndHunk {
-        IdAndHunk {
-            id: id.to_owned(),
-            tree_status: but_core::TreeStatusKind::Modification,
-            hunk: but_core::SingleHunk {
-                hunk_header: None,
-                path: BString::from(path),
-                diff: None,
-            },
+    fn hunk(path: &str) -> but_core::SingleHunk {
+        but_core::SingleHunk {
+            hunk_header: None,
+            path: BString::from(path),
+            diff: None,
         }
     }
 
@@ -1644,15 +1539,23 @@ mod tests {
 
     #[test]
     fn renders_the_hunks_stored_in_the_selection() -> anyhow::Result<()> {
-        let selection = UncommittedHunkOrFile {
-            id: "fi".to_owned(),
-            hunks: NonEmpty {
-                head: id_and_hunk("fi:b", "file.txt"),
-                tail: vec![id_and_hunk("fi:a", "file.txt")],
-            },
-            is_entire_file: true,
-            source: ChangeSourceId::Head,
+        let hunk_at = |line| but_core::SingleHunk {
+            hunk_header: Some(HunkHeader {
+                old_start: line,
+                old_lines: 1,
+                new_start: line,
+                new_lines: 1,
+            }),
+            diff: Some(format!("@@ -{line} +{line} @@\n-{line}\n+new {line}\n").into()),
+            ..hunk("file.txt")
         };
+        let hunks = NonEmpty {
+            head: hunk_at(20),
+            tail: vec![hunk_at(1)],
+        };
+        let file = UncommittedFile::from_hunks("fi", hunks);
+        let [later, earlier] = [0, 1].map(|i| file.hunks()[i].id.as_str());
+        let selection = UncommittedHunkOrFile::entire_file(&file);
         let mut id_gen = IdGen::new(Strings::default());
         let mut writer = CollectingWriter::default();
 
@@ -1696,7 +1599,7 @@ mod tests {
 
         assert_eq!(
             rendered_ids,
-            ["fi:a", "fi:b"],
+            [earlier, later],
             "the renderer uses every supplied hunk and preserves deterministic ordering"
         );
         Ok(())
@@ -1704,7 +1607,7 @@ mod tests {
 
     #[test]
     fn computes_stats_from_the_supplied_hunks() {
-        let mut first = id_and_hunk("fi:a", "first.txt").hunk;
+        let mut first = hunk("first.txt");
         first.hunk_header = Some(HunkHeader {
             old_start: 1,
             old_lines: 1,
@@ -1712,7 +1615,7 @@ mod tests {
             new_lines: 2,
         });
         first.diff = Some(BString::from("@@ -1,1 +1,2 @@\n-x\n+a\n+b\n"));
-        let mut second = id_and_hunk("se:a", "second.txt").hunk;
+        let mut second = hunk("second.txt");
         second.hunk_header = Some(HunkHeader {
             old_start: 1,
             old_lines: 0,

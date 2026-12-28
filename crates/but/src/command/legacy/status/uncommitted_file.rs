@@ -1,6 +1,6 @@
 use bstr::BString;
 
-use crate::{CliId, IdMap, utils::change_source::ChangeSourceId};
+use crate::{CliId, IdMap, id::UncommittedHunkOrFile, utils::change_source::ChangeSourceId};
 
 #[derive(Debug, Clone)]
 pub(crate) struct UncommittedFileWithId {
@@ -11,19 +11,14 @@ pub(crate) struct UncommittedFileWithId {
 }
 
 impl UncommittedFileWithId {
-    /// The uncommitted files of `source`, ordered by path.
-    ///
-    /// [`IdMap::uncommitted_files`] holds one entry per source and path, but is keyed
-    /// by reverse-hex ID, so the paths need sorting for display. Filtering by source
-    /// keeps each checkout's changes under its own heading.
+    /// The uncommitted files of `source`, ordered by path. Filtering by source keeps each
+    /// checkout's changes under its own heading.
     pub fn in_source(id_map: &IdMap, source: &ChangeSourceId) -> Vec<Self> {
-        let mut files: Vec<Self> = id_map
-            .uncommitted_files
-            .values()
+        let mut files: Vec<_> = (id_map.uncommitted_files.values())
             .filter(|file| file.source == *source)
             .map(|file| Self {
-                cli_id: file.to_id(),
                 path: file.path().to_owned(),
+                cli_id: CliId::UncommittedHunkOrFile(UncommittedHunkOrFile::unread_file(file)),
             })
             .collect();
         files.sort_by(|a, b| a.path.cmp(&b.path));

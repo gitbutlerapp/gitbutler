@@ -16,7 +16,7 @@ use itertools::Itertools;
 use crate::{
     CliId, CliResult, IdMap, bad_input,
     error::BadInput,
-    id::{UncommittedHunkOrFile, parser::parse_sources},
+    id::parser::parse_sources,
     utils::{
         CliOutput, CliOutputHuman, IntermediateChannel, WriteWithUtils,
         change_source::{ChangeSourceId, InvokedFrom},
@@ -85,12 +85,12 @@ pub(crate) fn handle(
 
     let target = if let Some(source) = source {
         match source {
-            CliId::UncommittedHunkOrFile(UncommittedHunkOrFile { hunks, source, .. }) => {
-                if let ChangeSourceId::Worktree(name) = source {
+            CliId::UncommittedHunkOrFile(uncommitted) => {
+                if let ChangeSourceId::Worktree(name) = uncommitted.source() {
                     return Err(worktree_changes_cannot_be_absorbed(name.as_ref()).into());
                 }
                 AbsorptionTarget::Hunks {
-                    hunks: hunks.map(|id_and_hunk| id_and_hunk.hunk).into(),
+                    hunks: uncommitted.hunks().map(|hunk| hunk.hunk.clone()).into(),
                 }
             }
             CliId::Branch(branch) => AbsorptionTarget::Branch {

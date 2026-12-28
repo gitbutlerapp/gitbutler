@@ -129,22 +129,71 @@ fn failing_hook_aborts_the_commit_unless_hooks_are_skipped() {
 
 #[test]
 fn commits_files_as_a_formatting_pre_commit_hook_left_them() {
-    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
-    env.setup_metadata(&["A"]);
-    env.file("file.txt", "one\n");
-    env.but("commit -m 'add file.txt'").assert().success();
-    env.file("file.txt", "one\ntwo\n");
-    install_hook(&env, "pre-commit", "printf 'formatted\\n' >> file.txt");
+    for selection in ["", "file.txt"] {
+        let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+        env.setup_metadata(&["A"]);
+        env.file("file.txt", "one\n");
+        env.but("commit -m 'add file.txt'").assert().success();
+        env.file("file.txt", "one\ntwo\n");
+        install_hook(&env, "pre-commit", "printf 'formatted\\n' >> file.txt");
 
-    // The hook's rewrite moves the hunk that was selected before it ran.
-    env.but("commit -m 'add two'").assert().success();
+        // The hook's rewrite moves the hunk that was selected before it ran.
+        env.but(format!("commit -m 'add two' {selection}"))
+            .assert()
+            .success();
 
-    snapbox::assert_data_eq!(
-        env.invoke_git("show refs/heads/A:file.txt"),
-        str![[r#"
+        snapbox::assert_data_eq!(
+            env.invoke_git("show refs/heads/A:file.txt"),
+            str![[r#"
 one
 two
 formatted
+"#]]
+        );
+    }
+}
+
+#[test]
+fn commits_only_the_selected_hunk_of_a_file_a_pre_commit_hook_formatted() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+    env.file("file.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n");
+    env.but("commit -m 'add file.txt'").assert().success();
+    env.file("file.txt", "one\n2\n3\n4\n5\n6\n7\n8\nnine\n");
+    install_hook(&env, "pre-commit", "printf 'formatted\\n' >> file.txt");
+
+    env.but("commit -m 'spell out one' file.txt:#0")
+        .assert()
+        .success();
+
+    // Neither the other hunk nor what the hook added is committed.
+    snapbox::assert_data_eq!(
+        env.invoke_git("diff --unified=0 refs/heads/A~1 refs/heads/A -- file.txt"),
+        str![[r#"
+diff --git a/file.txt b/file.txt
+index 0719398..2963b58 100644
+--- a/file.txt
++++ b/file.txt
+@@ -1 +1 @@
+-1
++one
+"#]]
+    );
+    // Both are still in the file.
+    snapbox::assert_data_eq!(
+        env.read_file("file.txt").unwrap(),
+        str![[r#"
+one
+2
+3
+4
+5
+6
+7
+8
+nine
+formatted
+
 "#]]
     );
 }

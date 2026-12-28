@@ -121,7 +121,7 @@ impl Cursor {
 
         let Some(idx) = lines.iter().position(|line| {
             line.data.cli_id().is_some_and(|cli_id| match &target {
-                ResolvedCliIdArg::UncommittedHunkOrFile(hunk) if !hunk.is_entire_file => {
+                ResolvedCliIdArg::UncommittedHunkOrFile(hunk) if !hunk.is_entire_file() => {
                     match &**cli_id {
                         CliId::UncommittedHunkOrFile(file) => hunk_is_child_of(file, hunk),
                         CliId::AnonymousSegment(..)
@@ -943,12 +943,11 @@ pub(super) fn same_entity_for_reload(previous: &CliId, current: &CliId) -> bool 
     match previous {
         CliId::UncommittedHunkOrFile(previous) => {
             if let CliId::UncommittedHunkOrFile(current) = current {
-                if previous.is_entire_file != current.is_entire_file {
+                if previous.is_entire_file() != current.is_entire_file() {
                     return false;
                 }
-                if previous.is_entire_file {
-                    previous.source == current.source
-                        && previous.hunks.first().hunk.path == current.hunks.first().hunk.path
+                if previous.is_entire_file() {
+                    previous.source() == current.source() && previous.path() == current.path()
                 } else {
                     previous == current
                 }
@@ -957,9 +956,9 @@ pub(super) fn same_entity_for_reload(previous: &CliId, current: &CliId) -> bool 
             }
         }
         CliId::PathPrefix {
-            hunks: previous, ..
+            files: previous, ..
         } => {
-            if let CliId::PathPrefix { hunks: current, .. } = current {
+            if let CliId::PathPrefix { files: current, .. } = current {
                 previous == current
             } else {
                 false

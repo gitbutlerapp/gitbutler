@@ -3795,6 +3795,24 @@ Files changed:
 "#]]);
 }
 
+/// Reading the message can wait for the user, who may edit the files to squash in the meantime.
+#[test]
+fn sources_are_resolved_before_the_message_is_read() {
+    let env = one_branch_three_commits();
+
+    env.but("squash nope -t unl -F missing.txt")
+        .assert()
+        .failure()
+        .stdout_eq(str![])
+        // The source is refused, not the missing message file.
+        .stderr_eq(str![[r#"
+Error: Could not find source: 'nope'
+
+Hint: Run `but status` for applicable targets.
+
+"#]]);
+}
+
 #[test]
 fn message_file_cannot_be_used_when_uncommitting() {
     let env = one_branch_three_commits();

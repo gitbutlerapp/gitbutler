@@ -5,11 +5,14 @@
 //! `but`-level tests in `crates/but/tests/but/command/expand.rs` that validate this functionality
 //! more closely.
 
+use std::sync::{Arc, Mutex};
+
 use anyhow::bail;
 use bstr::BString;
 use but_core::{ChangeId, ref_metadata::StackId};
 use but_graph::workspace::Stack;
 use but_testsupport::{hex_to_id, hunk_header};
+use nonempty::NonEmpty;
 use snapbox::{assert_data_eq, prelude::*};
 
 use crate::{
@@ -18,7 +21,7 @@ use crate::{
     id::{
         BranchId, ChangesInCommit, CommitId, LaneId, OLD_UNCOMMITTED, UNCOMMITTED, id_usage::UintId,
     },
-    utils::change_source::ChangeSourceId,
+    utils::change_source::{ChangeSourceId, SourceChanges},
 };
 
 struct TestChanges<T>(T);
@@ -838,7 +841,7 @@ stacks: [ g0 ]
 }
 
 #[test]
-fn uncommitted_file_to_id_qualifies_hunk_ids() -> anyhow::Result<()> {
+fn hunk_ids_include_their_file_id() -> anyhow::Result<()> {
     let hunks = vec![
         but_core::SingleHunk {
             hunk_header: Some(hunk_header("-1,2", "+1,2")),
@@ -862,23 +865,59 @@ fn uncommitted_file_to_id_qualifies_hunk_ids() -> anyhow::Result<()> {
         .values()
         .next()
         .expect("the map contains the uncommitted file");
-    let expected_ids = uncommitted_file
-        .hunks()
-        .iter()
-        .map(|(hunk_id, _)| format!("{}:{hunk_id}", uncommitted_file.short_id))
-        .collect::<Vec<_>>();
-    let CliId::UncommittedHunkOrFile(uncommitted) = uncommitted_file.to_id() else {
-        panic!("an uncommitted file converts to an uncommitted CLI ID");
-    };
-    let actual_ids = uncommitted
-        .hunks
-        .iter()
-        .map(|id_and_hunk| id_and_hunk.id.clone())
-        .collect::<Vec<_>>();
-
+    let hunk_ids = uncommitted_file.hunks().map(|hunk| hunk.id.as_str());
     assert_eq!(
-        actual_ids, expected_ids,
-        "nested hunk IDs include their file ID"
+        Vec::from(hunk_ids),
+        ["ln:e#0-2", "ln:e#1-2"],
+        "hunk IDs include their file ID"
+    );
+    Ok(())
+}
+
+#[test]
+fn only_the_named_uncommitted_files_are_diffed() -> anyhow::Result<()> {
+    let paths = ["dir/a.txt", "dir/b.txt", "other.txt"];
+    let diffed = Arc::new(Mutex::new(Vec::new()));
+    let id_map = IdMap::new(
+        Vec::new(),
+        vec![SourceChanges {
+            source: ChangeSourceId::Head,
+            changes: paths.map(tree_change_addition).into(),
+            diff_hunks: {
+                let diffed = diffed.clone();
+                Arc::new(move |change| {
+                    (diffed.lock().expect("no test panicked")).push(change.path.to_string());
+                    NonEmpty::new(hunk(&change.path.to_string()))
+                })
+            },
+        }],
+        gix::hashtable::HashMap::default(),
+        Default::default(),
+        3,
+        Some(ChangeSourceId::Head),
+    )?;
+
+    let no_commits = TestChanges(|_, _| bail!("no commit is read"));
+    let diffed_by = |name: &str| -> anyhow::Result<_> {
+        let ids = id_map.parse(name, &no_commits)?;
+        assert_eq!(ids.len(), 1, "{name} names one selection");
+        Ok(std::mem::take(
+            &mut *diffed.lock().expect("no test panicked"),
+        ))
+    };
+    assert_eq!(diffed_by("@")?, [""; 0], "the area is no particular file");
+    assert_eq!(diffed_by("dir/b.txt")?, ["dir/b.txt"], "one file is named");
+    assert_eq!(
+        diffed_by("dir/")?,
+        ["dir/a.txt"],
+        "the other file in there was diffed already"
+    );
+
+    id_map.diff_uncommitted_files();
+    assert_eq!(
+        Arc::strong_count(&diffed),
+        1,
+        "what diffs the files is dropped with the last one, which ends its filter processes"
     );
     Ok(())
 }
@@ -1285,7 +1324,7 @@ fn worktree_container_id() -> anyhow::Result<()> {
         bail!("expected an uncommitted file, got {scoped:?}");
     };
     assert_eq!(
-        scoped.source,
+        *scoped.source(),
         ChangeSourceId::Worktree("wt-a".into()),
         "the scoped match comes from the named checkout"
     );
@@ -1295,7 +1334,7 @@ fn worktree_container_id() -> anyhow::Result<()> {
     let expanded = id_map.uncommitted_files_in(&ChangeSourceId::Worktree("wt-a".into()));
     assert_eq!(expanded.len(), 1, "only the one dirty file lives in wt-a");
     assert_eq!(
-        expanded[0].hunks.first().hunk.path,
+        expanded[0].path(),
         "file",
         "expansion yields that checkout's own file"
     );
@@ -1572,7 +1611,7 @@ fn at_scopes_filenames_to_the_main_worktree() -> anyhow::Result<()> {
         bail!("expected an uncommitted file, got {scoped:?}");
     };
     assert_eq!(
-        scoped.source,
+        *scoped.source(),
         ChangeSourceId::Head,
         "`@` scoping keeps the main worktree's copy"
     );
@@ -2015,25 +2054,41 @@ fn uncommitted_path() -> anyhow::Result<()> {
 [
     PathPrefix {
         id: "prefix/",
-        hunks: NonEmpty {
-            head: IdAndHunk {
-                id: "yz:e",
-                hunk: SingleHunk {
-                    hunk_header: None,
-                    path: "prefix/a",
-                    diff: None,
+        files: NonEmpty {
+            head: UncommittedHunkOrFile {
+                id: "yz",
+                hunks: NonEmpty {
+                    head: IdAndHunk {
+                        id: "yz:e",
+                        hunk: SingleHunk {
+                            hunk_header: None,
+                            path: "prefix/a",
+                            diff: None,
+                        },
+                        tree_status: Addition,
+                    },
+                    tail: [],
                 },
-                tree_status: Addition,
+                is_entire_file: true,
+                source: Head,
             },
             tail: [
-                IdAndHunk {
-                    id: "uo:e",
-                    hunk: SingleHunk {
-                        hunk_header: None,
-                        path: "prefix/b",
-                        diff: None,
+                UncommittedHunkOrFile {
+                    id: "uo",
+                    hunks: NonEmpty {
+                        head: IdAndHunk {
+                            id: "uo:e",
+                            hunk: SingleHunk {
+                                hunk_header: None,
+                                path: "prefix/b",
+                                diff: None,
+                            },
+                            tree_status: Addition,
+                        },
+                        tail: [],
                     },
-                    tree_status: Addition,
+                    is_entire_file: true,
+                    source: Head,
                 },
             ],
         },
@@ -3568,7 +3623,7 @@ fn uncommitted_selector_is_not_shadowed_by_commit_change_id() -> anyhow::Result<
     match scoped.as_slice() {
         [CliId::UncommittedHunkOrFile(uncommitted)] => {
             assert_eq!(
-                uncommitted.hunks.first().hunk.path,
+                uncommitted.path(),
                 "README.md",
                 "the selector resolves to the file it was issued for"
             );
@@ -3591,7 +3646,7 @@ fn uncommitted_selector_is_not_shadowed_by_commit_change_id() -> anyhow::Result<
         .expect("selector resolution succeeds")
         .expect("the issued hunk selector still resolves");
     assert_eq!(resolved.len(), 1, "exactly one hunk resolves");
-    assert_eq!(resolved[0].hunks.first().hunk.path, "README.md");
+    assert_eq!(resolved[0].path(), "README.md", "it is in the named file");
 
     let resolved = CliIdArg(format!("{file_id}:e"))
         .resolve_in_workspace(
@@ -3640,7 +3695,7 @@ fn a_file_literally_named_at_competes_with_the_uncommitted_area() -> anyhow::Res
                 ..
             },
         ] => {
-            assert_eq!(uncommitted.hunks.first().hunk.path, "@");
+            assert_eq!(uncommitted.path(), "@", "the file is a match of its own");
         }
         other => panic!("expected the file named @ and the area sentinel, got {other:?}"),
     }
@@ -3918,7 +3973,7 @@ fn worktree_commits_share_the_commit_namespace() -> anyhow::Result<()> {
 }
 
 mod util {
-    use std::{cmp::Ordering, collections::BTreeMap, fmt::Formatter};
+    use std::{cmp::Ordering, collections::BTreeMap, fmt::Formatter, sync::Arc};
 
     use super::TestChanges;
 
@@ -3928,7 +3983,10 @@ mod util {
     use itertools::Itertools;
     use nonempty::NonEmpty;
 
-    use crate::{CliId, IdMap, id::LaneId};
+    use crate::{
+        CliId, IdMap,
+        id::{LaneId, UncommittedFile},
+    };
 
     pub fn id(byte: u8) -> gix::ObjectId {
         gix::ObjectId::try_from([byte].repeat(20).as_slice()).expect("could not generate ID")
@@ -4019,10 +4077,32 @@ mod util {
         }
         crate::utils::change_source::SourceChanges {
             source,
-            changes_with_hunks: hunks_by_path
-                .into_iter()
-                .map(|(path, hunks)| (tree_change_addition(path), hunks))
+            changes: hunks_by_path
+                .keys()
+                .map(|path| tree_change_addition(path.clone()))
                 .collect(),
+            diff_hunks: Arc::new(move |change| hunks_by_path[&change.path].clone()),
+        }
+    }
+
+    impl UncommittedFile {
+        /// A file in the main worktree that was split into `hunks`.
+        pub fn from_hunks(short_id: &str, hunks: NonEmpty<but_core::SingleHunk>) -> Arc<Self> {
+            let state = but_core::ChangeState {
+                id: gix::ObjectId::null(gix::hash::Kind::Sha1),
+                kind: gix::objs::tree::EntryKind::Blob,
+            };
+            let change = but_core::TreeChange {
+                path: hunks.head.path.clone(),
+                status: but_core::TreeStatus::Modification {
+                    previous_state: state,
+                    state,
+                    flags: None,
+                },
+            };
+            let source = crate::ChangeSourceId::Head;
+            let diff_hunks = Arc::new(move |_: &_| hunks.clone());
+            Arc::new(Self::new(short_id.into(), source, change, diff_hunks))
         }
     }
 
@@ -4084,12 +4164,16 @@ mod util {
             short_ids
         }
 
+        pub fn uncommitted_hunk_ids(&self) -> impl Iterator<Item = String> + '_ {
+            let files = self.uncommitted_files.values();
+            files.flat_map(|file| file.hunks().map(|hunk| hunk.id.clone()))
+        }
+
         /// Return a sorted list of all CliIds we can provide, excluding uncommitted.
         pub fn all_ids(&self) -> Vec<CliId> {
             let IdMap {
                 lanes: _,
                 uncommitted_files,
-                uncommitted_hunks,
                 diff_context_lines: _,
                 paths_in: _,
                 invoked_directory: _,
@@ -4109,7 +4193,7 @@ mod util {
                         .values()
                         .map(|uncommitted_file| uncommitted_file.short_id.clone()),
                 )
-                .chain(uncommitted_hunks.keys().cloned())
+                .chain(self.uncommitted_hunk_ids())
                 .flat_map(|id| {
                     self.parse(&id, &TestChanges(changed_paths_fn))
                         .expect("BUG: valid ID means no error")
@@ -4129,7 +4213,6 @@ mod util {
             let IdMap {
                 lanes: _,
                 uncommitted_files,
-                uncommitted_hunks,
                 diff_context_lines: _,
                 paths_in: _,
                 invoked_directory: _,
@@ -4148,7 +4231,7 @@ mod util {
             id_list_if_not_empty(
                 f,
                 "uncommitted_hunks",
-                uncommitted_hunks.keys().sorted().cloned(),
+                self.inner.uncommitted_hunk_ids().sorted(),
             )?;
             id_list_if_not_empty(
                 f,

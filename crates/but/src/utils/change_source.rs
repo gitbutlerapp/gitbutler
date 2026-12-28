@@ -8,6 +8,7 @@
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 
 use bstr::{BStr, BString};
@@ -168,13 +169,35 @@ impl ChangeSourceId {
     }
 }
 
+/// Splits a change into its hunks, for which it reads the file.
+pub type DiffHunks =
+    Arc<dyn Fn(&but_core::TreeChange) -> NonEmpty<but_core::SingleHunk> + Send + Sync>;
+
 /// The uncommitted changes of one checkout.
-#[derive(Debug, Clone)]
 pub struct SourceChanges {
     /// The checkout these were read from.
     pub source: ChangeSourceId,
-    /// The hunks those changes split into.
-    pub changes_with_hunks: Vec<(but_core::TreeChange, NonEmpty<but_core::SingleHunk>)>,
+    pub changes: Vec<but_core::TreeChange>,
+    /// Splits any of `changes` into its hunks.
+    pub diff_hunks: DiffHunks,
+}
+
+impl SourceChanges {
+    fn new(
+        source: ChangeSourceId,
+        repo: gix::Repository,
+        changes: Vec<but_core::ui::TreeChange>,
+        context_lines: u32,
+    ) -> Self {
+        let differ = Mutex::new(but_core::HunkDiffer::new(repo, context_lines));
+        Self {
+            source,
+            changes: changes.into_iter().map(Into::into).collect(),
+            diff_hunks: Arc::new(move |change| {
+                differ.lock().expect("no diff panicked").hunks(change)
+            }),
+        }
+    }
 }
 
 /// The paths of the files with unresolved conflicts in the working tree of `repo`, which have no
@@ -240,20 +263,17 @@ pub fn changes_by_source(
     head_changes: Vec<but_core::ui::TreeChange>,
 ) -> anyhow::Result<Vec<SourceChanges>> {
     let mut out = Vec::with_capacity(worktree_names.len() + 1);
-    let head_changes_with_hunks = but_core::changes_with_hunks(repo, head_changes, context_lines);
-    out.push(SourceChanges {
-        source: ChangeSourceId::Head,
-        changes_with_hunks: head_changes_with_hunks.collect(),
-    });
+    out.push(SourceChanges::new(
+        ChangeSourceId::Head,
+        repo.clone(),
+        head_changes,
+        context_lines,
+    ));
     for name in worktree_names {
         let wt_repo = but_workspace::worktrees::open_worktree_repo(repo, name.as_ref())?;
         let changes = but_core::diff::ui::worktree_changes(&wt_repo)?.changes;
-        let changes_with_hunks =
-            but_core::changes_with_hunks(&wt_repo, changes, context_lines).collect();
-        out.push(SourceChanges {
-            source: ChangeSourceId::Worktree(name),
-            changes_with_hunks,
-        });
+        let source = ChangeSourceId::Worktree(name);
+        out.push(SourceChanges::new(source, wt_repo, changes, context_lines));
     }
     Ok(out)
 }
@@ -299,7 +319,7 @@ pub struct UncommittedSelection {
 impl UncommittedSelection {
     /// Errors when `changes` span several checkouts.
     pub fn new(changes: NonEmpty<UncommittedHunkOrFile>) -> CliResult<Self> {
-        let source = single_source(changes.iter().map(|change| change.source.clone()))?;
+        let source = single_source(changes.iter().map(|change| change.source().clone()))?;
         Ok(Self { source, changes })
     }
 

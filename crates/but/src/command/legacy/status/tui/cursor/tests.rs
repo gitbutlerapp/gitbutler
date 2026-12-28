@@ -22,7 +22,7 @@ use crate::{
             },
         },
     },
-    id::{BranchId, CommitId, CommittedFileId, IdAndHunk, LaneId, UncommittedHunkOrFile},
+    id::{BranchId, CommitId, CommittedFileId, LaneId, UncommittedFile, UncommittedHunkOrFile},
     utils::{change_source::ChangeSourceId, targeting::Side},
 };
 
@@ -123,16 +123,10 @@ fn uncommitted_cli_id(path: &str, id: &str) -> Arc<CliId> {
 }
 
 fn uncommitted_cli_id_with_old_start(path: &str, id: &str, old_start: u32) -> Arc<CliId> {
-    Arc::new(CliId::UncommittedHunkOrFile(UncommittedHunkOrFile {
-        id: id.to_owned(),
-        hunks: NonEmpty::new(IdAndHunk {
-            id: id.to_owned(),
-            tree_status: but_core::TreeStatusKind::Modification,
-            hunk: hunk(path, old_start),
-        }),
-        is_entire_file: true,
-        source: crate::ChangeSourceId::Head,
-    }))
+    let file = UncommittedFile::from_hunks(id, NonEmpty::new(hunk(path, old_start)));
+    Arc::new(CliId::UncommittedHunkOrFile(
+        UncommittedHunkOrFile::entire_file(&file),
+    ))
 }
 
 fn uncommitted_file_line(path: &str, id: &str) -> StatusOutputLine {
@@ -221,35 +215,18 @@ fn select_resolved_target_selects_committed_file() {
 
 #[test]
 fn select_resolved_target_selects_parent_file_for_hunk() {
-    let first_hunk = IdAndHunk {
-        id: "fi:a".into(),
-        tree_status: but_core::TreeStatusKind::Modification,
-        hunk: hunk("file.txt", 1),
+    let hunks = NonEmpty {
+        head: hunk("file.txt", 1),
+        tail: vec![hunk("file.txt", 20)],
     };
-    let second_hunk = IdAndHunk {
-        id: "fi:b".into(),
-        tree_status: but_core::TreeStatusKind::Modification,
-        hunk: hunk("file.txt", 20),
-    };
-    let file = UncommittedHunkOrFile {
-        id: "fi".into(),
-        hunks: NonEmpty {
-            head: first_hunk,
-            tail: vec![second_hunk.clone()],
-        },
-        is_entire_file: true,
-        source: crate::ChangeSourceId::Head,
-    };
-    let selected_hunk = UncommittedHunkOrFile {
-        id: second_hunk.id.clone(),
-        hunks: NonEmpty::new(second_hunk),
-        is_entire_file: false,
-        source: crate::ChangeSourceId::Head,
-    };
+    let file = UncommittedFile::from_hunks("fi", hunks);
+    let selected_hunk = UncommittedHunkOrFile::single_hunk(&file, file.hunks()[1]);
     let lines = vec![
         uncommitted_file_line("other.txt", "ot"),
         line(StatusOutputLineData::UncommittedFile {
-            cli_id: Arc::new(CliId::UncommittedHunkOrFile(file)),
+            cli_id: Arc::new(CliId::UncommittedHunkOrFile(
+                UncommittedHunkOrFile::entire_file(&file),
+            )),
         }),
     ];
 

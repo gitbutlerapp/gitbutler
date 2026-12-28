@@ -33,7 +33,7 @@ use crate::{
                 Modal, committed_discard_operation,
                 mark::{
                     CommittedMark, MarkStore, Markable, MarkableRef, Marks, MarksRef,
-                    synthetic_parent_hunk, toggle_markables,
+                    toggle_markables,
                 },
                 run_discard,
             },
@@ -1319,7 +1319,7 @@ impl Details {
         };
         let (path, operation) = match &*section_cli_id {
             CliId::UncommittedHunkOrFile(hunk) => (
-                hunk.hunks.head.hunk.path.clone(),
+                hunk.path().to_owned(),
                 DiscardOperation::Uncommitted(UncommittedSelection::changes(NonEmpty::new(
                     hunk.clone(),
                 ))),
@@ -1537,7 +1537,7 @@ impl Details {
                 };
                 // the detail view can contain hunks from multiple files, for example if viewing
                 // the uncommitted area, so only check hunks from the marked file
-                if section_hunk.hunks.head.hunk.path != hunk.hunks.head.hunk.path {
+                if section_hunk.path() != hunk.path() {
                     return None;
                 }
                 Some(section_hunk)
@@ -1547,14 +1547,8 @@ impl Details {
             let all_sections_marked = sections_for_file_cli_ids
                 .iter()
                 .all(|hunk| marks.contains_mark(*hunk));
-            let parent_hunk = synthetic_parent_hunk(
-                &sections_for_file_cli_ids.head.id,
-                0,
-                sections_for_file_cli_ids
-                    .clone()
-                    .flat_map(|hunk| hunk.hunks.clone()),
-                sections_for_file_cli_ids.head.source.clone(),
-            );
+            let section = sections_for_file_cli_ids.head;
+            let parent_hunk = UncommittedHunkOrFile::entire_file(&section.file);
             if all_sections_marked {
                 marks.insert_mark(parent_hunk)?;
             } else {
@@ -2182,36 +2176,30 @@ mod tests {
     use super::{ScrollState, Section, SelectedSection, select_pending_cli_id_in_latest_section};
     use crate::{
         CliId,
-        id::{IdAndHunk, UncommittedHunkOrFile},
+        id::{UncommittedFile, UncommittedHunkOrFile},
         utils::diff_rendering::SectionId,
     };
 
-    fn hunk_cli_id(id: &str, old_start: u32) -> CliId {
-        CliId::UncommittedHunkOrFile(UncommittedHunkOrFile {
-            id: id.into(),
-            hunks: NonEmpty::new(IdAndHunk {
-                id: id.into(),
-                tree_status: but_core::TreeStatusKind::Modification,
-                hunk: but_core::SingleHunk {
-                    hunk_header: Some(HunkHeader {
-                        old_start,
-                        old_lines: 1,
-                        new_start: old_start,
-                        new_lines: 1,
-                    }),
-                    path: BString::from("file.txt"),
-                    diff: None,
-                },
+    fn hunk_cli_id(old_start: u32) -> CliId {
+        let hunk = but_core::SingleHunk {
+            hunk_header: Some(HunkHeader {
+                old_start,
+                old_lines: 1,
+                new_start: old_start,
+                new_lines: 1,
             }),
-            is_entire_file: false,
-            source: crate::ChangeSourceId::Head,
-        })
+            path: BString::from("file.txt"),
+            diff: Some(format!("@@ -{old_start} +{old_start} @@\n-{old_start}\n+new\n").into()),
+        };
+        let file = UncommittedFile::from_hunks("fi", NonEmpty::new(hunk));
+        let hunk = UncommittedHunkOrFile::single_hunk(&file, file.hunks().head);
+        CliId::UncommittedHunkOrFile(hunk)
     }
 
     #[test]
     fn pending_cli_id_selects_the_matching_section() {
-        let first = hunk_cli_id("fi:a", 1);
-        let second = hunk_cli_id("fi:b", 20);
+        let first = hunk_cli_id(1);
+        let second = hunk_cli_id(20);
         let sections = vec![
             Section {
                 id: SectionId("first"),
@@ -2243,8 +2231,8 @@ mod tests {
 
     #[test]
     fn pending_cli_id_only_checks_the_latest_section() {
-        let first = hunk_cli_id("fi:a", 1);
-        let second = hunk_cli_id("fi:b", 20);
+        let first = hunk_cli_id(1);
+        let second = hunk_cli_id(20);
         let sections = vec![
             Section {
                 id: SectionId("first"),
