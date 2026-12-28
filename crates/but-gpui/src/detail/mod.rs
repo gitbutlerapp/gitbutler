@@ -1264,7 +1264,7 @@ impl Detail {
     /// Load what the page just shown needs.
     fn page_shown(&mut self, cx: &mut Context<Self>) {
         if let Some(project) = self.on_tab(ProjectTab::Overview) {
-            self.resume_project_page(&project);
+            self.resume_project_page(&project, cx);
         }
         self.reload_page(true, cx);
         self.refresh_diff(true, cx);
