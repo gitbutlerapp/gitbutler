@@ -326,6 +326,9 @@ commands! {
             Some(crate::pr::Offer::Merge.label(method).to_owned())
         },
     },
+    crate::pr::MergeStack => "Merge stack" risky {
+        aliases: &["Merge all pull requests in the stack"],
+    },
     crate::pr::EnableAutoMerge => "Enable auto-merge",
     crate::pr::DisableAutoMerge => "Disable auto-merge",
     crate::pr::ConvertToDraft => "Convert to draft",

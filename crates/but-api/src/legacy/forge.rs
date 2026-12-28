@@ -1509,6 +1509,28 @@ pub async fn merge_review(
     Ok(())
 }
 
+/// Merge a whole stack of reviews on the forge at once, `review_ids` ordered bottom-to-top.
+#[instrument(err(Debug))]
+pub async fn merge_review_stack(
+    ctx: ThreadSafeContext,
+    review_ids: Vec<i64>,
+    merge_method: Option<but_forge::ReviewMergeMethod>,
+) -> Result<()> {
+    let project_data_dir = ctx.project_data_dir.clone();
+    let (storage, forge_repo_info, preferred_forge_user) = forge_endpoint_context(ctx)?;
+
+    but_forge::merge_review_stack(
+        &preferred_forge_user,
+        &forge_repo_info,
+        &review_ids,
+        merge_method,
+        &storage,
+    )
+    .await?;
+    ProjectSignal::Forge.write(&project_data_dir);
+    Ok(())
+}
+
 /// Enable or disable a review's auto-merge, merging by `merge_method`, or with `None` the
 /// way the forge offers the user first.
 #[but_api]

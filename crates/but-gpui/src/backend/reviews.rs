@@ -470,17 +470,7 @@ impl Intent for Merge {
             }
             merging => merging?,
         }
-        let merged = match forge::get_review(ctx, number as usize) {
-            Ok(review) => review.merged_at.is_some(),
-            Err(err) => {
-                tracing::warn!(?err, "merged, but couldn't read the pull request back");
-                true
-            }
-        };
-        if let Err(err) = super::fetch(run.path(), "auto") {
-            tracing::warn!(?err, "merged, but couldn't fetch");
-        }
-        Ok(match merged {
+        Ok(match read_back_merged(run, &[number]) {
             true => MergeOutcome::Merged,
             false => MergeOutcome::Queued,
         })
@@ -489,6 +479,50 @@ impl Intent for Merge {
     fn kind(&self) -> OpKind {
         OpKind::Forge
     }
+}
+
+/// Merge a whole stack's pull requests at once, `numbers` from the bottom up, then read back
+/// as [`Merge`] does. It merges exactly these or refuses. Whether they merged by now, or else
+/// wait in GitHub's merge queue.
+pub struct MergeStack {
+    pub numbers: Vec<u64>,
+    pub method: MergeMethod,
+}
+
+impl Intent for MergeStack {
+    type Done = bool;
+
+    fn apply(self, run: &mut Run) -> Result<bool> {
+        let Self { numbers, method } = self;
+        (runtime().handle()).block_on(forge::merge_review_stack(
+            run.ctx().to_sync(),
+            numbers.iter().map(|number| *number as i64).collect(),
+            Some(method),
+        ))?;
+        Ok(read_back_merged(run, &numbers))
+    }
+
+    fn kind(&self) -> OpKind {
+        OpKind::Forge
+    }
+}
+
+/// Ask for pull requests `numbers` again, once the forge took their merge, and fetch. Whether
+/// all of them merged, rather than joining the merge queue.
+fn read_back_merged(run: &mut Run, numbers: &[u64]) -> bool {
+    let mut merged = true;
+    for number in numbers {
+        match forge::get_review(run.ctx(), *number as usize) {
+            Ok(review) => merged &= review.merged_at.is_some(),
+            Err(err) => {
+                tracing::warn!(?err, "merged, but couldn't read the pull request back");
+            }
+        }
+    }
+    if let Err(err) = super::fetch(run.path(), "auto") {
+        tracing::warn!(?err, "merged, but couldn't fetch");
+    }
+    merged
 }
 
 pub use but_forge::ReviewMergeStatus as MergeStatus;

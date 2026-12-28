@@ -61,8 +61,8 @@ pub struct Overlay {
     pub new_branch: Option<MakingBranch>,
     /// What it changes, which the reload after it reads again.
     pub rereads: Rereads,
-    /// The pull request, by number, it merges.
-    pub merges: Option<u64>,
+    /// The pull requests, by number, it merges: one, or a whole stack's.
+    pub merges: Vec<u64>,
     /// The pull request, by number, whose auto-merge it turns on or off, and which.
     pub auto_merges: Option<(u64, bool)>,
     /// The pull request, by number, it makes a draft, or ready for review with `false`.
@@ -173,7 +173,7 @@ impl Overlay {
     /// `review`'s state once this is done, if it changes it. One that's closed or merged is
     /// no draft to change.
     fn review_state(&self, review: &Review) -> Option<ReviewState> {
-        if self.merges == Some(review.number) {
+        if self.merges.contains(&review.number) {
             return Some(ReviewState::Merged);
         }
         let (_, draft) = self
@@ -2245,7 +2245,7 @@ impl Store {
     /// Whether `review`'s merge is running.
     pub fn merging(&self, project: &ProjectId, review: &Review) -> bool {
         self.overlays(project)
-            .any(|o| o.merges == Some(review.number))
+            .any(|o| o.merges.contains(&review.number))
     }
 
     /// Whether `review` merges by itself once it can, as pending mutations leave it.
@@ -2721,7 +2721,7 @@ mod tests {
     #[test]
     fn a_pending_merge_shows_the_review_merged() {
         let merging = Overlay {
-            merges: Some(7),
+            merges: vec![7],
             ..Overlay::default()
         };
         assert_eq!(
