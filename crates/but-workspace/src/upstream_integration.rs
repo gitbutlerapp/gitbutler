@@ -739,6 +739,7 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
 
     let mut project_meta = project_meta;
     project_meta.target_commit_id = Some(target_ref_commit);
+    editor.use_union_merge_driver();
     let mut rebase = leave_unnecessary_workspace(editor.rebase()?.into_editor())?;
     // Materializing re-projects the workspace from the graph's own project meta, and the
     // dry-run overlay reads its target from there too. Without this the outcome is projected
