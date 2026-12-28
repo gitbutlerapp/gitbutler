@@ -9,6 +9,7 @@ use but_core::{
     },
     tree::{MergedFile, create_tree::RejectionReason},
 };
+use gix::objs::tree::EntryKind;
 
 /// The trees committing changes merges: `head`, which the changes were made on, `changed`, which
 /// has them, and `onto`, where they're committed.
@@ -57,7 +58,20 @@ impl Merge {
             let touched = (conflicted.iter())
                 .any(|path| *path == spec.path || Some(path) == spec.previous_path.as_ref());
             if !touched {
-                split.taken.push(spec);
+                // The files of a directory that replaced a conflicted file aren't listed as
+                // conflicted. They went in only if `merged` has a directory there.
+                let replaced = conflicted.iter().find(|path| {
+                    (spec.path.strip_prefix(path.as_slice()))
+                        .is_some_and(|rest| rest.starts_with(b"/"))
+                });
+                if let Some(path) = replaced
+                    && state_in(repo, merged, path.as_bstr())?
+                        .is_none_or(|state| state.kind != EntryKind::Tree)
+                {
+                    (split.left_out).push((RejectionReason::CherryPickMergeConflict, spec));
+                } else {
+                    split.taken.push(spec);
+                }
                 continue;
             }
             let hunks = match spec.hunk_headers.is_empty() {
