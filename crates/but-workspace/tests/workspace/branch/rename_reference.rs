@@ -1,7 +1,4 @@
-use but_core::{
-    RefMetadata as _, WORKSPACE_REF_NAME, git_config::open_repo_local_config_for_reading,
-    ref_metadata::StackKind,
-};
+use but_core::{git_config::open_repo_local_config_for_reading, ref_metadata::StackKind};
 use but_testsupport::{CommandExt as _, visualize_commit_graph_all};
 
 use crate::{
@@ -13,7 +10,7 @@ use crate::{
 
 #[test]
 fn renaming_a_lane_keeps_it_in_the_workspace() -> anyhow::Result<()> {
-    let (_tmp, graph, repo, mut meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph("ws-with-empty-stack", |meta| {
             add_stack_with_segments(meta, 1, "A", StackState::InWorkspace, &[]);
             add_stack_with_segments(meta, 2, "B", StackState::InWorkspace, &[]);
@@ -24,7 +21,7 @@ fn renaming_a_lane_keeps_it_in_the_workspace() -> anyhow::Result<()> {
         .run();
 
     let mut ws = graph.into_workspace()?;
-    let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &repo, &mut db)?;
     but_workspace::branch::rename_reference(editor, r("refs/heads/A"), r("refs/heads/C"))?
         .materialize(Default::default())?
         .refresh_workspace(&repo)?;
@@ -42,7 +39,7 @@ fn renaming_a_lane_keeps_it_in_the_workspace() -> anyhow::Result<()> {
 "#]]
     );
 
-    let ws_md = meta.workspace(r(WORKSPACE_REF_NAME))?;
+    let ws_md = db.meta().workspace()?;
     assert!(
         ws_md
             .find_branch(r("refs/heads/C"), StackKind::Applied)
@@ -69,14 +66,14 @@ fn renaming_a_lane_keeps_it_in_the_workspace() -> anyhow::Result<()> {
 
 #[test]
 fn renaming_into_and_out_of_its_own_directory() -> anyhow::Result<()> {
-    let (_tmp, graph, repo, mut meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph("ws-with-empty-stack", |meta| {
             add_stack_with_segments(meta, 1, "A", StackState::InWorkspace, &[]);
             add_stack_with_segments(meta, 2, "B", StackState::InWorkspace, &[]);
         })?;
 
     let mut ws = graph.into_workspace()?;
-    let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &repo, &mut db)?;
     but_workspace::branch::rename_reference(editor, r("refs/heads/A"), r("refs/heads/A/inner"))?
         .materialize(Default::default())?
         .refresh_workspace(&repo)?;
@@ -94,7 +91,7 @@ fn renaming_into_and_out_of_its_own_directory() -> anyhow::Result<()> {
 "#]]
     );
 
-    let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &repo, &mut db)?;
     but_workspace::branch::rename_reference(editor, r("refs/heads/A/inner"), r("refs/heads/A"))?
         .materialize(Default::default())?
         .refresh_workspace(&repo)?;
@@ -116,14 +113,14 @@ fn renaming_into_and_out_of_its_own_directory() -> anyhow::Result<()> {
 
 #[test]
 fn renaming_onto_a_name_that_is_taken_is_refused() -> anyhow::Result<()> {
-    let (_tmp, graph, repo, mut meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph("ws-with-empty-stack", |meta| {
             add_stack_with_segments(meta, 1, "A", StackState::InWorkspace, &[]);
             add_stack_with_segments(meta, 2, "B", StackState::InWorkspace, &[]);
         })?;
 
     let mut ws = graph.into_workspace()?;
-    let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &repo, &mut db)?;
     let Err(err) =
         but_workspace::branch::rename_reference(editor, r("refs/heads/A"), r("refs/heads/B"))
     else {
@@ -134,7 +131,7 @@ fn renaming_onto_a_name_that_is_taken_is_refused() -> anyhow::Result<()> {
         "unexpected error: {err}"
     );
 
-    let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &repo, &mut db)?;
     let with_c = but_workspace::branch::create_reference(editor, r("refs/heads/C"), None, None)?;
     let Err(err) = but_workspace::branch::rename_reference(
         with_c.into_editor(),
@@ -152,14 +149,14 @@ fn renaming_onto_a_name_that_is_taken_is_refused() -> anyhow::Result<()> {
 
 #[test]
 fn renaming_a_branch_that_does_not_exist_is_refused() -> anyhow::Result<()> {
-    let (_tmp, graph, repo, mut meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph("ws-with-empty-stack", |meta| {
             add_stack_with_segments(meta, 1, "A", StackState::InWorkspace, &[]);
             add_stack_with_segments(meta, 2, "B", StackState::InWorkspace, &[]);
         })?;
 
     let mut ws = graph.into_workspace()?;
-    let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &repo, &mut db)?;
     let Err(err) =
         but_workspace::branch::rename_reference(editor, r("refs/heads/missing"), r("refs/heads/C"))
     else {
@@ -174,7 +171,7 @@ fn renaming_a_branch_that_does_not_exist_is_refused() -> anyhow::Result<()> {
 
 #[test]
 fn renaming_what_the_edit_may_not_change_is_refused() -> anyhow::Result<()> {
-    let (_tmp, graph, repo, mut meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         named_writable_scenario_with_description_and_graph("ws-with-empty-stack", |meta| {
             add_stack_with_segments(meta, 1, "A", StackState::InWorkspace, &[]);
             add_stack_with_segments(meta, 2, "B", StackState::InWorkspace, &[]);
@@ -198,7 +195,7 @@ fn renaming_what_the_edit_may_not_change_is_refused() -> anyhow::Result<()> {
             "is a GitButler technical branch",
         ),
     ] {
-        let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+        let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &repo, &mut db)?;
         let Err(err) = but_workspace::branch::rename_reference(editor, r(from), r(to)) else {
             panic!("renaming {from} to {to} must be refused");
         };
@@ -215,7 +212,7 @@ fn renaming_what_the_edit_may_not_change_is_refused() -> anyhow::Result<()> {
         tree,
         gix::commit::NO_PARENT_IDS,
     )?;
-    let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &repo, &mut db)?;
     let Err(err) =
         but_workspace::branch::rename_reference(editor, r("refs/heads/outside"), r("refs/heads/C"))
     else {
@@ -229,8 +226,8 @@ fn renaming_what_the_edit_may_not_change_is_refused() -> anyhow::Result<()> {
 
     ws.graph.options.extra_refs = vec![r("refs/heads/outside").to_owned()];
     let project_meta = ws.graph.project_meta.clone();
-    ws.refresh_from_head(&repo, &meta, project_meta, &mut db)?;
-    let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    ws.refresh_from_head(&repo, project_meta, &mut db)?;
+    let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &repo, &mut db)?;
     assert!(
         editor
             .try_select_reference(r("refs/heads/outside"))

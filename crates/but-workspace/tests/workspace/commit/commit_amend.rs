@@ -42,7 +42,7 @@ fn worktree_changes_as_specs_with_hunks(
 
 #[test]
 fn amend_commit_smoke_test() -> Result<()> {
-    let (_tmp, graph, repo, mut _meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         writable_scenario("reword-three-commits", |_| {})?;
     let two_id = repo.rev_parse_single("two")?.detach();
     std::fs::write(
@@ -51,7 +51,7 @@ fn amend_commit_smoke_test() -> Result<()> {
     )?;
 
     let mut ws = graph.into_workspace()?;
-    let editor = Editor::create(&mut ws, &mut _meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut ws, &repo, &mut db)?;
     let outcome = commit_amend(
         editor,
         two_id,
@@ -78,14 +78,14 @@ fn amend_commit_smoke_test() -> Result<()> {
 /// The commit is written, and maybe signed, before the worktree is updated.
 #[test]
 fn an_edit_saved_while_amending_is_kept() -> Result<()> {
-    let (_tmp, graph, repo, mut meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         writable_scenario("reword-three-commits", |_| {})?;
     let two_id = repo.rev_parse_single("two")?.detach();
     let path = repo.workdir_path("amended.txt").expect("non-bare");
     std::fs::write(&path, "amended\n")?;
 
     let mut ws = graph.into_workspace()?;
-    let mut editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let mut editor = Editor::create(&mut ws, &repo, &mut db)?;
     let amended = amend_in_editor(
         &mut editor,
         two_id,
@@ -118,7 +118,7 @@ fn an_edit_saved_while_amending_is_kept() -> Result<()> {
 /// After amend, there should be no remaining uncommitted changes.
 #[test]
 fn amend_into_earlier_commit_leaves_no_uncommitted_changes() -> Result<()> {
-    let (_tmp, graph, repo, mut meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         writable_scenario("amend-with-partial-commit", |_| {})?;
 
     // Find the "save 1" commit (first commit on the stack, parent of "partial 1")
@@ -139,7 +139,7 @@ fn amend_into_earlier_commit_leaves_no_uncommitted_changes() -> Result<()> {
 
     let context_lines = 0;
     let mut ws = graph.into_workspace()?;
-    let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut ws, &repo, &mut db)?;
     let outcome = commit_amend(
         editor,
         save_1_id,
@@ -174,11 +174,11 @@ fn amend_below_what_it_builds_on(
     String,
     but_testsupport::gix_testtools::tempfile::TempDir,
 )> {
-    let (tmp, graph, repo, mut meta, _description, mut db) =
+    let (tmp, graph, repo, _description, mut db) =
         writable_scenario("amend-below-what-it-builds-on", |_| {})?;
     let first = repo.rev_parse_single("stack-1~1")?.detach();
     let mut ws = graph.into_workspace()?;
-    let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut ws, &repo, &mut db)?;
     let outcome = commit_amend(
         editor,
         first,
@@ -283,7 +283,7 @@ three
 /// After amend, b-file.txt must still appear as a deleted uncommitted change.
 #[test]
 fn amend_with_two_stacks_preserves_uncommitted_deletions() -> Result<()> {
-    let (_tmp, graph, repo, mut meta, _description, mut db) =
+    let (_tmp, graph, repo, _description, mut db) =
         writable_scenario("amend-two-stacks-with-deletions", |meta| {
             add_stack_with_segments(meta, 1, "A", StackState::InWorkspace, &[]);
             add_stack_with_segments(meta, 2, "B", StackState::InWorkspace, &[]);
@@ -324,7 +324,7 @@ fn amend_with_two_stacks_preserves_uncommitted_deletions() -> Result<()> {
     let a_commit_id = repo.rev_parse_single("A")?.detach();
 
     let mut ws = graph.into_workspace()?;
-    let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let editor = Editor::create(&mut ws, &repo, &mut db)?;
     let outcome = commit_amend(
         editor,
         a_commit_id,
@@ -368,7 +368,6 @@ mod from_worktree {
     use anyhow::Result;
     use but_core::DiffSpec;
     use but_graph::Graph;
-    use but_meta::VirtualBranchesMetadata;
     use but_rebase::graph_rebase::{Editor, LookupStep as _, mutate::InsertSide};
     use but_testsupport::{CommandExt as _, git, git_status_at_dir, visualize_commit_graph_all};
     use but_workspace::{
@@ -379,18 +378,14 @@ mod from_worktree {
 
     use crate::utils::writable_scenario_slow;
 
-    /// The metadata is wrapped so its backing file is never written on drop.
     fn scenario() -> (
         gix::Repository,
         but_testsupport::gix_testtools::tempfile::TempDir,
-        std::mem::ManuallyDrop<VirtualBranchesMetadata>,
         but_db::DbHandle,
     ) {
         let (repo, tmp) = writable_scenario_slow("worktree-amend");
-        let meta = VirtualBranchesMetadata::from_path(repo.path())
-            .expect("in-memory metadata handle always opens");
         let db = but_testsupport::project_db(&repo).expect("project database always opens");
-        (repo, tmp, std::mem::ManuallyDrop::new(meta), db)
+        (repo, tmp, db)
     }
 
     /// Build the graph over `repo` with both linked worktrees discovered from `db`,
@@ -398,13 +393,11 @@ mod from_worktree {
     /// adoption is marked as already run so they count as active.
     fn graph_with_worktree_tips(
         repo: &gix::Repository,
-        meta: &impl but_core::RefMetadata,
         db: &mut but_db::DbHandle,
     ) -> Result<Graph> {
         db.worktree_meta_mut().mark_adopted()?;
         but_testsupport::graph_from_head(
             repo,
-            meta,
             Default::default(),
             db,
             but_graph::init::Options {
@@ -436,11 +429,11 @@ mod from_worktree {
 
     #[test]
     fn amend_into_the_worktrees_own_branch_moves_its_checkout() -> Result<()> {
-        let (repo, _tmp, mut meta, mut db) = scenario();
+        let (repo, _tmp, mut db) = scenario();
         let wt_dir = repo.workdir().expect("non-bare").join("wt");
-        let graph = graph_with_worktree_tips(&repo, &*meta, &mut db)?;
+        let graph = graph_with_worktree_tips(&repo, &mut db)?;
         let mut ws = graph.into_workspace()?;
-        let editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+        let editor = Editor::create(&mut ws, &repo, &mut db)?;
 
         let wt_repo = open_worktree_repo(&repo, "wt".into())?;
         let f1_id = repo.rev_parse_single("feat")?.detach();
@@ -491,12 +484,12 @@ mod from_worktree {
 
     #[test]
     fn amend_one_worktree_hunk_leaves_the_other_hunk_dirty() -> Result<()> {
-        let (repo, _tmp, mut meta, mut db) = scenario();
+        let (repo, _tmp, mut db) = scenario();
         let wt_dir = repo.workdir().expect("non-bare").join("wt");
         std::fs::write(wt_dir.join("a-file"), "ONE\ntwo\nthree\nfour\n")?;
-        let graph = graph_with_worktree_tips(&repo, &*meta, &mut db)?;
+        let graph = graph_with_worktree_tips(&repo, &mut db)?;
         let mut ws = graph.into_workspace()?;
-        let editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+        let editor = Editor::create(&mut ws, &repo, &mut db)?;
         let wt_repo = open_worktree_repo(&repo, "wt".into())?;
         let change = but_core::diff::worktree_changes(&wt_repo)?
             .changes
@@ -546,11 +539,11 @@ mod from_worktree {
 
     #[test]
     fn amend_into_another_branch_leaves_the_worktree_tip_alone() -> Result<()> {
-        let (repo, _tmp, mut meta, mut db) = scenario();
+        let (repo, _tmp, mut db) = scenario();
         let wt_dir = repo.workdir().expect("non-bare").join("wt");
-        let graph = graph_with_worktree_tips(&repo, &*meta, &mut db)?;
+        let graph = graph_with_worktree_tips(&repo, &mut db)?;
         let mut ws = graph.into_workspace()?;
-        let editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+        let editor = Editor::create(&mut ws, &repo, &mut db)?;
 
         snapbox::assert_data_eq!(
             git_status_at_dir(repo.workdir().unwrap())?,
@@ -637,10 +630,10 @@ mod from_worktree {
 
     #[test]
     fn amend_into_a_detached_worktrees_commit_moves_its_head() -> Result<()> {
-        let (repo, _tmp, mut meta, mut db) = scenario();
-        let graph = graph_with_worktree_tips(&repo, &*meta, &mut db)?;
+        let (repo, _tmp, mut db) = scenario();
+        let graph = graph_with_worktree_tips(&repo, &mut db)?;
         let mut ws = graph.into_workspace()?;
-        let editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+        let editor = Editor::create(&mut ws, &repo, &mut db)?;
         let wt_repo = open_worktree_repo(&repo, "wt".into())?;
 
         let d1_id = detached_tip(&repo)?;
@@ -671,7 +664,7 @@ mod from_worktree {
 
     #[test]
     fn amend_into_an_immutable_commit_fails_fast() -> Result<()> {
-        let (repo, _tmp, mut meta, mut db) = scenario();
+        let (repo, _tmp, mut db) = scenario();
         // Only a remote-tracking branch points at this commit, so nothing makes it mutable.
         let head_name = repo.head_name()?.expect("on a branch");
         let branch = head_name.shorten().to_string();
@@ -698,9 +691,9 @@ mod from_worktree {
             ])
             .run();
         let repo = but_testsupport::open_repo(repo.workdir().expect("non-bare"))?;
-        let graph = graph_with_worktree_tips(&repo, &*meta, &mut db)?;
+        let graph = graph_with_worktree_tips(&repo, &mut db)?;
         let mut ws = graph.into_workspace()?;
-        let editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+        let editor = Editor::create(&mut ws, &repo, &mut db)?;
         let wt_repo = open_worktree_repo(&repo, "wt".into())?;
 
         let remote_only_id = repo
@@ -724,10 +717,10 @@ mod from_worktree {
 
     #[test]
     fn amend_from_an_unknown_worktree_fails_without_moving_refs() -> Result<()> {
-        let (repo, _tmp, mut meta, mut db) = scenario();
-        let graph = graph_with_worktree_tips(&repo, &*meta, &mut db)?;
+        let (repo, _tmp, mut db) = scenario();
+        let graph = graph_with_worktree_tips(&repo, &mut db)?;
         let mut ws = graph.into_workspace()?;
-        let editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+        let editor = Editor::create(&mut ws, &repo, &mut db)?;
 
         let wt_repo = open_worktree_repo(&repo, "wt".into())?;
         let f1_id = repo.rev_parse_single("feat")?.detach();
@@ -754,11 +747,11 @@ mod from_worktree {
 
     #[test]
     fn commit_create_from_a_worktree_moves_its_branch_and_checkout() -> Result<()> {
-        let (repo, _tmp, mut meta, mut db) = scenario();
+        let (repo, _tmp, mut db) = scenario();
         let wt_dir = repo.workdir().expect("non-bare").join("wt");
-        let graph = graph_with_worktree_tips(&repo, &*meta, &mut db)?;
+        let graph = graph_with_worktree_tips(&repo, &mut db)?;
         let mut ws = graph.into_workspace()?;
-        let editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+        let editor = Editor::create(&mut ws, &repo, &mut db)?;
         let wt_repo = open_worktree_repo(&repo, "wt".into())?;
         let f1_id = repo.rev_parse_single("feat")?.detach();
 

@@ -1,14 +1,13 @@
 use anyhow::bail;
-use but_core::RefMetadata;
 use but_error::bail_precondition;
 use but_rebase::graph_rebase::{Editor, LookupStep as _, Step, SuccessfulRebase};
 use gix::refs::{Category, FullNameRef};
 
-pub fn rename_reference<'ws, 'meta, M: RefMetadata>(
-    mut editor: Editor<'ws, 'meta, M>,
+pub fn rename_reference<'ws, 'meta>(
+    mut editor: Editor<'ws, 'meta>,
     ref_name: &FullNameRef,
     new_name: &FullNameRef,
-) -> anyhow::Result<SuccessfulRebase<'ws, 'meta, M>> {
+) -> anyhow::Result<SuccessfulRebase<'ws, 'meta>> {
     for name in [ref_name, new_name] {
         if name.category() != Some(Category::LocalBranch) {
             bail!(
@@ -41,6 +40,6 @@ pub fn rename_reference<'ws, 'meta, M: RefMetadata>(
         bail_precondition!("A branch named '{}' already exists", new_name.shorten());
     }
     but_core::branch::refuse_colliding_refname(editor.repo(), new_name, Some(ref_name))?;
-    editor.replace_reference(reference, new_name.to_owned())?;
+    editor.rename_reference(reference, ref_name, new_name)?;
     editor.rebase()
 }

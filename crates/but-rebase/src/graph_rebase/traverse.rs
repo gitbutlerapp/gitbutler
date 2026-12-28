@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 
 use anyhow::Result;
-use but_core::RefMetadata;
 use petgraph::{Direction, visit::EdgeRef as _};
 
 use crate::graph_rebase::{
@@ -97,7 +96,7 @@ pub(crate) fn all_until_optional_limit(
     Traversal::new(graph, start, excluded)
 }
 
-impl<M: RefMetadata> Editor<'_, '_, M> {
+impl Editor<'_, '_> {
     /// Keep the rebase from rewriting the picks that no mutable reference and no checkout
     /// reaches anymore.
     ///

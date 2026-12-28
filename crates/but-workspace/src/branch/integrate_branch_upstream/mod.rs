@@ -4,7 +4,7 @@ use std::{
 };
 
 use anyhow::{Result, bail};
-use but_core::{RefMetadata, commit::Headers};
+use but_core::commit::Headers;
 use but_error::bail_precondition;
 use but_rebase::graph_rebase::{
     Editor, LookupStep, Pick, Step, SuccessfulRebase, ToSelector,
@@ -101,20 +101,19 @@ pub struct InitialBranchIntegration {
 ///
 /// `steps` - The vector of steps in the application order (parent to child) that describe the actions to perform
 ///   for the integration of the changes.
-pub fn integrate_branch_with_steps<'ws, 'meta, M: RefMetadata>(
+pub fn integrate_branch_with_steps<'ws, 'meta>(
     ref_name: &gix::refs::FullNameRef,
     integration: InteractiveIntegration,
     workspace: &'ws mut but_graph::Workspace,
-    meta: &'meta mut M,
     repo: &gix::Repository,
     db: &'meta mut but_db::DbHandle,
-) -> Result<SuccessfulRebase<'ws, 'meta, M>> {
+) -> Result<SuccessfulRebase<'ws, 'meta>> {
     if integration.steps.is_empty() {
         bail!("Integration steps cannot be empty")
     }
     // The editor maps every segment in the graph, including the remote
     // reference of the branch we're integrating.
-    let mut editor = Editor::create(workspace, meta, repo, db)?;
+    let mut editor = Editor::create(workspace, repo, db)?;
     // Step 1: We prepare the steps before building.
     // At this point, we construct the commits for the squash steps in memory.
     let prepared_steps = prepare_integration_steps_for_editor(&editor, &integration.steps)?;
@@ -285,11 +284,10 @@ fn is_in_target_history(
 ///
 /// It fails with [`BranchNotApplied`] if integrating the steps couldn't move `ref_name`, or would
 /// move the target with it.
-pub fn get_initial_integration_steps_for_branch<M: RefMetadata>(
+pub fn get_initial_integration_steps_for_branch(
     ref_name: &gix::refs::FullNameRef,
     strategy: BranchIntegrationStrategy,
     workspace: &mut but_graph::Workspace,
-    meta: &mut M,
     repo: &gix::Repository,
     db: &mut but_db::DbHandle,
 ) -> Result<InitialBranchIntegration> {
@@ -307,7 +305,7 @@ pub fn get_initial_integration_steps_for_branch<M: RefMetadata>(
         && !workspace.is_target_or_upstream(ref_name, repo)?
         && is_in_target_history(ref_name, project_meta, repo)?;
 
-    let editor = Editor::create(workspace, meta, repo, db)?;
+    let editor = Editor::create(workspace, repo, db)?;
     // The graph can lack a branch that isn't applied, or have it only for reading. Integrating
     // into the latter would report success without changing anything.
     let can_move = editor

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use anyhow::Context as _;
-use but_core::{RefMetadata, ref_metadata::ProjectMeta};
+use but_core::ref_metadata::ProjectMeta;
 use gix::{
     date::parse::TimeBuf, prelude::ObjectIdExt as _, reference::Category, remote::Direction,
 };
@@ -26,7 +26,7 @@ use crate::ui::{self, CommitState, PushStatus, UpstreamCommit};
 pub fn branch_details(
     repo: &gix::Repository,
     name: &gix::refs::FullNameRef,
-    meta: &impl RefMetadata,
+    meta: &but_db::Meta<'_>,
     project_meta: &ProjectMeta,
 ) -> anyhow::Result<ui::BranchDetails> {
     let integration_branch_name = project_meta
@@ -53,8 +53,7 @@ pub fn branch_details(
         .map(|r| r.peel_to_id())
         .transpose()?;
 
-    let meta = meta.branch(name)?;
-    let meta: &but_core::ref_metadata::Branch = &meta;
+    let meta = meta.branch(name)?.branch;
 
     let mut graph = repo.revision_graph()?;
     let base_commit = {
@@ -136,9 +135,9 @@ pub fn branch_details(
         reference: name.into(),
         remote_tracking_branch: remote_tracking_branch.map(|b| b.name().as_bstr().to_owned()),
         pr_number: meta.review.pull_request,
-        review_id: meta.review.review_id.clone(),
+        review_id: meta.review.review_id,
         base_commit,
-        last_updated_at: meta.ref_info.updated_at.map(|d| d.seconds as i128 * 1_000),
+        last_updated_at: None,
         authors: authors
             .into_iter()
             .sorted_by(|a, b| a.name.cmp(&b.name).then_with(|| a.email.cmp(&b.email)))

@@ -1,5 +1,5 @@
 use bstr::{BString, ByteVec as _};
-use but_core::{RefMetadata, commit::SignCommit};
+use but_core::commit::SignCommit;
 use but_rebase::{
     graph_rebase::{
         Editor, LookupStep as _, Selector, SuccessfulRebase,
@@ -34,12 +34,12 @@ impl std::fmt::Display for NotInHistory {
 /// A revert that doesn't apply cleanly becomes a conflicted commit. It fails with
 /// [`but_error::Code::PreconditionFailed`] if there is nothing to undo where it goes, if it
 /// conflicts with another branch in the workspace, or if the source itself is conflicted.
-pub fn revert_commits<'ws, 'meta, M: RefMetadata>(
-    editor: Editor<'ws, 'meta, M>,
+pub fn revert_commits<'ws, 'db>(
+    editor: Editor<'ws, 'db>,
     source_commits: impl IntoIterator<Item = gix::ObjectId>,
     relative_to: RelativeTo,
     side: InsertSide,
-) -> anyhow::Result<(SuccessfulRebase<'ws, 'meta, M>, Vec<Selector>)> {
+) -> anyhow::Result<(SuccessfulRebase<'ws, 'db>, Vec<Selector>)> {
     let source_commits: Vec<_> = source_commits.into_iter().unique().collect();
     let inverses: Vec<_> = (source_commits.iter())
         .map(|source| inverse_of(&editor, *source))
@@ -85,10 +85,7 @@ fn refuse_workspace_conflict(err: anyhow::Error) -> anyhow::Error {
 
 /// A commit on top of `source` that takes the tree back to that of `source`'s first parent.
 /// Picked elsewhere, it undoes there what `source` changed.
-fn inverse_of<M: RefMetadata>(
-    editor: &Editor<'_, '_, M>,
-    source: gix::ObjectId,
-) -> anyhow::Result<gix::ObjectId> {
+fn inverse_of(editor: &Editor<'_, '_>, source: gix::ObjectId) -> anyhow::Result<gix::ObjectId> {
     let source = but_core::Commit::from_id(source.attach(editor.repo()))?;
     if source.is_conflicted() {
         but_error::bail_precondition!(

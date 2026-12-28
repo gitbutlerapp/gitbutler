@@ -9,12 +9,6 @@ use gix::bstr::{BStr, BString};
 
 use crate::DbHandle;
 
-/// Kept in sync with `but_core::is_workspace_ref_name()` by hand: depending on but-core here would
-/// pull libgit2 into every crate that reaches but-db, for one string comparison.
-fn is_workspace_ref(ref_name: &gix::refs::FullName) -> bool {
-    ref_name.as_bstr() == "refs/heads/gitbutler/workspace"
-}
-
 /// A linked worktree whose checkout exists on disk, with its archived state.
 ///
 /// This is identity only - anything `HEAD`-derived is resolved freshly by
@@ -68,10 +62,11 @@ pub fn worktree_head(repo: &gix::Repository, name: &BStr) -> Result<Option<Workt
             return Ok(None);
         }
     };
-    let ref_name = head.referent_name().map(ToOwned::to_owned);
-    if ref_name.as_ref().is_some_and(is_workspace_ref) {
+    let ref_name = head.referent_name();
+    if ref_name.is_some_and(but_core::is_workspace_ref_name) {
         return Ok(None);
     }
+    let ref_name = ref_name.map(ToOwned::to_owned);
     match head.try_peel_to_id().and_then(|id| match id {
         Some(id) if id.header()?.kind().is_commit() => Ok(Some(id)),
         _ => Ok(None),

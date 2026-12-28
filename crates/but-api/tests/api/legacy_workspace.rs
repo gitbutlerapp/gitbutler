@@ -1,6 +1,58 @@
 use but_testsupport::{CommandExt, git_at_dir, open_repo};
 
 #[test]
+fn reordering_workspace_stacks_preserves_ad_hoc_branch_order() -> anyhow::Result<()> {
+    use but_api::legacy::virtual_branches::{BranchUpdateRequest, update_stack_order};
+
+    let (repo, _tmp) = crate::support::writable_scenario("checkout-head-info");
+    crate::support::persist_default_target(&repo)?;
+    let root = repo.workdir().expect("fixture has a workdir").to_owned();
+    let mut ctx = but_ctx::Context::from_repo_for_testing(repo)?.with_memory_app_cache();
+    let feature = gix::refs::FullName::try_from("refs/heads/feature")?;
+    but_api::branch::apply_only(&mut ctx, feature.as_ref())?;
+    but_api::branch::apply_only(&mut ctx, "refs/heads/sibling".try_into()?)?;
+
+    // Outside the workspace, a same-tip branch can be ordered above feature.
+    git_at_dir(&root).args(["branch", "topic", "feature"]).run();
+    let chain = vec!["refs/heads/topic".try_into()?, feature.clone()];
+    ctx.db
+        .get_cache_mut()?
+        .meta_mut()?
+        .set_branch_stack_order(&chain)?;
+    let mut expected = ctx.db.get_cache()?.meta().workspace()?;
+    assert_eq!(expected.stacks.len(), 2, "two independent stacks to swap");
+    expected.stacks.reverse();
+    let updates = expected
+        .stacks
+        .iter()
+        .enumerate()
+        .map(|(order, stack)| BranchUpdateRequest {
+            id: Some(stack.id),
+            order: Some(order),
+        })
+        .collect();
+    update_stack_order(&mut ctx, updates)?;
+
+    let (_guard, _repo, ws, db) = ctx.workspace_and_db()?;
+    assert_eq!(
+        db.meta().workspace()?,
+        expected,
+        "only stack positions change"
+    );
+    assert_eq!(
+        ws.metadata.as_ref(),
+        Some(&expected),
+        "the cached workspace follows the new order"
+    );
+    assert_eq!(
+        db.meta().branch_stack_order(feature.as_ref())?,
+        Some(chain),
+        "reordering stacks must not detach topic from feature in ad-hoc mode"
+    );
+    Ok(())
+}
+
+#[test]
 fn stash_in_the_workspace_commits_changes_and_unapplies_the_new_branch() -> anyhow::Result<()> {
     let (repo, _tmp) = crate::support::writable_scenario("checkout-head-info");
     crate::support::persist_default_target(&repo)?;

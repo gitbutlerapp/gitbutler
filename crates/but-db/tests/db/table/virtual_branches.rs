@@ -10,6 +10,42 @@ fn get_snapshot_empty() -> anyhow::Result<()> {
 }
 
 #[test]
+fn reads_and_writes_leave_legacy_toml_alone() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("virtual_branches.toml");
+    let stale = "last_pushed_base = '1111111111111111111111111111111111111111'\n[branches]\n";
+    std::fs::write(&path, stale)?;
+    let mut db = but_db::DbHandle::new_in_directory(tmp.path())?;
+    assert!(
+        db.virtual_branches().get_snapshot()?.is_none(),
+        "an empty database does not import legacy TOML"
+    );
+    let snapshot = sample_snapshot();
+    db.virtual_branches_mut()?.replace_snapshot(&snapshot)?;
+    assert_eq!(
+        std::fs::read_to_string(&path)?,
+        stale,
+        "writes leave the old file untouched"
+    );
+    for contents in [Some(stale), Some("invalid TOML = ["), None] {
+        if let Some(contents) = contents {
+            std::fs::write(&path, contents)?;
+        } else {
+            std::fs::remove_file(&path)?;
+        }
+        assert_eq!(
+            db.virtual_branches().get_snapshot()?.as_ref(),
+            Some(&snapshot),
+            "newer, corrupt or missing TOML must not affect the database"
+        );
+    }
+    assert!(!path.exists(), "reads leave the old file absent");
+    db.virtual_branches_mut()?.replace_snapshot(&snapshot)?;
+    assert!(!path.exists(), "writes leave the old file absent");
+    Ok(())
+}
+
+#[test]
 fn replace_and_get_snapshot() -> anyhow::Result<()> {
     let mut db = in_memory_db();
     let snapshot = sample_snapshot();
@@ -318,6 +354,7 @@ fn sample_snapshot() -> VirtualBranchesSnapshot {
     VirtualBranchesSnapshot {
         state: VbState {
             initialized: true,
+            workspace_saved: true,
             last_pushed_base_sha: Some("2222222222222222222222222222222222222222".into()),
             toml_last_seen_mtime_ns: Some(42),
             toml_last_seen_sha256: Some("abc".into()),

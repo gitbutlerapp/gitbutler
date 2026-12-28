@@ -10,21 +10,21 @@ type StringTree = Tree<String>;
 /// linked worktrees if `options.worktrees` is set.
 pub fn graph_from_head(
     repo: &gix::Repository,
-    meta: &impl but_core::RefMetadata,
     project_meta: but_core::ref_metadata::ProjectMeta,
     db: &mut but_db::DbHandle,
     options: but_graph::init::Options,
 ) -> anyhow::Result<Graph> {
     let head = repo.head()?;
+    let worktree_tips = but_graph::init::discover_worktree_tips(repo, db, options.worktrees)?;
     let mut graph = but_graph::nosegment::workspace(
         repo,
-        meta,
+        &db.meta(),
         but_graph::init::Overlay::default(),
         project_meta,
         head.referent_name(),
         head.id().map(|id| id.detach()),
         [],
-        but_graph::init::discover_worktree_tips(repo, db, options.worktrees)?,
+        worktree_tips,
         options.collect_tags,
         options.commits_limit_hint,
     )?
@@ -38,21 +38,21 @@ pub fn graph_from_head(
 pub fn graph_from_commit_traversal(
     tip: gix::Id<'_>,
     ref_name: impl Into<Option<gix::refs::FullName>>,
-    meta: &impl but_core::RefMetadata,
     project_meta: but_core::ref_metadata::ProjectMeta,
     db: &mut but_db::DbHandle,
     options: but_graph::init::Options,
 ) -> anyhow::Result<Graph> {
     let ref_name = ref_name.into();
+    let worktree_tips = but_graph::init::discover_worktree_tips(tip.repo(), db, options.worktrees)?;
     let mut graph = but_graph::nosegment::workspace(
         tip.repo(),
-        meta,
+        &db.meta(),
         but_graph::init::Overlay::default(),
         project_meta,
         ref_name.as_ref().map(|name| name.as_ref()),
         Some(tip.detach()),
         [],
-        but_graph::init::discover_worktree_tips(tip.repo(), db, options.worktrees)?,
+        worktree_tips,
         options.collect_tags,
         options.commits_limit_hint,
     )?

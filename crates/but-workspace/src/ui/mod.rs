@@ -239,7 +239,7 @@ pub struct BranchDetails {
     pub base_commit: gix::ObjectId,
     /// The pushable status for the branch.
     pub push_status: PushStatus,
-    /// Last time, the branch was updated in Epoch milliseconds.
+    /// Retained for compatibility. Branch metadata doesn't track ref update times.
     pub last_updated_at: Option<i128>,
     /// All authors of the commits in the branch.
     pub authors: Vec<Author>,

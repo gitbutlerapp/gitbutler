@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::{Context as _, Result};
-use but_core::{RefMetadata, WORKSPACE_REF_NAME, is_workspace_ref_name};
+use but_core::{WORKSPACE_REF_NAME, is_workspace_ref_name};
 use gix::refs::{FullName, FullNameRef};
 use nonempty::NonEmpty;
 use petgraph::visit::EdgeRef as _;
@@ -121,7 +121,7 @@ fn order_stacked_worktrees(
 pub(crate) fn graph(
     repo: &gix::Repository,
     overlay_repo: &crate::init::OverlayRepo<'_>,
-    overlay_meta: &crate::init::OverlayMetadata<'_, impl RefMetadata>,
+    overlay_meta: &crate::init::OverlayMetadata<'_, '_>,
     remote_names: &gix::remote::Names,
     forked_branches: &BTreeSet<FullName>,
     head_ref: Option<&FullNameRef>,
@@ -136,7 +136,7 @@ pub(crate) fn graph(
     commits_limit: Option<usize>,
 ) -> Result<WorkspaceGraph> {
     let workspace_ref_name: &FullNameRef = WORKSPACE_REF_NAME.try_into()?;
-    let workspace_metadata = overlay_meta.workspace_opt(workspace_ref_name)?;
+    let workspace_metadata = overlay_meta.workspace_opt()?;
     let (workspace_commit, local_tip_to_remote_tips, mut oid_to_refs, ref_to_oid) = {
         let mut workspace_commit = None;
         let mut local_tip_to_remote_tips = HashMap::<gix::ObjectId, Vec<gix::ObjectId>>::new();
@@ -1046,7 +1046,7 @@ impl WorkspaceGraph {
         &self,
         repo: &gix::Repository,
         overlay_repo: &crate::init::OverlayRepo,
-        overlay_meta: &crate::init::OverlayMetadata<'_, impl RefMetadata>,
+        overlay_meta: &crate::init::OverlayMetadata<'_, '_>,
         worktree_by_branch: &crate::init::walk::WorktreeByBranch,
         project_meta: but_core::ref_metadata::ProjectMeta,
         seen_from_ref: Option<&FullNameRef>,
@@ -1949,16 +1949,11 @@ impl WorkspaceGraph {
 pub fn workspace_segment_graph(
     workspace: &crate::Workspace,
     repo: &gix::Repository,
-    meta: &impl RefMetadata,
+    meta: &but_db::Meta<'_>,
     heads: Vec<gix::ObjectId>,
 ) -> Result<crate::Graph> {
     let entrypoint = workspace.graph.entrypoint()?;
-    let overlay = Overlay::default().with_workspace_metadata_override(
-        workspace
-            .ref_name()
-            .map(ToOwned::to_owned)
-            .zip(workspace.metadata.clone()),
-    );
+    let overlay = Overlay::default().with_workspace_metadata_override(workspace.metadata.clone());
     segment_graph(
         repo,
         meta,
@@ -1985,8 +1980,8 @@ pub fn workspace_segment_graph(
 /// Without `seen_from_commit`, `seen_from_ref` is an unborn branch, and like a traversal, the
 /// workspace is that branch alone, as there's nothing to walk.
 ///
-/// Like a traversal, a workspace not seen from a workspace is also walked from the workspaces
-/// known to `meta`, so a branch below one is seen within it, and from the linked worktrees in
+/// When starting outside the workspace, also walk from the saved workspace ref so that a branch
+/// below it is seen within it. The walk also includes the linked worktrees in
 /// `worktree_tips`, which are recorded on the graph so each is projected as a lane of its own.
 /// The walk ends below the target commit of `project_meta`, or covers all history if that commit
 /// isn't available, unless `commits_limit` is set: then it only covers that many commits, the
@@ -1994,7 +1989,7 @@ pub fn workspace_segment_graph(
 #[expect(clippy::too_many_arguments)]
 pub fn workspace(
     repo: &gix::Repository,
-    meta: &impl RefMetadata,
+    meta: &but_db::Meta<'_>,
     overlay: Overlay,
     project_meta: but_core::ref_metadata::ProjectMeta,
     seen_from_ref: Option<&FullNameRef>,
@@ -2037,22 +2032,12 @@ pub fn workspace(
         .filter(|id| repo.find_commit(*id).is_ok());
     let mut heads = vec![seen_from_commit];
     heads.extend(extra_heads);
-    {
-        let (overlay_repo, overlay_meta, _entrypoint) = overlay.clone().into_parts(repo, meta);
-        let seen_from_workspace = seen_from_ref
-            .map(|name| overlay_meta.workspace_opt(name))
-            .transpose()?
-            .flatten()
-            .is_some();
-        if !seen_from_workspace {
-            for (ref_name, _workspace) in overlay_meta.iter_workspaces() {
-                if ref_name.category() == Some(gix::refs::Category::LocalBranch)
-                    && let Some(mut reference) =
-                        overlay_repo.try_find_reference(ref_name.as_ref())?
-                {
-                    heads.push(reference.peel_to_commit()?.id);
-                }
-            }
+    if !seen_from_ref.is_some_and(is_workspace_ref_name) && meta.workspace_opt()?.is_some() {
+        let (overlay_repo, _, _) = overlay.clone().into_parts(repo, meta);
+        if let Some(mut reference) =
+            overlay_repo.try_find_reference(WORKSPACE_REF_NAME.try_into()?)?
+        {
+            heads.push(reference.peel_to_commit()?.id);
         }
     }
     segment_graph(
@@ -2098,7 +2083,7 @@ pub fn workspace(
 #[expect(clippy::too_many_arguments)]
 pub fn segment_graph(
     repo: &gix::Repository,
-    meta: &impl RefMetadata,
+    meta: &but_db::Meta<'_>,
     overlay: Overlay,
     project_meta: but_core::ref_metadata::ProjectMeta,
     seen_from_ref: Option<&FullNameRef>,

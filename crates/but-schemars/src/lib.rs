@@ -260,42 +260,6 @@ pub fn bstring_bytes_opt(generate: &mut schemars::SchemaGenerator) -> schemars::
 }
 
 #[derive(schemars::JsonSchema)]
-#[expect(dead_code)]
-struct GixTime {
-    seconds: i64,
-    offset: i32,
-}
-register_sdk_type!(GixTime);
-
-/// Use on optional `gix::date::Time` fields that should keep the same
-/// `{ seconds, offset }` shape as the serialized value.
-///
-/// ```rust,ignore
-/// #[derive(schemars::JsonSchema)]
-/// struct Example {
-///     #[schemars(schema_with = "but_schemars::gix_time_opt")]
-///     created_at: Option<gix::date::Time>,
-/// }
-/// ```
-pub fn gix_time_opt(generate: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    generate.subschema_for::<Option<GixTime>>()
-}
-
-/// Use on `gix::date::Time` fields that should keep the same
-/// `{ seconds, offset }` shape as the serialized value.
-///
-/// ```rust,ignore
-/// #[derive(schemars::JsonSchema)]
-/// struct Example {
-///     #[schemars(schema_with = "but_schemars::gix_time")]
-///     created_at: gix::date::Time,
-/// }
-/// ```
-pub fn gix_time(generate: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    generate.subschema_for::<GixTime>()
-}
-
-#[derive(schemars::JsonSchema)]
 #[schemars(rename = "EntryKind")]
 #[expect(dead_code)]
 enum EntryKindSchema {

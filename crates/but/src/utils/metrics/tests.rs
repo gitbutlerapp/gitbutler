@@ -740,6 +740,15 @@ fn workspace_shape_never_initializes_a_project() {
             0
         );
         assert!(!event.props.contains_key("totalLanesInWorkspace"));
+
+        let db = but_db::DbHandle::db_file_path(&data_dir);
+        std::fs::write(&db, []).expect("create an unmigrated database");
+        add_workspace_shape(&mut event, &repo_dir);
+        assert_eq!(
+            std::fs::metadata(db).expect("read database size").len(),
+            0,
+            "metrics must leave an existing unmigrated database alone"
+        );
     });
 }
 

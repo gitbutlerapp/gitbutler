@@ -604,11 +604,6 @@ pub fn add_workspace_shape(event: &mut Event, current_dir: &Path) {
     let Ok(ctx) = but_ctx::Context::discover(current_dir) else {
         return;
     };
-    // Only inspect repositories that already carry GitButler project state; capturing an
-    // event must never be what initializes a project.
-    if !but_db::DbHandle::db_file_path(ctx.project_data_dir()).exists() {
-        return;
-    }
     let _guard = ctx.shared_worktree_access();
     let Some(ws) = read_only_workspace(&ctx) else {
         return;
@@ -640,16 +635,16 @@ pub fn add_workspace_shape(event: &mut Event, current_dir: &Path) {
     );
 }
 
-/// The workspace as seen from `HEAD`, built without writing branch metadata,
-/// unlike the `Context::workspace_and_db()` family.
+/// Read the workspace without creating or migrating its database.
 fn read_only_workspace(ctx: &but_ctx::Context) -> Option<but_graph::Workspace> {
     let repo = ctx.repo.get().ok()?;
-    let meta = but_meta::BranchOrderMetadata::from_path_read_only(ctx.project_data_dir()).ok()?;
+    let db =
+        but_db::DbHandle::open_existing_read_only_in_directory(ctx.project_data_dir()).ok()??;
     let head_ref = repo.head_name().ok()?;
     let head_id = repo.head_id().ok()?.detach();
     but_graph::nosegment::workspace(
         &repo,
-        &meta,
+        &db.meta(),
         but_graph::init::Overlay::default(),
         ctx.project_meta().ok()?,
         head_ref.as_ref().map(|name| name.as_ref()),

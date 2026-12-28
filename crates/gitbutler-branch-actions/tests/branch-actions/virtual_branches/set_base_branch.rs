@@ -1,5 +1,5 @@
 use super::*;
-use but_core::RefMetadata as _;
+
 use but_testsupport::CommandExt as _;
 use gitbutler_oplog::OplogExt as _;
 use gix::bstr::ByteSlice as _;
@@ -43,19 +43,11 @@ fn uses_configured_committer_for_reflog() {
     .unwrap();
     drop(guard);
 
-    let workspace_ref: gix::refs::FullName = but_core::WORKSPACE_REF_NAME.try_into().unwrap();
-    let stack_ref_name = ctx
-        .meta()
-        .unwrap()
-        .workspace(workspace_ref.as_ref())
-        .unwrap()
-        .stacks[0]
-        .ref_name()
-        .unwrap()
-        .clone();
+    let workspace = ctx.db.get_cache().unwrap().meta().workspace().unwrap();
+    let stack_ref_name = workspace.stacks[0].name().unwrap();
     let repo = ctx.repo.get().unwrap();
     assert_eq!(
-        reflog_identity_for_message(&repo, stack_ref_name.as_ref(), "initialize stack"),
+        reflog_identity_for_message(&repo, stack_ref_name, "initialize stack"),
         expected_committer_identity,
         "onboarding uses the configured committer for its reflog"
     );
@@ -152,24 +144,18 @@ fn works_without_git_identity() {
         .unwrap();
         drop(guard);
 
-        let workspace_ref: gix::refs::FullName = but_core::WORKSPACE_REF_NAME.try_into().unwrap();
+        let workspace;
         let created_ref = if branch_matches_target {
-            ctx.meta()
-                .unwrap()
-                .workspace(workspace_ref.as_ref())
-                .unwrap()
-                .stacks[0]
-                .ref_name()
-                .unwrap()
-                .clone()
+            workspace = ctx.db.get_cache().unwrap().meta().workspace().unwrap();
+            workspace.stacks[0].name().unwrap()
         } else {
-            workspace_ref
+            but_core::WORKSPACE_REF_NAME.try_into().unwrap()
         };
         let repo = ctx.repo.get().unwrap();
         assert_eq!(
             reflog_identity_for_message(
                 &repo,
-                created_ref.as_ref(),
+                created_ref,
                 if branch_matches_target {
                     "initialize stack"
                 } else {
@@ -283,12 +269,7 @@ fn switching_the_target_outside_the_workspace_does_not_partially_update_the_proj
 
     let project_meta_before = ctx.project_meta().unwrap();
     let workspace_ref: gix::refs::FullName = but_core::WORKSPACE_REF_NAME.try_into().unwrap();
-    let workspace_meta_before = (*ctx
-        .meta()
-        .unwrap()
-        .workspace(workspace_ref.as_ref())
-        .unwrap())
-    .clone();
+    let workspace_meta_before = ctx.db.get_cache().unwrap().meta().workspace().unwrap();
     let workspace_ref_before = gix_repo
         .find_reference(&workspace_ref)
         .unwrap()
@@ -320,10 +301,7 @@ fn switching_the_target_outside_the_workspace_does_not_partially_update_the_proj
         "rejecting the target switch must preserve the configured project target"
     );
     assert_eq!(
-        *ctx.meta()
-            .unwrap()
-            .workspace(workspace_ref.as_ref())
-            .unwrap(),
+        ctx.db.get_cache().unwrap().meta().workspace().unwrap(),
         workspace_meta_before,
         "rejecting the target switch must preserve stack metadata"
     );
@@ -731,15 +709,14 @@ mod behind_count {
 
         // Apply C (forks from M2, 1 behind).
         let mut guard = ctx.exclusive_worktree_access();
-        let mut meta = ctx.meta().unwrap();
-        let (repo, workspace, _) = ctx
+        let (repo, workspace, mut db) = ctx
             .workspace_mut_and_db_mut_with_perm(guard.write_permission())
             .unwrap();
         let outcome = but_workspace::branch::apply(
             "refs/heads/C".try_into().unwrap(),
             workspace,
             &repo,
-            &mut meta,
+            &mut db,
             but_workspace::branch::apply::Options::default(),
         )
         .unwrap();
@@ -747,7 +724,7 @@ mod behind_count {
             outcome.status.persisted_mutation(),
             "branch C must be applied for the multi-stack behind-count scenario"
         );
-        drop(repo);
+        drop((repo, db));
         ctx.update_workspace_cache(outcome.workspace);
         drop(guard);
 

@@ -1,6 +1,5 @@
 use core::fmt;
 use std::{
-    cmp::max,
     collections::{HashMap, HashSet},
     fmt::Debug,
     vec,
@@ -147,14 +146,12 @@ pub fn list_branches(
     }
 
     let remote_names = repo.remote_names();
-    let meta = ctx.meta()?;
     // The worktree-discovering database borrow must end before the gerrit handle
     // borrows the database again below.
     let ws = {
         let mut db = ctx.db.get_cache_mut()?;
         but_workspace::ref_info::workspace(
             &repo,
-            &meta,
             &mut db,
             ctx.project_meta()?,
             &but_graph::init::Options {
@@ -353,24 +350,16 @@ fn branch_group_to_branch(
     remotes: &gix::remote::Names,
     target_branch_identity: &BranchIdentity,
 ) -> Result<Option<BranchListing>> {
-    let (local_branches, remote_branches, mut vbranches) =
-        group_branches
-            .into_iter()
-            .fold((Vec::new(), Vec::new(), Vec::new()), |mut acc, item| {
-                match item {
-                    GroupBranch::Local(branch) => acc.0.push(branch),
-                    GroupBranch::Remote(branch) => acc.1.push(branch),
-                    GroupBranch::Virtual(branch) => acc.2.push(branch),
-                }
-                acc
-            });
-
-    let virtual_branch = if vbranches.len() > 1 {
-        vbranches.sort_by_key(|virtual_branch| virtual_branch.updated_timestamp_ms);
-        vbranches.last()
-    } else {
-        vbranches.first()
-    };
+    let mut local_branches = Vec::new();
+    let mut remote_branches = Vec::new();
+    let mut virtual_branch = None;
+    for branch in group_branches {
+        match branch {
+            GroupBranch::Local(branch) => local_branches.push(branch),
+            GroupBranch::Remote(branch) => remote_branches.push(branch),
+            GroupBranch::Virtual(branch) => virtual_branch = Some(branch),
+        }
+    }
 
     if virtual_branch.is_none()
         && local_branches.iter().any(|b| {
@@ -383,7 +372,7 @@ fn branch_group_to_branch(
         return Ok(None);
     }
 
-    let virtual_branch_reference = virtual_branch.map(|stack| {
+    let virtual_branch_reference = virtual_branch.as_ref().map(|stack| {
         let unarchived_branches = stack.unarchived_segments.iter();
         StackReference {
             given_name: stack.name.clone(),
@@ -426,10 +415,7 @@ fn branch_group_to_branch(
     let head = head_commit.detach();
     let head_commit = head_commit.object()?.try_into_commit()?;
     let head_commit = head_commit.decode()?;
-    let last_modified_ms = max(
-        (head_commit.time()?.seconds * 1000) as u128,
-        virtual_branch.map_or(0, |x| x.updated_timestamp_ms),
-    );
+    let last_modified_ms = (head_commit.time()?.seconds * 1000) as u128;
     let last_commiter = head_commit.author()?.into();
 
     Ok(Some(BranchListing {
@@ -460,8 +446,7 @@ struct GitButlerStack {
     source_refname: Option<gix::refs::FullName>,
     /// The full ref name of the remote tracking branch of the top-most segment.
     upstream: Option<but_workspace::ui::ref_info::RemoteTrackingReference>,
-    /// The time at which anything in the stack was last updated.
-    updated_timestamp_ms: u128,
+
     // All segments of the stack, as long as they are not archived.
     // The tip comes first.
     unarchived_segments: Vec<GitbutlerStackSegment>,
@@ -507,12 +492,7 @@ impl GitButlerStack {
                     })
                 })
                 .transpose()?,
-            updated_timestamp_ms: first_segment
-                .and_then(|s| {
-                    let md = s.metadata.as_ref()?;
-                    Some(md.ref_info.updated_at?.seconds as u128 * 1_000)
-                })
-                .unwrap_or_default(),
+
             unarchived_segments: stack
                 .segments
                 .iter()
@@ -1087,7 +1067,7 @@ mod tests {
             name: "main".into(),
             source_refname: Some(local_target.as_local_full_name_ref().to_owned()),
             upstream: None,
-            updated_timestamp_ms: 0,
+
             unarchived_segments: Vec::from([super::GitbutlerStackSegment {
                 tip: local_target.as_local_full_name_ref().to_owned(),
                 pr_or_mr: None,

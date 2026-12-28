@@ -212,8 +212,6 @@ export type BottomUpdateKind = "rebase" | "merge";
 
 /** Metadata about branches, associated with any Git branch. */
 export type Branch = {
-  /** Standard data we want to know about any ref. */
-  refInfo: MetadataRefInfo;
   /** Information about possibly ongoing reviews in various forges. */
   review: Review;
 };
@@ -283,7 +281,7 @@ export type BranchDetails = {
   baseCommit: string;
   /** The pushable status for the branch. */
   pushStatus: PushStatus;
-  /** Last time, the branch was updated in Epoch milliseconds. */
+  /** Retained for compatibility. Branch metadata doesn't track ref update times. */
   lastUpdatedAt: number | null;
   /** All authors of the commits in the branch. */
   authors: Array<Author>;
@@ -1432,11 +1430,6 @@ export type GitlabAuthenticatedUserSensitive = {
   email: string | null;
 };
 
-export type GixTime = {
-  seconds: number;
-  offset: number;
-};
-
 export type HeadAndMode = {
   head: string | null;
   operatingMode: OperatingMode;
@@ -1878,19 +1871,6 @@ export type MaybeLossyFullNameRef = string | null;
 
 /** How to combine messages of commits being squashed. */
 export type MessageCombinationStrategy = "KeepBoth" | "KeepSubject" | "KeepTarget";
-
-/**
- * Basic information to know about a reference we store with the metadata system.
- *
- * It allows keeping track of when it changed, but also if we created it initially, a useful
- * bit of information.
- */
-export type MetadataRefInfo = {
-  /** The time of creation, *if we created the reference*. */
-  createdAt: GixTime | null;
-  /** The time at which the reference was last modified if we modified it. */
-  updatedAt: GixTime | null;
-};
 
 export type ModeFlags = "ExecutableBitAdded" | "ExecutableBitRemoved" | "TypeChangeFileToLink" | "TypeChangeLinkToFile" | "TypeChange";
 

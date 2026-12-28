@@ -76,9 +76,8 @@ impl<'a> TryFrom<&'a LocalRefName> for &'a gix::refs::PartialNameRef {
     }
 }
 
-/// Metadata about workspaces, associated with references that are designated to a workspace,
-/// i.e. `refs/heads/gitbutler/workspaces/<name>`.
-/// Such a ref either points to a *Workspace Commit* which we rewrite at will, or a commit
+/// Metadata for the project's [workspace reference](crate::WORKSPACE_REF_NAME).
+/// This ref either points to a *Workspace Commit* which we rewrite at will, or a commit
 /// owned by the user.
 ///
 /// Note that associating data with the workspace, particularly with its parents, is very safe
@@ -91,8 +90,6 @@ impl<'a> TryFrom<&'a LocalRefName> for &'a gix::refs::PartialNameRef {
 /// this information.
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct Workspace {
-    pub ref_info: RefInfo,
-
     /// An array entry for each parent of the *workspace commit* the last time we saw it, and while it is
     /// considered to be inside the workspace, *or outside of it*.
     pub stacks: Vec<WorkspaceStack>,
@@ -837,44 +834,17 @@ impl Workspace {
 #[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Branch {
-    /// Standard data we want to know about any ref.
-    pub ref_info: RefInfo,
     /// Information about possibly ongoing reviews in various forges.
     pub review: Review,
 }
 #[cfg(feature = "export-schema")]
 but_schemars::register_sdk_type!(Branch);
 
-impl Branch {
-    /// Claim that we now updated the branch in some way, and possibly also set the created time
-    /// if `is_new_ref` is `true`
-    pub fn update_times(&mut self, is_new_ref: bool) {
-        self.ref_info.set_updated_to_now();
-        if is_new_ref {
-            self.ref_info.set_created_to_now();
-        }
-    }
-}
-
 impl std::fmt::Debug for Branch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        const DEFAULT_IN_TESTSUITE: gix::date::Time = gix::date::Time {
-            seconds: 0,
-            offset: 0,
-        };
         let mut d = f.debug_struct("Branch");
-        if self
-            .ref_info
-            .created_at
-            .is_some_and(|t| t != DEFAULT_IN_TESTSUITE)
-            || self
-                .ref_info
-                .updated_at
-                .is_some_and(|t| t != DEFAULT_IN_TESTSUITE)
-            || self.review.pull_request.is_some()
-        {
-            d.field("ref_info", &self.ref_info)
-                .field("review", &self.review);
+        if self.review != Review::default() {
+            d.field("review", &self.review);
         }
         d.finish()
     }
@@ -889,62 +859,6 @@ impl<T: std::fmt::Debug> std::fmt::Debug for MaybeDebug<'_, T> {
             None => f.write_str("None"),
             Some(dbg) => dbg.fmt(f),
         }
-    }
-}
-
-/// Basic information to know about a reference we store with the metadata system.
-///
-/// It allows keeping track of when it changed, but also if we created it initially, a useful
-/// bit of information.
-#[derive(serde::Serialize, Default, Clone, Eq, PartialEq)]
-#[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-#[cfg_attr(feature = "export-schema", schemars(rename = "MetadataRefInfo"))]
-pub struct RefInfo {
-    /// The time of creation, *if we created the reference*.
-    #[cfg_attr(
-        feature = "export-schema",
-        schemars(schema_with = "but_schemars::gix_time_opt")
-    )]
-    pub created_at: Option<gix::date::Time>,
-    /// The time at which the reference was last modified if we modified it.
-    #[cfg_attr(
-        feature = "export-schema",
-        schemars(schema_with = "but_schemars::gix_time_opt")
-    )]
-    pub updated_at: Option<gix::date::Time>,
-}
-
-#[cfg(feature = "export-schema")]
-but_schemars::register_sdk_type!(RefInfo);
-
-impl RefInfo {
-    pub fn set_updated_to_now(&mut self) {
-        self.updated_at = Some(gix::date::Time::now_local_or_utc());
-    }
-    pub fn set_created_to_now(&mut self) {
-        self.created_at = Some(gix::date::Time::now_local_or_utc());
-    }
-}
-
-impl std::fmt::Debug for RefInfo {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let format = gix::date::time::format::ISO8601;
-        write!(
-            f,
-            "RefInfo {{ created_at: {:?}, updated_at: {:?} }}",
-            MaybeDebug(&self.created_at.map(|date| date.format_or_unix(format))),
-            MaybeDebug(&self.updated_at.map(|date| date.format_or_unix(format))),
-        )
-    }
-}
-
-impl RefInfo {
-    /// If `true`, this means we created the branch as part of creating a new stack.
-    /// This means we may also remove it and its remote tracking branch if it's removed
-    /// from the stack *and* integrated.
-    pub fn is_managed(&self) -> bool {
-        self.created_at.is_some()
     }
 }
 
@@ -1078,11 +992,6 @@ impl std::fmt::Debug for Review {
             MaybeDebug(&self.review_id)
         )
     }
-}
-
-pub trait ValueInfo {
-    /// Return `true` if the value didn't exist for a given `ref_name` and thus was defaulted.
-    fn is_default(&self) -> bool;
 }
 
 /// Return a local target name directly, or resolve a remote target to its local tracking branch as
