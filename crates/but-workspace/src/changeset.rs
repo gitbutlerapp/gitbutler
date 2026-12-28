@@ -233,9 +233,9 @@ impl RefInfo {
 ///
 /// The cases handled below are:
 ///
-/// - no remote configured: `CompletelyUnpushed`
 /// - top local commit already known integrated by similarity checks:
-///   `Integrated`
+///   `Integrated`, whether or not its remote branch still exists
+/// - no remote configured: `CompletelyUnpushed`
 /// - local and remote tips are identical: `NothingToPush`
 /// - remote tip is on the local first-parent line: usually
 ///   `UnpushedCommits`, unless this segment already contains an integrated
@@ -247,6 +247,15 @@ fn derive_push_status_from_graph(
     graph: &but_graph::Graph,
     segment: &crate::ref_info::Segment,
 ) -> PushStatus {
+    // Before looking at the remote, as forges delete a branch once it's merged.
+    if segment
+        .commits
+        .first()
+        .is_some_and(|commit| matches!(commit.relation, LocalCommitRelation::Integrated(_)))
+    {
+        return PushStatus::Integrated;
+    }
+
     let Some(remote_segment_id) = segment
         .remote_tracking_ref_name
         .as_ref()
@@ -257,14 +266,6 @@ fn derive_push_status_from_graph(
         // There may be better ways to deal with this.
         return PushStatus::CompletelyUnpushed;
     };
-
-    if segment
-        .commits
-        .first()
-        .is_some_and(|commit| matches!(commit.relation, LocalCommitRelation::Integrated(_)))
-    {
-        return PushStatus::Integrated;
-    }
 
     let local_segment_id = segment.id;
     let Some(local_tip_id) = graph

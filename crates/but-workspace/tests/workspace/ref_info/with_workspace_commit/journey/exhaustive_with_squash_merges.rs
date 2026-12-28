@@ -1245,7 +1245,7 @@ Ok(
                         ],
                         commits_on_remote: [],
                         metadata: "None",
-                        push_status: CompletelyUnpushed,
+                        push_status: Integrated,
                         base: "de02b20",
                     },
                     ref_info::ui::Segment {
@@ -1256,7 +1256,7 @@ Ok(
                         ],
                         commits_on_remote: [],
                         metadata: "None",
-                        push_status: CompletelyUnpushed,
+                        push_status: Integrated,
                         base: "fafd9d0",
                     },
                 ],
