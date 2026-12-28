@@ -280,7 +280,7 @@ fn track_pushed_branch(
         return;
     }
     let tracked = crate::branch::setup_local_tracking_configuration(repo, ref_name, remote_refname)
-        .and_then(|(config, _)| but_core::git_config::commit_and_flush(config));
+        .and_then(|(config, _)| but_core::git_config::commit_config(config));
     if let Err(err) = tracked {
         tracing::warn!(
             ?err,

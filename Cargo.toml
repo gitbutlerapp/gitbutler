@@ -209,7 +209,7 @@ bstr = "1.12.1"
 zip = { version = "9", default-features = false, features = ["bzip2"] }
 # Add the `tracing` or `tracing-detail` features to see more of gitoxide in the logs. Useful to see which programs it invokes.
 # When adjusting this, update `gix-testtools` as well!
-gix = { version = "0.91.0", default-features = false, features = [
+gix = { version = "0.91.1", default-features = false, features = [
     "sha1",
     "sha256",
     "anyhow",
@@ -324,9 +324,9 @@ sapling-renderdag = "0.1.0"
 
 [patch.crates-io]
 # Keep the Gitoxide crates on one revision until the next release.
-gix = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "ff7613fe7af85a2a311e29c888f626cb9114fdee" }
-gix-imara-diff = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "ff7613fe7af85a2a311e29c888f626cb9114fdee" }
-gix-testtools = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "ff7613fe7af85a2a311e29c888f626cb9114fdee" }
+gix = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "5ead4faade3c943e502dd6b61a30fb5b1c90949d" }
+gix-imara-diff = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "5ead4faade3c943e502dd6b61a30fb5b1c90949d" }
+gix-testtools = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "5ead4faade3c943e502dd6b61a30fb5b1c90949d" }
 git2 = { git = "https://github.com/gitbutlerapp/git2-rs", rev = "a87a7bb3f6843504339fe7434ee0732a3e968f3e" }
 # GPUI's Linux event loop, as Zed patches it: each turn runs queued tasks for about 10ms, then
 # lets input and frames through, rather than run them all. Only GPUI uses it.

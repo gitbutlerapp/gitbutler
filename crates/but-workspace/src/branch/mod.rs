@@ -667,7 +667,7 @@ pub fn local_tracking_branch(
             remote_tracking_ref.as_bstr()
         ),
     )?;
-    but_core::git_config::commit_and_flush(config)?;
+    but_core::git_config::commit_config(config)?;
     Ok(local_tracking_ref)
 }
 

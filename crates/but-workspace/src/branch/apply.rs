@@ -207,7 +207,7 @@ impl LocalTracking {
     pub fn write(&self, repo: &gix::Repository) -> anyhow::Result<()> {
         let (config, _) =
             setup_local_tracking_configuration(repo, self.local.as_ref(), self.remote.as_ref())?;
-        but_core::git_config::commit_and_flush(config)
+        but_core::git_config::commit_config(config)
     }
 }
 
@@ -1250,7 +1250,7 @@ fn persist_metadata_and_gitconfig<T: RefMetadata>(
             PreviousValue::MustNotExist,
             format!("GitButler creates local tracking for {remote_tracking_ref}"),
         )?;
-        but_core::git_config::commit_and_flush(config)?;
+        but_core::git_config::commit_config(config)?;
     }
     Ok(())
 }

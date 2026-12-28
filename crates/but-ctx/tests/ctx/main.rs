@@ -12,15 +12,17 @@ use but_testsupport::{
 };
 
 #[test]
-fn repository_opens_enable_directory_renames_for_conflict_reduction() -> anyhow::Result<()> {
+fn repository_opens_apply_config_overrides() -> anyhow::Result<()> {
     use gix::merge::plumbing::tree::{DirectoryRenames, Options};
 
     but_testsupport::isolated_app_data_dir(|| {
         let (_tmp, repo, _) = run_fixture("project-meta-base")?;
-        git(&repo).args(["config", "merge.renames", "true"]).run();
-        git(&repo)
-            .args(["config", "merge.directoryRenames", "false"])
-            .run();
+        let mut config = repo.config_file_mut(repo.common_dir().join("config"))?;
+        config.set_raw_value("merge.renames", "true")?;
+        config.set_raw_value("merge.directoryRenames", "false")?;
+        config.set_raw_value("core.fsync", "none")?;
+        config.set_raw_value("core.fsyncMethod", "fsync")?;
+        config.commit()?;
         let workdir = repo.workdir().expect("fixture has a worktree");
         let linked_dir = workdir.join("linked");
         git(&repo)
@@ -56,13 +58,38 @@ fn repository_opens_enable_directory_renames_for_conflict_reduction() -> anyhow:
                 DirectoryRenames::Enabled,
                 "{source} enables directory renames"
             );
+            assert!(
+                opened
+                    .config_snapshot()
+                    .strings("core.fsync")
+                    .is_some_and(|values| values.ends_with(&["none".into(), "+config".into()])),
+                "{source} adds config syncing to the existing fsync selection"
+            );
+            assert!(
+                opened
+                    .config_snapshot()
+                    .strings("core.fsyncMethod")
+                    .is_some_and(|values| values.ends_with(&["fsync".into(), "best-effort".into()])),
+                "{source} enables best-effort syncing and preserves the configured method"
+            );
         }
+        let reopened = open_repo(workdir)?;
         assert_eq!(
-            open_repo(workdir)?
+            reopened
                 .config_snapshot()
                 .boolean(gix::config::tree::Merge::DIRECTORY_RENAMES),
             Some(false),
             "opening repositories leaves the on-disk setting alone"
+        );
+        assert_eq!(
+            reopened.config_snapshot().strings("core.fsync"),
+            Some(vec!["none".into()]),
+            "the fsync override stays in memory"
+        );
+        assert_eq!(
+            reopened.config_snapshot().strings("core.fsyncMethod"),
+            Some(vec!["fsync".into()]),
+            "the best-effort override stays in memory"
         );
         Ok(())
     })
