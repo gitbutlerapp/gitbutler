@@ -342,6 +342,7 @@ fn command_outcome_props(outcome: &CommandOutcome) -> Vec<(String, serde_json::V
                 "changedPathCountBucket",
                 change_count_bucket(outcome.changed_path_count),
             );
+            push_prop(&mut props, "hookDurationMs", outcome.hook_time.as_millis());
         }
     }
     props

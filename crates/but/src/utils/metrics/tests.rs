@@ -689,6 +689,7 @@ fn commit_outcome_properties_are_low_cardinality() {
         branch_name: Some(BranchNameTarget::New(branch_name)),
         changed_path_count: 11,
         post_commit_hook_failure: None,
+        hook_time: std::time::Duration::from_millis(1500),
     };
     let mut ctx = OneshotMetricsContext::new(CommandName::Commit, Vec::new(), ".".into());
     ctx.record_outcome(&crate::command::CommandOutcome::Commit(outcome));
@@ -704,6 +705,11 @@ fn commit_outcome_properties_are_low_cardinality() {
     assert_eq!(
         prop(&ctx.extra_props, "changedPathCountBucket"),
         Some(&serde_json::json!("11plus"))
+    );
+    assert_eq!(
+        prop(&ctx.extra_props, "hookDurationMs"),
+        Some(&serde_json::json!(1500)),
+        "the hook time is in milliseconds"
     );
     assert_eq!(
         prop(&ctx.extra_props, "stateChanged"),
