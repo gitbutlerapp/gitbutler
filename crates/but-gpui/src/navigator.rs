@@ -478,13 +478,19 @@ impl<'a> RowStyle<'a> {
     fn marks(&self, el: Stateful<Div>) -> Stateful<Div> {
         let theme = self.theme;
         el.when_some(self.blink, |el, n| {
-            let shape = div().absolute().inset_0().rounded(dp(theme.shape.control));
+            let shape = div()
+                .absolute()
+                .inset_0()
+                .rounded(dp(theme.sidebar_row_radius()));
             el.relative()
                 .child(blink_once(("blink", n), shape, theme.hue(self.mark)))
         })
         // A pop wash, as a commit that just showed up glows: quieter than a drop's outline.
         .when(self.goes_here, |el| {
-            let wash = div().absolute().inset_0().rounded(dp(theme.shape.control));
+            let wash = div()
+                .absolute()
+                .inset_0()
+                .rounded(dp(theme.sidebar_row_radius()));
             el.relative().child(wash.bg(theme.wash(Hue::Pop)))
         })
         .when(self.taken, |el| {
@@ -602,7 +608,11 @@ impl<'a> RowStyle<'a> {
             .aria_label(title)
             // Under its row's id, which goes by the commit.
             .when(self.glow, |el| {
-                el.relative().child(glow_once("glow", self.theme))
+                el.relative().child(glow_once(
+                    "glow",
+                    self.theme.sidebar_row_radius(),
+                    self.theme,
+                ))
             })
     }
 
@@ -4002,7 +4012,7 @@ impl Navigator {
         )
         .icon(Icon::ArrowUp)
         .style(ButtonStyle::Info)
-        .small()
+        .in_sidebar_row()
         .inverted(style.solid)
         .tooltip(ws.push_tooltip(ref_name))
         .busy(pushing.then_some("Pushing"));
@@ -4046,7 +4056,7 @@ impl Navigator {
         )
         .icon(Icon::ArrowDown)
         .style(ButtonStyle::Warning)
-        .small()
+        .in_sidebar_row()
         .inverted(style.solid)
         .tooltip(format!("Update with {} from {remote}", plural(n, "commit")))
         .busy(pulling.then_some("Pulling"));
@@ -4427,7 +4437,7 @@ impl Navigator {
                     &UpdateFromTarget,
                 ),
         }
-        .small()
+        .in_sidebar_row()
         .inverted(inverted)
         .busy(updating.then_some("Updating"));
         let step = self.row_step(update, cx, move |this, window, cx| {

@@ -961,6 +961,22 @@ impl Theme {
         self.hue(hue).opacity(0.4)
     }
 
+    /// A sidebar row's corners: its card's, as but-ui-react's SidebarRow.
+    pub fn sidebar_row_radius(&self) -> f32 {
+        self.shape.card
+    }
+
+    /// A small button's corners on a sidebar row, concentric with the row's.
+    pub fn sidebar_row_button_radius(&self) -> f32 {
+        (self.sidebar_row_radius() - self.sidebar_row_end()).max(0.)
+    }
+
+    /// How far a sidebar row's end sits in from its edge: as far as a small button in it does
+    /// from its top and bottom.
+    pub fn sidebar_row_end(&self) -> f32 {
+        (self.sizes.control - self.sizes.control_sm) / 2.
+    }
+
     /// A coloured outline button's text, edge and hover on a solid selection: its hue in the
     /// other scheme's values, as but-ui-react's Button flips its scheme there. On a dark fill
     /// the edge is 55% rather than 40%, as `inverse_input` is stronger there, and blue's 70%,

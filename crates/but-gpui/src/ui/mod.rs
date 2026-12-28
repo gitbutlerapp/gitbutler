@@ -617,13 +617,13 @@ pub fn loading_state(title: &'static str, theme: &Theme, cx: &App) -> AnyElement
 /// card. Make it the row's first child, of a `relative` row, so the row's text draws over it.
 /// A child rather than a wrapper, so the row keeps its identity, and with it a press about to
 /// become a drag, when the wash goes. Keep it off a selected row, whose ground marks it.
-pub fn glow_once(id: impl Into<ElementId>, theme: &Theme) -> impl IntoElement {
+pub fn glow_once(id: impl Into<ElementId>, radius: f32, theme: &Theme) -> impl IntoElement {
     use gpui::{Animation, AnimationExt as _};
     let wash = theme.primary_text;
     div()
         .absolute()
         .inset_0()
-        .rounded(dp(theme.shape.control))
+        .rounded(dp(radius))
         .with_animation(
             id,
             Animation::new(crate::state::GLOW).with_easing(gpui::ease_in_out),

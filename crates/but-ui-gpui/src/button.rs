@@ -69,6 +69,8 @@ pub struct Button {
     /// A side, in design pixels, for an icon-only button a host squares up, as React's
     /// `--button-width` and `--button-height` restated together.
     square: Option<f32>,
+    /// Its corners are concentric with the sidebar row's it's on.
+    in_sidebar_row: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -106,6 +108,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
         fill: false,
         ink: None,
         square: None,
+        in_sidebar_row: false,
     }
 }
 
@@ -229,6 +232,13 @@ impl Button {
     pub(crate) fn square(mut self, side: f32) -> Self {
         self.square = Some(side);
         self
+    }
+
+    /// At the end of a [`SidebarRow`](crate::SidebarRow): small, its corners concentric with the
+    /// row's.
+    pub fn in_sidebar_row(mut self) -> Self {
+        self.in_sidebar_row = true;
+        self.small()
     }
 
     pub fn tint(mut self, tint: Hue) -> Self {
@@ -435,6 +445,11 @@ impl RenderOnce for Button {
             false => 1.,
         };
         let shrinks = self.shrinks;
+        let radius = match self.in_sidebar_row {
+            true => theme.sidebar_row_button_radius(),
+            false => theme.shape.control,
+        };
+        let radius = dp(radius);
         let name = (self.aria_label.clone())
             .or_else(|| self.label.clone())
             .or_else(|| self.tooltip.clone());
@@ -472,9 +487,9 @@ impl RenderOnce for Button {
             .when_some(border, |el, border| el.border_1().border_color(border))
             .map(|el| match self.half {
                 None if pictured => el.rounded_full(),
-                None => el.rounded(dp(theme.shape.control)),
-                Some(Half::Action) => el.rounded_l(dp(theme.shape.control)).border_r_0(),
-                Some(Half::Menu) => el.rounded_r(dp(theme.shape.control)).border_l_0(),
+                None => el.rounded(radius),
+                Some(Half::Action) => el.rounded_l(radius).border_r_0(),
+                Some(Half::Menu) => el.rounded_r(radius).border_l_0(),
             })
             // The seam, a rule inset from top and bottom: the button's own ink over its fill,
             // or a lighter border on an outline. A hovered half's fill marks the seam, so it

@@ -711,9 +711,7 @@ impl SidebarRow {
                             .child(map)
                     }))
             });
-        // The end sits as far in from the row's edge as a small button in it does from its top
-        // and bottom, as but-ui-react's row pads its end.
-        let end_pad = (theme.sizes.control - theme.sizes.control_sm) / 2.;
+        let end_pad = theme.sidebar_row_end();
         h_flex()
             .id(self.id)
             .relative()
@@ -722,7 +720,7 @@ impl SidebarRow {
             .pl(dp(8. + self.inset))
             .pr(dp(end_pad))
             .gap(dp(8.))
-            .rounded(dp(theme.shape.control))
+            .rounded(dp(theme.sidebar_row_radius()))
             .group(ROW_GROUP)
             .text_color(match (self.solid, self.muted_text) {
                 _ if empty => Ink::Subtle.of(inks),

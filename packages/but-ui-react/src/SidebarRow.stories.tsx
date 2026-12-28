@@ -1153,6 +1153,79 @@ export const Selection = meta.story({
 	),
 });
 
+/** A sidebar of repositories, a card each, where a click selects a row. */
+const NextStepSidebar: FC<{ initial: string; focused?: boolean }> = ({
+	initial,
+	focused = true,
+}) => {
+	const [selected, setSelected] = useState(initial);
+	const row = (id: string) => ({ selected: selected === id, onClick: () => setSelected(id) });
+	return (
+		<div
+			data-selection-focused={focused}
+			style={{ display: "flex", flexDirection: "column", gap: 8 }}
+		>
+			<RepoCard
+				label="mesh-archive"
+				header={<RepoItem name="mesh-archive" folded={false} {...row("mesh-archive")} />}
+			>
+				<BranchItem title="review-cards" folded {...row("review-cards")} actions={push(1)} />
+				<BranchItem title="cursor-api" folded {...row("cursor-api")} actions={push(3)} />
+			</RepoCard>
+			<RepoCard
+				label="berlin-brutalism"
+				header={
+					<RepoItem
+						name="berlin-brutalism"
+						folded={false}
+						{...row("berlin-brutalism")}
+						actions={update(3)}
+					/>
+				}
+			>
+				<UncommittedItem count={1} {...row("uncommitted")} />
+				<BranchItem
+					title="fix: retry stalled transfers"
+					pr={{ number: 104, state: "open" }}
+					folded
+					{...row("104")}
+					meta={<MetaStatus variant="passed">CI</MetaStatus>}
+					actions={push(2)}
+				/>
+				<BranchItem
+					title="chore: bump dependencies"
+					pr={{ number: 92, state: "merged" }}
+					folded
+					{...row("92")}
+				/>
+			</RepoCard>
+			<RepoCard
+				label="but-dev"
+				header={<RepoItem name="but-dev" folded={false} {...row("but-dev")} actions={update(23)} />}
+			>
+				<BranchItem title="hunk-separator" folded {...row("hunk-separator")} actions={push(1)} />
+			</RepoCard>
+		</div>
+	);
+};
+
+/**
+ * The next step on a selected row: Push and Update keep their colour on the row's solid fill, in
+ * the other scheme's values. A branch to push, a repository behind its target, a pull request with
+ * its checks, and the same row in a list that has lost the focus. Click any row to select it.
+ */
+export const SelectedNextStep = meta.story({
+	parameters: { layout: "wide" },
+	render: () => (
+		<div style={{ display: "flex", flexWrap: "wrap", gap: 24, alignItems: "flex-start" }}>
+			<NextStepSidebar initial="cursor-api" />
+			<NextStepSidebar initial="berlin-brutalism" />
+			<NextStepSidebar initial="104" />
+			<NextStepSidebar initial="104" focused={false} />
+		</div>
+	),
+});
+
 const PAGE = 12;
 const tail = [
 	"mesh-archive",
