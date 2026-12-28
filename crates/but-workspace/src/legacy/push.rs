@@ -308,8 +308,8 @@ pub fn branch_and_ancestor_segments<'a>(
 }
 
 /// The segments of [`branch_and_ancestor_segments()`] that pushing `branch` pushes, in top-to-base
-/// order, each with the local branch naming it: those not integrated and not already current on
-/// the remote.
+/// order, each with the local branch naming it: those not already current on the
+/// remote, nor integrated, unless they have no remote branch.
 ///
 /// [`workspace_branch_and_ancestors_push()`] pushes exactly these, besides an
 /// [`UnpublishedTarget`], so a preview of the push must list them too.
@@ -320,10 +320,13 @@ pub fn branches_to_push<'a>(
     branch_and_ancestor_segments(ref_info, branch)
         .into_values()
         .filter(|segment| {
-            !matches!(
-                segment.push_status,
-                PushStatus::Integrated | PushStatus::NothingToPush
-            )
+            match segment.push_status {
+                PushStatus::NothingToPush => false,
+                // Pushing the target first, as to an empty remote, lands the branches it holds
+                // before they're pushed themselves.
+                PushStatus::Integrated => segment.remote_tracking_ref_name.is_none(),
+                _ => true,
+            }
         })
         .filter_map(|segment| {
             let ref_name = segment
