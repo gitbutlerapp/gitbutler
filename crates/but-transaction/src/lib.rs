@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use anyhow::Context as _;
 use bstr::BStr;
 use but_core::{
-    ChangeId, DiffSpec, DryRun, commit::CommitIdentifiers, sync::RepoExclusive,
-    tree::create_tree::RejectionReason,
+    ChangeId, DiffSpec, DryRun, ObjectStorageExt as _, commit::CommitIdentifiers,
+    sync::RepoExclusive, tree::create_tree::RejectionReason,
 };
 use but_ctx::Context;
 use but_meta::BranchOrderMetadata;
@@ -672,8 +672,8 @@ impl<'rebase> Transaction<'_, 'rebase> {
         conflicts: but_workspace::commit::Conflicts,
     ) -> anyhow::Result<IntermediateCommitCreateResult> {
         let context_lines = self.inner.context_lines;
-        let unsigned = self.unsigned_worktree(&source)?;
-        let source = (unsigned.as_ref())
+        let worktree = self.worktree_to_commit_from(&source)?;
+        let source = (worktree.as_ref())
             .map_or(source, |(repo, name)| ChangeSource::Worktree { repo, name });
         self.rebase(|editor, commit_mappings| {
             let relative_to = current_relative_to(commit_mappings, relative_to)?;
@@ -837,8 +837,8 @@ impl<'rebase> Transaction<'_, 'rebase> {
         conflicts: but_workspace::commit::Conflicts,
     ) -> anyhow::Result<IntermediateCommitCreateResult> {
         let context_lines = self.context_lines();
-        let unsigned = self.unsigned_worktree(&source)?;
-        let source = (unsigned.as_ref())
+        let worktree = self.worktree_to_commit_from(&source)?;
+        let source = (worktree.as_ref())
             .map_or(source, |(repo, name)| ChangeSource::Worktree { repo, name });
         self.rebase(|editor, commit_mappings| {
             let but_workspace::commit::CommitAmendOutcome {
@@ -954,20 +954,23 @@ impl<'rebase> Transaction<'_, 'rebase> {
         self.inner.context_lines
     }
 
-    /// In a dry run, the linked worktree `source` names, if any, set up not to sign, as a commit
-    /// from it is written through its own repository.
-    fn unsigned_worktree<'a>(
+    /// The linked worktree `source` names, if any, and its name. A commit from it is written through
+    /// its own repository, which sees only what's on disk and signs, unless told not to.
+    fn worktree_to_commit_from<'a>(
         &self,
         source: &ChangeSource<'a>,
-    ) -> anyhow::Result<Option<(gix::Repository, &'a gix::bstr::BStr)>> {
-        match *source {
-            ChangeSource::Worktree { repo, name } if self.inner.dry_run == DryRun::Yes => {
-                let mut repo = repo.clone();
-                disable_signing(&mut repo)?;
-                Ok(Some((repo, name)))
-            }
-            _ => Ok(None),
+    ) -> anyhow::Result<Option<(gix::Repository, &'a BStr)>> {
+        let ChangeSource::Worktree { repo, name } = *source else {
+            return Ok(None);
+        };
+        if let Some(rewritten) = self.repo().objects.reset_object_memory() {
+            rewritten.persist(repo)?;
         }
+        let mut repo = repo.clone();
+        if self.inner.dry_run == DryRun::Yes {
+            disable_signing(&mut repo)?;
+        }
+        Ok(Some((repo, name)))
     }
 
     fn rebase<F, T>(&mut self, f: F) -> anyhow::Result<T>

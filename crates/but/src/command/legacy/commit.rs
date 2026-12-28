@@ -498,7 +498,7 @@ pub fn run(
     }
 
     let rejection_target = commit_op.rejection_target();
-    let retry = (source_repo.is_head() && !commit_op.places_new_branch()).then(|| changes.clone());
+    let retry = changes.clone();
     if commit_op.switch() {
         refuse_switch_with_detached_head(&*ctx.repo.get()?)?;
     }
@@ -528,7 +528,15 @@ pub fn run(
         },
     )
     .map_err(|err| {
-        rejection::explain_after_rollback(ctx, perm, "commit", rejection_target, retry, err)
+        rejection::explain_after_rollback(
+            ctx,
+            perm,
+            "commit",
+            rejection_target,
+            retry,
+            &source_repo,
+            err,
+        )
     })?;
 
     let outcome = CommitOutcome {
@@ -1022,26 +1030,14 @@ impl CommitOperation {
         }
     }
 
-    /// Whether it makes a branch at a given place, which fails if that branch exists already.
-    fn places_new_branch(&self) -> bool {
-        matches!(
-            self,
-            CommitOperation::CommitAt(CommitAtOperation {
-                target: CommitRelativeToTarget::BranchBucket { .. }
-                    | CommitRelativeToTarget::DetachedWorktree { .. },
-            })
-        )
-    }
-
     /// What the operation targets, for explaining rejected changes after a
     /// rollback.
     fn rejection_target(&self) -> rejection::Target {
         match self {
-            CommitOperation::CommitToNewBranch(op) => rejection::Target::NewBranch(
-                op.branch_name
-                    .as_ref()
-                    .map(|name| name.shorten().to_string()),
-            ),
+            CommitOperation::CommitToNewBranch(op) => rejection::Target::NewBranch {
+                name: (op.branch_name.as_ref()).map(|name| name.shorten().to_string()),
+                placed: false,
+            },
             CommitOperation::CommitAt(op) => match &op.target {
                 CommitRelativeToTarget::Commit { commit, side } => {
                     rejection::Target::Commit(commit.clone(), (*side).into())
@@ -1054,14 +1050,16 @@ impl CommitOperation {
                     new_branch_name,
                     side: _,
                     switch: _,
-                } => rejection::Target::NewBranch(
-                    new_branch_name
-                        .as_ref()
-                        .map(|name| name.shorten().to_string()),
-                ),
+                } => rejection::Target::NewBranch {
+                    name: (new_branch_name.as_ref()).map(|name| name.shorten().to_string()),
+                    placed: true,
+                },
                 CommitRelativeToTarget::DetachedWorktree {
                     new_branch_name, ..
-                } => rejection::Target::NewBranch(Some(new_branch_name.shorten().to_string())),
+                } => rejection::Target::NewBranch {
+                    name: Some(new_branch_name.shorten().to_string()),
+                    placed: true,
+                },
             },
         }
     }

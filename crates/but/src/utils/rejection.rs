@@ -13,25 +13,36 @@
 
 use bstr::ByteSlice;
 use but_core::{
-    DiffSpec, DryRun, HunkHeader, sync::RepoExclusive, tree::create_tree::RejectionReason,
+    DiffSpec, DryRun, HunkHeader, RepositoryExt as _,
+    diff::worktree_changes_no_renames,
+    sync::RepoExclusive,
+    tree::{create_tree, create_tree::RejectionReason},
 };
 use but_ctx::Context;
-use but_graph::Workspace;
+use but_graph::{
+    Workspace,
+    init::WorktreeTip,
+    workspace::{StackCommitFlags, StackSegment},
+};
 use but_hunk_dependency::rejection::{
     Footing, RejectedChange, Stacking, branch_of_commit, dependency_branch, explain_rejections,
     stacking_under, stackings,
 };
 use but_rebase::graph_rebase::mutate::{InsertSide, RelativeTo};
-use but_transaction::{DynamicOutcome, TransactionOptions, with_transaction_options};
-use but_workspace::commit::{ChangeSource, Conflicts};
+use but_transaction::{DynamicOutcome, Transaction, TransactionOptions, with_transaction_options};
+use but_workspace::{commit::Conflicts, worktrees::open_worktree_repo};
 use gix::refs::FullName;
 
 use crate::{
     CliError,
     args::atoms::AllowMergedArg,
+    command::legacy::squash::newly_conflicted_commits,
     id::CommitId,
     theme::{self, Paint},
-    utils::merged_upstream::MergedUpstream,
+    utils::{
+        change_source::{ChangeSourceId, ChangeSourceRepo},
+        merged_upstream::MergedUpstream,
+    },
 };
 
 /// Aborts a transaction because some of the selected changes could not be
@@ -78,17 +89,20 @@ pub enum Target {
     /// The tip of this existing branch.
     Branch(gix::refs::FullName),
     /// A branch that would have been created; the rollback removed it again.
-    /// `None` when the name would have been generated.
-    NewBranch(Option<String>),
+    NewBranch {
+        /// `None` when it would have been generated.
+        name: Option<String>,
+        /// Whether the command says where the branch goes, which fails once it exists.
+        placed: bool,
+    },
 }
 
 /// If `err` is a [`RejectedChanges`] abort, expand it into a report naming the
 /// branch/commit each rejected change depends on, plus a recovery hint. Any
 /// other error passes through untouched.
 ///
-/// `retry` is all the operation was to commit, to try out stacking several branches before
-/// suggesting it. `None` if the operation can't be repeated as it was once they are stacked, or if
-/// the changes aren't the main checkout's, as only those have their dependencies read.
+/// `retry` is all the operation was to commit, and `source` the checkout it's from, to try out a
+/// hint before printing it.
 ///
 /// Must be called after the transaction rolled back: the workspace is then
 /// unchanged, which is exactly the state the dependencies are computed against.
@@ -98,7 +112,8 @@ pub fn explain_after_rollback(
     perm: &mut RepoExclusive,
     verb: &str,
     target: Target,
-    retry: Option<Vec<DiffSpec>>,
+    retry: Vec<DiffSpec>,
+    source: &ChangeSourceRepo,
     err: anyhow::Error,
 ) -> CliError {
     let (err, location) = match CliError::from(err) {
@@ -136,7 +151,7 @@ pub fn explain_after_rollback(
     });
 
     let mut message = format!("Cannot {verb}: {rejected}:\n");
-    let (hint, stackings) = {
+    let hints = {
         let (repo, ws, _db) = match ctx.workspace_and_db_with_perm(perm.read_permission()) {
             Ok(loaded) => loaded,
             Err(load_err) => {
@@ -150,7 +165,7 @@ pub fn explain_after_rollback(
                 branch_of_commit(&ws, commit.commit_id, None)
             }
             Target::Branch(name) => Some(name.clone()),
-            Target::NewBranch(_) => None,
+            Target::NewBranch { .. } => None,
         };
 
         let changes = explain_rejections(
@@ -162,31 +177,25 @@ pub fn explain_after_rollback(
         // Writing to a String cannot fail.
         let _ = write_changes(&mut message, &repo, &changes);
         match dependency_branch(&ws, &changes) {
-            Some(dependency) => {
-                let hint = stack_on_hint(
-                    &target,
-                    target_branch.map(|name| name.shorten().to_string()),
-                    dependency.shorten().to_string(),
-                );
-                (hint, Vec::new())
-            }
-            None => (None, restackings(&ws, &changes, &merged, &target)),
+            Some(dependency) => Vec::from_iter(stack_on_hint(&target, target_branch, dependency)),
+            // Dependencies are read from the main checkout, too rough for this in a linked one.
+            None if source.is_head() => (restackings(&ws, &changes, &merged, &target).into_iter())
+                .map(|stacking| restack_hint(stacking, &target))
+                .collect(),
+            None => Vec::new(),
         }
     };
-    let hint = hint.or_else(|| {
-        let retry = retry?;
-        // The best come first, and trying one takes a rebase, so not all are tried.
-        let stacking = stackings.into_iter().take(3).find(|stacking| {
-            unblocks(ctx, perm, stacking, &target, retry.clone()).unwrap_or_else(|err| {
-                tracing::warn!(?err, "Failed to try out stacking the branches");
-                false
-            })
-        })?;
-        Some(restack_hint(&stacking, &target))
+    // The best come first, and trying one takes a rebase, so not all are tried.
+    let hint = hints.into_iter().take(3).find_map(|hint| {
+        let pushed = try_out(ctx, perm, &hint, &target, &retry, source).unwrap_or_else(|err| {
+            tracing::warn!(?err, "Failed to try out stacking the branches");
+            None
+        });
+        Some((hint, pushed?))
     });
 
-    if let Some(hint) = hint {
-        let _ = write_hint(&mut message, hint);
+    if let Some((hint, pushed)) = hint {
+        let _ = write_hint(&mut message, hint, &pushed);
     }
     explained(message.trim_end().to_string())
 }
@@ -195,6 +204,9 @@ pub fn explain_after_rollback(
 struct Hint {
     explanation: String,
     commands: Vec<String>,
+    /// The commands move these branches, each above the one before it, the first above `onto`.
+    branches: Vec<FullName>,
+    onto: FullName,
 }
 
 /// What each of `changes` depends on.
@@ -254,11 +266,25 @@ fn write_hint<W: std::fmt::Write + ?Sized>(
     Hint {
         explanation,
         commands,
+        ..
     }: Hint,
+    pushed: &[FullName],
 ) -> std::fmt::Result {
     let t = theme::get();
     writeln!(out)?;
-    writeln!(out, "{} {explanation}", t.hint.paint("Hint:"))?;
+    write!(out, "{} {explanation}", t.hint.paint("Hint:"))?;
+    if !pushed.is_empty() {
+        let pushed = (pushed.iter())
+            .map(|branch| {
+                t.local_branch
+                    .paint(branch.shorten().to_string())
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        write!(out, ". This rewrites pushed commits on {pushed}")?;
+    }
+    writeln!(out, ":")?;
     for command in commands {
         writeln!(out, "  {}", t.command_suggestion.paint(command))?;
     }
@@ -268,31 +294,60 @@ fn write_hint<W: std::fmt::Write + ?Sized>(
 /// Stack the target on `dependency`, the one branch that has everything the changes depend on.
 fn stack_on_hint(
     target: &Target,
-    target_branch: Option<String>,
-    dependency: String,
+    target_branch: Option<FullName>,
+    dependency: FullName,
 ) -> Option<Hint> {
     let t = theme::get();
+    let onto = dependency.shorten().to_string();
+    let retry = try_again(target);
     match (target_branch, target) {
-        (Some(target_name), _) if target_name != dependency => Some(Hint {
+        (Some(branch), _) if branch != dependency => {
+            let name = branch.shorten().to_string();
+            Some(Hint {
+                explanation: format!(
+                    "to apply these changes, stack {} on top of {} and {retry} — commits already on the branch move with it",
+                    t.local_branch.paint(&name),
+                    t.local_branch.paint(&onto),
+                ),
+                commands: vec![move_command(&name, &onto)],
+                branches: vec![branch],
+                onto: dependency,
+            })
+        }
+        (
+            None,
+            Target::NewBranch {
+                name: Some(name), ..
+            },
+        ) => Some(Hint {
             explanation: format!(
-                "to apply these changes, stack {} on top of {} and try again — commits already on the branch move with it:",
-                t.local_branch.paint(&target_name),
-                t.local_branch.paint(&dependency),
-            ),
-            commands: vec![move_command(&target_name, &dependency)],
-        }),
-        (None, Target::NewBranch(Some(name))) => Some(Hint {
-            explanation: format!(
-                "to apply these changes, create {} stacked on top of {} and try again:",
+                "to apply these changes, create {} stacked on top of {} and {retry}",
                 t.local_branch.paint(name),
-                t.local_branch.paint(&dependency),
+                t.local_branch.paint(&onto),
             ),
-            commands: vec![new_branch_command(name, &dependency)],
+            commands: vec![new_branch_command(name, &onto)],
+            branches: Vec::new(),
+            onto: dependency,
         }),
         // No hint when the dependency is the target branch itself, or when the
         // target branch's name is unknown (a rolled-back generated name) — a
         // suggested command would silently retarget what the user asked for.
         _ => None,
+    }
+}
+
+/// How to name `target` when trying again: stacking gives branches other IDs, and commits other
+/// hashes.
+fn try_again(target: &Target) -> String {
+    match target {
+        Target::NewBranch { placed: true, .. } => {
+            "try again without --above or --below".to_string()
+        }
+        Target::NewBranch { .. } => "try again".to_string(),
+        Target::Branch(_) => "try again with its full name".to_string(),
+        Target::Amend(commit) | Target::Commit(commit, _) => {
+            format!("try again with {}", theme::Commit(commit))
+        }
     }
 }
 
@@ -313,8 +368,8 @@ fn restackings(
     }
     let under = |footing| Vec::from_iter(stacking_under(ws, changes, merged, footing));
     let mut stackings = match target {
-        Target::NewBranch(Some(_)) => stackings(ws, changes, merged),
-        Target::NewBranch(None) => Vec::new(),
+        Target::NewBranch { name: Some(_), .. } => stackings(ws, changes, merged),
+        Target::NewBranch { name: None, .. } => Vec::new(),
         Target::Branch(name) => under(Footing::OnTop(name.as_ref())),
         Target::Amend(commit) | Target::Commit(commit, InsertSide::Above) => {
             under(Footing::Into(commit.commit_id))
@@ -329,61 +384,117 @@ fn restackings(
     stackings
 }
 
-/// Whether `target` takes all of `specs` once the branches are stacked as `stacking` says, with no
-/// commit left conflicted, and none rewritten that a linked worktree has checked out, as its
-/// uncommitted changes could conflict. Tried in a dry run, which changes nothing.
-fn unblocks(
+/// Try out in a dry run, which changes nothing, whether `target` takes all of `specs` once the
+/// branches are stacked as `hint` says. Returns the branches with pushed commits this rewrites.
+///
+/// `None` if it doesn't, if a commit ends up newly conflicted, or if it gets in the way of a linked
+/// worktree, by moving the branch checked out there or conflicting with uncommitted changes.
+fn try_out(
     ctx: &mut Context,
     perm: &mut RepoExclusive,
-    stacking: &Stacking,
+    hint: &Hint,
     target: &Target,
-    specs: Vec<DiffSpec>,
-) -> anyhow::Result<bool> {
-    let checked_out: Vec<_> = {
+    specs: &[DiffSpec],
+    source: &ChangeSourceRepo,
+) -> anyhow::Result<Option<Vec<FullName>>> {
+    let mut worktrees = {
         let (_repo, ws, _db) = ctx.workspace_and_db_with_perm(perm.read_permission())?;
-        ws.graph.worktree_tips.iter().map(|tip| tip.id).collect()
+        ws.graph.worktree_tips.clone()
     };
+    if (worktrees.iter().filter_map(|tip| tip.ref_name.as_ref()))
+        .any(|checked_out| hint.branches.contains(checked_out))
+    {
+        return Ok(None);
+    }
     let options = TransactionOptions {
         dry_run: DryRun::Yes,
         ..Default::default()
     };
     let outcome = with_transaction_options(ctx, perm, options, |mut tx| {
-        let mut below = &stacking.onto;
-        for branch in &stacking.branches {
-            let onto = RelativeTo::Reference(below.clone());
-            tx.move_branch(branch.as_ref(), onto, InsertSide::Above)?;
-            below = branch;
+        let mut below = RelativeTo::Reference(hint.onto.clone());
+        for branch in &hint.branches {
+            tx.move_branch(branch.as_ref(), below, InsertSide::Above)?;
+            below = RelativeTo::Reference(branch.clone());
+            // Each move is a command of its own, which updates the worktrees.
+            if !uncommitted_changes_apply(&tx, &worktrees)? {
+                return Ok(DynamicOutcome::Rollback(()));
+            }
         }
-        let mut commit = |at, side, specs| {
-            let (message, source) = (String::new(), ChangeSource::Head);
-            tx.create_commit(at, side, specs, message, source, Conflicts::Reject)
-        };
-        let made = match target {
-            Target::Amend(into) => {
-                tx.amend_commit(into.commit_id, specs, ChangeSource::Head, Conflicts::Reject)?
-            }
-            Target::Commit(at, side) => commit(RelativeTo::Commit(at.commit_id), *side, specs)?,
-            Target::Branch(_) | Target::NewBranch(_) => {
-                let on_top = RelativeTo::Reference(stacking.top.clone());
-                commit(on_top, InsertSide::Below, specs)?
-            }
-        };
-        Ok(match made.rejected_specs.is_empty() {
+        // What's committed from there is no longer uncommitted.
+        worktrees.retain(|tip| source.source() != ChangeSourceId::Worktree(tip.name.clone()));
+        let (specs, source) = (specs.to_vec(), source.as_change_source());
+        let rejected = if let Target::Amend(into) = target {
+            tx.amend_commit(into.commit_id, specs, source, Conflicts::Reject)?
+        } else {
+            let (at, side) = match target {
+                Target::Commit(at, side) => (RelativeTo::Commit(at.commit_id), *side),
+                _ => (below, InsertSide::Below),
+            };
+            tx.create_commit(at, side, specs, String::new(), source, Conflicts::Reject)?
+        }
+        .rejected_specs;
+        let works = rejected.is_empty() && uncommitted_changes_apply(&tx, &worktrees)?;
+        Ok(match works {
             true => DynamicOutcome::Commit(()),
             false => DynamicOutcome::Rollback(()),
         })
     })?;
-    Ok(match outcome {
-        DynamicOutcome::Commit(((), workspace)) => {
-            workspace.conflicted_commits.is_empty()
-                && !(checked_out.iter()).any(|id| workspace.replaced_commits.contains_key(id))
+    let DynamicOutcome::Commit(((), workspace)) = outcome else {
+        return Ok(None);
+    };
+    if !newly_conflicted_commits(ctx, &workspace)?.is_empty() {
+        return Ok(None);
+    }
+    let (_repo, ws, _db) = ctx.workspace_and_db_with_perm(perm.read_permission())?;
+    let rewrites_pushed = |segment: &&StackSegment| {
+        (segment.commits.iter()).any(|commit| {
+            commit
+                .flags
+                .contains(StackCommitFlags::ReachableByMatchingRemote)
+                && workspace.replaced_commits.contains_key(&commit.id)
+        })
+    };
+    let in_worktrees = ws.worktrees.iter().flat_map(|worktree| &worktree.segments);
+    let pushed = (ws.stacks.iter().flat_map(|stack| &stack.segments))
+        .chain(in_worktrees)
+        .filter(rewrites_pushed)
+        .filter_map(|segment| segment.ref_name().map(ToOwned::to_owned))
+        .collect();
+    Ok(Some(pushed))
+}
+
+/// Whether the uncommitted changes in all of `worktrees` still apply to what `tx` did so far.
+fn uncommitted_changes_apply(
+    tx: &Transaction<'_, '_>,
+    worktrees: &[WorktreeTip],
+) -> anyhow::Result<bool> {
+    for tip in worktrees {
+        let now = tx.get_mapped_commit(tip.id)?;
+        if now == tip.id {
+            continue;
         }
-        DynamicOutcome::Rollback(()) => false,
-    })
+        let mut worktree = open_worktree_repo(tx.repo(), tip.name.as_ref())?;
+        // It has to see the new commits, which are only in memory.
+        worktree.objects = tx.repo().objects.clone();
+        let uncommitted = worktree_changes_no_renames(&worktree)?;
+        if !uncommitted.index_conflicts.is_empty() {
+            return Ok(false);
+        }
+        let changes = uncommitted.changes.into_iter().map(Into::into).collect();
+        let Some(uncommitted) = create_tree(&worktree, changes, 0)?.changed_tree else {
+            continue;
+        };
+        let before = worktree.head_tree_id_or_empty()?.detach();
+        let after = worktree.find_commit(now)?.tree_id()?.detach();
+        if !worktree.merges_cleanly(before, uncommitted, after)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Suggest the commands that stack the branches as `stacking` says.
-fn restack_hint(stacking: &Stacking, target: &Target) -> Hint {
+fn restack_hint(stacking: Stacking, target: &Target) -> Hint {
     let mut below = stacking.onto.shorten().to_string();
     let mut commands = Vec::new();
     for branch in &stacking.branches {
@@ -391,39 +502,25 @@ fn restack_hint(stacking: &Stacking, target: &Target) -> Hint {
         commands.push(move_command(&branch, &below));
         below = branch;
     }
-    if let Target::NewBranch(Some(name)) = target {
+    if let Target::NewBranch {
+        name: Some(name), ..
+    } = target
+    {
         commands.push(new_branch_command(name, &below));
         below = name.clone();
     }
 
     let t = theme::get();
-    // Stacking gives branches other IDs, and commits other hashes.
-    let retry = match target {
-        Target::NewBranch(_) => "try again".to_string(),
-        Target::Branch(_) => "try again with its full name".to_string(),
-        Target::Amend(commit) | Target::Commit(commit, _) => {
-            format!("try again with {}", theme::Commit(commit))
-        }
-    };
-    let mut explanation = format!(
-        "to apply these changes, stack the branches they depend on, with {} on top, and {retry}",
+    let explanation = format!(
+        "to apply these changes, stack the branches they depend on, with {} on top, and {}",
         t.local_branch.paint(below),
+        try_again(target),
     );
-    if !stacking.pushed.is_empty() {
-        let pushed = (stacking.pushed.iter())
-            .map(|branch| {
-                t.local_branch
-                    .paint(branch.shorten().to_string())
-                    .to_string()
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        explanation.push_str(&format!(" — this rewrites pushed commits on {pushed}"));
-    }
-    explanation.push(':');
     Hint {
         explanation,
         commands,
+        branches: stacking.branches,
+        onto: stacking.onto,
     }
 }
 

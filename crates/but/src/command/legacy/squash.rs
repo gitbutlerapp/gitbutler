@@ -851,7 +851,7 @@ fn squash_works(
 
 /// The commits that `dry_run` leaves conflicted and that are not conflicted now, by their current
 /// IDs.
-fn newly_conflicted_commits(
+pub(crate) fn newly_conflicted_commits(
     ctx: &Context,
     dry_run: &WorkspaceState,
 ) -> anyhow::Result<Vec<ObjectId>> {
@@ -1664,8 +1664,16 @@ pub fn run(
                         },
                     ) => {
                         let target = rejection::Target::Amend(target.clone());
-                        let retry = source_repo.is_head().then(|| changes.clone());
-                        rejection::explain_after_rollback(ctx, perm, "amend", target, retry, err)
+                        let retry = changes.clone();
+                        rejection::explain_after_rollback(
+                            ctx,
+                            perm,
+                            "amend",
+                            target,
+                            retry,
+                            &source_repo,
+                            err,
+                        )
                     }
                     TransactionCompatibleOperation::Commits(op) if err.is::<SquashConflicts>() => {
                         squash_conflicts_error(ctx, perm, op)
