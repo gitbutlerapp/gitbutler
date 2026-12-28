@@ -1,7 +1,7 @@
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 
 use anyhow::Context as _;
-use bstr::BString;
+use bstr::{BStr, BString};
 use but_api::{
     WorkspaceState,
     json::{ChangeIdString, HexHash},
@@ -436,6 +436,10 @@ pub fn run(
         let mut builder = DiffSpecBuilder::for_change_source(&source_repo, &repo, context_lines);
 
         match commit_selection {
+            // Each file is committed as the hooks leave it, whatever its hunks are now.
+            CommitSelection::AllChanges(_) if run_hooks => {
+                builder.push_whole_uncommitted_files()?;
+            }
             CommitSelection::AllChanges(_) => {
                 builder.push_changes_from_uncommitted_area()?;
             }
@@ -452,7 +456,11 @@ pub fn run(
         let changes = builder.take_diff_specs();
         // `builder` keeps the worktree changes it found, so this doesn't look for them again.
         if run_hooks && !changes.is_empty() {
-            builder.push_changes_from_uncommitted_area()?;
+            let has_hunks = |change: &&DiffSpec| !change.hunk_headers.is_empty();
+            let paths: HashSet<&BStr> = (changes.iter().filter(has_hunks))
+                .map(|change| change.path.as_ref())
+                .collect();
+            builder.push_hunks_of_uncommitted_files(|path| paths.contains(path))?;
         }
         let whole_files = builder.into_diff_specs();
         (changes, whole_files)

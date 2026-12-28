@@ -127,9 +127,28 @@ impl<'a> DiffSpecBuilder<'a> {
     }
 
     pub fn push_changes_from_uncommitted_area(&mut self) -> anyhow::Result<()> {
-        let changes = self.worktree_changes()?.to_vec();
+        self.push_hunks_of_uncommitted_files(|_| true)
+    }
+
+    /// Pushes every hunk that the uncommitted files whose path is `included` have now.
+    pub fn push_hunks_of_uncommitted_files(
+        &mut self,
+        included: impl Fn(&BStr) -> bool,
+    ) -> anyhow::Result<()> {
+        let changes: Vec<_> = (self.worktree_changes()?.iter())
+            .filter(|change| included(change.path_bytes.as_ref()))
+            .cloned()
+            .collect();
         let hunks = but_core::hunks_from_changes(self.repo, changes.clone(), self.context_lines);
         self.push_hunks_with_changes(hunks, &changes);
+        Ok(())
+    }
+
+    /// Pushes every uncommitted file as a whole, for which none has to be read.
+    pub fn push_whole_uncommitted_files(&mut self) -> anyhow::Result<()> {
+        let changes = self.worktree_changes()?.to_vec().into_iter();
+        let files = changes.map(|change| DiffSpec::from(&but_core::TreeChange::from(change)));
+        self.diff_specs.extend(files);
         Ok(())
     }
 
