@@ -102,13 +102,17 @@ fn head_info(
     Ok((info, object_hash))
 }
 
-fn edit_mode_workspace_ref(repo: &gix::Repository) -> anyhow::Result<Option<gix::refs::FullName>> {
-    let is_edit_mode = repo.head().ok().is_some_and(|head| {
+/// Whether `but resolve` has a commit checked out in place of the workspace.
+pub(crate) fn is_edit_mode(repo: &gix::Repository) -> bool {
+    repo.head().ok().is_some_and(|head| {
         head.referent_name().is_some_and(|head_ref| {
             head_ref.as_bstr() == gitbutler_operating_modes::EDIT_BRANCH_REF
         })
-    });
-    if !is_edit_mode {
+    })
+}
+
+fn edit_mode_workspace_ref(repo: &gix::Repository) -> anyhow::Result<Option<gix::refs::FullName>> {
+    if !is_edit_mode(repo) {
         return Ok(None);
     }
     let ref_name: gix::refs::FullName =
