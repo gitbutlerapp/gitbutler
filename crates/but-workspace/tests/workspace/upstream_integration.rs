@@ -1859,6 +1859,74 @@ fn checked_out_local_target_follows_the_target() -> Result<()> {
     Ok(())
 }
 
+/// Fetching doesn't wait for an update, so it can move the upstream once the graph is built.
+#[test]
+fn commits_fetched_during_an_update_are_left_for_the_next_one() -> Result<()> {
+    let (_tmp, repo, mut meta, mut db, mut workspace) = checked_out_local_target_workspace()?;
+    let target_tip = repo.rev_parse_single("origin/main")?.detach();
+    let fetched = repo
+        .commit(
+            "refs/remotes/origin/main",
+            "three",
+            repo.find_commit(target_tip)?.tree_id()?,
+            [target_tip],
+        )?
+        .detach();
+
+    let project_meta =
+        integrate_and_materialize(&mut workspace, &mut meta, &repo, &mut db, vec![])?;
+
+    assert_eq!(
+        (project_meta.target_commit_id, repo.head_id()?.detach()),
+        (Some(target_tip), target_tip),
+        "the update goes to where the target was when it started"
+    );
+    assert_eq!(
+        repo.rev_parse_single("origin/main")?,
+        fetched,
+        "and what was fetched stays"
+    );
+    Ok(())
+}
+
+/// Going by where the target was would move the local branch back.
+#[test]
+fn local_target_moving_during_an_update_stops_it() -> Result<()> {
+    for has_upstream in [true, false] {
+        let (_tmp, mut repo, mut meta, mut db, mut workspace) =
+            checked_out_local_target_workspace()?;
+        // As `git pull` does, which moves both.
+        let target_tip = repo.rev_parse_single("origin/main")?.detach();
+        let pulled = repo
+            .commit(
+                "refs/remotes/origin/main",
+                "three",
+                repo.find_commit(target_tip)?.tree_id()?,
+                [target_tip],
+            )?
+            .detach();
+        repo.reference("refs/heads/main", pulled, PreviousValue::Any, "")?;
+        if !has_upstream {
+            repo.config_snapshot_mut()
+                .remove_section("branch", Some("main".into()));
+        }
+
+        let result = integrate_and_materialize(&mut workspace, &mut meta, &repo, &mut db, vec![]);
+
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            format!("Failed to find commit {pulled} in rebase editor"),
+            "going on would move the target back, has_upstream: {has_upstream}"
+        );
+        assert_eq!(
+            repo.head_id()?,
+            pulled,
+            "the target keeps its new commit, has_upstream: {has_upstream}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn worktree_is_rebased_when_the_checked_out_local_target_is_already_up_to_date() -> Result<()> {
     let (tmp, repo, mut meta, mut db, _) = checked_out_local_target_workspace()?;

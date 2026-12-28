@@ -216,7 +216,10 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
     let target_ref = project_meta
         .remote_target_ref(repo)?
         .unwrap_or_else(|| local_target.to_owned());
-    let target_ref_commit = repo.find_reference(target_ref.as_ref())?.peel_to_id()?;
+    let mut target_ref_commit = repo
+        .find_reference(target_ref.as_ref())?
+        .peel_to_id()?
+        .detach();
     let local_target_ref = Some(local_target.to_owned());
     // The commits beneath such a cutoff are local, but in no lane, so they would be lost.
     if target_ref.as_ref() != local_target
@@ -329,6 +332,15 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
 
     let target_ref_selector = target_ref.to_selector(&editor)?;
     let target_sha_selector = target_sha.to_selector(&editor)?;
+    // A fetch can move the upstream once the graph is built. What it brought then waits for the
+    // next update. If a local target moved, the rebase would move it back, so look up the live
+    // commit instead, which fails as the graph lacks it.
+    let local_tip = repo.find_reference(local_target)?.peel_to_id()?.detach();
+    let local_target_moved = (editor.find_reference_target(local_target))
+        .is_ok_and(|(_, commit)| commit.id != local_tip);
+    if target_ref.category() != Some(gix::refs::Category::LocalBranch) && !local_target_moved {
+        target_ref_commit = editor.find_reference_target(target_ref.as_ref())?.1.id;
+    }
     let target_ref_commit_selector = target_ref_commit.to_selector(&editor)?;
 
     let from_target_ref = traverse_nodes(&editor, target_ref_selector)?;
@@ -358,7 +370,7 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
         from_target_ref,
         target_sha,
         target_ref.as_ref(),
-        target_ref_commit.detach(),
+        target_ref_commit,
         review_hints,
     )?;
 
@@ -726,7 +738,7 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
     }
 
     let mut project_meta = project_meta;
-    project_meta.target_commit_id = Some(target_ref_commit.detach());
+    project_meta.target_commit_id = Some(target_ref_commit);
     let mut rebase = leave_unnecessary_workspace(editor.rebase()?.into_editor())?;
     // Materializing re-projects the workspace from the graph's own project meta, and the
     // dry-run overlay reads its target from there too. Without this the outcome is projected
