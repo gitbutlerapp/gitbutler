@@ -62,6 +62,14 @@ pub struct UpdatedReference {
     pub new_commit_id: gix::ObjectId,
 }
 
+/// The changes, or the hunks of them, that went into a commit.
+#[derive(Debug, Default)]
+pub struct Consumed {
+    pub specs: Vec<DiffSpec>,
+    /// `HEAD^{tree}` with exactly `specs` applied, if known.
+    pub tree: Option<gix::ObjectId>,
+}
+
 /// Additional information about the outcome of a [`create_commit()`] call.
 #[derive(Debug)]
 pub struct CreateCommitOutcome {
@@ -70,7 +78,7 @@ pub struct CreateCommitOutcome {
     /// due to changes that happened in the meantime, or if a file without a change was specified.
     pub rejected_specs: Vec<(RejectionReason, DiffSpec)>,
     /// The changes, or the hunks of them, that went into the commit.
-    pub consumed_specs: Vec<DiffSpec>,
+    pub consumed: Consumed,
     /// The newly created commit, or `None` if no commit could be created as all changes-requests were rejected.
     pub new_commit: Option<gix::ObjectId>,
     /// If `new_commit` is `None`, this array will be an empty.
@@ -218,8 +226,12 @@ pub fn create_commit(
         change_id,
     )?;
     Ok(CreateCommitOutcome {
+        consumed: Consumed {
+            specs: consumed_specs,
+            // `changed` can have more than `specs` if anything was rejected.
+            tree: rejected_specs.is_empty().then_some(changed),
+        },
         rejected_specs,
-        consumed_specs,
         new_commit: Some(new_commit),
         references: Vec::new(),
         rebase_output: None,
@@ -232,7 +244,7 @@ impl CreateCommitOutcome {
     fn unmade(rejected_specs: Vec<(RejectionReason, DiffSpec)>) -> Self {
         CreateCommitOutcome {
             rejected_specs,
-            consumed_specs: Vec::new(),
+            consumed: Consumed::default(),
             new_commit: None,
             references: Vec::new(),
             rebase_output: None,

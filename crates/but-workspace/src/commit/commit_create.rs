@@ -82,7 +82,7 @@ pub fn commit_create<'ws, 'meta, M: RefMetadata>(
     };
 
     // Runs before `insert` so an unknown worktree fails with zero graph mutation.
-    cancel_consumed_changes(&mut editor, &source, created.consumed_specs, context_lines)?;
+    cancel_consumed_changes(&mut editor, &source, created.consumed, context_lines)?;
 
     let commit_selector = editor.insert(
         relative_to_selector,

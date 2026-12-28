@@ -3,18 +3,11 @@ use bstr::{BString, ByteSlice};
 use but_core::DiffSpec;
 use but_core::ref_metadata::MaybeDebug;
 
-use crate::WorkspaceCommit;
+use crate::{WorkspaceCommit, commit_engine::Consumed};
 
-/// Build a merge-base override tree from `HEAD^{tree}` + `consumed` changes
-/// (additive-only). During checkout, the 3-way snapshot merge uses this as its
-/// base so consumed hunks cancel out and don't reappear as uncommitted changes.
-///
-/// Two kinds of changes are excluded to keep the tree additive-only:
-///
-/// * `previous_path` is stripped so rename-source deletions don't leak in.
-/// * Full-file deletions (empty `hunk_headers`, file absent from worktree) are
-///   skipped — including them would remove the path from the base, causing the
-///   snapshot merge to misinterpret the worktree copy as a new addition.
+/// Build a merge-base override tree from `HEAD^{tree}` + `consumed` changes, as they are in the
+/// worktree now. During checkout, the 3-way snapshot merge uses this as its base so consumed
+/// changes cancel out and don't reappear as uncommitted changes.
 fn compute_merge_base_override(
     repo: &gix::Repository,
     consumed: Vec<DiffSpec>,
@@ -96,13 +89,16 @@ impl ChangeSource<'_> {
 pub fn cancel_consumed_changes<M: but_core::RefMetadata>(
     editor: &mut but_rebase::graph_rebase::Editor<'_, '_, M>,
     source: &ChangeSource<'_>,
-    consumed: Vec<DiffSpec>,
+    consumed: Consumed,
     context_lines: u32,
 ) -> anyhow::Result<()> {
-    if consumed.is_empty() {
+    if consumed.specs.is_empty() {
         return Ok(());
     }
-    let merge_base = compute_merge_base_override(source.repo(editor), consumed, context_lines)?;
+    let merge_base = match consumed.tree {
+        Some(tree) => tree,
+        None => compute_merge_base_override(source.repo(editor), consumed.specs, context_lines)?,
+    };
     match source {
         ChangeSource::Head => editor.set_merge_base_override(merge_base),
         ChangeSource::Worktree { name, .. } => {

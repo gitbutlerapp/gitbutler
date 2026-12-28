@@ -328,7 +328,7 @@ pub fn stash_into_branch(
         Ok(commit_engine::CreateCommitOutcome {
             rejected_specs,
             new_commit,
-            consumed_specs: Vec::new(),
+            consumed: Default::default(),
             references: Vec::new(),
             rebase_output,
             index: None,

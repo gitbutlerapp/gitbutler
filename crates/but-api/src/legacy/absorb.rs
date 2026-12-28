@@ -17,8 +17,11 @@ use but_rebase::graph_rebase::{
     Editor,
     mutate::{InsertSide, RelativeTo},
 };
-use but_workspace::commit::{ChangeSource, amend_in_editor, cancel_consumed_changes};
 use but_workspace::{RefInfo, branch::Stack};
+use but_workspace::{
+    commit::{ChangeSource, amend_in_editor, cancel_consumed_changes},
+    commit_engine::Consumed,
+};
 use gitbutler_oplog::{
     OplogExt,
     entry::{OperationKind, SnapshotDetails},
@@ -65,7 +68,7 @@ pub fn absorb_with_perm(
     let mut editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
 
     let mut total_rejected = 0;
-    let mut consumed = Vec::new();
+    let mut consumed = Consumed::default();
     for absorption in absorption_plan {
         let diff_specs = convert_hunks_to_diff_specs(&absorption.hunks)?;
         let outcome = amend_in_editor(
@@ -80,7 +83,7 @@ pub fn absorb_with_perm(
             tracing::warn!(?outcome.rejected_specs, "Failed to commit at least one hunk");
         }
         total_rejected += outcome.rejected_specs.len();
-        consumed.extend(outcome.consumed);
+        consumed.specs.extend(outcome.consumed.specs);
     }
 
     cancel_consumed_changes(&mut editor, &ChangeSource::Head, consumed, context_lines)?;

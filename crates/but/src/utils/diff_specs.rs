@@ -145,8 +145,14 @@ impl<'a> DiffSpecBuilder<'a> {
         Ok(())
     }
 
-    pub fn into_diff_specs(self) -> Vec<DiffSpec> {
-        but_workspace::flatten_diff_specs(self.diff_specs)
+    pub fn into_diff_specs(mut self) -> Vec<DiffSpec> {
+        self.take_diff_specs()
+    }
+
+    /// Take the specs pushed so far, leaving a builder without any that still knows the worktree
+    /// changes it has read.
+    pub fn take_diff_specs(&mut self) -> Vec<DiffSpec> {
+        but_workspace::flatten_diff_specs(std::mem::take(&mut self.diff_specs))
     }
 
     /// Reconciles the builder's [`DiffSpec`]s by sorting, coalescing and deduplicating all of the

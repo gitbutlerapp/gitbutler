@@ -449,14 +449,13 @@ pub fn run(
             CommitSelection::Nothing => {}
         }
 
-        let whole_files = if run_hooks {
-            let mut all = DiffSpecBuilder::for_change_source(&source_repo, &repo, context_lines);
-            all.push_changes_from_uncommitted_area()?;
-            all.into_diff_specs()
-        } else {
-            Vec::new()
-        };
-        (builder.into_diff_specs(), whole_files)
+        let changes = builder.take_diff_specs();
+        // `builder` keeps the worktree changes it found, so this doesn't look for them again.
+        if run_hooks && !changes.is_empty() {
+            builder.push_changes_from_uncommitted_area()?;
+        }
+        let whole_files = builder.into_diff_specs();
+        (changes, whole_files)
     };
 
     if run_hooks {
@@ -1316,7 +1315,7 @@ pub fn run_in_unborn_repo(
     let but_workspace::commit_engine::CreateCommitOutcome {
         new_commit,
         rejected_specs,
-        consumed_specs: _,
+        consumed: _,
         references: _,
         rebase_output: _,
         index: _,
