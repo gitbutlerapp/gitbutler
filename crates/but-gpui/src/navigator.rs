@@ -47,9 +47,9 @@ use crate::ui::{
 };
 use crate::ui::{
     CommitPlace, Fold as RowFold, MetaStatusVariant, PullRequestState, SidebarRow, SplitCell,
-    SplitPreview, SplitTile, branch_item, commit_item, empty_item, group_label, item_name,
-    loading_item, meta_status, missing_repo_item, more_item, repo_item, row_divider, running_count,
-    sidebar_row, split_preview_map, stack_caption, terminal_item, uncommitted_item, upstream_item,
+    SplitPreview, SplitTile, branch_item, commit_item, empty_item, group_label, loading_item,
+    meta_status, missing_repo_item, more_item, repo_item, row_divider, running_count, sidebar_row,
+    split_preview_map, stack_caption, terminal_item, uncommitted_item, upstream_item,
     worktree_item,
 };
 
@@ -3453,7 +3453,7 @@ impl Navigator {
         let files = workspace.map_or(&[][..], |ws| &ws.uncommitted);
         let row = sidebar_row(ElementId::Name(format!("uncommitted-{id}").into()))
             .glyph(icon_at(Icon::Diff, 14.).text_color(style.meta(style.theme.warning_text)))
-            .label(item_name("Editing a commit"));
+            .name("Editing a commit");
         let row = change_counts(tally(files), style).fold(row, SidebarRow::meta);
         (style.draw(row, 0.))
             .aria_label("Editing a commit")

@@ -59,6 +59,7 @@ mod popup;
 mod radio;
 mod range;
 mod rank_row;
+mod running_name;
 mod segmented;
 mod select;
 mod selectable_card;
