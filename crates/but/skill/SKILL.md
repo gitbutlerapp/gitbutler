@@ -198,9 +198,9 @@ Changes that build on another branch's commits cannot land on an independent bra
 
 Stack only when your change builds on that branch's code. A refusal can also mean your hunk only borders lines that branch changed (a doc line, a lockfile): then leave one unchanged line between your edit and theirs, or keep that hunk uncommitted until that branch lands, and commit the rest. Never drop or rewrite real work to get past a refusal; ask the user.
 
-When there is a single dependency branch, the error's Hint gives the exact recovery command: `but move <your-branch> --above <dependency-branch>` to stack an existing branch on its dependency, or `but branch new <name> --above <dependency-branch>` when the target branch didn't exist yet. Run it, then retry the original command. When the error names dependencies without a Hint (several dependency branches, or the dependency is on the target branch itself), run `but status -fv` to see where the dependent commits live before choosing a placement.
+The error's Hint gives the exact recovery commands: `but move <branch> --above <dependency-branch>` to stack existing branches, and `but branch new <name> --above <dependency-branch>` when the target branch didn't exist yet. Run them in order, then retry the original command, naming the branch in full or the commit by its change ID: short branch IDs and commit hashes change when branches move. If they move a branch you didn't create, or the Hint says they rewrite pushed commits, ask the user first. When the error names branches without a Hint, no such commands are known to work: run `but status -fv` to see where the dependent commits live before choosing a placement.
 
-If that recovery command fails, do NOT try `uncommit`, `squash`, or `undo` as a workaround — re-run `but status -fv` to confirm both branches exist and are applied, then retry with exact branch names.
+If a recovery command fails, do NOT try `uncommit`, `squash`, or `undo` as a workaround — re-run `but status -fv` to confirm both branches exist and are applied, then retry with exact branch names.
 
 ### Resolve conflicted commits (after pull, move, or reorder)
 

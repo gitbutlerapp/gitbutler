@@ -1659,10 +1659,13 @@ pub fn run(
             .map_err(|err| -> CliError {
                 match &op {
                     TransactionCompatibleOperation::UncommittedHunks(
-                        AmendUncommittedDiffSpecsOperation { target, .. },
+                        AmendUncommittedDiffSpecsOperation {
+                            target, changes, ..
+                        },
                     ) => {
-                        let target = rejection::Target::Commit(target.clone());
-                        rejection::explain_after_rollback(ctx, perm, "amend", target, err)
+                        let target = rejection::Target::Amend(target.clone());
+                        let retry = source_repo.is_head().then(|| changes.clone());
+                        rejection::explain_after_rollback(ctx, perm, "amend", target, retry, err)
                     }
                     TransactionCompatibleOperation::Commits(op) if err.is::<SquashConflicts>() => {
                         squash_conflicts_error(ctx, perm, op)

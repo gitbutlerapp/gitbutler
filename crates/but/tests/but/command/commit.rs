@@ -1071,6 +1071,176 @@ Hint: to apply these changes, create bar stacked on top of foo and try again:
 "#]]);
 }
 
+/// Three applied stacks, and an uncommitted change to lines of `file` that came from A and B.
+fn change_building_on_two_stacks() -> Sandbox {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    env.invoke_bash("sed -e '1s/.*/first/' -e '$s/.*/last/' file >changed && mv changed file");
+    env
+}
+
+#[test]
+fn commit_building_on_several_stacks_suggests_moves_that_unblock_it() {
+    let env = change_building_on_two_stacks();
+
+    env.but("commit -b new -m change")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    line 1 depends on A (psr)
+    line 41 depends on B (ynm)
+
+Hint: to apply these changes, stack the branches they depend on, with new on top, and try again:
+  but move A --above B
+  but branch new new --above A
+
+"#]]);
+
+    // Running what it suggests lets the same commit through.
+    env.but("move A --above B").assert().success();
+    env.but("branch new new --above A").assert().success();
+    env.but("commit -b new -m change").assert().success();
+    snapbox::assert_data_eq!(env.invoke_git("status --porcelain"), snapbox::str![]);
+}
+
+#[test]
+fn change_for_existing_branch_building_on_several_stacks_names_pushed_branches_it_rewrites() {
+    let env = change_building_on_two_stacks();
+    env.invoke_bash(
+        "git update-ref refs/remotes/origin/A A && git update-ref refs/remotes/origin/B B",
+    );
+
+    // C goes on top of both. A stays where it is, so only B is rewritten on the remote.
+    env.but("commit -b C -m change")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    line 1 depends on A (psr)
+    line 41 depends on B (ynm)
+
+Hint: to apply these changes, stack the branches they depend on, with C on top, and try again with its full name — this rewrites pushed commits on B:
+  but move B --above A
+  but move C --above B
+
+"#]]);
+    env.but("amend file -t C")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot amend: 1 change could not be applied:
+  file
+    line 1 depends on A (psr)
+    line 41 depends on B (ynm)
+
+Hint: to apply these changes, stack the branches they depend on, with C on top, and try again with zmt — this rewrites pushed commits on B:
+  but move B --above A
+  but move C --above B
+
+"#]]);
+
+    env.but("move B --above A").assert().success();
+    env.but("move C --above B").assert().success();
+    env.but("amend file -t zmt").assert().success();
+    snapbox::assert_data_eq!(env.invoke_git("status --porcelain"), snapbox::str![]);
+}
+
+#[test]
+fn commit_building_on_several_stacks_suggests_no_move_of_what_a_worktree_has_checked_out() {
+    let env = change_building_on_two_stacks();
+    env.but("worktree new lane --above A").assert().success();
+
+    // A would move otherwise, and the lane with it.
+    env.but("commit -b new -m change")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    line 1 depends on A (psr)
+    line 41 depends on B (ynm)
+
+Hint: to apply these changes, stack the branches they depend on, with new on top, and try again:
+  but move B --above A
+  but branch new new --above B
+
+"#]]);
+}
+
+#[test]
+fn commit_that_stacking_would_not_unblock_suggests_no_moves() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    env.but("branch new above-a --above A").assert().success();
+    env.invoke_bash("sed 's/^2$/second/' file >changed && mv changed file");
+    env.but("commit -b above-a -m above").assert().success();
+    env.invoke_bash("sed -e '1s/.*/first/' -e '$s/.*/last/' file >changed && mv changed file");
+
+    for command in [
+        // On top of A and B, it conflicts with the line that above-a changed next to it.
+        "commit -b new -m change",
+        // Below A's commit, it is still without the line it changes.
+        "commit --below psr -m change",
+        // The branch it suggests making would be in the way of the same command.
+        "commit --above C -b new -m change",
+    ] {
+        env.but(command)
+            .assert()
+            .failure()
+            .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    line 1 depends on A (psr)
+    line 41 depends on B (ynm)
+
+"#]]);
+    }
+}
+
+#[test]
+fn commit_building_on_stacks_of_several_branches_suggests_no_moves() {
+    let env = change_building_on_two_stacks();
+    env.but("branch new above-a --above A").assert().success();
+    env.but("branch new above-b --above B").assert().success();
+
+    // Moving a stack one branch at a time can leave conflicts, so no commands are suggested.
+    env.but("commit -b new -m change")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    line 1 depends on A (psr)
+    line 41 depends on B (ynm)
+
+"#]]);
+}
+
+#[test]
+fn commit_bordering_lines_of_several_stacks_suggests_no_moves() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    env.invoke_bash("sed 's/^52$/D/' file >changed && mv changed file");
+    env.but("commit -b D -m D").assert().success();
+    env.invoke_bash("sed 's/^58$/E/' file >changed && mv changed file");
+    env.but("commit -b E -m E").assert().success();
+    env.invoke_bash("awk '{ print } /^[DE]$/ { print \"new\" }' file >changed && mv changed file");
+
+    // Every branch touching the file is named, whether the change needs it or not.
+    env.but("commit -b new -m change")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    conflicts with commits on E, D, A, B (edits touch the same file)
+
+"#]]);
+}
+
 #[test]
 fn rejected_specs_on_an_unnamed_new_branch_suggest_no_branch() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("zero-stacks");

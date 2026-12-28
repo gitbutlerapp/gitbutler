@@ -498,6 +498,7 @@ pub fn run(
     }
 
     let rejection_target = commit_op.rejection_target();
+    let retry = (source_repo.is_head() && !commit_op.places_new_branch()).then(|| changes.clone());
     if commit_op.switch() {
         refuse_switch_with_detached_head(&*ctx.repo.get()?)?;
     }
@@ -526,7 +527,9 @@ pub fn run(
             .map_err(CliError::carry)
         },
     )
-    .map_err(|err| rejection::explain_after_rollback(ctx, perm, "commit", rejection_target, err))?;
+    .map_err(|err| {
+        rejection::explain_after_rollback(ctx, perm, "commit", rejection_target, retry, err)
+    })?;
 
     let outcome = CommitOutcome {
         new_commit,
@@ -1019,6 +1022,17 @@ impl CommitOperation {
         }
     }
 
+    /// Whether it makes a branch at a given place, which fails if that branch exists already.
+    fn places_new_branch(&self) -> bool {
+        matches!(
+            self,
+            CommitOperation::CommitAt(CommitAtOperation {
+                target: CommitRelativeToTarget::BranchBucket { .. }
+                    | CommitRelativeToTarget::DetachedWorktree { .. },
+            })
+        )
+    }
+
     /// What the operation targets, for explaining rejected changes after a
     /// rollback.
     fn rejection_target(&self) -> rejection::Target {
@@ -1029,8 +1043,8 @@ impl CommitOperation {
                     .map(|name| name.shorten().to_string()),
             ),
             CommitOperation::CommitAt(op) => match &op.target {
-                CommitRelativeToTarget::Commit { commit, .. } => {
-                    rejection::Target::Commit(commit.clone())
+                CommitRelativeToTarget::Commit { commit, side } => {
+                    rejection::Target::Commit(commit.clone(), (*side).into())
                 }
                 CommitRelativeToTarget::BranchTip { name, switch: _ } => {
                     rejection::Target::Branch(name.clone())

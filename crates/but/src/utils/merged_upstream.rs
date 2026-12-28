@@ -180,6 +180,11 @@ impl MergedUpstream {
         }
     }
 
+    /// The branches that have landed in the target branch.
+    pub fn into_branches(self) -> Vec<FullName> {
+        self.merged_branches.into_iter().collect()
+    }
+
     /// Whether `commit_id` has landed in the target branch.
     pub fn contains_commit(&self, commit_id: gix::ObjectId) -> bool {
         self.integrated_commits.contains(&commit_id)
