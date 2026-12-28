@@ -45,6 +45,9 @@ export const ComponentPage: FC<{ page: Page; data: ComponentPageData }> = ({ pag
 	const framed = (entry: StoryEntry) =>
 		page.title.startsWith("Overlays/") || entry.story.parameters.layout === "fullscreen";
 
+	// A page named for a group, as Tree, is no component's, so its shots say GPUI draws it.
+	const drawnInGpui =
+		page.gpui === true || data.stories.some((entry) => gpuiShots(entry.id) !== undefined);
 	return (
 		<div className="docs-page">
 			<header className="docs-page-header">
@@ -71,7 +74,7 @@ export const ComponentPage: FC<{ page: Page; data: ComponentPageData }> = ({ pag
 				</>
 			) : (
 				data.stories.map((entry) => (
-					<Example key={entry.id} entry={entry} framed={framed(entry)} gpui={page.gpui === true} />
+					<Example key={entry.id} entry={entry} framed={framed(entry)} gpui={drawnInGpui} />
 				))
 			)}
 			<Neighbours page={page} />

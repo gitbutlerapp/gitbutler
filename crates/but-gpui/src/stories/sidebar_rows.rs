@@ -80,7 +80,7 @@ fn age(value: &'static str, theme: &Theme) -> Div {
 /// A count's next step in its place, as the stories' `push` and `update`.
 fn step(id: &'static str, n: usize, style: ButtonStyle, glyph: Icon) -> AnyElement {
     button(id, n.to_string())
-        .small()
+        .in_sidebar_row()
         .style(style)
         .icon(glyph)
         .into_any_element()
@@ -254,7 +254,11 @@ fn tree(selected: &str, solid: bool, theme: &Theme) -> [Div; 2] {
                 .fold(Fold::Folded)
                 .meta(meta_count(MetaCountType::Commits, Some("27".into()), theme))
                 .meta(age("5h", theme))
-                .action(button("create-pr", "Create PR").small().into_any_element()),
+                .action(
+                    button("create-pr", "Create PR")
+                        .in_sidebar_row()
+                        .into_any_element(),
+                ),
         ),
     ];
     [
@@ -453,7 +457,7 @@ fn upstream(heading_open: bool, branch_open: bool, theme: &Theme) -> Div {
 }
 
 /// The stories of `SidebarRow.stories.tsx` this client can draw so far.
-pub(super) const EXAMPLES: [Example; 10] = [
+pub(super) const EXAMPLES: [Example; 11] = [
     Example {
         id: "components-sidebarrow--selection",
         name: "Selection",
@@ -465,6 +469,22 @@ pub(super) const EXAMPLES: [Example; 10] = [
                 .gap(dp(24.))
                 .child(card(theme, tree("commit", true, theme)))
                 .child(card(theme, tree("ios-push-handoff", false, theme)))
+                .into_any_element()
+        },
+    },
+    Example {
+        id: "components-sidebarrow--selected-next-step",
+        name: "Selected Next Step",
+        draw: |theme| {
+            gpui::div()
+                .flex()
+                .flex_wrap()
+                .items_start()
+                .gap(dp(24.))
+                .child(next_step_sidebar(0, "cursor-api", true, theme))
+                .child(next_step_sidebar(1, "berlin-brutalism", true, theme))
+                .child(next_step_sidebar(2, "104", true, theme))
+                .child(next_step_sidebar(3, "104", false, theme))
                 .into_any_element()
         },
     },
@@ -683,6 +703,92 @@ fn divided_header(theme: &Theme) -> Div {
                 .fold(Fold::Open)
                 .meta(age("3d", theme)),
             berlin,
+        ))
+}
+
+/// The stories' `NextStepSidebar`: a sidebar of repositories with the row named `selected` picked,
+/// on the solid fill while the list is `focused`. `sidebar` keeps its ids apart from the others'.
+fn next_step_sidebar(sidebar: usize, selected: &str, focused: bool, theme: &Theme) -> Div {
+    let flipped = theme.for_solid();
+    // The marks of a row on the solid fill take the other scheme's colours, as the app's do.
+    let marks = |id: &str| match focused && selected == id {
+        true => &flipped,
+        false => theme,
+    };
+    let step = |id: &'static str, n: usize, style: ButtonStyle, glyph: Icon| {
+        button((id, sidebar), n.to_string())
+            .in_sidebar_row()
+            .style(style)
+            .icon(glyph)
+            .inverted(focused && selected == id)
+            .into_any_element()
+    };
+    let push = |id, n| step(id, n, ButtonStyle::Info, Icon::ArrowUp);
+    let update = |id, n| step(id, n, ButtonStyle::Warning, Icon::ArrowDown);
+    let repo = |id: &'static str| {
+        repo_item((id, sidebar), id, theme)
+            .fold(Fold::Open)
+            .selected(selected == id, focused)
+    };
+    let branch = |id: &'static str, title: &'static str, pr| {
+        let row = branch_item((id, sidebar), title, pr, false, selected == id, theme)
+            .fold(Fold::Folded)
+            .selected(selected == id, focused);
+        (0, row)
+    };
+    let with = |(depth, row): (usize, SidebarRow), action| (depth, row.action(action));
+    let (depth, pull_request) = branch(
+        "104",
+        "fix: retry stalled transfers",
+        Some((104, PullRequestState::Open)),
+    );
+    let pull_request = pull_request
+        .meta(meta_status(
+            MetaStatusVariant::Passed,
+            Some("CI".into()),
+            marks("104"),
+        ))
+        .action(push("104", 2));
+    v_flex()
+        .gap(dp(8.))
+        .child(repo_card(
+            theme,
+            repo("mesh-archive"),
+            vec![
+                with(
+                    branch("review-cards", "review-cards", None),
+                    push("review-cards", 1),
+                ),
+                with(
+                    branch("cursor-api", "cursor-api", None),
+                    push("cursor-api", 3),
+                ),
+            ],
+        ))
+        .child(repo_card(
+            theme,
+            repo("berlin-brutalism").action(update("berlin-brutalism", 3)),
+            vec![
+                (
+                    0,
+                    uncommitted_item(("uncommitted", sidebar), 1, None, theme)
+                        .selected(selected == "uncommitted", focused),
+                ),
+                (depth, pull_request),
+                branch(
+                    "92",
+                    "chore: bump dependencies",
+                    Some((92, PullRequestState::Merged)),
+                ),
+            ],
+        ))
+        .child(repo_card(
+            theme,
+            repo("but-dev").action(update("but-dev", 23)),
+            vec![with(
+                branch("hunk-separator", "hunk-separator", None),
+                push("hunk-separator", 1),
+            )],
         ))
 }
 
@@ -1189,7 +1295,11 @@ fn merged(theme: &Theme) -> Div {
             worktree_item("retry", "retry-transfers", false, false, theme)
                 .fold(Fold::Open)
                 .meta(age("1d", theme))
-                .action(button("delete-retry", "Delete").small().into_any_element()),
+                .action(
+                    button("delete-retry", "Delete")
+                        .in_sidebar_row()
+                        .into_any_element(),
+                ),
         ),
         (
             2,

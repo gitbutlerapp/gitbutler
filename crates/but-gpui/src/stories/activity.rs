@@ -26,7 +26,7 @@ impl Render for ActivityStory {
             .child(
                 list_row("glow-row", false, theme)
                     .relative()
-                    .child(glow_once(("glow", n), theme))
+                    .child(glow_once(("glow", n), theme.shape.control, theme))
                     .child("An agent's commit, just in"),
             )
             .child(

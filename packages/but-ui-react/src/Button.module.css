@@ -200,45 +200,50 @@
 	--button-bg: transparent;
 	--button-icon-opacity: 0.8;
 	--button-hover-icon-opacity: 0.9;
-
-	/* Inside a selected row on the solid fill, the opposite scheme keeps the colour: every
-	   light-dark() colour resolves to its inverted value, as Badge and MetaCount do. On a light
-	   page's dark fill the edge goes to 55%, as outline-inverted's is stronger there; a dark
-	   page's light fill keeps 40%. */
-	@container style(--selection-inverted: true) {
-		--button-border: 1px solid color-mix(in srgb, var(--button-fg) 55%, transparent);
-		color-scheme: dark;
-
-		@container style(--scheme-dark: true) {
-			--button-border: 1px solid color-mix(in srgb, var(--button-fg) 40%, transparent);
-			color-scheme: light;
-		}
-	}
 }
 
 :where(.info) {
 	--button-fg: var(--but-info-text);
 	--button-hover-bg: var(--but-info-outline-hover);
-
-	/* Blue reads darker than amber and green on a light page's dark solid fill: its edge there is
-	   70%, which matches theirs at 55%. A dark page's light fill keeps 40%. */
-	@container style(--selection-inverted: true) {
-		--button-border: 1px solid color-mix(in srgb, var(--button-fg) 70%, transparent);
-
-		@container style(--scheme-dark: true) {
-			--button-border: 1px solid color-mix(in srgb, var(--button-fg) 40%, transparent);
-		}
-	}
+	--button-selected-fg: var(--but-info-text);
+	--button-selected-hover-bg: var(--but-info-outline-hover);
+	--button-selected-edge-share: 70%;
 }
 
 :where(.warning) {
 	--button-fg: var(--but-warning-text);
 	--button-hover-bg: var(--but-warning-outline-hover);
+	--button-selected-fg: var(--but-warning-text);
+	--button-selected-hover-bg: var(--but-warning-outline-hover);
 }
 
 :where(.success) {
 	--button-fg: var(--but-success-text);
 	--button-hover-bg: var(--but-success-outline-hover);
+	--button-selected-fg: var(--but-success-text);
+	--button-selected-hover-bg: var(--but-success-outline-hover);
+}
+
+/* Inside a selected row on the solid fill, the opposite scheme keeps the colour: every light-dark()
+   colour resolves to its inverted value, as Badge and MetaCount do. On a light page's dark fill the
+   edge goes to 55%, as outline-inverted's is stronger there, and blue's to 70%, as blue reads darker
+   than amber and green; a dark page's light fill keeps 40%. After the colours, so it wins over their
+   edges; SidebarRow, which restates its buttons' colours there, reads the same --button-selected-*. */
+:where(.info, .warning, .success) {
+	@container style(--selection-inverted: true) {
+		--button-selected-edge: color-mix(
+			in srgb,
+			var(--button-fg) var(--button-selected-edge-share, 55%),
+			transparent
+		);
+		--button-border: 1px solid var(--button-selected-edge);
+		color-scheme: dark;
+
+		@container style(--scheme-dark: true) {
+			--button-selected-edge-share: 40%;
+			color-scheme: light;
+		}
+	}
 }
 
 :where(.ghost) {

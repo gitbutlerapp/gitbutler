@@ -22,6 +22,13 @@ button's sets its label, so without it the count reads as pressed to the edge.
 A `Badge` has an edge, and stays. In a tree that keeps a map's room the count
 isn't at the edge, and stays put.
 
+**The row and its button are concentric.** A row's corners are its card's,
+`--but-radius-card`, and a button's on it are 4px less, as it sits 4px in: 8 and
+4 as designed. Selected or not, so nothing changes shape on a click. The card
+stays at its own radius rather than growing to 17 around the row: it's a thin
+line 9px away, where the difference hardly shows, and it matches every other
+card. A drawer has no fill, so it and its buttons keep a control's corners.
+
 ## The end, row by row
 
 A row shows a count only when it isn't zero, and only what the rows under it

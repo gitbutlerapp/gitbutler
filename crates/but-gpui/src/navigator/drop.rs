@@ -297,7 +297,7 @@ impl Navigator {
             .mx(dp(super::rows::ROW_MARGIN))
             .justify_center()
             .gap(dp(6.))
-            .rounded(dp(theme.shape.control))
+            .rounded(dp(theme.sidebar_row_radius()))
             .border_1()
             .border_dashed()
             .border_color(theme.border)

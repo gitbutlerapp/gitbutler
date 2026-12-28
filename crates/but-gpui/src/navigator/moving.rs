@@ -2002,19 +2002,19 @@ pub(super) fn squash_outline(
     theme: &Theme,
 ) -> Div {
     let (top, bottom) = edges;
-    let (shape, colour) = (theme.shape, theme.hue(hue));
+    let (radius, colour) = (theme.sidebar_row_radius(), theme.hue(hue));
     div()
         .absolute()
         .top(dp(top))
         .bottom(dp(-bottom))
         .left(dp(super::rows::ROW_MARGIN))
         .right(dp(super::rows::ROW_MARGIN))
-        .rounded(dp(shape.control))
+        .rounded(dp(radius))
         .border_1()
         .border_color(colour)
         .bg(theme.wash(hue))
         .when_some(blink, |el, n| {
-            let shape = div().absolute().inset_0().rounded(dp(shape.control));
+            let shape = div().absolute().inset_0().rounded(dp(radius));
             el.child(blink_once(("blink", n), shape, colour))
         })
 }
@@ -2123,13 +2123,16 @@ pub(super) fn ghost_branch_row(
         .pl(dp(8. + GHOST_INDENT + inset))
         .pr(dp(12.))
         .gap(dp(8.))
-        .rounded(dp(theme.shape.control))
+        .rounded(dp(theme.sidebar_row_radius()))
         .border_1()
         .border_dashed()
         .border_color(mark)
         .text_color(mark)
         .when_some(blink, |el, n| {
-            let shape = div().absolute().inset_0().rounded(dp(theme.shape.control));
+            let shape = div()
+                .absolute()
+                .inset_0()
+                .rounded(dp(theme.sidebar_row_radius()));
             el.relative().child(blink_once(("blink", n), shape, mark))
         })
         .child(icon(Icon::Branch).text_color(mark))
@@ -2156,13 +2159,16 @@ pub(super) fn ghost_stack_row(
         .pl(dp(8. + GHOST_INDENT + inset))
         .pr(dp(12.))
         .gap(dp(8.))
-        .rounded(dp(theme.shape.control))
+        .rounded(dp(theme.sidebar_row_radius()))
         .border_1()
         .border_dashed()
         .border_color(mark)
         .text_color(mark)
         .when_some(blink, |el, n| {
-            let shape = div().absolute().inset_0().rounded(dp(theme.shape.control));
+            let shape = div()
+                .absolute()
+                .inset_0()
+                .rounded(dp(theme.sidebar_row_radius()));
             el.relative().child(blink_once(("blink", n), shape, mark))
         })
         .child(icon(Icon::Stack).text_color(mark))
