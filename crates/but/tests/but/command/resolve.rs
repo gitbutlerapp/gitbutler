@@ -433,6 +433,20 @@ fn agent_resolve_finish_json_status_tracks_rebased_conflict_queue() {
 }
 
 #[test]
+fn resolve_of_a_commit_says_so_in_edit_mode() {
+    let env = enter_edit_mode_with_conflicted_commit();
+
+    // Commits can't be looked up in this mode, which would otherwise be the error.
+    env.but("resolve d5fa75c")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: You are in conflict resolution mode. Finish with `but resolve finish` or cancel with `but resolve cancel` first.
+
+"#]]);
+}
+
+#[test]
 fn resolve_cancel_works_in_edit_mode() {
     let env = enter_edit_mode_with_conflicted_commit();
 
@@ -610,7 +624,7 @@ fn resolve_points_apply_at_uncommitted_conflicts_and_accepts_dot_slash_paths() {
         .assert()
         .failure()
         .stderr_eq(str![[r#"
-Error: `but resolve apply` can't rewrite commits while uncommitted files are conflicted: commit.txt second.txt
+Error: Can't rewrite commits while uncommitted files are conflicted: commit.txt second.txt
 
 Hint: Edit them to the wanted content, then run `but resolve commit.txt second.txt`
 
@@ -1152,6 +1166,137 @@ If this isn't right, run `but undo` to revert it.
         env.invoke_git("show A~1:shared.txt"),
         "merged",
         "the bottom commit took the piped content"
+    );
+}
+
+#[test]
+fn pull_keeps_both_sides_of_a_file_with_the_union_merge_driver() {
+    let env = Sandbox::open_scenario_with_target_and_default_settings(
+        "single-branch-conflict-in-bottom-commit",
+    );
+    env.invoke_bash("mkdir -p .git/info && echo 'shared.txt merge=union' >.git/info/attributes");
+    env.but("pull").assert().success();
+
+    env.but("status")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+╭┄ @ [uncommitted] (no changes)
+┊
+┊╭┄ g0 [A] [HEAD]
+┊◐   rvk top change
+┊◐   rou bottom change
+├╯
+┊
+┴ 7f73771 (common base, main, origin/main) 2000-01-02 upstream change
+
+Hint: run `but help` for all commands
+
+"#]]);
+    // Upstream's line comes first, as with `git rebase`.
+    snapbox::assert_data_eq!(
+        env.invoke_git("show A~1:shared.txt"),
+        snapbox::str![[r#"
+upstream
+bottom
+"#]]
+    );
+}
+
+/// A plain branch is checked out, so this can't go through resolution mode.
+#[test]
+fn resolve_finishes_a_conflicted_commit_that_merges_cleanly_now() {
+    let env = Sandbox::open_scenario_with_target_and_default_settings(
+        "single-branch-conflict-in-bottom-commit",
+    );
+    env.but("pull").assert().success();
+    env.invoke_bash("mkdir -p .git/info && echo 'shared.txt merge=union' >.git/info/attributes");
+
+    env.but("resolve conflicts A")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+Commit d5fa75c merges cleanly now.
+Run `but resolve d5fa75c` to make it a normal commit with the changes of both sides.
+If you moved or discarded a commit below it, check that its lines didn't come back.
+
+"#]]);
+    env.but("resolve apply shared.txt --theirs")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Commit d5fa75c merges cleanly now, so there is no conflict to apply this to
+
+Hint: Run `but resolve d5fa75c` to make it a normal commit
+
+"#]]);
+    env.but("resolve d5fa75c")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+✓ Merged cleanly — d5fa75c → 926f297
+All conflicts in this commit are resolved.
+If you moved or discarded a commit below it, check that its lines didn't come back.
+If this isn't right, run `but undo` to revert it.
+
+"#]]);
+
+    env.but("undo").assert().success();
+    env.but("resolve d5fa75c --json")
+        .allow_json()
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+{
+  "commit_id": "d5fa75c9d2578de2d1056e5c54a4309b567cd19a",
+  "new_commit_id": "926f297a47f2116e3e3ee8039a227dff73229f63",
+  "resolved": 0,
+  "commit_emptied": false,
+  "remaining": [],
+  "manual": []
+}
+
+"#]]);
+
+    env.but("resolve conflicts")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+No conflicted commits found.
+
+"#]]);
+}
+
+/// A directory is split in two, and another commit adds a file to it. No file holds that conflict.
+#[test]
+fn resolve_enters_edit_mode_for_a_conflict_that_is_not_in_any_file() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+    env.invoke_bash("mkdir d && seq 1 9 >d/a && seq 11 19 >d/b");
+    env.but("commit -b A -m directory").assert().success();
+    env.invoke_bash("echo new >d/c");
+    env.but("commit -b A -m new").assert().success();
+    let new = env.invoke_git("rev-parse A");
+    env.invoke_bash("mkdir x y && mv d/a x/a && mv d/b y/b");
+    env.but("commit -b A -m split").assert().success();
+    let split = env.invoke_git("rev-parse A");
+    env.but(format!("move {split} --below {new}"))
+        .assert()
+        .success();
+
+    env.but("resolve conflicts")
+        .assert()
+        .failure()
+        .stderr_eq(str![[r#"
+The conflicts of commit [..] are not in any file
+
+"#]]);
+    let conflicted = env.invoke_git("rev-parse A");
+    env.but(format!("resolve {conflicted}")).assert().success();
+    assert_eq!(
+        current_branch_name(&env),
+        "gitbutler/edit",
+        "it doesn't count as a commit that merges cleanly now"
     );
 }
 

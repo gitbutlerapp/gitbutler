@@ -220,7 +220,7 @@ A wrong resolution is reverted with `but undo`.
 
 `but resolve <commit-id> --ai` resolves a whole commit with the configured AI model in one shot, and `but resolve --ai` without a commit resolves every conflicted commit, oldest first — acceptable as a fallback, but you usually have better context than that model does, so prefer resolving the conflicts yourself with `apply`.
 
-**Use edit mode only when you must run code against the resolution** (build/tests at that commit). Edit mode needs `gitbutler/workspace`: while a single branch is checked out, `but resolve <commit-id>` refuses, so use `apply`.
+**Use edit mode only when you must run code against the resolution** (build/tests at that commit). Edit mode needs `gitbutler/workspace`: while a single branch is checked out, `but resolve <commit-id>` refuses, so use `apply`. When `conflicts` says that a commit merges cleanly now, `but resolve <commit-id>` finishes it right away instead, with either checked out. It keeps the changes of both sides, so if you moved or discarded a commit below it, check that its lines didn't come back.
 
 1. `but resolve <commit-id>` — enters resolution mode and prints the conflict regions.
 2. **Edit the files** to remove every conflict marker — `<<<<<<<`, `|||||||` (the common-ancestor section), `=======` and `>>>>>>>` — and keep the correct content. Do NOT skip this; do NOT use `but amend` on conflicted commits.

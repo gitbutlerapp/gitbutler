@@ -122,6 +122,9 @@ but_schemars::register_sdk_type!(ManualConflict);
 /// Conflicts with no marker block to splice a resolution into — side deletions,
 /// non-blob entries, binary or oversized files — are reported in `manual`
 /// rather than failing the request, so the rest of the commit stays workable.
+///
+/// Both `files` and `manual` are empty if the trees merge cleanly now, as with a
+/// `.gitattributes` that has changed since the commit was marked as conflicted.
 pub fn build_request(
     repo: &gix::Repository,
     commit_id: gix::ObjectId,
@@ -159,12 +162,6 @@ pub fn build_request(
     let merged_tree_id = but_core::write_edited_tree(&mut outcome.tree)?;
 
     let conflict_kind = gix::merge::tree::TreatAsUnresolved::git();
-    if !outcome.index.has_unmerged_entries(conflict_kind) {
-        bail!(
-            "Re-merging the conflicting trees of commit {commit_id} yielded no conflicts to resolve"
-        );
-    }
-
     let index = outcome.index(conflict_kind, None)?;
     let mut sides_by_path: std::collections::BTreeMap<BString, ConflictSides> = Default::default();
     for entry in index.entries() {
@@ -247,8 +244,8 @@ pub fn build_request(
         });
     }
 
-    if files.is_empty() && manual.is_empty() {
-        bail!("Commit {commit_id} has no conflicted files to resolve");
+    if files.is_empty() && manual.is_empty() && outcome.has_unresolved_conflicts(conflict_kind) {
+        bail!("The conflicts of commit {commit_id} are not in any file");
     }
 
     Ok(ResolutionRequest {

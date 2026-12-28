@@ -211,6 +211,7 @@ fn resolve_outputs(command_path: &[&str]) -> Option<Vec<JsonOutput>> {
             JsonOutput::of::<resolve::ConflictedFilesOutcome>(),
             JsonOutput::of::<resolve::MarkedResolvedOutcome>(),
             JsonOutput::of::<resolve::AiResolutionsOutcome>(),
+            JsonOutput::of::<resolve::ApplyResolutionsOutcome>(),
             JsonOutput::of::<resolve::WorkflowHelpOutcome>(),
         ]),
         Some(Resolve::Conflicts) => Vec::from([JsonOutput::of::<resolve::ListConflictsOutcome>()]),

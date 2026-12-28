@@ -1,4 +1,5 @@
 use anyhow::Result;
+use bstr::ByteSlice as _;
 use but_api::resolve::{
     HunkResolution, ResolutionSpec, commit_conflicts, resolve_commit_conflict_hunks,
 };
@@ -289,9 +290,71 @@ fn invalid_specs_change_nothing() -> Result<()> {
         "{err}"
     );
 
+    let err = resolve_commit_conflict_hunks(&mut ctx, conflicted_commit, Vec::new()).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "No resolutions were provided",
+        "without specs, only a commit that merges cleanly now can be resolved"
+    );
+
     let repo = ctx.repo.get()?;
     let commit = but_core::Commit::from_id(conflicted_commit.attach(&repo))?;
     assert!(commit.is_conflicted(), "nothing may be written on failure");
+    Ok(())
+}
+
+/// Give `path` the `union` merge driver, which keeps the lines of both sides.
+fn merge_with_union(ctx: &but_ctx::Context, path: &str) -> Result<()> {
+    let info = ctx.repo.get()?.git_dir().join("info");
+    std::fs::create_dir_all(&info)?;
+    std::fs::write(info.join("attributes"), format!("{path} merge=union\n"))?;
+    Ok(())
+}
+
+#[test]
+fn a_conflicted_commit_that_merges_cleanly_now_resolves_without_specs() -> Result<()> {
+    let (mut ctx, conflicted_commit, _tmp) = conflicted_context()?;
+    merge_with_union(&ctx, "conflict")?;
+
+    let conflicts = commit_conflicts(&ctx, conflicted_commit)?;
+    assert!(
+        conflicts.files.is_empty() && conflicts.manual.is_empty(),
+        "nothing is left to resolve"
+    );
+    let with_ai = but_api::resolve::resolve_commit_conflicts_with(
+        &mut ctx,
+        conflicted_commit,
+        but_core::DryRun::Yes,
+        |_| unreachable!("there is nothing to ask the model"),
+    )?;
+    assert_eq!(with_ai.files.len(), 0, "the model resolved nothing");
+
+    let result = resolve_commit_conflict_hunks(&mut ctx, conflicted_commit, Vec::new())?;
+    let repo = ctx.repo.get()?;
+    let commit = but_core::Commit::from_id(result.new_commit.attach(&repo))?;
+    assert!(!commit.is_conflicted(), "it's a normal commit now");
+    let blob = repo
+        .rev_parse_single(format!("{}:conflict", result.new_commit).as_str())?
+        .object()?;
+    // The lines of both sides are kept.
+    snapbox::assert_data_eq!(
+        blob.data.to_str()?,
+        snapbox::str![[r#"
+line one
+line two changed by the new base
+line three
+line four
+line five
+line six changed by the new base
+line two changed by this commit
+line three
+line four
+line five
+line six changed by this commit
+line seven
+
+"#]]
+    );
     Ok(())
 }
 
@@ -445,6 +508,37 @@ fn resolving_every_hunk_leaves_a_manual_conflict_behind() -> Result<()> {
     assert!(
         but_core::Commit::from_id(result.new_commit.attach(&repo))?.is_conflicted(),
         "a commit with a manual conflict left stays conflicted"
+    );
+    drop(repo);
+
+    let err = resolve_commit_conflict_hunks(&mut ctx, result.new_commit, Vec::new()).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "No resolutions were provided",
+        "a conflict that has no hunks is still a conflict"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_file_that_merges_cleanly_now_does_not_keep_the_commit_conflicted() -> Result<()> {
+    let (mut ctx, conflicted_commit, _tmp) = mixed_conflicted_context()?;
+    merge_with_union(&ctx, "binary")?;
+
+    let result = resolve_commit_conflict_hunks(
+        &mut ctx,
+        conflicted_commit,
+        vec![
+            spec("conflict", 1, HunkResolution::Theirs),
+            spec("conflict", 2, HunkResolution::Theirs),
+        ],
+    )?;
+
+    assert_eq!(result.manual.len(), 0, "`binary` has no conflict anymore");
+    let repo = ctx.repo.get()?;
+    assert!(
+        !but_core::Commit::from_id(result.new_commit.attach(&repo))?.is_conflicted(),
+        "the only conflicts left were resolved"
     );
     Ok(())
 }

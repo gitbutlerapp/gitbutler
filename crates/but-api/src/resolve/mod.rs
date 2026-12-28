@@ -80,9 +80,14 @@ but_schemars::register_sdk_type!(ConflictedFile);
 /// Hunks are identified by `(path, 1-based index)`; the extraction is
 /// deterministic, so the same commit id always yields the same hunks and
 /// `resolve_commit_conflict_hunks()` can be called with indices from this
-/// result. Fails for commits whose conflicts have no hunk representation
-/// (deletions/renames, binaries, oversized files, marker-like content) — those
+/// result. Conflicts that have no hunk representation (deletions/renames,
+/// binaries, oversized files, marker-like content) are listed in `manual`, and
 /// need manual resolution in edit mode.
+///
+/// Both lists are empty for a commit that isn't conflicted, and for a conflicted
+/// one whose trees merge cleanly now, as with a `.gitattributes` that has changed
+/// since. Call `resolve_commit_conflict_hunks()` without `specs` to make the
+/// latter a normal commit.
 #[but_api(try_from = crate::resolve::json::CommitConflicts)]
 #[instrument(err(Debug))]
 pub fn commit_conflicts(
@@ -290,7 +295,8 @@ pub struct HunkResolutionResult {
 /// commit with only the remaining conflicts; resolving all of them rewrites it
 /// into a normal commit. Either way the commit id changes — address follow-up
 /// resolutions to the returned `new_commit`. An oplog snapshot records an undo
-/// point. Nothing is written if any spec fails validation.
+/// point. Nothing is written if any spec fails validation, or if `specs` is empty
+/// while there are conflicts.
 ///
 /// [`HunkResolution::Ai`] specs are sent to the configured LLM first (no
 /// worktree lock is held during the model call); AI configuration is only
@@ -337,9 +343,6 @@ pub fn resolve_commit_conflict_hunks_with(
     mut specs: Vec<ResolutionSpec>,
     resolve: impl Fn(&ResolutionRequest) -> anyhow::Result<ResolutionResponse>,
 ) -> anyhow::Result<HunkResolutionResult> {
-    if specs.is_empty() {
-        bail!("No resolutions were provided");
-    }
     let request = {
         let _guard = ctx.shared_worktree_access();
         let repo = ctx.repo.get()?;
@@ -367,9 +370,6 @@ pub fn resolve_commit_conflict_hunks_with_perm(
     specs: Vec<ResolutionSpec>,
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<HunkResolutionResult> {
-    if specs.is_empty() {
-        bail!("No resolutions were provided");
-    }
     let request = context::build_request(&*ctx.repo.get()?, commit_id)?;
     apply_specs(ctx, request, &specs, OperationKind::ResolveConflicts, perm)
 }
@@ -381,6 +381,9 @@ fn apply_specs(
     operation: OperationKind,
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<HunkResolutionResult> {
+    if specs.is_empty() && !(request.files.is_empty() && request.manual.is_empty()) {
+        bail!("No resolutions were provided");
+    }
     let picks = apply::validate_specs(&request, specs)?;
     // Every spec addressed a distinct hunk, or validation would have failed.
     let resolved = specs.len();
@@ -548,7 +551,7 @@ pub fn resolve_commit_conflicts_ai(
 ///
 /// `resolve` is called once, and once more if it errors (truncated or
 /// malformed model output) or if its response fails validation against the
-/// request.
+/// request. It isn't called if the commit's trees merge cleanly now.
 pub fn resolve_commit_conflicts_with(
     ctx: &mut but_ctx::Context,
     commit_id: gix::ObjectId,
@@ -575,11 +578,15 @@ pub fn resolve_commit_conflicts_with(
     // The model call happens without any worktree lock; the request is plain
     // data and the apply step below re-reads the workspace under the exclusive
     // lock, so it fails closed if the commit changed in the meantime.
-    let ((picks, files), summary) = retry_once(|| {
-        let response = resolve(&request)?;
-        let validated = validate_ai_response(&request, &response)?;
-        Ok((validated, response.summary))
-    })?;
+    let ((picks, files), summary) = if request.files.is_empty() {
+        Default::default()
+    } else {
+        retry_once(|| {
+            let response = resolve(&request)?;
+            let validated = validate_ai_response(&request, &response)?;
+            Ok((validated, response.summary))
+        })?
+    };
 
     let mut guard = ctx.exclusive_worktree_access();
     // The workspace graph may have been cached before or during the model
