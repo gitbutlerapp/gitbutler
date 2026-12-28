@@ -577,18 +577,19 @@ pub(crate) fn reprojected(
     )
 }
 
-/// Setup `local_tracking_ref` to track `remote_tracking_ref`, and prepare a locked configuration
-/// transaction with the branch configuration added.
-/// We also return the commit at which `local_tracking_ref` should be placed, which is assumed to not exist.
+/// Prepare a locked config transaction to make `local_tracking_ref` track `remote_tracking_ref`.
+/// Return the remote tip so callers can check it out and create the local branch at the same commit.
 pub fn setup_local_tracking_configuration(
     repo: &gix::Repository,
     local_tracking_ref: &gix::refs::FullNameRef,
     remote_tracking_ref: &gix::refs::FullNameRef,
 ) -> anyhow::Result<(gix::config::FileTransaction, gix::ObjectId)> {
-    let remote_tracking_commit_id = repo
+    use gix::config::tree::Branch;
+
+    let remote_tip = repo
         .find_reference(remote_tracking_ref)?
         .peel_to_commit()?
-        .id();
+        .id;
     let Some((upstream_branch, remote)) =
         repo.upstream_branch_and_remote_for_tracking_branch(remote_tracking_ref)?
     else {
@@ -604,16 +605,16 @@ pub fn setup_local_tracking_configuration(
     let mut config = repo.config_file_mut(repo.common_dir().join("config"))?;
     let mut section =
         config.section_mut_or_create_new("branch", Some(local_tracking_ref.shorten()))?;
-    // Each key only where the user has not set it: neither one nor other keys are a reason to skip.
-    let remote_key = gix::config::tree::Branch::REMOTE.name;
-    if section.value(remote_key).is_none() {
-        section.push(remote_key, Some(remote_name.as_bstr()))?;
+    // Preserve each user-supplied key independently, even for partially configured branches.
+    for (key, value) in [
+        (Branch::REMOTE.name, remote_name.as_bstr()),
+        (Branch::MERGE.name, upstream_branch.as_bstr()),
+    ] {
+        if section.value(key).is_none() {
+            section.push(key, Some(value))?;
+        }
     }
-    let merge_key = gix::config::tree::Branch::MERGE.name;
-    if section.value(merge_key).is_none() {
-        section.push(merge_key, Some(upstream_branch.as_bstr()))?;
-    }
-    Ok((config, remote_tracking_commit_id.into()))
+    Ok((config, remote_tip))
 }
 
 /// Return the name of the local tracking branch of `remote_tracking_ref`, which may not exist yet.
