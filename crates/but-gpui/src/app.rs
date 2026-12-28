@@ -2217,11 +2217,16 @@ impl AppView {
             .update(cx, |store, cx| store.select(Some(from), cx));
     }
 
-    /// The pull request of the selected branch, or of what a page has picked: the branch
-    /// opened on the Branches page, or the target's merge.
+    /// The pull request of the selected branch, of a stack's top branch, or of what a page has
+    /// picked: the branch opened on the Branches page, or the target's merge.
     pub(crate) fn pull_request_url(&self, cx: &App) -> Option<String> {
         let store = self.store.read(cx);
-        match store.branch_for(store.selection.as_ref()?) {
+        let selection = store.selection.as_ref()?;
+        if let Selection::Stack(project, bottom) = selection {
+            let stack = store.workspace(project)?.lane(bottom.as_ref())?;
+            return stack.branches.first()?.review.as_ref()?.url.clone();
+        }
+        match store.branch_for(selection) {
             Some(branch) => branch.review.as_ref()?.url.clone(),
             None => self.detail.read(cx).page_pull_request(),
         }

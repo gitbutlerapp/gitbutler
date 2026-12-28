@@ -528,6 +528,7 @@ impl Navigator {
             // Through its top branch, which takes the ones below it along.
             Selection::Stack(..) => vec![
                 command(&Push),
+                command(&OpenPullRequest),
                 command(&crate::pr::MergeStack),
                 command(&NewBranchOnTop).separated(),
                 command(&crate::edits::MergeBranch),

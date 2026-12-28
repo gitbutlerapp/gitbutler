@@ -167,7 +167,11 @@ commands! {
     Undo => "Undo",
     Redo => "Redo",
     Push => "Push" risky { phrase: push_phrase, listed: pushable },
-    OpenPullRequest => "Open pull request" { listed: has_pull_request },
+    OpenPullRequest => "Open pull request" {
+        aliases: &["Open top pull request"],
+        listed: has_pull_request,
+        phrase: |app, cx| on_stack(app, cx).then(|| "Open top pull request".to_owned()),
+    },
     Fetch => "Fetch",
     Pull => "Pull",
     UpdateFromTarget => "Update workspace and worktrees" { listed: target_moved },
@@ -524,6 +528,11 @@ fn changes_can_go_beside(app: &AppView, cx: &App) -> bool {
 
 fn briefs_off(app: &AppView, cx: &App) -> bool {
     !briefs_on(app, cx)
+}
+
+/// A stack's pull request is its top branch's, which a menu says.
+fn on_stack(app: &AppView, cx: &App) -> bool {
+    matches!(app.store.read(cx).selection, Some(Selection::Stack(..)))
 }
 
 fn has_pull_request(app: &AppView, cx: &App) -> bool {
