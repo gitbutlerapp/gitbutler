@@ -1,4 +1,8 @@
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::HashSet,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use anyhow::Context as _;
 use bstr::{BStr, BString};
@@ -53,6 +57,8 @@ pub struct CommitOutcome {
     pub(crate) changed_path_count: usize,
     /// What the `post-commit` hook printed when it failed.
     pub(crate) post_commit_hook_failure: Option<String>,
+    /// How long the hooks took, including preparing the index they check. Zero if none ran.
+    pub(crate) hook_time: Duration,
 }
 
 /// `--json` should only include newly created things. So if the branch already existed, its
@@ -75,6 +81,7 @@ impl CliOutputHuman for CommitOutcome {
             branch_name,
             changed_path_count: _,
             post_commit_hook_failure,
+            hook_time: _,
         } = self;
 
         match branch_name {
@@ -126,6 +133,7 @@ impl CliOutput for CommitOutcome {
             branch_name,
             changed_path_count: _,
             post_commit_hook_failure: _,
+            hook_time: _,
         } = self;
 
         let branch_name = match branch_name {
@@ -176,7 +184,7 @@ pub fn commit(
         run_hooks,
     )?;
     if run_hooks {
-        outcome.post_commit_hook_failure = post_commit_hook(ctx);
+        outcome.post_commit_hook_failure = post_commit_hook(ctx, &mut outcome.hook_time);
     }
     Ok((outcome, ws))
 }
@@ -466,8 +474,9 @@ pub fn run(
         (changes, whole_files)
     };
 
+    let mut hook_time = Duration::ZERO;
     if run_hooks {
-        pre_commit_hook(ctx, changes.clone())?;
+        pre_commit_hook(ctx, changes.clone(), &mut hook_time)?;
         // A hook that formats a file moves its hunks, so a file selected whole is committed as the
         // hook left it. A partly selected file keeps its hunks, which can't be widened safely.
         for change in &mut changes {
@@ -481,8 +490,10 @@ pub fn run(
         let repo = ctx.repo.get()?;
         if repo.head()?.is_unborn() {
             drop(repo);
-            let outcome = run_in_unborn_repo(ctx, perm, commit_op, changes, reword_op, run_hooks)?;
-            return Ok(outcome);
+            let (mut outcome, ws) =
+                run_in_unborn_repo(ctx, perm, commit_op, changes, reword_op, run_hooks)?;
+            outcome.hook_time += hook_time;
+            return Ok((outcome, ws));
         }
     }
 
@@ -529,6 +540,7 @@ pub fn run(
                 source_repo.as_change_source(),
                 reword_op,
                 hooks_ctx.as_ref(),
+                &mut hook_time,
             )
             .map_err(CliError::carry)
         },
@@ -540,6 +552,7 @@ pub fn run(
         branch_name,
         changed_path_count,
         post_commit_hook_failure: None,
+        hook_time,
     };
 
     Ok((outcome, ws))
@@ -552,6 +565,7 @@ fn commit_with_transaction(
     source: ChangeSource<'_>,
     reword_op: CommitMessageSource,
     hooks_ctx: Option<&Context>,
+    hook_time: &mut Duration,
 ) -> CliResult<but_transaction::Commit<(CommitId, Option<BranchNameTarget>)>> {
     let (
         IntermediateCommitCreateResult {
@@ -576,7 +590,7 @@ fn commit_with_transaction(
             .find_commit(new_commit.commit_id)?
             .message_raw()?
             .to_string();
-        if let Some(message) = commit_msg_hook(ctx, message)? {
+        if let Some(message) = commit_msg_hook(ctx, message, hook_time)? {
             new_commit = tx
                 .reword_commit(new_commit.commit_id, BString::from(message).as_ref())?
                 .into();
@@ -1361,10 +1375,12 @@ pub fn run_in_unborn_repo(
             new_commit = recreate_with_message(&repo, new_commit, message)?;
         }
     }
+    let mut hook_time = Duration::ZERO;
     if run_hooks
         && let Some(message) = commit_msg_hook(
             ctx,
             repo.find_commit(new_commit)?.message_raw()?.to_string(),
+            &mut hook_time,
         )?
     {
         new_commit = recreate_with_message(&repo, new_commit, message)?;
@@ -1392,6 +1408,7 @@ pub fn run_in_unborn_repo(
             branch_name: Some(BranchNameTarget::Existing(name)),
             changed_path_count,
             post_commit_hook_failure: None,
+            hook_time,
         },
         ws,
     ))
@@ -1414,8 +1431,28 @@ fn recreate_with_message(
     )
 }
 
-fn pre_commit_hook(ctx: &Context, changes: Vec<DiffSpec>) -> anyhow::Result<()> {
-    match but_api::legacy::repo::pre_commit_hook_diffspecs(ctx, changes)? {
+/// Run `hook` and add the time it took to `hook_time`, unless it returns `not_configured`.
+fn timed_hook<T: PartialEq>(
+    hook_time: &mut Duration,
+    not_configured: T,
+    hook: impl FnOnce() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let start = Instant::now();
+    let result = hook()?;
+    if result != not_configured {
+        *hook_time += start.elapsed();
+    }
+    Ok(result)
+}
+
+fn pre_commit_hook(
+    ctx: &Context,
+    changes: Vec<DiffSpec>,
+    hook_time: &mut Duration,
+) -> anyhow::Result<()> {
+    match timed_hook(hook_time, HookResult::NotConfigured, || {
+        but_api::legacy::repo::pre_commit_hook_diffspecs(ctx, changes)
+    })? {
         HookResult::Success | HookResult::NotConfigured => Ok(()),
         HookResult::Failure(ErrorData { error }) => {
             but_error::bail_precondition!("pre-commit hook failed:\n{}", error.trim_end())
@@ -1424,12 +1461,18 @@ fn pre_commit_hook(ctx: &Context, changes: Vec<DiffSpec>) -> anyhow::Result<()> 
 }
 
 /// Run the `commit-msg` hook on `message`, returning the message if the hook changed it.
-fn commit_msg_hook(ctx: &Context, mut message: String) -> anyhow::Result<Option<String>> {
+fn commit_msg_hook(
+    ctx: &Context,
+    mut message: String,
+    hook_time: &mut Duration,
+) -> anyhow::Result<Option<String>> {
     // Git ends the message file with a newline, which hooks that append trailers rely on.
     if !message.ends_with('\n') {
         message.push('\n');
     }
-    match but_api::legacy::repo::message_hook(ctx, message)? {
+    match timed_hook(hook_time, MessageHookResult::NotConfigured, || {
+        but_api::legacy::repo::message_hook(ctx, message)
+    })? {
         MessageHookResult::Success | MessageHookResult::NotConfigured => Ok(None),
         MessageHookResult::Message(MessageData { message }) => {
             Ok(Some(message.trim_end().to_owned()))
@@ -1442,8 +1485,10 @@ fn commit_msg_hook(ctx: &Context, mut message: String) -> anyhow::Result<Option<
 
 /// Run the `post-commit` hook, returning its output if it failed. The commit exists by then, so
 /// like with Git, a failure doesn't fail the command.
-fn post_commit_hook(ctx: &Context) -> Option<String> {
-    match but_api::legacy::repo::post_commit_hook(ctx) {
+fn post_commit_hook(ctx: &Context, hook_time: &mut Duration) -> Option<String> {
+    match timed_hook(hook_time, HookResult::NotConfigured, || {
+        but_api::legacy::repo::post_commit_hook(ctx)
+    }) {
         Ok(HookResult::Success | HookResult::NotConfigured) => None,
         Ok(HookResult::Failure(ErrorData { error })) => Some(error),
         Err(err) => Some(format!("{err:#}")),
