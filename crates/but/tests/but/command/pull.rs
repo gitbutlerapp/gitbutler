@@ -2807,30 +2807,11 @@ Hint: run `but help` for all commands
 }
 
 #[test]
-fn pull_drops_a_squash_merged_stack_whose_branch_was_deleted() {
-    let env = merged_and_deleted_branch_scenario();
-    commit_file(&env, "C");
-    env.invoke_git("checkout -q main");
-    env.invoke_git("reset -q --hard B^");
-    env.invoke_git("merge -q --squash A");
-    env.invoke_git("commit -q -m 'squash A'");
-    env.invoke_git("update-ref refs/remotes/origin/main main");
-    env.invoke_git("checkout -q gitbutler/workspace");
-    env.invoke_git("branch -D A");
-
-    env.but("pull").assert().success();
-
-    assert_eq!(
-        rev_parse_all(&env, "gitbutler/workspace^@"),
-        rev_parse_all(&env, "C B"),
-        "only the remaining stacks are in the workspace"
-    );
-}
-
-#[test]
 fn pull_update_worktrees_keeps_a_merged_stack_whose_branch_was_deleted_for_later() {
     let env = merged_and_deleted_branch_scenario();
     commit_file(&env, "C");
+    // The first read archives every worktree already on disk.
+    env.but("status").assert().success();
     add_worktree_with_commit(&env, "wt-feature", "B^");
     env.invoke_git("branch -D A");
     let parents_before = rev_parse_all(&env, "gitbutler/workspace^@");
@@ -2843,6 +2824,11 @@ fn pull_update_worktrees_keeps_a_merged_stack_whose_branch_was_deleted_for_later
         "no stack has the target yet, so dropping the lane would remove its files"
     );
     assert!(env.projects_root().join("A").exists());
+    assert_eq!(
+        rev_parse(&env, "wt-feature^"),
+        rev_parse(&env, "origin/main"),
+        "the worktree is updated"
+    );
 }
 
 #[test]
@@ -2901,6 +2887,131 @@ fn pull_moves_a_workspace_with_nothing_but_a_deleted_merged_branch_to_the_target
         rev_parse_all(&env, "HEAD^@"),
         rev_parse_all(&env, "origin/main"),
         "the workspace rests on the updated target"
+    );
+}
+
+#[test]
+fn pull_drops_a_merged_stack_that_only_other_refs_point_to() {
+    // Neither ref is a branch in the workspace.
+    for other_ref in ["refs/remotes/origin/A", "refs/heads/gitbutler/target"] {
+        let env = merged_and_deleted_branch_scenario();
+        commit_file(&env, "C");
+        env.invoke_git(&format!("update-ref {other_ref} A"));
+        env.invoke_git("branch -D A");
+
+        env.but("pull").assert().success();
+
+        assert_eq!(
+            rev_parse_all(&env, "gitbutler/workspace^@"),
+            rev_parse_all(&env, "C B"),
+            "{other_ref} doesn't keep the merged stack in the workspace"
+        );
+    }
+}
+
+#[test]
+fn pull_keeps_merged_files_when_a_deleted_merged_branch_is_all_that_is_left() {
+    let env = merged_and_deleted_branch_scenario();
+    env.invoke_git("branch -D A");
+    env.invoke_git("checkout -q --detach origin/main");
+    env.invoke_git("merge -q --no-ff -m 'merge B' B");
+    env.invoke_git("update-ref refs/remotes/origin/main HEAD");
+    env.invoke_git("checkout -q gitbutler/workspace");
+
+    env.but("pull").assert().success();
+
+    assert_eq!(
+        rev_parse_all(&env, "HEAD^@"),
+        rev_parse_all(&env, "origin/main"),
+        "the workspace rests on the updated target"
+    );
+    assert!(
+        env.projects_root().join("B").exists(),
+        "the file of the branch that was just merged stays"
+    );
+}
+
+#[test]
+fn pull_updates_the_files_when_only_stacked_empty_branches_are_left() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings(
+        "pull-one-of-two-stacks-integrated",
+    );
+    env.setup_metadata_at_target(&["A", "B"], "B^");
+    env.but("unapply B").assert().success();
+    env.but("branch new lower").assert().success();
+    env.but("branch new upper --above lower").assert().success();
+
+    env.but("pull").assert().success();
+
+    assert!(
+        env.projects_root().join("upstream").exists(),
+        "the files of the updated target are checked out"
+    );
+}
+
+#[test]
+fn pull_keeps_stacked_empty_branches_that_are_up_to_date() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings(
+        "pull-one-of-two-stacks-integrated",
+    );
+    env.setup_metadata_at_target(&["A", "B"], "B^");
+    env.but("unapply B").assert().success();
+    env.but("branch new old-lower").assert().success();
+    env.but("branch new old-upper --above old-lower")
+        .assert()
+        .success();
+    env.but("pull").assert().success();
+    env.but("branch new lower").assert().success();
+    env.but("branch new upper --above lower").assert().success();
+
+    env.but("pull").assert().success();
+
+    assert_eq!(
+        status_stack_count(&env),
+        1,
+        "new branches at the target aren't merged ones"
+    );
+}
+
+#[test]
+fn pull_keeps_stacked_empty_branches_next_to_another_stack() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings(
+        "pull-one-of-two-stacks-integrated",
+    );
+    env.setup_metadata_at_target(&["A", "B"], "B^");
+    env.but("branch new lower").assert().success();
+    env.but("branch new upper --above lower").assert().success();
+
+    env.but("pull").assert().success();
+
+    assert_eq!(
+        status_stack_count(&env),
+        2,
+        "B and the empty stack stay, only the merged A goes"
+    );
+}
+
+#[test]
+fn pull_update_worktrees_leaves_a_workspace_with_nothing_but_a_deleted_merged_branch() {
+    let env = merged_and_deleted_branch_scenario();
+    // The first read archives every worktree already on disk.
+    env.but("status").assert().success();
+    add_worktree_with_commit(&env, "wt-feature", "B^");
+    env.invoke_git("branch -D A");
+    env.but("unapply B").assert().success();
+    let head = rev_parse(&env, "HEAD");
+
+    env.but("pull --update worktrees").assert().success();
+
+    assert_eq!(
+        rev_parse(&env, "wt-feature^"),
+        rev_parse(&env, "origin/main"),
+        "the worktree is updated"
+    );
+    assert_eq!(
+        rev_parse(&env, "HEAD"),
+        head,
+        "the workspace waits for an update of its own"
     );
 }
 

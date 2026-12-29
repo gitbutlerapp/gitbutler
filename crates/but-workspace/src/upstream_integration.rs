@@ -183,7 +183,10 @@ pub fn integrate_upstream<'ws, 'meta, M: RefMetadata>(
 ///
 /// With `follow_checked_out_target`, the target's own local branch, checked out with no
 /// commits of its own, moves to the target too, which no update in `updates` can do as it's
-/// in no stack. Without it, the branch stays where it is, as when only linked worktrees update.
+/// in no stack. Merged lanes that the workspace no longer lists can't be named either, and leave
+/// it once an updated lane has their files. Without it, the branch and those lanes stay, as when
+/// only linked worktrees update. Either way, a workspace that rests on just the stored target
+/// moves along with it.
 #[allow(clippy::too_many_arguments)]
 pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
     workspace: &'ws mut but_graph::Workspace,
@@ -246,6 +249,9 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
     let head_is_workspace_commit = is_managed_workspace_by_message(head_commit.message_raw()?);
     let workspace_ref_name = workspace.ref_name().map(ToOwned::to_owned);
     let worktree_tips = workspace.graph.worktree_tips.clone();
+    let listed_lanes = (workspace.stacks.iter())
+        .filter_map(|stack| stack.ref_name().map(ToOwned::to_owned))
+        .collect::<HashSet<_>>();
     let direct_checkout_head_ref_name = if head_is_workspace_commit {
         None
     } else {
@@ -426,7 +432,6 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
         .then(|| editor.select_commit(head_commit_id))
         .transpose()?;
     let mut fully_integrated_workspace_parents = HashSet::new();
-    let mut unnamed_integrated_heads = HashSet::new();
     let mut direct_checkout_replacement_ref: Option<(Selector, gix::refs::FullName)> = None;
     let mut selected_stack_nodes = HashSet::new();
     for stack in &stacks {
@@ -441,16 +446,6 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
             .all(|attrs| attrs.is_integrated() || attrs.reference_integrated.is_some());
         if is_selected {
             selected_stack_nodes.extend(stack.nodes.keys().copied());
-        }
-
-        // A lane whose branch was deleted after it was merged isn't selected, as callers have no
-        // branch to name it by.
-        for head in &stack.heads {
-            let is_integrated = is_fully_integrated
-                || (stack.nodes.get(head)).is_some_and(|attrs| attrs.historically_integrated);
-            if is_integrated && !matches!(editor.lookup_step(*head)?, Step::Reference { .. }) {
-                unnamed_integrated_heads.insert(*head);
-            }
         }
 
         if is_selected && is_fully_integrated {
@@ -526,49 +521,48 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
         for selector in &fully_integrated_workspace_parents {
             editor.remove_edges(workspace_commit_selector, *selector)?;
         }
-        // The target has everything that is in an unnamed integrated lane. As a parent, such a lane
-        // would hold back the common base and conflict with changes to the same lines. Drop it once
-        // another lane brings in the target, or its files would go missing.
-        let (unnamed, others): (Vec<_>, Vec<_>) = editor
-            .direct_parents(workspace_commit_selector)?
-            .into_iter()
-            .map(|(selector, _)| selector)
-            .partition(|selector| unnamed_integrated_heads.contains(selector));
-        let to_drop: &[Selector] = if others.is_empty() {
-            // One stays, to be moved to the target below.
-            unnamed.get(1..).unwrap_or_default()
-        } else if others.iter().any(|o| selected_stack_nodes.contains(o)) {
-            &unnamed
-        } else {
-            &[]
-        };
-        for selector in to_drop {
-            editor.remove_edges(workspace_commit_selector, *selector)?;
-        }
-        let direct_parents = editor.direct_parents(workspace_commit_selector)?;
-        match direct_parents.as_slice() {
-            [(parent_selector, parent_order)]
-                if !selected_stack_nodes.contains(parent_selector)
-                    && let Some(parent) = selector_commit_id(&editor, *parent_selector)?
-                    && parent != target_ref_commit
-                    && (parent == target_sha
-                        || unnamed_integrated_heads.contains(parent_selector)) =>
-            {
-                // Only parent is the old target sha or older, and that's not the latest tip of the
-                // target ref. This is a workspace with no stacks, or an unnamed empty lane left
-                // behind after disconnecting fully integrated stacks — but never a selected
-                // stack (a selected empty branch is rebased onto the target instead, and the
-                // workspace commit must keep following it). We need to reparent it onto the
-                // latest target ref; leaving it would materialize the stale target's tree over
-                // the worktree.
-                editor.remove_edges(workspace_commit_selector, *parent_selector)?;
-                editor.add_edge(
-                    workspace_commit_selector,
-                    target_ref_selector,
-                    *parent_order,
-                )?;
+        // The workspace doesn't list a parent that the stored target has, such as a merged branch
+        // whose name is gone, so callers can't select it. Listed branches without commits can be
+        // there as well, and those stay.
+        let parents = editor.direct_parents(workspace_commit_selector)?;
+        let is_only_parent = parents.len() == 1;
+        let mut leftovers = Vec::new();
+        for (parent, order) in &parents {
+            let Some(commit) = selector_commit_id(&editor, *parent)? else {
+                continue;
+            };
+            // A workspace that is already on the target has nothing to update.
+            let is_current = is_only_parent && commit == target_ref_commit;
+            if is_current || selected_stack_nodes.contains(parent) {
+                continue;
             }
-            [] if !fully_integrated_workspace_parents.is_empty() => {
+            // Resting on just the stored target, the workspace moves along with it, listed or not,
+            // or its files would be those of the old target.
+            let rests_on_target = is_only_parent && commit == target_sha;
+            let is_listed = matches!(
+                editor.lookup_step(*parent)?,
+                Step::Reference { refname, .. } if listed_lanes.contains(&refname)
+            );
+            if rests_on_target
+                || (follow_checked_out_target
+                    && !is_listed
+                    && repo.is_ancestor(commit, target_sha)?)
+            {
+                leftovers.push((*parent, *order));
+            }
+        }
+        let has_lanes = leftovers.len() < parents.len();
+        let has_updated_lane = (parents.iter()).any(|(p, _)| selected_stack_nodes.contains(p));
+        // The files of leftovers are in the target, so something has to bring that in.
+        if has_updated_lane || !has_lanes {
+            for (parent, _) in &leftovers {
+                editor.remove_edges(workspace_commit_selector, *parent)?;
+            }
+        }
+        if !has_lanes {
+            if let Some((_, order)) = leftovers.first() {
+                editor.add_edge(workspace_commit_selector, target_ref_selector, *order)?;
+            } else if !fully_integrated_workspace_parents.is_empty() {
                 // A managed workspace must not become empty. Prefer the local target for its
                 // checkout, falling back to a uniquely named canned branch, just like a fully
                 // integrated direct checkout.
@@ -584,7 +578,6 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
                     local_target_ref.as_ref().map(|name| name.as_ref()),
                 )?;
             }
-            _ => {}
         }
     }
 

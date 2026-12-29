@@ -3247,6 +3247,28 @@ fn content_integrated_stack_does_not_reparent_while_stack_parent_remains() -> Re
 }
 
 #[test]
+fn merged_lane_without_a_branch_stays_when_no_lane_is_updated() -> Result<()> {
+    let (_tmp, repo, mut meta, _description, mut db) =
+        named_writable_scenario_with_description("fully-integrated-branch")?;
+    let merged = repo.rev_parse_single("A")?.detach();
+    let project_meta = target_project_meta("refs/heads/main", merged)?;
+    add_stack(&mut meta, 2, "B", StackState::InWorkspace);
+    git(&repo).args(["branch", "-D", "A"]).run();
+    let graph =
+        but_testsupport::graph_from_head(&repo, &meta, project_meta, &mut db, Options::limited())?;
+    let mut workspace = graph.into_workspace()?;
+
+    integrate_and_materialize(&mut workspace, &mut meta, &repo, &mut db, vec![])?;
+
+    let workdir = repo.workdir().context("BUG: scenario has a worktree")?;
+    assert!(
+        workdir.join("A.txt").exists(),
+        "B doesn't have the merged file yet, so the lane that has it stays"
+    );
+    Ok(())
+}
+
+#[test]
 fn orphan_reparent_does_not_run_when_parent_remains() -> Result<()> {
     let (_tmp, repo, mut meta, _description, mut db) =
         named_writable_scenario_with_description("fully-integrated-branch")?;
