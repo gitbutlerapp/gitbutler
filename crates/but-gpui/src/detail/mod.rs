@@ -579,6 +579,9 @@ pub struct Detail {
     /// How far the Branches list's picked filters are scrolled sideways.
     branch_tags_scroll: ScrollHandle,
     _upstream_load: Task<()>,
+    /// The project whose newest commits are being read. A reload leaves that read to land, as
+    /// agents at work cause reloads faster than a read takes.
+    upstream_loading: Option<ProjectId>,
     /// Each Branches page's branches, the same way, and the filter over them.
     branches: HashMap<ProjectId, branches::Branches>,
     branch_filter: Entity<TextInput>,
@@ -586,6 +589,8 @@ pub struct Detail {
     target_filter: Entity<TextInput>,
     branches_scroll: ListState,
     _branches_load: Task<()>,
+    /// The project whose branches are being read, the same way.
+    branches_loading: Option<ProjectId>,
     /// What's fetched of other machines' branches; see `detail/machine.rs`.
     mesh: machine::MeshFetches,
     _branch_commits_load: Task<()>,
@@ -976,11 +981,13 @@ impl Detail {
             filter_tags_scroll: ScrollHandle::new(),
             branch_tags_scroll: ScrollHandle::new(),
             _upstream_load: Task::ready(()),
+            upstream_loading: None,
             branches: HashMap::new(),
             branch_filter,
             target_filter,
             branches_scroll: panes::side_list_state(),
             _branches_load: Task::ready(()),
+            branches_loading: None,
             mesh: machine::MeshFetches::default(),
             _branch_commits_load: Task::ready(()),
             history: HashMap::new(),

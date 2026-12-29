@@ -273,6 +273,12 @@ enum Row {
 }
 
 impl Detail {
+    /// `project`'s branches and pull requests, as its last full load saw them: what a list of
+    /// them depends on.
+    pub(super) fn refs(&self, project: &ProjectId, cx: &Context<Self>) -> u64 {
+        (self.store.read(cx).workspace(project)).map_or(0, |ws| ws.refs)
+    }
+
     /// List `project`'s branches, the applied ones apart; unless `force`, only when its
     /// workspace changed.
     pub(super) fn load_branches(
@@ -284,15 +290,20 @@ impl Detail {
         let Some(path) = self.store.read(cx).path(project) else {
             return;
         };
-        // What the listing depends on: the project's branches, as its last full load saw them.
-        let seen = (self.store.read(cx).workspace(project)).map_or(0, |ws| ws.refs);
-        if !force && self.branches_for(project).is_some_and(|b| b.seen == seen) {
+        let seen = self.refs(project, cx);
+        if !force
+            && (self.branches_loading.as_ref() == Some(project)
+                || self.branches_for(project).is_some_and(|b| b.seen == seen))
+        {
             return;
         }
+        self.branches_loading = Some(project.clone());
         let project = project.clone();
         self._branches_load = cx.spawn(async move |this, cx| {
             let result = backend::run(move || branches::all_branches(&path)).await;
             this.update(cx, |this, cx| {
+                this.branches_loading = None;
+                let moved = seen != this.refs(&project, cx);
                 // When read for the project page's count, that page stays as it is.
                 let shown = this.on_tab(ProjectTab::Branches).as_ref() == Some(&project);
                 let mut all = match result {
@@ -301,12 +312,14 @@ impl Detail {
                     // later change works.
                     Err(err) => {
                         tracing::warn!(?err, "couldn't list the branches");
-                        let key = project.clone();
-                        let empty = || Branches::read(project, seen, Vec::new(), None);
-                        let branches = this.branches.entry(key).or_insert_with(empty);
+                        let empty = || Branches::read(project.clone(), seen, Vec::new(), None);
+                        let branches = (this.branches.entry(project.clone())).or_insert_with(empty);
                         branches.failed = Some(format!("{err:#}"));
                         if shown {
                             this.refresh_diff(false, cx);
+                        }
+                        if moved {
+                            this.load_branches(&project, false, cx);
                         }
                         return cx.notify();
                     }
@@ -329,6 +342,9 @@ impl Detail {
                     this.refresh_diff(false, cx);
                     // The opened branch may have moved, and the list landing doesn't notify the store.
                     this.ask_briefs(cx);
+                }
+                if moved {
+                    this.load_branches(&project, false, cx);
                 }
                 cx.notify();
             })
