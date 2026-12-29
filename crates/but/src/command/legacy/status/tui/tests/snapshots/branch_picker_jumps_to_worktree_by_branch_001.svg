@@ -17,61 +17,64 @@
     <text x="162" y="42" style="fill:#CCCCCC;">&gt;</text>
     <text x="178 186 194 202 210 218 226 234 242" y="42" style="fill:#CCCCCC;">wt-branch</text>
     <text x="666" y="42" style="fill:#555555;">│</text>
-    <text x="10 18 26" y="60" style="fill:#CCCCCC;">┊╭┄</text>
-    <text x="42 50" y="60" style="fill:#0000AA;font-weight:bold;">g0</text>
-    <text x="66" y="60" style="fill:#CCCCCC;">[</text>
-    <text x="74" y="60" style="fill:#00AA00;">A</text>
-    <text x="82" y="60" style="fill:#CCCCCC;">]</text>
+    <text x="10" y="60" style="fill:#CCCCCC;">┊</text>
+    <text x="26 34" y="60" style="fill:#CCCCCC;">╭┄</text>
+    <text x="50 58 66 74" y="60" style="fill:#0000AA;font-weight:bold;">wt:@</text>
+    <text x="90" y="60" style="fill:#CCCCCC;">[</text>
+    <text x="98 106 114 122 130 138 146" y="60" style="fill:#00AAAA;">uncommi</text>
     <text x="154" y="60" style="fill:#555555;">│</text>
     <text x="162 170 178 186 194 202 210 218 226" y="60" style="fill:#00AA00;font-weight:bold;text-decoration:underline;">wt-branch</text>
     <text x="666" y="60" style="fill:#555555;">│</text>
-    <text x="10 18" y="78" style="fill:#CCCCCC;">┊┊</text>
+    <text x="10" y="78" style="fill:#CCCCCC;">┊</text>
+    <text x="26" y="78" style="fill:#CCCCCC;">┊</text>
+    <text x="58 66" y="78" style="fill:#0000AA;font-weight:bold;">ok</text>
+    <text x="82" y="78" style="fill:#00AA00;">A</text>
+    <text x="98 106 114 122 130 138 146" y="78" style="fill:#CCCCCC;">wt-file</text>
     <text x="154" y="78" style="fill:#555555;">│</text>
     <text x="666" y="78" style="fill:#555555;">│</text>
-    <text x="10 18 26 34" y="96" style="fill:#CCCCCC;">┊┊╭┄</text>
-    <text x="50 58 66 74" y="96" style="fill:#0000AA;font-weight:bold;">wt:@</text>
-    <text x="90" y="96" style="fill:#CCCCCC;">[</text>
-    <text x="98 106 114 122 130 138 146" y="96" style="fill:#00AAAA;">uncommi</text>
+    <text x="10" y="96" style="fill:#CCCCCC;">┊</text>
+    <text x="26 34" y="96" style="fill:#CCCCCC;">├┄</text>
+    <text x="50 58" y="96" style="fill:#0000AA;font-weight:bold;">wt</text>
+    <text x="74" y="96" style="fill:#CCCCCC;">[</text>
+    <text x="82 90 98 106 114 122 130 138 146" y="96" style="fill:#00AA00;">wt-branch</text>
     <text x="154" y="96" style="fill:#555555;">│</text>
     <text x="666" y="96" style="fill:#555555;">│</text>
-    <text x="10 18 26" y="114" style="fill:#CCCCCC;">┊┊┊</text>
-    <text x="58 66" y="114" style="fill:#0000AA;font-weight:bold;">ok</text>
-    <text x="82" y="114" style="fill:#00AA00;">A</text>
-    <text x="98 106 114 122 130 138 146" y="114" style="fill:#CCCCCC;">wt-file</text>
+    <text x="10" y="114" style="fill:#CCCCCC;">┊</text>
+    <text x="26" y="114" style="fill:#CCCCCC;">●</text>
+    <text x="58" y="114" style="fill:#AA00AA;">n</text>
+    <text x="66 74" y="114" style="fill:#CCCCCC;opacity:0.75;">ll</text>
+    <text x="90 98 106" y="114" style="fill:#CCCCCC;">add</text>
+    <text x="122" y="114" style="fill:#CCCCCC;">W</text>
     <text x="154" y="114" style="fill:#555555;">│</text>
     <text x="666" y="114" style="fill:#555555;">│</text>
-    <text x="10 18 26 34" y="132" style="fill:#CCCCCC;">┊┊├┄</text>
-    <text x="50 58" y="132" style="fill:#0000AA;font-weight:bold;">wt</text>
-    <text x="74" y="132" style="fill:#CCCCCC;">[</text>
-    <text x="82 90 98 106 114 122 130 138 146" y="132" style="fill:#00AA00;">wt-branch</text>
+    <text x="10 18 26" y="132" style="fill:#CCCCCC;">┊╭╯</text>
     <text x="154" y="132" style="fill:#555555;">│</text>
     <text x="666" y="132" style="fill:#555555;">│</text>
-    <text x="10 18 26" y="150" style="fill:#CCCCCC;">┊┊●</text>
-    <text x="58" y="150" style="fill:#AA00AA;">n</text>
-    <text x="66 74" y="150" style="fill:#CCCCCC;opacity:0.75;">ll</text>
-    <text x="90 98 106" y="150" style="fill:#CCCCCC;">add</text>
-    <text x="122" y="150" style="fill:#CCCCCC;">W</text>
+    <text x="10 18 26" y="150" style="fill:#CCCCCC;">┊├┄</text>
+    <text x="42 50" y="150" style="fill:#0000AA;font-weight:bold;">g0</text>
+    <text x="66" y="150" style="fill:#CCCCCC;">[</text>
+    <text x="74" y="150" style="fill:#00AA00;">A</text>
+    <text x="82" y="150" style="fill:#CCCCCC;">]</text>
     <text x="154" y="150" style="fill:#555555;">│</text>
     <text x="666" y="150" style="fill:#555555;">│</text>
-    <text x="10 18 26" y="168" style="fill:#CCCCCC;">┊├╯</text>
+    <text x="10 18" y="168" style="fill:#CCCCCC;">┊●</text>
+    <text x="50" y="168" style="fill:#AA00AA;">t</text>
+    <text x="58 66" y="168" style="fill:#CCCCCC;opacity:0.75;">pm</text>
+    <text x="82 90 98" y="168" style="fill:#CCCCCC;">add</text>
+    <text x="114" y="168" style="fill:#CCCCCC;">A</text>
     <text x="154" y="168" style="fill:#555555;">│</text>
     <text x="666" y="168" style="fill:#555555;">│</text>
-    <text x="10 18" y="186" style="fill:#CCCCCC;">┊●</text>
-    <text x="50" y="186" style="fill:#AA00AA;">t</text>
-    <text x="58 66" y="186" style="fill:#CCCCCC;opacity:0.75;">pm</text>
-    <text x="82 90 98" y="186" style="fill:#CCCCCC;">add</text>
-    <text x="114" y="186" style="fill:#CCCCCC;">A</text>
+    <text x="10 18" y="186" style="fill:#CCCCCC;">├╯</text>
     <text x="154" y="186" style="fill:#555555;">│</text>
     <text x="666" y="186" style="fill:#555555;">│</text>
-    <text x="10 18" y="204" style="fill:#CCCCCC;">├╯</text>
+    <text x="10" y="204" style="fill:#CCCCCC;">┊</text>
     <text x="154" y="204" style="fill:#555555;">│</text>
     <text x="666" y="204" style="fill:#555555;">│</text>
-    <text x="10" y="222" style="fill:#CCCCCC;">┊</text>
+    <text x="10" y="222" style="fill:#CCCCCC;">┴</text>
+    <text x="26 34 42 50 58 66 74" y="222" style="fill:#CCCCCC;opacity:0.75;">0dc3733</text>
+    <text x="90 98 106 114 122 130 138" y="222" style="fill:#CCCCCC;">(common</text>
     <text x="154" y="222" style="fill:#555555;">│</text>
     <text x="666" y="222" style="fill:#555555;">│</text>
-    <text x="10" y="240" style="fill:#CCCCCC;">┴</text>
-    <text x="26 34 42 50 58 66 74" y="240" style="fill:#CCCCCC;opacity:0.75;">0dc3733</text>
-    <text x="90 98 106 114 122 130 138" y="240" style="fill:#CCCCCC;">(common</text>
     <text x="154" y="240" style="fill:#555555;">│</text>
     <text x="666" y="240" style="fill:#555555;">│</text>
     <text x="154" y="258" style="fill:#555555;">│</text>

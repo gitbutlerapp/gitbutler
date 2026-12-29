@@ -3996,12 +3996,11 @@ fn commit_a_file_from_a_linked_worktree() {
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature}
-┊┊┊   nl A note.txt
-┊┊├┄ wt [wt-feature] (no commits)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature}
+┊ ┊   nl A note.txt
+┊ ├┄ wt [wt-feature] (no commits)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
@@ -4080,11 +4079,10 @@ Created commit ulz on branch 'B'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
-┊┊├┄ wt [wt-feature] (no commits)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
+┊ ├┄ wt [wt-feature] (no commits)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ┊│     tpm:t A A
 ├╯
@@ -4337,15 +4335,14 @@ Created commit vzp on branch 'wt-feature'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
-┊┊├┄ wt [wt-feature]
-┊┊●   vzp note from the worktree
-┊┊│     vzp:u A note.txt
-┊┊●   nsn add W
-┊┊│     nsn:m A wt-file.txt
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
+┊ ├┄ wt [wt-feature]
+┊ ●   vzp note from the worktree
+┊ │     vzp:u A note.txt
+┊ ●   nsn add W
+┊ │     nsn:m A wt-file.txt
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ┊│     tpm:t A A
 ├╯
@@ -4389,13 +4386,12 @@ Created commit lpo on branch 'wt-feature'
 ╭┄ @ [uncommitted]
 ┊   nu A main-file.txt
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
-┊┊├┄ wt [wt-feature]
-┊┊●   lpo note from the worktree
-┊┊│     lpo:u A note.txt
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
+┊ ├┄ wt [wt-feature]
+┊ ●   lpo note from the worktree
+┊ │     lpo:u A note.txt
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ┊│     tpm:t A A
 ├╯
@@ -4454,13 +4450,12 @@ Created commit lpo on branch 'wt-feature'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
-┊┊├┄ wt [wt-feature]
-┊┊●   lpo from wt
-┊┊│     lpo:u A note.txt
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
+┊ ├┄ wt [wt-feature]
+┊ ●   lpo from wt
+┊ │     lpo:u A note.txt
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ┊│     tpm:t A A
 ├╯
@@ -4502,13 +4497,12 @@ Created commit orn on branch 'wt-feature'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature}
-┊┊┊   nl A note.txt
-┊┊├┄ wt [wt-feature]
-┊┊●   orn placeholder (no changes)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature}
+┊ ┊   nl A note.txt
+┊ ├┄ wt [wt-feature]
+┊ ●   orn placeholder (no changes)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
@@ -4653,13 +4647,12 @@ Created commit ulz on new branch 'fresh'
 ┊│     tpm:t A A
 ├╯
 ┊
-┊╭┄ h0 [B]
-┊┊
-┊┊╭┄ fr:@ [uncommitted] {wt-detached} (no changes)
-┊┊├┄ fr [fresh]
-┊┊●   ulz from wt
-┊┊│     ulz:u A note.txt
-┊├╯
+┊ ╭┄ fr:@ [uncommitted] {wt-detached} (no changes)
+┊ ├┄ fr [fresh]
+┊ ●   ulz from wt
+┊ │     ulz:u A note.txt
+┊╭╯
+┊├┄ h0 [B]
 ┊●   lrm add B
 ┊│     lrm:p A B
 ├╯
@@ -5177,18 +5170,17 @@ Created commit szp on new branch 'a-branch-1'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ wt [wt-inside]
-┊┊●   ntk add W2
-┊┊│
-┊┊├┄ lo [wt-lower]
-┊┊●   nsn add W
-┊┊│
-┊┊├┄ br [a-branch-1]
-┊┊●   szp below the lower branch
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ wt [wt-inside]
+┊ ●   ntk add W2
+┊ │
+┊ ├┄ lo [wt-lower]
+┊ ●   nsn add W
+┊ │
+┊ ├┄ br [a-branch-1]
+┊ ●   szp below the lower branch
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊

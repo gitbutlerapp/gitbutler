@@ -3614,12 +3614,11 @@ Uncommitted nsn
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A] [HEAD]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature}
-┊┊┊   nv A wt-file.txt
-┊┊├┄ wt [wt-feature] (no commits)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature}
+┊ ┊   nv A wt-file.txt
+┊ ├┄ wt [wt-feature] (no commits)
+┊╭╯
+┊├┄ g0 [A] [HEAD]
 ┊●   tpm add A
 ├╯
 ┊
@@ -3675,11 +3674,10 @@ Amended lrm
 ╭┄ @ [uncommitted]
 ┊   nu A main-file.txt
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
-┊┊├┄ wt [wt-feature] (no commits)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
+┊ ├┄ wt [wt-feature] (no commits)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ┊│     tpm:t A A
 ├╯
@@ -3724,11 +3722,10 @@ Amended lrm
 ╭┄ @ [uncommitted]
 ┊   nu A main-file.txt
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
-┊┊├┄ wt [wt-feature] (no commits)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
+┊ ├┄ wt [wt-feature] (no commits)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ┊│     tpm:t A A
 ├╯

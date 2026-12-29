@@ -38,32 +38,32 @@ fn worktree_tui() -> (TestTui<App>, String) {
 fn marking_a_worktree_commit_replaces_its_dot() {
     let (mut tui, _editor) = worktree_tui();
 
-    tui.input([KeyCode::Down; 5])
-        .assert_current_line_eq(str!["┊┊●   nll add W"]);
+    tui.input([KeyCode::Down; 4])
+        .assert_current_line_eq(str!["┊ ●   nll add W"]);
 
     // Keep both graph lanes intact and replace the commit dot, as in the main worktree.
     tui.input(' ').assert_marks_count_eq(1);
     // Marking advances the cursor to the next commit.
-    tui.input(KeyCode::Up)
-        .assert_current_line_eq(str!["┊┊✔︎   nll add W"]);
+    tui.input([KeyCode::Up; 2])
+        .assert_current_line_eq(str!["┊ ✔︎   nll add W"]);
 
     tui.input(' ')
         .assert_marks_count_eq(0)
-        .assert_current_line_eq(str!["┊┊●   nll add W"]);
+        .assert_current_line_eq(str!["┊ ●   nll add W"]);
 }
 
 #[test]
 fn marking_a_worktree_branch_replaces_its_connector() {
     let (mut tui, _editor) = worktree_tui();
 
-    tui.input([KeyCode::Down; 4])
-        .assert_current_line_eq(str!["┊┊├┄ wt [wt-branch]"]);
+    tui.input([KeyCode::Down; 3])
+        .assert_current_line_eq(str!["┊ ├┄ wt [wt-branch]"]);
 
     // Preserve the graph lanes and replace the branch connector, as in the main worktree.
     tui.input(' ').assert_marks_count_eq(1);
-    // Marking wraps to the main worktree's branch; move back to the linked branch.
-    tui.input(KeyCode::Down)
-        .assert_current_line_eq(str!["┊┊✔︎  wt [wt-branch]"]);
+    // Marking advances to the main worktree's branch; move back to the linked branch.
+    tui.input([KeyCode::Up; 2])
+        .assert_current_line_eq(str!["┊ ✔︎  wt [wt-branch]"]);
 }
 
 #[test]
@@ -128,7 +128,7 @@ fn branch_picker_jumps_to_worktree_by_branch() {
         "snapshots/branch_picker_jumps_to_worktree_by_branch_001.svg"
     ]);
     tui.input(KeyCode::Enter)
-        .assert_current_line_eq(str!["┊┊├┄ wt [wt-branch]"]);
+        .assert_current_line_eq(str!["┊ ├┄ wt [wt-branch]"]);
 }
 
 #[test]
@@ -145,7 +145,7 @@ fn branch_picker_jumps_to_detached_worktree() {
         "snapshots/branch_picker_jumps_to_detached_worktree_001.svg"
     ]);
     tui.input(KeyCode::Enter)
-        .assert_current_line_eq(str!["┊┊├┄ h0"]);
+        .assert_current_line_eq(str!["┊ ├┄ h0"]);
 }
 
 #[test]
@@ -167,15 +167,15 @@ fn branch_picker_excludes_worktrees_when_disabled() {
 fn branch_picker_excludes_worktrees_when_marking_files() {
     let (mut tui, _editor) = worktree_tui();
 
-    tui.input([KeyCode::Down; 3])
-        .assert_current_line_eq(str!["┊┊┊   ok A wt-file.txt"]);
+    tui.input([KeyCode::Down; 2])
+        .assert_current_line_eq(str!["┊ ┊   ok A wt-file.txt"]);
     tui.input(' ');
     // All branch rows are unselectable while marking files, so the picker stays closed.
     tui.input('t')
         .assert_rendered_term_svg_eq(file![
             "snapshots/branch_picker_excludes_worktrees_when_marking_files_001.svg"
         ])
-        .assert_current_line_eq(str!["┊┊┊✔︎  ok A wt-file.txt"]);
+        .assert_current_line_eq(str!["┊ ┊✔︎  ok A wt-file.txt"]);
 }
 
 /// Two worktrees on the tip of a dirty worktree.
@@ -214,7 +214,7 @@ fn branch_below_marker_stays_in_the_last_sibling_worktree() {
     tui.input(KeyCode::Enter);
     tui.input('b');
     tui.input('a').assert_current_line_eq(str![
-        "┊┊┊├┄ << branch below >> hi [wt-child-two] (no commits)"
+        "┊ ┊├┄ << branch below >> hi [wt-child-two] (no commits)"
     ]);
 }
 
@@ -226,12 +226,12 @@ fn jump_to_a_worktree_reference_despite_its_area_extending_the_id() {
     tui.reload();
     tui.input('/');
     tui.input("wt")
-        .assert_current_line_eq(str!["┊┊├┄ wt [wt-branch]"])
+        .assert_current_line_eq(str!["┊ ├┄ wt [wt-branch]"])
         .assert_rendered_term_svg_eq(file![
             "snapshots/jump_to_a_worktree_reference_despite_its_area_extending_the_id_001.svg"
         ]);
     tui.input(KeyCode::Enter)
-        .assert_current_line_eq(str!["┊┊├┄ wt [wt-branch]"]);
+        .assert_current_line_eq(str!["┊ ├┄ wt [wt-branch]"]);
 }
 
 #[test]
@@ -242,13 +242,13 @@ fn jump_to_a_worktree_uncommitted_area() {
     tui.input('/');
     tui.input("wt:");
     tui.input(KeyCode::Enter)
-        .assert_current_line_eq(str!["┊┊╭┄ wt:@ [uncommitted] {wt}"]);
+        .assert_current_line_eq(str!["┊ ╭┄ wt:@ [uncommitted] {wt}"]);
 
     // Confirming the exact branch ID must win even when the area is already selected.
     tui.input('/');
     tui.input("wt");
     tui.input(KeyCode::Enter)
-        .assert_current_line_eq(str!["┊┊├┄ wt [wt-branch]"]);
+        .assert_current_line_eq(str!["┊ ├┄ wt [wt-branch]"]);
 }
 
 /// The same path dirty in the main worktree and a linked one is two rows, and the jump lands
@@ -262,7 +262,7 @@ fn jump_to_a_file_that_is_also_dirty_in_the_main_worktree() {
     tui.input('/');
     tui.input("ok");
     tui.input(KeyCode::Enter)
-        .assert_current_line_eq(str!["┊┊┊   ok A wt-file.txt"]);
+        .assert_current_line_eq(str!["┊ ┊   ok A wt-file.txt"]);
 }
 
 /// Both of the lane's headings, its uncommitted file and its commit are all reachable with the
@@ -274,27 +274,50 @@ fn worktree_lane_is_navigable() {
     tui.reload()
         .assert_current_line_eq(str!["╭┄ @ [uncommitted] (no changes)"]);
     tui.input(KeyCode::Down)
-        .assert_current_line_eq(str!["┊╭┄ g0 [A]"]);
+        .assert_current_line_eq(str!["┊ ╭┄ wt:@ [uncommitted] {wt}"]);
     tui.input(KeyCode::Down)
-        .assert_current_line_eq(str!["┊┊╭┄ wt:@ [uncommitted] {wt}"]);
+        .assert_current_line_eq(str!["┊ ┊   ok A wt-file.txt"]);
     tui.input(KeyCode::Down)
-        .assert_current_line_eq(str!["┊┊┊   ok A wt-file.txt"]);
+        .assert_current_line_eq(str!["┊ ├┄ wt [wt-branch]"]);
     tui.input(KeyCode::Down)
-        .assert_current_line_eq(str!["┊┊├┄ wt [wt-branch]"]);
+        .assert_current_line_eq(str!["┊ ●   nll add W"]);
     tui.input(KeyCode::Down)
-        .assert_current_line_eq(str!["┊┊●   nll add W"])
+        .assert_current_line_eq(str!["┊├┄ g0 [A]"])
         .assert_rendered_term_svg_eq(file!["snapshots/worktree_lane_is_navigable_final.svg"]);
 }
 
+/// A worktree resting on a lower commit is drawn inside the stack, so it's highlighted with it.
 #[test]
 fn stack_highlighting_with_a_nested_worktree_lane() {
     let (mut tui, _editor) = worktree_tui();
 
     tui.reload();
-    tui.input(KeyCode::Down)
+    tui.input([KeyCode::Down; 5])
+        .assert_current_line_eq(str!["┊├┄ g0 [A]"]);
+    // A new commit above the one the worktree rests on.
+    tui.input('n')
+        .assert_current_line_eq(str!["┊●   oun (no commit message) (no changes)"]);
+    tui.input(KeyCode::Up)
         .assert_current_line_eq(str!["┊╭┄ g0 [A]"]);
     tui.input('s').assert_rendered_term_svg_eq(file![
         "snapshots/stack_highlighting_with_a_nested_worktree_lane_001.svg"
+    ]);
+}
+
+/// A worktree resting on the tip is drawn above the stack, and is still highlighted with it, but
+/// the stack before it isn't.
+#[test]
+fn stack_highlighting_with_a_worktree_lane_on_the_tip() {
+    let (mut tui, _editor) = worktree_tui();
+
+    // A new stack before `A`.
+    tui.input('b');
+    tui.input('n');
+    tui.input('n');
+    tui.input([KeyCode::Down; 5])
+        .assert_current_line_eq(str!["┊├┄ g0 [A]"]);
+    tui.input('s').assert_rendered_term_svg_eq(file![
+        "snapshots/stack_highlighting_with_a_worktree_lane_on_the_tip_001.svg"
     ]);
 }
 
@@ -317,21 +340,21 @@ fn remember_selection_on_worktree_rows() {
     let mut tui = test_status_tui_with_options(env, options());
 
     tui.reload();
-    tui.input([KeyCode::Down, KeyCode::Down])
-        .assert_current_line_eq(str!["┊┊╭┄ wt:@ [uncommitted] {wt}"]);
+    tui.input(KeyCode::Down)
+        .assert_current_line_eq(str!["┊ ╭┄ wt:@ [uncommitted] {wt}"]);
     tui.input('q');
 
     let mut tui = test_status_tui_with_options(tui.into_env(), options());
     tui.reload()
-        .assert_current_line_eq(str!["┊┊╭┄ wt:@ [uncommitted] {wt}"]);
+        .assert_current_line_eq(str!["┊ ╭┄ wt:@ [uncommitted] {wt}"]);
 
     tui.input([KeyCode::Down, KeyCode::Down])
-        .assert_current_line_eq(str!["┊┊├┄ wt [wt-branch]"]);
+        .assert_current_line_eq(str!["┊ ├┄ wt [wt-branch]"]);
     tui.input('q');
 
     let mut tui = test_status_tui_with_options(tui.into_env(), options());
     tui.reload()
-        .assert_current_line_eq(str!["┊┊├┄ wt [wt-branch]"]);
+        .assert_current_line_eq(str!["┊ ├┄ wt [wt-branch]"]);
 }
 
 /// A worktree's uncommitted area names that worktree's changes the way `@` names the main
@@ -342,11 +365,11 @@ fn commit_source_from_a_worktree_area() {
     let (mut tui, _editor) = worktree_tui();
 
     tui.reload();
-    tui.input([KeyCode::Down, KeyCode::Down])
-        .assert_current_line_eq(str!["┊┊╭┄ wt:@ [uncommitted] {wt}"]);
+    tui.input(KeyCode::Down)
+        .assert_current_line_eq(str!["┊ ╭┄ wt:@ [uncommitted] {wt}"]);
 
     tui.input('c')
-        .assert_current_line_eq(str!["┊┊╭┄ << source >> << noop >> wt:@ [uncommitted] {wt}"])
+        .assert_current_line_eq(str!["┊ ╭┄ << source >> << noop >> wt:@ [uncommitted] {wt}"])
         .assert_rendered_term_svg_eq(file![
             "snapshots/commit_source_from_a_worktree_area_final.svg"
         ]);
@@ -359,14 +382,14 @@ fn commit_all_changes_of_a_worktree() {
     let (mut tui, editor) = worktree_tui();
 
     tui.reload();
-    tui.input([KeyCode::Down, KeyCode::Down])
-        .assert_current_line_eq(str!["┊┊╭┄ wt:@ [uncommitted] {wt}"]);
+    tui.input(KeyCode::Down)
+        .assert_current_line_eq(str!["┊ ╭┄ wt:@ [uncommitted] {wt}"]);
 
     tui.input('c');
     // In commit mode the area's own file rows are not selectable, so one step down from the
     // area row reaches the reference row that receives the commit.
     tui.input(KeyCode::Down)
-        .assert_current_line_eq(str!["┊┊├┄ wt [wt-branch]"]);
+        .assert_current_line_eq(str!["┊ ├┄ wt [wt-branch]"]);
     with_var("GIT_EDITOR", Some(editor), || {
         tui.input(KeyCode::Enter);
     });
@@ -394,11 +417,11 @@ fn commit_all_changes_of_a_worktree_from_its_reference() {
     let (mut tui, editor) = worktree_tui();
 
     tui.reload();
-    tui.input([KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down])
-        .assert_current_line_eq(str!["┊┊├┄ wt [wt-branch]"]);
+    tui.input([KeyCode::Down, KeyCode::Down, KeyCode::Down])
+        .assert_current_line_eq(str!["┊ ├┄ wt [wt-branch]"]);
 
     tui.input('c')
-        .assert_current_line_eq(str!["┊┊├┄ wt [wt-branch]"])
+        .assert_current_line_eq(str!["┊ ├┄ wt [wt-branch]"])
         .assert_rendered_term_svg_eq(file![
             "snapshots/commit_all_changes_of_a_worktree_from_its_reference_001.svg"
         ]);
@@ -428,16 +451,16 @@ fn commit_one_worktree_file_onto_its_own_branch() {
     let (mut tui, editor) = worktree_tui();
 
     tui.reload();
-    tui.input([KeyCode::Down, KeyCode::Down, KeyCode::Down])
-        .assert_current_line_eq(str!["┊┊┊   ok A wt-file.txt"]);
+    tui.input([KeyCode::Down, KeyCode::Down])
+        .assert_current_line_eq(str!["┊ ┊   ok A wt-file.txt"]);
 
     tui.input('c')
-        .assert_current_line_eq(str!["┊┊┊   << source >> << noop >> ok A wt-file.txt"]);
+        .assert_current_line_eq(str!["┊ ┊   << source >> << noop >> ok A wt-file.txt"]);
 
     // Down onto the worktree's branch row, which offers itself as the destination via the
     // `<< commit to branch >>` extension line.
     tui.input(KeyCode::Down)
-        .assert_current_line_eq(str!["┊┊├┄ wt [wt-branch]"])
+        .assert_current_line_eq(str!["┊ ├┄ wt [wt-branch]"])
         .assert_rendered_term_svg_eq(file![
             "snapshots/commit_one_worktree_file_onto_its_own_branch_001.svg"
         ]);
@@ -461,6 +484,56 @@ fn commit_one_worktree_file_onto_its_own_branch() {
     );
 }
 
+/// A worktree on the tip of a stack is drawn above it, but the stack's own branch stays the first
+/// target when moving down from the uncommitted changes.
+#[test]
+fn uncommitted_changes_target_a_stack_before_the_worktrees_above_it() {
+    let (mut tui, _editor) = worktree_tui();
+    tui.env().file("main-file.txt", "content");
+    tui.reload();
+
+    for down in [(KeyModifiers::NONE, 'j'), (KeyModifiers::SHIFT, 'J')] {
+        tui.input('c');
+        tui.input(down).assert_current_line_eq(str!["┊├┄ g0 [A]"]);
+        tui.input([KeyCode::Esc, KeyCode::Char('g')]);
+
+        tui.input('r');
+        tui.input(down)
+            .assert_current_line_eq(str!["┊├┄ << amend >> g0 [A]"]);
+        tui.input([KeyCode::Esc, KeyCode::Char('g')]);
+
+        tui.input('b');
+        tui.input(down)
+            .assert_current_line_eq(str!["┊├┄ << branch >> g0 [A]"]);
+        tui.input([KeyCode::Esc, KeyCode::Char('g')]);
+    }
+}
+
+/// The same goes for moving down from another stack.
+#[test]
+fn commits_target_a_stack_before_the_worktrees_above_it() {
+    let (mut tui, _editor) = worktree_tui();
+
+    // A new stack before `A`, with a commit.
+    tui.input('b');
+    tui.input('n');
+    tui.input('n');
+
+    tui.input('m');
+    tui.input('j').assert_current_line_eq(str!["┊├┄ g0 [A]"]);
+    tui.input(KeyCode::Esc);
+    tui.input("gjj");
+
+    tui.input('p');
+    tui.input('j').assert_current_line_eq(str!["┊├┄ g0 [A]"]);
+    tui.input(KeyCode::Esc);
+    tui.input("gjj");
+
+    tui.input('r');
+    tui.input('j')
+        .assert_current_line_eq(str!["┊├┄ << squash >> g0 [A]"]);
+}
+
 /// The heading accepts changes from other checkouts too: a main-worktree change committed onto
 /// it leaves the main uncommitted area and lands on the branch the worktree has checked out.
 #[test]
@@ -474,8 +547,9 @@ fn commit_a_main_worktree_change_onto_a_worktree() {
     tui.input('c')
         .assert_current_line_eq(str!["╭┄ << source >> << noop >> @ [uncommitted]"]);
 
-    tui.input([KeyCode::Down, KeyCode::Down])
-        .assert_current_line_eq(str!["┊┊├┄ wt [wt-branch]"]);
+    // Up from the stack the worktree rests on, past the worktree's commit.
+    tui.input([KeyCode::Down, KeyCode::Up, KeyCode::Up])
+        .assert_current_line_eq(str!["┊ ├┄ wt [wt-branch]"]);
 
     with_var("GIT_EDITOR", Some(editor), || {
         tui.input(KeyCode::Enter);
@@ -513,13 +587,13 @@ fn marks_spanning_worktrees_are_refused() {
     tui.input(KeyCode::Down)
         .assert_current_line_eq(str!["┊   nu A main-file.txt"]);
     tui.input(' ');
-    tui.input([KeyCode::Down, KeyCode::Down, KeyCode::Down])
-        .assert_current_line_eq(str!["┊┊┊   ok A wt-file.txt"]);
+    tui.input([KeyCode::Down, KeyCode::Down])
+        .assert_current_line_eq(str!["┊ ┊   ok A wt-file.txt"]);
     tui.input(' ');
 
     tui.input('c');
     tui.input(KeyCode::Down)
-        .assert_current_line_eq(str!["┊┊├┄ wt [wt-branch]"]);
+        .assert_current_line_eq(str!["┊ ├┄ wt [wt-branch]"]);
 
     // The refusal shows as an error and nothing was committed.
     tui.input(KeyCode::Enter)
@@ -550,8 +624,8 @@ fn copies_worktree_path_and_name_from_its_reference() {
         .join(".git/gitbutler/test-worktrees/wt");
 
     tui.reload();
-    tui.input([KeyCode::Down; 4])
-        .assert_current_line_eq(str!["┊┊├┄ wt [wt-branch]"]);
+    tui.input([KeyCode::Down; 3])
+        .assert_current_line_eq(str!["┊ ├┄ wt [wt-branch]"]);
 
     tui.input(COPY_MORE);
     tui.input([KeyCode::Down; 4]);
@@ -573,8 +647,8 @@ fn copies_worktree_path_and_name_from_its_empty_uncommitted_area() {
     std::fs::remove_file(path.join("wt-file.txt")).unwrap();
 
     tui.reload();
-    tui.input([KeyCode::Down; 2])
-        .assert_current_line_eq(str!["┊┊╭┄ wt:@ [uncommitted] {wt} (no changes)"]);
+    tui.input(KeyCode::Down)
+        .assert_current_line_eq(str!["┊ ╭┄ wt:@ [uncommitted] {wt} (no changes)"]);
 
     tui.input(COPY_MORE);
     tui.input(KeyCode::Enter)
@@ -595,8 +669,8 @@ fn copies_short_id_and_worktree_values_from_a_detached_worktree_segment() {
     but_testsupport::invoke_bash_at_dir("git checkout -q --detach", &path);
 
     tui.reload();
-    tui.input([KeyCode::Down; 4])
-        .assert_current_line_eq(str!["┊┊├┄ h0"]);
+    tui.input([KeyCode::Down; 3])
+        .assert_current_line_eq(str!["┊ ├┄ h0"]);
 
     tui.input(COPY_MORE);
     tui.input(KeyCode::Enter).assert_copied_text_eq("h0");
@@ -624,13 +698,13 @@ fn commit_to_a_detached_worktree_reference_is_refused() {
 
     // Detached, the lane's top is an anonymous segment with a generated ID.
     tui.reload();
-    tui.input([KeyCode::Down, KeyCode::Down])
-        .assert_current_line_eq(str!["┊┊╭┄ h0:@ [uncommitted] {wt}"]);
+    tui.input(KeyCode::Down)
+        .assert_current_line_eq(str!["┊ ╭┄ h0:@ [uncommitted] {wt}"]);
 
     tui.input('c')
-        .assert_current_line_eq(str!["┊┊╭┄ << source >> << noop >> h0:@ [uncommitted] {wt}"]);
+        .assert_current_line_eq(str!["┊ ╭┄ << source >> << noop >> h0:@ [uncommitted] {wt}"]);
     tui.input(KeyCode::Down)
-        .assert_current_line_eq(str!["┊┊├┄ h0"]);
+        .assert_current_line_eq(str!["┊ ├┄ h0"]);
 
     tui.input(KeyCode::Enter).assert_rendered_term_svg_eq(file![
         "snapshots/commit_to_a_detached_worktree_reference_is_refused.svg"
@@ -656,14 +730,14 @@ fn empty_commit_on_a_worktree_reference() {
     let (mut tui, _editor) = worktree_tui();
 
     tui.reload();
-    tui.input([KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down])
-        .assert_current_line_eq(str!["┊┊├┄ wt [wt-branch]"]);
+    tui.input([KeyCode::Down, KeyCode::Down, KeyCode::Down])
+        .assert_current_line_eq(str!["┊ ├┄ wt [wt-branch]"]);
 
     tui.input('n')
         .assert_rendered_term_svg_eq(file![
             "snapshots/empty_commit_on_a_worktree_reference_final.svg"
         ])
-        .assert_current_line_eq(str!["┊┊●   uxy (no commit message) (no changes)"]);
+        .assert_current_line_eq(str!["┊ ●   uxy (no commit message) (no changes)"]);
 }
 
 /// A worktree's reference row is a move target: confirming on it moves the commit to the tip
@@ -673,8 +747,8 @@ fn move_commit_below_a_worktree_reference() {
     let (mut tui, _editor) = worktree_tui();
 
     tui.reload();
-    tui.input(KeyCode::Down)
-        .assert_current_line_eq(str!["┊╭┄ g0 [A]"]);
+    tui.input([KeyCode::Down; 5])
+        .assert_current_line_eq(str!["┊├┄ g0 [A]"]);
     // An empty commit moves without conflicts, so the move itself is all this test sees.
     tui.input('n')
         .assert_current_line_eq(str!["┊●   oun (no commit message) (no changes)"]);
@@ -714,8 +788,8 @@ fn cherry_picking_commits_into_worktrees() {
     tui.input('n');
 
     tui.input('p');
-    tui.input('j');
-    tui.input('j').assert_rendered_term_svg_eq(file![
+    // Up from the stack the worktree rests on, past the worktree's commit.
+    tui.input("jkk").assert_rendered_term_svg_eq(file![
         "snapshots/cherry_picking_commits_into_worktrees_001.svg"
     ]);
 
@@ -731,32 +805,21 @@ fn uncommit_a_worktree_commit_into_its_own_area() {
     let (mut tui, _editor) = worktree_tui();
 
     tui.reload();
-    tui.input([
-        KeyCode::Down,
-        KeyCode::Down,
-        KeyCode::Down,
-        KeyCode::Down,
-        KeyCode::Down,
-    ])
-    .assert_current_line_eq(str!["┊┊●   nll add W"]);
+    tui.input([KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down])
+        .assert_current_line_eq(str!["┊ ●   nll add W"]);
     tui.input('r');
     // Past the worktree's reference row and files to its own area.
     tui.input('k')
-        .assert_current_line_eq(str!["┊┊╭┄ << uncommit >> wt:@ [uncommitted] {wt}"])
+        .assert_current_line_eq(str!["┊ ╭┄ << uncommit >> wt:@ [uncommitted] {wt}"])
         .assert_rendered_term_svg_eq(file![
             "snapshots/uncommit_a_worktree_commit_into_its_own_area_001.svg"
         ]);
-    // The main area is not a target for a worktree's commit, so the branch above is as far as
-    // the cursor goes.
+    // The main area is not a target for a worktree's commit, so this is as far as the cursor
+    // goes.
     tui.input('k')
-        .assert_current_line_eq(str!["┊╭┄ << squash >> g0 [A]"]);
-    tui.input('k')
-        .assert_current_line_eq(str!["┊╭┄ << squash >> g0 [A]"]);
-
-    tui.input('j')
-        .assert_current_line_eq(str!["┊┊╭┄ << uncommit >> wt:@ [uncommitted] {wt}"]);
+        .assert_current_line_eq(str!["┊ ╭┄ << uncommit >> wt:@ [uncommitted] {wt}"]);
     tui.input(KeyCode::Enter)
-        .assert_current_line_eq(str!["┊┊╭┄ wt:@ [uncommitted] {wt}"])
+        .assert_current_line_eq(str!["┊ ╭┄ wt:@ [uncommitted] {wt}"])
         .assert_rendered_term_svg_eq(file![
             "snapshots/uncommit_a_worktree_commit_into_its_own_area_002.svg"
         ]);
@@ -775,7 +838,6 @@ fn uncommit_a_worktree_commit_into_its_own_area() {
 fn discard_worktree() {
     let (mut tui, _editor) = worktree_tui();
 
-    tui.input('j');
     tui.input('j');
     tui.input('j');
     tui.input('j')
@@ -800,8 +862,8 @@ fn a_branch_below_the_worktree_top_gets_the_branch_confirm_not_worktree_removal(
     unarchive_worktrees(&env);
     let mut tui = test_status_tui(env);
 
-    tui.input("jjjjjj")
-        .assert_current_line_eq(str!["┊┊├┄ el [wt-below]"]);
+    tui.input("jjjjj")
+        .assert_current_line_eq(str!["┊ ├┄ el [wt-below]"]);
     tui.input('x').assert_rendered_term_svg_eq(file![
         "snapshots/a_branch_below_the_worktree_top_gets_the_branch_confirm_not_worktree_removal_001.svg"
     ]);
@@ -814,8 +876,8 @@ fn a_branch_below_the_worktree_top_gets_the_branch_confirm_not_worktree_removal(
 fn cannot_enter_worktree_mode_from_commit_file_list() {
     let (mut tui, _editor) = worktree_tui();
 
-    tui.input("jjjjj")
-        .assert_current_line_eq(str!["┊┊●   nll add W"]);
+    tui.input("jjjj")
+        .assert_current_line_eq(str!["┊ ●   nll add W"]);
     tui.input('f')
         .assert_backstack_eq([BackstackEntry::ShowFileList]);
     tui.input('w')
@@ -826,9 +888,9 @@ fn cannot_enter_worktree_mode_from_commit_file_list() {
 
     // Closing the file list allows entering worktree mode again.
     tui.input(KeyCode::Esc)
-        .assert_current_line_eq(str!["┊┊●   nll add W"]);
+        .assert_current_line_eq(str!["┊ ●   nll add W"]);
     tui.input('w')
-        .assert_current_line_eq(str!["┊┊●   << worktree >> nll add W"])
+        .assert_current_line_eq(str!["┊ ●   << worktree >> nll add W"])
         .assert_rendered_term_svg_eq(file![
             "snapshots/cannot_enter_worktree_mode_from_commit_file_list_002.svg"
         ]);
@@ -838,9 +900,9 @@ fn cannot_enter_worktree_mode_from_commit_file_list() {
 fn archive_worktree() {
     let (mut tui, _editor) = worktree_tui();
 
-    tui.input("jjjj");
+    tui.input("jjj");
     tui.input('w')
-        .assert_current_line_eq(str!["┊┊├┄ << worktree >> wt [wt-branch]"])
+        .assert_current_line_eq(str!["┊ ├┄ << worktree >> wt [wt-branch]"])
         .assert_rendered_term_svg_eq(file!["snapshots/archive_worktree_001.svg"]);
     tui.input('a')
         .assert_rendered_term_svg_eq(file!["snapshots/archive_worktree_002.svg"]);
@@ -854,7 +916,7 @@ fn archive_worktree() {
 fn unarchive_worktree() {
     let (mut tui, _editor) = worktree_tui();
 
-    tui.input("jjjj");
+    tui.input("jjj");
     tui.input('w');
     tui.input('a');
     tui.input('y')
@@ -864,7 +926,7 @@ fn unarchive_worktree() {
     tui.input('u')
         .assert_rendered_term_svg_eq(file!["snapshots/unarchive_worktree_002.svg"]);
     tui.input(KeyCode::Enter)
-        .assert_current_line_eq(str!["┊┊├┄ wt [wt-branch]"])
+        .assert_current_line_eq(str!["┊ ├┄ wt [wt-branch]"])
         .assert_rendered_term_svg_eq(file!["snapshots/unarchive_worktree_003.svg"]);
     tui.reload()
         .assert_rendered_term_svg_eq(file!["snapshots/unarchive_worktree_004.svg"]);
@@ -980,7 +1042,6 @@ fn squashing_changes_from_worktree_into_worktree() {
     let (mut tui, _editor) = worktree_tui();
 
     tui.input('j');
-    tui.input('j');
     tui.input('r').assert_rendered_term_svg_eq(file![
         "snapshots/squashing_changes_from_worktree_into_worktree_001.svg"
     ]);
@@ -1003,11 +1064,9 @@ fn squashing_changes_from_worktree_into_commit_in_workspace() {
 
     // squash all uncommitted changes from the worktree into the commit
     tui.input('j');
-    tui.input('j');
     tui.input('r').assert_rendered_term_svg_eq(file![
         "snapshots/squashing_changes_from_worktree_into_commit_in_workspace_001.svg"
     ]);
-    tui.input('k');
     tui.input('k').assert_rendered_term_svg_eq(file![
         "snapshots/squashing_changes_from_worktree_into_commit_in_workspace_002.svg"
     ]);
@@ -1026,7 +1085,6 @@ fn reverse_squash_from_worktree() {
     tui.input('j');
     tui.input('j');
     tui.input('j');
-    tui.input('j');
     tui.input('j')
         .assert_rendered_term_svg_eq(file!["snapshots/reverse_squash_from_worktree_001.svg"]);
     tui.input(Shift('r'))
@@ -1039,7 +1097,6 @@ fn reverse_squash_from_worktree() {
 fn commit_from_commit_in_worktree() {
     let (mut tui, _editor) = worktree_tui();
 
-    tui.input('j');
     tui.input('j');
     tui.input('j');
     tui.input('j');
@@ -1066,7 +1123,6 @@ fn remove_worktree_from_empty_anonymous_segment_line() {
 
     tui.reload();
 
-    tui.input('j');
     tui.input('j');
     tui.input('j').assert_rendered_term_svg_eq(file![
         "snapshots/remove_worktree_from_empty_anonymous_segment_line_001.svg"
