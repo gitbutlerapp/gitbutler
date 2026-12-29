@@ -136,8 +136,8 @@ fn lane_tip<M: RefMetadata>(
     Ok(None)
 }
 
-/// Take `lane` out of the workspace commit `HEAD` is on if it has no [lane_tip], unless it's
-/// the only lane.
+/// Take `lane` out of the workspace commit `HEAD` is on if it has no [lane_tip], or if that's a
+/// commit the target already has, unless it's the only lane.
 pub(crate) fn remove_lane_without_tip<M: RefMetadata>(
     editor: &mut Editor<'_, '_, M>,
     lane: Selector,
@@ -148,7 +148,14 @@ pub(crate) fn remove_lane_without_tip<M: RefMetadata>(
     else {
         return Ok(());
     };
-    if editor.direct_parents(workspace_commit)?.len() > 1 && lane_tip(editor, lane)?.is_none() {
+    let is_in_target = match (lane_tip(editor, lane)?, editor.target_selector()) {
+        (None, _) => true,
+        (Some(tip), Some(target)) if matches!(editor.lookup_step(tip)?, Step::Pick(_)) => {
+            editor.reachable_from(target)?.any(|step| step == tip)
+        }
+        _ => false,
+    };
+    if editor.direct_parents(workspace_commit)?.len() > 1 && is_in_target {
         editor.remove_edges(workspace_commit, lane)?;
     }
     Ok(())

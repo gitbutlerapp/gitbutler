@@ -1048,6 +1048,58 @@ fn squash_merged_multi_commit_branch_is_pruned() -> Result<()> {
 }
 
 #[test]
+fn squash_merged_multi_commit_lane_is_pruned_without_a_local_branch_on_top() -> Result<()> {
+    for setup in [
+        // An update of the branch `HEAD` is on starts from its commit.
+        &["checkout A"][..],
+        // Merging a PR with `gh pr merge --squash --delete-branch` deletes the local branch too.
+        &["branch -D A"],
+        &["update-ref refs/remotes/origin/A A", "branch -D A"],
+    ] {
+        let (_tmp, repo, mut meta, _description, mut db) =
+            named_writable_scenario_with_description("squash-merged-branch")?;
+        let bottom = repo.rev_parse_single("A~1")?.detach();
+        for args in setup {
+            git(&repo).args(args.split(' ')).run();
+        }
+
+        let project_meta =
+            target_project_meta("refs/heads/main", repo.rev_parse_single("main")?.detach())?;
+        let graph = but_testsupport::graph_from_head(
+            &repo,
+            &meta,
+            project_meta,
+            &mut db,
+            Options::limited(),
+        )?;
+        let mut workspace = graph.into_workspace()?;
+        integrate_and_materialize(
+            &mut workspace,
+            &mut meta,
+            &repo,
+            &mut db,
+            vec![BottomUpdate {
+                kind: BottomUpdateKind::Rebase,
+                selector: RelativeTo::Commit(bottom),
+            }],
+        )?;
+
+        // Its commits are upstream, so they go away instead of staying as empty ones.
+        assert_eq!(
+            repo.head_name()?.map(|name| name.to_string()).as_deref(),
+            Some("refs/heads/main"),
+            "{setup:?}"
+        );
+        assert_eq!(
+            repo.head_id()?,
+            repo.rev_parse_single("origin/main")?,
+            "{setup:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn squash_merged_branch_below_stacked_work_is_pruned() -> Result<()> {
     let (_tmp, repo, mut meta, _description, mut db) =
         named_writable_scenario_with_description("squash-merged-branch-below-stacked-work")?;
