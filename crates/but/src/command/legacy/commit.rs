@@ -498,6 +498,7 @@ pub fn run(
     }
 
     let rejection_target = commit_op.rejection_target();
+    let retry = changes.clone();
     if commit_op.switch() {
         refuse_switch_with_detached_head(&*ctx.repo.get()?)?;
     }
@@ -526,7 +527,17 @@ pub fn run(
             .map_err(CliError::carry)
         },
     )
-    .map_err(|err| rejection::explain_after_rollback(ctx, perm, "commit", rejection_target, err))?;
+    .map_err(|err| {
+        rejection::explain_after_rollback(
+            ctx,
+            perm,
+            "commit",
+            rejection_target,
+            retry,
+            &source_repo,
+            err,
+        )
+    })?;
 
     let outcome = CommitOutcome {
         new_commit,
@@ -1023,14 +1034,13 @@ impl CommitOperation {
     /// rollback.
     fn rejection_target(&self) -> rejection::Target {
         match self {
-            CommitOperation::CommitToNewBranch(op) => rejection::Target::NewBranch(
-                op.branch_name
-                    .as_ref()
-                    .map(|name| name.shorten().to_string()),
-            ),
+            CommitOperation::CommitToNewBranch(op) => rejection::Target::NewBranch {
+                name: (op.branch_name.as_ref()).map(|name| name.shorten().to_string()),
+                placed: false,
+            },
             CommitOperation::CommitAt(op) => match &op.target {
-                CommitRelativeToTarget::Commit { commit, .. } => {
-                    rejection::Target::Commit(commit.clone())
+                CommitRelativeToTarget::Commit { commit, side } => {
+                    rejection::Target::Commit(commit.clone(), (*side).into())
                 }
                 CommitRelativeToTarget::BranchTip { name, switch: _ } => {
                     rejection::Target::Branch(name.clone())
@@ -1040,14 +1050,16 @@ impl CommitOperation {
                     new_branch_name,
                     side: _,
                     switch: _,
-                } => rejection::Target::NewBranch(
-                    new_branch_name
-                        .as_ref()
-                        .map(|name| name.shorten().to_string()),
-                ),
+                } => rejection::Target::NewBranch {
+                    name: (new_branch_name.as_ref()).map(|name| name.shorten().to_string()),
+                    placed: true,
+                },
                 CommitRelativeToTarget::DetachedWorktree {
                     new_branch_name, ..
-                } => rejection::Target::NewBranch(Some(new_branch_name.shorten().to_string())),
+                } => rejection::Target::NewBranch {
+                    name: Some(new_branch_name.shorten().to_string()),
+                    placed: true,
+                },
             },
         }
     }

@@ -149,3 +149,39 @@ fn amending_from_a_linked_worktree_can_be_undone() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn a_dry_run_from_a_linked_worktree_does_not_sign() -> anyhow::Result<()> {
+    let (mut ctx, tmp, _linked) = ctx_with_linked_change(|_| {})?;
+    for (key, value) in [("commit.gpgSign", "true"), ("gpg.program", "missing")] {
+        git_at_dir(tmp.path()).args(["config", key, value]).run();
+    }
+    let tip = feature_tip(&ctx)?;
+
+    but_api::commit::amend::commit_amend(
+        &mut ctx,
+        tip,
+        wt_txt(),
+        ChangesSource::Worktree("wt".into()),
+        DryRun::Yes,
+    )?;
+    let mut guard = ctx.exclusive_worktree_access();
+    but_api::commit::create::commit_create(
+        &mut ctx,
+        RelativeTo::Reference("refs/heads/feature".try_into()?),
+        InsertSide::Below,
+        wt_txt(),
+        ChangesSource::Worktree("wt".into()),
+        "worktree commit".into(),
+        DryRun::Yes,
+        guard.write_permission(),
+    )?;
+
+    let repo = but_testsupport::open_repo(tmp.path())?;
+    assert_eq!(
+        repo.config_snapshot().string("gitbutler.signCommits"),
+        None,
+        "signing stays as configured, though it would have failed"
+    );
+    Ok(())
+}

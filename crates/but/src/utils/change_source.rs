@@ -383,6 +383,11 @@ impl ChangeSourceRepo {
         }
     }
 
+    /// Whether this is the main worktree of the project.
+    pub fn is_head(&self) -> bool {
+        self.0.is_none()
+    }
+
     /// This checkout as the change source of an editor-backed operation.
     pub fn as_change_source(&self) -> ChangeSource<'_> {
         match &self.0 {

@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use anyhow::Context as _;
 use bstr::BStr;
 use but_core::{
-    ChangeId, DiffSpec, DryRun, commit::CommitIdentifiers, sync::RepoExclusive,
-    tree::create_tree::RejectionReason,
+    ChangeId, DiffSpec, DryRun, ObjectStorageExt as _, commit::CommitIdentifiers,
+    sync::RepoExclusive, tree::create_tree::RejectionReason,
 };
 use but_ctx::Context;
 use but_meta::BranchOrderMetadata;
@@ -246,6 +246,10 @@ where
     let outcome = {
         let context_lines = ctx.settings.context_lines;
         let (repo, mut ws, mut db) = ctx.workspace_mut_and_db_mut_with_perm(perm)?;
+        let mut repo = repo.clone();
+        if dry_run == DryRun::Yes {
+            disable_signing(&mut repo)?;
+        }
 
         if !extra_mutable_refs.is_empty() || !extra_immutable_refs.is_empty() {
             ws.graph.options.extra_refs = (extra_mutable_refs.iter())
@@ -271,6 +275,7 @@ where
             rebase: Some(rebase),
             commit_mappings: CommitMappings::default(),
             context_lines,
+            dry_run,
         };
 
         let callback_outcome = f(Transaction { inner: &mut inner })?;
@@ -321,6 +326,7 @@ struct Inner<'rebase> {
     // need to map commits after each operation.
     commit_mappings: CommitMappings,
     context_lines: u32,
+    dry_run: DryRun,
 }
 
 impl<'rebase> Transaction<'_, 'rebase> {
@@ -666,6 +672,9 @@ impl<'rebase> Transaction<'_, 'rebase> {
         conflicts: but_workspace::commit::Conflicts,
     ) -> anyhow::Result<IntermediateCommitCreateResult> {
         let context_lines = self.inner.context_lines;
+        let worktree = self.worktree_to_commit_from(&source)?;
+        let source = (worktree.as_ref())
+            .map_or(source, |(repo, name)| ChangeSource::Worktree { repo, name });
         self.rebase(|editor, commit_mappings| {
             let relative_to = current_relative_to(commit_mappings, relative_to)?;
 
@@ -828,6 +837,9 @@ impl<'rebase> Transaction<'_, 'rebase> {
         conflicts: but_workspace::commit::Conflicts,
     ) -> anyhow::Result<IntermediateCommitCreateResult> {
         let context_lines = self.context_lines();
+        let worktree = self.worktree_to_commit_from(&source)?;
+        let source = (worktree.as_ref())
+            .map_or(source, |(repo, name)| ChangeSource::Worktree { repo, name });
         self.rebase(|editor, commit_mappings| {
             let but_workspace::commit::CommitAmendOutcome {
                 rebase,
@@ -942,6 +954,25 @@ impl<'rebase> Transaction<'_, 'rebase> {
         self.inner.context_lines
     }
 
+    /// The linked worktree `source` names, if any, and its name. A commit from it is written through
+    /// its own repository, which sees only what's on disk and signs, unless told not to.
+    fn worktree_to_commit_from<'a>(
+        &self,
+        source: &ChangeSource<'a>,
+    ) -> anyhow::Result<Option<(gix::Repository, &'a BStr)>> {
+        let ChangeSource::Worktree { repo, name } = *source else {
+            return Ok(None);
+        };
+        if let Some(rewritten) = self.repo().objects.reset_object_memory() {
+            rewritten.persist(repo)?;
+        }
+        let mut repo = repo.clone();
+        if self.inner.dry_run == DryRun::Yes {
+            disable_signing(&mut repo)?;
+        }
+        Ok(Some((repo, name)))
+    }
+
     fn rebase<F, T>(&mut self, f: F) -> anyhow::Result<T>
     where
         F: FnOnce(
@@ -982,6 +1013,14 @@ pub trait TransactionOutcome: sealed::Sealed {
     /// `workspace` is `Some` exactly when [`Self::should_rollback`] returned `false`; a
     /// rolled-back transaction is never materialized and so has no workspace to report.
     fn into_outcome(self, workspace: Option<WorkspaceState>) -> Self::Outcome;
+}
+
+/// Keep a dry run from signing with `repo`: that can ask the user for a passphrase, and turns itself
+/// off for the project when it fails.
+fn disable_signing(repo: &mut gix::Repository) -> anyhow::Result<()> {
+    repo.config_snapshot_mut()
+        .set_raw_value("gitbutler.signCommits", "false")?;
+    Ok(())
 }
 
 fn current_relative_to(

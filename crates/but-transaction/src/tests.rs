@@ -542,6 +542,39 @@ fn checkout_dry_run_only_previews_the_new_head() {
 }
 
 #[test]
+fn dry_run_does_not_sign() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["branch"]);
+    env.invoke_git("config commit.gpgSign true");
+    env.invoke_git("config gpg.program does-not-exist");
+
+    let repo = but_testsupport::open_repo(env.projects_root()).unwrap();
+    let mut ctx = Context::from_repo_for_testing(repo)
+        .map(Context::with_memory_app_cache)
+        .unwrap();
+    let branch = FullName::try_from("refs/heads/branch").unwrap();
+
+    let _preview: WorkspaceState = with_transaction(
+        &mut ctx,
+        SnapshotDetails::new(OperationKind::CreateCommit),
+        DryRun::Yes,
+        |mut tx| {
+            tx.insert_blank_commit(RelativeTo::Reference(branch.clone()), InsertSide::Below)?;
+            Ok(())
+        },
+    )
+    .expect("a dry run doesn't start the signing program");
+
+    assert_eq!(
+        env.open_repo()
+            .config_snapshot()
+            .string("gitbutler.signCommits"),
+        None,
+        "signing stays as configured, though it would have failed"
+    );
+}
+
+#[test]
 fn create_reference_records_branch_stack_order_in_single_branch_mode() {
     let env = Sandbox::open_scenario_with_target_and_default_settings("one-stack");
     env.invoke_git("checkout main");

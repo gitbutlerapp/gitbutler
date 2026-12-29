@@ -96,7 +96,7 @@ Error: Cannot amend: 1 change could not be applied:
   first
     line 1 depends on foo (xsz)
 
-Hint: to apply these changes, stack bar on top of foo and try again — commits already on the branch move with it:
+Hint: to apply these changes, stack bar on top of foo and try again with kyn — commits already on the branch move with it:
   but move bar --above foo
 
 "#]]);
