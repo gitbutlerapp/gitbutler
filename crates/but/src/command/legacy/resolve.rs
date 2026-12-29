@@ -259,32 +259,45 @@ fn parse_commit_id(ctx: &mut Context, commit_id_str: &str) -> Result<(gix::Objec
     }
 }
 
+/// Whether `commit_id` is marked as conflicted, even if its trees merge cleanly now.
+fn is_marked_conflicted(ctx: &Context, commit_id: gix::ObjectId) -> Result<bool> {
+    let repo = ctx.repo.get()?;
+    let commit = repo
+        .find_commit(commit_id)
+        .context("Failed to find commit")?;
+    Ok(but_core::Commit::try_from(commit)?.is_conflicted())
+}
+
 fn enter_resolution(
     ctx: &mut Context,
     out: &mut OutputChannel,
     commit_id_str: &str,
 ) -> CliResult<()> {
-    if crate::utils::in_single_branch_mode(ctx)? {
-        return unsupported_in_single_branch_mode_error(out, commit_id_str);
-    }
-
     let t = theme::get();
     use gix::{prelude::ObjectIdExt as _, revision::walk::Sorting};
 
+    ensure_not_in_resolution_mode(ctx)?;
     let (commit_gix_oid, commit_ref) = parse_commit_id(ctx, commit_id_str)?;
 
-    let repo = ctx.repo.get()?;
-    let commit = but_core::Commit::try_from(
-        repo.find_commit(commit_gix_oid)
-            .context("Failed to find commit")?,
-    )?;
-
-    if !commit.is_conflicted() {
+    if !is_marked_conflicted(ctx, commit_gix_oid)? {
         return Err(anyhow::anyhow!(
             "Commit {commit_ref} is not in a conflicted state. Only conflicted commits can be resolved."
         ).into());
     }
 
+    // Conflicts that can't be listed can still be resolved in the worktree.
+    if but_api::resolve::commit_conflicts(ctx, commit_gix_oid)
+        .is_ok_and(|conflicts| conflicts.files.is_empty() && conflicts.manual.is_empty())
+    {
+        ensure_commits_can_be_rewritten(ctx)?;
+        return resolve_hunks(ctx, out, commit_gix_oid, Vec::new());
+    }
+
+    if crate::utils::in_single_branch_mode(ctx)? {
+        return unsupported_in_single_branch_mode_error(out, commit_id_str);
+    }
+
+    let repo = ctx.repo.get()?;
     let stacks = crate::legacy::workspace::applied_stacks(ctx)?;
     let mut found_stack_id = None;
     'outer: for stack in &stacks {
@@ -318,7 +331,6 @@ fn enter_resolution(
         .into());
     };
 
-    drop(commit);
     drop(repo);
 
     enter_edit_mode(ctx, commit_gix_oid, stack_id).context("Failed to enter edit mode")?;
@@ -883,7 +895,7 @@ fn list_conflicts(ctx: &mut Context, commit: Option<&str>) -> Result<ListConflic
 
     let conflicts = but_api::resolve::commit_conflicts(ctx, target.commit_oid)?;
     let short_id = shorten_object_id(&*ctx.repo.get()?, target.commit_oid);
-    if conflicts.files.is_empty() && conflicts.manual.is_empty() {
+    if !is_marked_conflicted(ctx, target.commit_oid)? {
         return Ok(ListConflictsOutcome::NotConflicted {
             commit_id: target.commit_oid,
             short_id,
@@ -959,6 +971,24 @@ impl CliOutputHuman for ListConflictsOutcome {
                 commit_flag,
             } => (target, conflicts, short_id, commit_flag),
         };
+        if conflicts.files.is_empty() && conflicts.manual.is_empty() {
+            writeln!(
+                human_out,
+                "{} {} {}",
+                t.important.paint("Commit"),
+                t.commit_id.paint(&short_id),
+                t.success.paint("merges cleanly now.")
+            )?;
+            writeln!(
+                human_out,
+                "{}",
+                t.hint.paint(format!(
+                    "Run `but resolve {short_id}` to make it a normal commit with the changes of both sides.\n\
+                     {CHECK_LINES_HINT}"
+                ))
+            )?;
+            return Ok(());
+        }
         writeln!(
             human_out,
             "{} {}{}",
@@ -1056,7 +1086,8 @@ pub(crate) enum ListConflictsJson {
         /// Always empty.
         manual: Vec<but_api::resolve::ManualConflict>,
     },
-    /// The conflicts of a conflicted commit.
+    /// The conflicts of a conflicted commit. `files` and `manual` are both empty if it merges
+    /// cleanly now, and `but resolve <commit>` makes it a normal commit.
     Conflicts {
         /// The full hash of the conflicted commit.
         commit_id: String,
@@ -1111,6 +1142,35 @@ struct ResolutionFlags {
     file: Option<std::path::PathBuf>,
 }
 
+fn ensure_not_in_resolution_mode(ctx: &mut Context) -> CliResult<()> {
+    let mode = operating_mode(ctx)?.operating_mode;
+    if matches!(mode, OperatingMode::Edit(_)) {
+        return Err(bad_input(
+            "You are in conflict resolution mode. Finish with `but resolve finish` or cancel with `but resolve cancel` first.",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn ensure_commits_can_be_rewritten(ctx: &mut Context) -> CliResult<()> {
+    ensure_not_in_resolution_mode(ctx)?;
+    // Rewriting a commit checks out its new tree, which Git refuses while the index holds
+    // conflicts, which can't be resolved here because no commit holds them.
+    let uncommitted = conflicted_worktree_paths(&*ctx.repo.get()?)?;
+    if !uncommitted.is_empty() {
+        let paths = uncommitted.into_iter().collect::<Vec<_>>().join(" ");
+        return Err(bad_input(format!(
+            "Can't rewrite commits while uncommitted files are conflicted: {paths}"
+        ))
+        .hint(format!(
+            "Edit them to the wanted content, then run `but resolve {paths}`"
+        ))
+        .into());
+    }
+    Ok(())
+}
+
 fn apply_resolutions(
     ctx: &mut Context,
     out: &mut OutputChannel,
@@ -1128,26 +1188,7 @@ fn apply_resolutions(
         file,
     } = flags;
 
-    let mode = operating_mode(ctx)?.operating_mode;
-    if matches!(mode, OperatingMode::Edit(_)) {
-        return Err(bad_input(
-            "You are in conflict resolution mode. Finish with `but resolve finish` or cancel with `but resolve cancel` first.",
-        )
-        .into());
-    }
-    // Rewriting a commit checks out its new tree, which Git refuses while the index holds
-    // conflicts, and `apply` can't resolve those because no commit holds them.
-    let uncommitted = conflicted_worktree_paths(&*ctx.repo.get()?)?;
-    if !uncommitted.is_empty() {
-        let paths = uncommitted.into_iter().collect::<Vec<_>>().join(" ");
-        return Err(bad_input(format!(
-            "`but resolve apply` can't rewrite commits while uncommitted files are conflicted: {paths}"
-        ))
-        .hint(format!(
-            "Edit them to the wanted content, then run `but resolve {paths}`"
-        ))
-        .into());
-    }
+    ensure_commits_can_be_rewritten(ctx)?;
     let conflict_target = match target_conflicted_commit(ctx, commit)? {
         Ok(target) => target,
         Err(nothing_conflicted) => {
@@ -1201,8 +1242,18 @@ fn apply_resolutions(
     };
 
     let conflicts = but_api::resolve::commit_conflicts(ctx, commit_oid)?;
+    let short_id = shorten_object_id(&*ctx.repo.get()?, commit_oid);
     if conflicts.files.is_empty() && conflicts.manual.is_empty() {
-        return Err(bad_input(format!("Commit {commit_oid} is not conflicted.")).into());
+        if !is_marked_conflicted(ctx, commit_oid)? {
+            return Err(bad_input(format!("Commit {commit_oid} is not conflicted.")).into());
+        }
+        return Err(bad_input(format!(
+            "Commit {short_id} merges cleanly now, so there is no conflict to apply this to"
+        ))
+        .hint(format!(
+            "Run `but resolve {short_id}` to make it a normal commit"
+        ))
+        .into());
     }
     // Match with the same normalization the API applies, so spellings
     // it would accept (`./`, backslashes, duplicate slashes) resolve.
@@ -1218,7 +1269,6 @@ fn apply_resolutions(
         ))
         .into());
     }
-    let short_id = shorten_object_id(&*ctx.repo.get()?, commit_oid);
     // Name the commit as the caller did; without `--commit`, the target is its branch's
     // oldest conflicted commit, which is what the branch name selects.
     let commit_ref = commit
@@ -1285,7 +1335,17 @@ fn apply_resolutions(
             resolution: resolution.clone(),
         })
         .collect();
+    resolve_hunks(ctx, out, commit_oid, specs)
+}
 
+/// Apply `specs`, which are all for one file. Without any, `commit_oid` must merge cleanly now.
+fn resolve_hunks(
+    ctx: &mut Context,
+    out: &mut OutputChannel,
+    commit_oid: gix::ObjectId,
+    specs: Vec<but_api::resolve::ResolutionSpec>,
+) -> CliResult<()> {
+    let path = specs.first().map(|spec| spec.path.clone());
     let result = but_api::resolve::resolve_commit_conflict_hunks(ctx, commit_oid, specs)?;
     let (old_short_id, new_short_id) = {
         let repo = ctx.repo.get()?;
@@ -1300,7 +1360,7 @@ fn apply_resolutions(
         && result.manual.is_empty()
         && oldest_conflicted_commit(ctx)?.is_some();
     out.print_cli_output(ApplyResolutionsOutcome {
-        path: path.to_owned(),
+        path,
         result,
         old_short_id,
         new_short_id,
@@ -1308,9 +1368,14 @@ fn apply_resolutions(
     })
 }
 
+/// For a commit that merges cleanly now, as that can keep the lines of both sides.
+const CHECK_LINES_HINT: &str =
+    "If you moved or discarded a commit below it, check that its lines didn't come back.";
+
 #[must_use]
 pub(crate) struct ApplyResolutionsOutcome {
-    path: String,
+    /// The file whose conflicts were resolved. `None` if the commit had none left.
+    path: Option<String>,
     result: but_api::resolve::HunkResolutionResult,
     old_short_id: String,
     new_short_id: String,
@@ -1332,15 +1397,23 @@ impl CliOutputHuman for ApplyResolutionsOutcome {
             new_short_id,
             other_commits_conflicted,
         } = self;
+        let merged_cleanly = path.is_none();
+        match path {
+            Some(path) => write!(
+                human_out,
+                "{} {}",
+                t.success.paint(format!(
+                    "✓ Resolved {} conflict{} in",
+                    result.resolved,
+                    if result.resolved == 1 { "" } else { "s" }
+                )),
+                t.attention.paint(path),
+            )?,
+            None => write!(human_out, "{}", t.success.paint("✓ Merged cleanly"))?,
+        }
         writeln!(
             human_out,
-            "{} {} {} {} {} {}",
-            t.success.paint(format!(
-                "✓ Resolved {} conflict{} in",
-                result.resolved,
-                if result.resolved == 1 { "" } else { "s" }
-            )),
-            t.attention.paint(path),
+            " {} {} {} {}",
             t.hint.paint("—"),
             t.commit_id.paint(&old_short_id),
             t.success.paint("→"),
@@ -1394,6 +1467,9 @@ impl CliOutputHuman for ApplyResolutionsOutcome {
                 )?;
             }
         }
+        if merged_cleanly {
+            writeln!(human_out, "{}", t.hint.paint(CHECK_LINES_HINT))?;
+        }
         writeln!(
             human_out,
             "{}",
@@ -1404,7 +1480,7 @@ impl CliOutputHuman for ApplyResolutionsOutcome {
     }
 }
 
-/// The output of `but resolve apply --json`.
+/// The output of `but resolve apply --json`, and of `but resolve <commit> --json` if it merges cleanly now.
 #[derive(serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct ApplyResolutionsJson {
     /// The full hash of the conflicted commit the resolutions were applied to.

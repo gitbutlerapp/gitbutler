@@ -324,19 +324,22 @@ pub(crate) fn apply(
     let ours_tree_id = but_core::write_edited_tree(&mut ours_edit)?;
     let theirs_tree_id = but_core::write_edited_tree(&mut theirs_edit)?;
 
-    // Auto-resolve like the rebase engine does when it writes conflicted
-    // commits: favor *ours* so the merged tree is clean content, never marker
-    // text, and detect the forcefully-resolved conflicts as unresolved.
+    // If conflicts remain, auto-resolve like the rebase engine does when it writes
+    // conflicted commits: favor *ours* so the merged tree is clean content, never
+    // marker text, and detect the forcefully-resolved conflicts as unresolved.
     use but_core::RepositoryExt as _;
-    let mut outcome = repo.merge_trees(
-        base_tree_id,
-        ours_tree_id,
-        theirs_tree_id,
-        repo.default_merge_labels(),
-        repo.merge_options_force_ours()?,
-    )?;
+    use gix::merge::tree::TreatAsUnresolved;
+    let merge = |options| {
+        let labels = repo.default_merge_labels();
+        repo.merge_trees(base_tree_id, ours_tree_id, theirs_tree_id, labels, options)
+    };
+    let mut treat_as_unresolved = TreatAsUnresolved::git();
+    let mut outcome = merge(repo.tree_merge_options()?)?;
+    if outcome.has_unresolved_conflicts(treat_as_unresolved) {
+        treat_as_unresolved = TreatAsUnresolved::forced_resolution();
+        outcome = merge(repo.merge_options_force_ours()?)?;
+    }
     let merged_tree_id = but_core::write_edited_tree(&mut outcome.tree)?;
-    let treat_as_unresolved = gix::merge::tree::TreatAsUnresolved::forced_resolution();
     let unresolved = outcome.has_unresolved_conflicts(treat_as_unresolved);
 
     let remaining: Vec<RemainingConflicts> = request

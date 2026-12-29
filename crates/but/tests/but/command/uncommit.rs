@@ -298,6 +298,44 @@ Hint: run `but diff` to see uncommitted changes and `but commit -b <branch> -m "
 "#]]);
 }
 
+/// Only an update merges such a file cleanly. Here, it would bring back what a commit replaced.
+#[test]
+fn uncommit_and_squash_refuse_conflicts_in_a_file_with_the_union_merge_driver() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("zero-stacks");
+    env.setup_metadata(&[]);
+    env.invoke_bash("mkdir -p .git/info && echo 'file merge=union' >.git/info/attributes");
+    env.but("branch new branch").assert().success();
+    for text in ["one", "two", "three"] {
+        env.file("file", format!("{text}\n"));
+        env.but(format!("commit -b branch -m {text} file"))
+            .assert()
+            .success();
+    }
+    let commits = env.invoke_git("log --format=%h -3 branch");
+    let [three, two, one] = commits.lines().collect::<Vec<_>>()[..] else {
+        panic!("{commits}")
+    };
+
+    env.but(format!("uncommit {two}"))
+        .assert()
+        .failure()
+        .stderr_eq(str![[r#"
+Error: Cannot uncommit commits that would result in merge conflicts
+
+Hint: Later commits depend on these changes. Run `but uncommit lkq` first, then retry
+
+"#]]);
+    env.but(format!("squash {three} -t {one} -m squashed"))
+        .assert()
+        .failure()
+        .stderr_eq(str![[r#"
+Error: Cannot squash commits that would result in merge conflicts
+
+Hint: Earlier commits change the same lines. To squash them along, run `but squash lkq rru -t omn`
+
+"#]]);
+}
+
 /// A commit that was conflicted before the uncommit ran isn't a conflict the uncommit would cause.
 #[test]
 fn uncommit_ignores_a_commit_that_was_already_conflicted() {

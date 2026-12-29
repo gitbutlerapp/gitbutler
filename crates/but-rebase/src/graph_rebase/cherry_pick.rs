@@ -48,9 +48,38 @@ pub enum CherryPickOutcome {
 pub enum TreeMergeMode {
     #[default]
     WithRenames,
+    /// Like [`Self::WithRenames`], but as in Git, a file that the `union` merge driver merged has
+    /// no conflict.
+    ///
+    /// That is for rebasing onto a new target. When commits are rewritten, moved or removed,
+    /// keeping the lines of both sides brings back the ones that should go.
+    WithRenamesAndUnion,
     /// Useful when parents are independent and renames detected across them
     /// would be false positives.
     WithoutRenames,
+}
+
+impl TreeMergeMode {
+    /// Options for stopping at the first conflict, and the kind of conflict to look for.
+    fn fail_fast_options(
+        self,
+        repo: &gix::Repository,
+    ) -> Result<(
+        gix::merge::tree::Options,
+        gix::merge::tree::TreatAsUnresolved,
+    )> {
+        match self {
+            Self::WithRenames => repo.merge_options_fail_fast(),
+            Self::WithRenamesAndUnion => {
+                let conflicts = gix::merge::tree::TreatAsUnresolved::git();
+                let options = repo.tree_merge_options()?;
+                Ok((options.with_fail_on_conflict(Some(conflicts)), conflicts))
+            }
+            // When parents are independent, rename detection can produce false
+            // positives across them, silently swallowing clean file deletions.
+            Self::WithoutRenames => repo.merge_options_no_rewrites_fail_fast(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -123,6 +152,21 @@ pub fn cherry_pick(
             conflicted: target.is_conflicted(),
         });
     }
+
+    let tree_merge_mode = if tree_merge_mode == TreeMergeMode::WithRenamesAndUnion {
+        if let Some(tree) = pick_with_union_merge_driver(&target, ontos)? {
+            let tree = tree.attach(repo);
+            let (id, change_id) = commit_from_unconflicted_tree(ontos, target, tree, sign_commit)?;
+            return Ok(CherryPickOutcome::Commit {
+                id,
+                change_id,
+                conflicted: false,
+            });
+        }
+        TreeMergeMode::WithRenames
+    } else {
+        tree_merge_mode
+    };
 
     let mut base_t = find_base_tree(&target, tree_merge_mode)?;
     // We always want the "theirs-ist" side of the target if it's conflicted.
@@ -268,6 +312,48 @@ pub fn cherry_pick(
             }
         }
     }
+}
+
+/// Pick `target` onto `ontos`, and return the tree if Git would find no conflict.
+///
+/// That includes files that the `union` merge driver merged, but not if `target` is already
+/// conflicted, as then it can be due to a commit that was moved or removed.
+fn pick_with_union_merge_driver(
+    target: &but_core::Commit,
+    ontos: &[gix::ObjectId],
+) -> Result<Option<gix::ObjectId>> {
+    if target.is_conflicted() {
+        return Ok(None);
+    }
+    let repo = target.id.repo();
+    let mode = TreeMergeMode::WithRenamesAndUnion;
+    let merged = |commits| merged_tree_from_commits(repo, commits, mode, TreeKind::AutoResolution);
+    let Some(base) = merged(&target.parents)?.object_id() else {
+        return Ok(None);
+    };
+    let Some(onto) = merged(ontos)?.object_id() else {
+        return Ok(None);
+    };
+    let (options, conflicts) = mode.fail_fast_options(repo)?;
+    let labels = repo.default_merge_labels();
+    let mut outcome = repo.merge_trees(base, onto, target.tree, labels, options)?;
+    if has_conflicts(&outcome, conflicts) {
+        return Ok(None);
+    }
+    but_core::write_edited_tree(&mut outcome.tree).map(Some)
+}
+
+/// Whether `outcome` has unresolved `conflicts`, or used the `union` merge driver on a renamed file.
+/// `gix` picks the driver by our path, but Git picks it by the new one, which may not have it.
+fn has_conflicts(
+    outcome: &gix::merge::tree::Outcome<'_>,
+    conflicts: gix::merge::tree::TreatAsUnresolved,
+) -> bool {
+    let union = gix::merge::tree::TreatAsUnresolved::forced_resolution();
+    outcome.has_unresolved_conflicts(conflicts)
+        || outcome.conflicts.iter().any(|conflict| {
+            conflict.is_unresolved(union) && conflict.ours.location() != conflict.theirs.location()
+        })
 }
 
 /// Materialize the narrow synthetic-merge case where building the merged
@@ -524,12 +610,7 @@ fn merged_tree_from_commits(
     let Some(merge_tree) = MergeTree::new(repo, commits)? else {
         return Ok(MergeOutcome::NoCommit);
     };
-    // When parents are independent, rename detection can produce false
-    // positives across them, silently swallowing clean file deletions.
-    let (options, conflicts) = match tree_merge_mode {
-        TreeMergeMode::WithRenames => repo.merge_options_fail_fast()?,
-        TreeMergeMode::WithoutRenames => repo.merge_options_no_rewrites_fail_fast()?,
-    };
+    let (options, conflicts) = tree_merge_mode.fail_fast_options(repo)?;
     let conflicts = Some(conflicts);
     merged_tree_along(repo, commits, &merge_tree, preference, &options, conflicts)
 }
@@ -569,7 +650,7 @@ fn merged_tree_along(
             options.clone(),
         )?;
         if let Some(conflicts) = conflicts
-            && output.has_unresolved_conflicts(conflicts)
+            && has_conflicts(&output, conflicts)
         {
             return Ok(MergeOutcome::Conflict {
                 commits: commits.into(),

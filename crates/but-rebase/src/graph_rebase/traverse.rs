@@ -6,6 +6,7 @@ use petgraph::{Direction, visit::EdgeRef as _};
 
 use crate::graph_rebase::{
     Checkout, Editor, Selector, Step, StepGraph, StepGraphIndex, ToSelector,
+    cherry_pick::TreeMergeMode,
 };
 
 /// How far `a` is ahead of and behind `b`, counted in commits.
@@ -128,6 +129,18 @@ impl<M: RefMetadata> Editor<'_, '_, M> {
             }
         }
         Ok(())
+    }
+
+    /// Merge files that have the `union` merge driver as Git does, without a conflict, in the
+    /// steps that are in the graph now. See [`TreeMergeMode::WithRenamesAndUnion`] for when to use it.
+    pub fn use_union_merge_driver(&mut self) {
+        for step in self.graph.node_weights_mut() {
+            if let Step::Pick(pick) = step
+                && pick.tree_merge_mode == TreeMergeMode::WithRenames
+            {
+                pick.tree_merge_mode = TreeMergeMode::WithRenamesAndUnion;
+            }
+        }
     }
 
     /// Every selector reachable from `start` following parent edges.

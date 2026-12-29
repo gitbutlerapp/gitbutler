@@ -465,7 +465,7 @@ pub enum Subcommands {
         /// worktree content. Resolution mode checks the commit out until `finish` or
         /// `cancel`, and is refused while a single branch is checked out or for a commit on a
         /// worktree's branch; the `conflicts` and `apply` subcommands resolve a commit without
-        /// it, in either case.
+        /// it, in either case. A commit that merges cleanly by now is resolved right away instead.
         targets: Vec<String>,
         /// Resolve the conflicts with the configured AI model and apply the result.
         ///
