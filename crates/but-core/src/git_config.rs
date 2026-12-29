@@ -6,12 +6,16 @@ use anyhow::{Context as _, Result, bail};
 use bstr::ByteSlice as _;
 use gix::config::AsKey as _;
 
-/// Add configuration files to the components `gix` syncs and make sync failures best-effort.
+/// Make `gix` sync configuration files but not loose objects, and make sync failures best-effort.
 ///
-/// `+config` adds config lockfiles to the existing component selection. `best-effort` lets writes
-/// continue after a sync failure and preserves the configured sync method.
-pub const FSYNC_CONFIG_OVERRIDES: [&str; 2] =
-    ["core.fsync=+config", "core.fsyncMethod=best-effort"];
+/// The leading `+` keeps the rest of the existing component selection. Git syncs loose objects by default on Windows,
+/// where it batches them. `gix` syncs each one on its own, which makes a commit of 1,000 files take seconds, so leave
+/// them out even if they are configured. `best-effort` lets writes continue after a sync failure and preserves the
+/// configured sync method.
+pub const FSYNC_CONFIG_OVERRIDES: [&str; 2] = [
+    "core.fsync=+-loose-object,config",
+    "core.fsyncMethod=best-effort",
+];
 
 fn config_path(repo: Option<&gix::Repository>, source: gix::config::Source) -> Result<PathBuf> {
     match repo {

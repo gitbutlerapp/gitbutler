@@ -13,6 +13,7 @@ use but_testsupport::{
 
 #[test]
 fn repository_opens_apply_config_overrides() -> anyhow::Result<()> {
+    use gix::config::fsync::Components;
     use gix::merge::plumbing::tree::{DirectoryRenames, Options};
 
     but_testsupport::isolated_app_data_dir(|| {
@@ -20,7 +21,7 @@ fn repository_opens_apply_config_overrides() -> anyhow::Result<()> {
         let mut config = repo.config_file_mut(repo.common_dir().join("config"))?;
         config.set_raw_value("merge.renames", "true")?;
         config.set_raw_value("merge.directoryRenames", "false")?;
-        config.set_raw_value("core.fsync", "none")?;
+        config.set_raw_value("core.fsync", "all")?;
         config.set_raw_value("core.fsyncMethod", "fsync")?;
         config.commit()?;
         let workdir = repo.workdir().expect("fixture has a worktree");
@@ -59,11 +60,19 @@ fn repository_opens_apply_config_overrides() -> anyhow::Result<()> {
                 "{source} enables directory renames"
             );
             assert!(
-                opened
-                    .config_snapshot()
-                    .strings("core.fsync")
-                    .is_some_and(|values| values.ends_with(&["none".into(), "+config".into()])),
-                "{source} adds config syncing to the existing fsync selection"
+                opened.config_snapshot().strings("core.fsync").is_some_and(
+                    |values| values.ends_with(&["all".into(), "+-loose-object,config".into()])
+                ),
+                "{source} appends to the existing fsync selection"
+            );
+            let fsync = opened.fsync_settings();
+            assert!(
+                fsync.method_for(Components::INDEX).is_some(),
+                "{source} keeps syncing what is configured"
+            );
+            assert!(
+                fsync.method_for(Components::LOOSE_OBJECT).is_none(),
+                "{source} never syncs loose objects one by one, which makes big commits slow"
             );
             assert!(
                 opened
@@ -83,7 +92,7 @@ fn repository_opens_apply_config_overrides() -> anyhow::Result<()> {
         );
         assert_eq!(
             reopened.config_snapshot().strings("core.fsync"),
-            Some(vec!["none".into()]),
+            Some(vec!["all".into()]),
             "the fsync override stays in memory"
         );
         assert_eq!(
