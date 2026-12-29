@@ -828,7 +828,10 @@ impl Context {
     }
 }
 
-const DIRECTORY_RENAMES_OVERRIDE: &str = "merge.directoryRenames=true";
+const REPO_CONFIG_OVERRIDES: [&str; 3] = {
+    let [components, method] = but_core::git_config::FSYNC_CONFIG_OVERRIDES;
+    ["merge.directoryRenames=true", components, method]
+};
 
 impl Context {
     /// Use it for fastest-possible access, when incomplete configuration is acceptable.
@@ -836,7 +839,7 @@ impl Context {
     pub fn open_isolated_repo(&self) -> anyhow::Result<gix::Repository> {
         Ok(gix::open_opts(
             &self.gitdir,
-            gix::open::Options::isolated().config_overrides([DIRECTORY_RENAMES_OVERRIDE]),
+            gix::open::Options::isolated().config_overrides(REPO_CONFIG_OVERRIDES),
         )?)
     }
 
@@ -866,7 +869,7 @@ fn new_ondemand_repo(gitdir: PathBuf, repo_open_mode: RepoOpenMode) -> OnDemand<
 pub fn discover_main_repo(directory: impl AsRef<Path>) -> anyhow::Result<gix::Repository> {
     let repo =
         gix::ThreadSafeRepository::discover_opts(directory, Default::default(), |options, _| {
-            options.config_overrides([DIRECTORY_RENAMES_OVERRIDE])
+            options.config_overrides(REPO_CONFIG_OVERRIDES)
         })?
         .to_thread_local();
     if repo.git_dir() == repo.common_dir() {
@@ -880,13 +883,14 @@ fn open_repo(gitdir: &Path, repo_open_mode: RepoOpenMode) -> anyhow::Result<gix:
         RepoOpenMode::Standard => gix::open::Options::default(),
         RepoOpenMode::Isolated => gix::open::Options::isolated(),
     }
-    .config_overrides([
-        DIRECTORY_RENAMES_OVERRIDE.into(),
-        gix::config::tree::gitoxide::Committer::NAME_FALLBACK
-            .validated_assignment("GitButler".into())?,
-        gix::config::tree::gitoxide::Committer::EMAIL_FALLBACK
-            .validated_assignment("gitbutler@gitbutler.com".into())?,
-    ]);
+    .config_overrides(
+        REPO_CONFIG_OVERRIDES.into_iter().map(Into::into).chain([
+            gix::config::tree::gitoxide::Committer::NAME_FALLBACK
+                .validated_assignment("GitButler".into())?,
+            gix::config::tree::gitoxide::Committer::EMAIL_FALLBACK
+                .validated_assignment("gitbutler@gitbutler.com".into())?,
+        ]),
+    );
     Ok(gix::open_opts(gitdir, options)?)
 }
 

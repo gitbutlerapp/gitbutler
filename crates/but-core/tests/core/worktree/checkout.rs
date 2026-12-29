@@ -2306,7 +2306,12 @@ fn record_index_stat_with_mtime(
         .expect("tracked");
     index.entries_mut()[position].stat =
         gix::index::entry::Stat::from_fs(&gix::index::fs::Metadata::from_path_no_follow(&path)?)?;
-    index.write(Default::default(), repo.refs.shared_repository_permissions)?;
+    index.write(
+        Default::default(),
+        repo.refs.shared_repository_permissions,
+        repo.fsync_settings()
+            .method_for(gix::config::fsync::Components::INDEX),
+    )?;
     Ok(())
 }
 

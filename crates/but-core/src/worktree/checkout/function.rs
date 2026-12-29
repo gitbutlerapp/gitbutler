@@ -6,7 +6,7 @@ use gix::{
 };
 use tracing::instrument;
 
-use crate::{RepositoryExt, update_head_reference};
+use crate::{RepositoryExt, git_config::FSYNC_CONFIG_OVERRIDES, update_head_reference};
 
 use super::{Options, Outcome, UncommittedChangesInTheWay, write};
 
@@ -108,7 +108,10 @@ fn write_merged_worktree(
 ) -> anyhow::Result<bool> {
     // Reopen to ensure that there is no "object memory" (i.e. all object
     // writes actually happen on disk).
-    let mut repo = gix::open(repo.git_dir())?;
+    let mut repo = gix::open_opts(
+        repo.git_dir(),
+        gix::open::Options::default().config_overrides(FSYNC_CONFIG_OVERRIDES),
+    )?;
     // Like Git, don't write over an unresolved conflict, as the write would replace its stages.
     let mut conflicted: Vec<_> = index
         .entries

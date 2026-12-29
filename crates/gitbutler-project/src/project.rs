@@ -225,7 +225,8 @@ impl Project {
     pub fn open_isolated_repo(&self) -> anyhow::Result<gix::Repository> {
         Ok(gix::open_opts(
             self.git_dir(),
-            gix::open::Options::isolated(),
+            gix::open::Options::isolated()
+                .config_overrides(but_core::git_config::FSYNC_CONFIG_OVERRIDES),
         )?)
     }
 }

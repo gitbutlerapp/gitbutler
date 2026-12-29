@@ -170,7 +170,12 @@ pub fn discard_workspace_changes(
     }
 
     if edit.finish() {
-        index.write(Default::default(), repo.refs.shared_repository_permissions)?;
+        index.write(
+            Default::default(),
+            repo.refs.shared_repository_permissions,
+            repo.fsync_settings()
+                .method_for(gix::config::fsync::Components::INDEX),
+        )?;
     }
     Ok(dropped)
 }

@@ -1244,7 +1244,7 @@ pub fn branch_checkout_with_perm_only(
     branch: gix::refs::FullName,
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<BranchCheckoutResult> {
-    {
+    let tracking_saved = {
         let repo = ctx.repo.get()?;
         let reference_name = match branch.category() {
             Some(gix::refs::Category::LocalBranch) => branch.clone(),
@@ -1258,29 +1258,29 @@ pub fn branch_checkout_with_perm_only(
         };
         let is_new =
             reference_name != branch && repo.try_find_reference(&reference_name)?.is_none();
-        // Prepared before any file changes, in case the configuration is locked.
-        let tracking_config = if is_new {
+        let (target, tracking_config) = if is_new {
             but_core::branch::refuse_colliding_refname(&repo, reference_name.as_ref(), None)?;
-            let (config, _) = but_workspace::branch::setup_local_tracking_configuration(
+            // Lock before checkout and use the same remote tip for the files and the new branch.
+            let (config, target) = but_workspace::branch::setup_local_tracking_configuration(
                 &repo,
                 reference_name.as_ref(),
                 branch.as_ref(),
             )?;
-            Some(config)
+            (target, Some(config))
         } else {
-            None
+            let target = repo
+                .find_reference(&reference_name)
+                .with_context(|| format!("Could not find ref '{}'", reference_name.as_bstr()))?
+                .peel_to_id()
+                .with_context(|| format!("Could not resolve ref '{}'", reference_name.as_bstr()))?
+                .detach();
+            (target, None)
         };
         let current_head = repo
             .head_id()
             .context("Cannot check out a branch while HEAD is unborn")?
             .detach();
-        let mut reference = repo
-            .find_reference(if is_new { &branch } else { &reference_name })
-            .with_context(|| format!("Could not find ref '{}'", reference_name.as_bstr()))?;
-        let target = reference
-            .peel_to_id()
-            .with_context(|| format!("Could not resolve ref '{}'", reference_name.as_bstr()))?
-            .detach();
+
         let target_commit = repo.find_commit(target).with_context(|| {
             format!(
                 "Ref '{}' does not point to a commit",
@@ -1303,15 +1303,13 @@ pub fn branch_checkout_with_perm_only(
             )
         })?;
         // Like Git, only now, so that a refused checkout leaves no new branch behind.
-        if let Some(config) = tracking_config {
-            // At `target`, as a fetch can have moved the remote's branch since.
+        if is_new {
             repo.reference(
                 reference_name.as_ref(),
                 target,
                 gix::refs::transaction::PreviousValue::MustNotExist,
                 format!("GitButler creates local tracking for {}", branch.as_bstr()),
             )?;
-            but_core::git_config::commit_and_flush(config)?;
         }
         update_head_reference(
             &repo,
@@ -1322,9 +1320,15 @@ pub fn branch_checkout_with_perm_only(
             target_commit.parent_ids().count(),
         )
         .with_context(|| format!("Could not update HEAD to '{}'", reference_name.as_bstr()))?;
-    }
 
+        // If saving the upstream fails, leave HEAD matching the index and worktree rather
+        // than leaving the target's changes staged on the previous branch.
+        tracking_config.map_or(Ok(()), but_core::git_config::commit_config)
+    };
+
+    // Before reporting that failure, as HEAD moved either way.
     ctx.reload_repo_and_invalidate_workspace(perm)?;
+    tracking_saved?;
     let mut meta = ctx.meta()?;
     let (repo, ws, mut db) = ctx.workspace_mut_and_db_mut_with_perm(perm)?;
     let workspace = WorkspaceState::from_workspace_with_db(

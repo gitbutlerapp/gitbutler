@@ -6,6 +6,17 @@ use anyhow::{Context as _, Result, bail};
 use bstr::ByteSlice as _;
 use gix::config::AsKey as _;
 
+/// Make `gix` sync configuration files but not loose objects, and make sync failures best-effort.
+///
+/// The leading `+` keeps the rest of the existing component selection. Git syncs loose objects by default on Windows,
+/// where it batches them. `gix` syncs each one on its own, so a commit of 1,000 files waits for 1,000 disk flushes.
+/// Leave them out even if they are configured. `best-effort` lets writes continue after a sync failure and preserves
+/// the configured sync method.
+pub const FSYNC_CONFIG_OVERRIDES: [&str; 2] = [
+    "core.fsync=+-loose-object,config",
+    "core.fsyncMethod=best-effort",
+];
+
 fn config_path(repo: Option<&gix::Repository>, source: gix::config::Source) -> Result<PathBuf> {
     match repo {
         Some(repo) => repo.config_path(source),
@@ -42,37 +53,25 @@ impl std::fmt::Display for WriteDenied {
     }
 }
 
-/// Commit `config`, then flush it to disk. Fails with [`WriteDenied`] if it may not be replaced.
+/// Commit `config`. Fails with [`WriteDenied`] if it may not be replaced.
 ///
-/// `gix` renames the new file into place without flushing it, so a system crash or power loss soon after can leave a
-/// config of nothing but NUL bytes on filesystems that journal only metadata, like NTFS. Git can't read such a
-/// repository.
-pub fn commit_and_flush(config: gix::config::FileTransaction) -> Result<()> {
+/// With [`FSYNC_CONFIG_OVERRIDES`], `gix` flushes the new file before it renames it into place. Otherwise a system crash
+/// or power loss soon after can leave a config of nothing but NUL bytes, which Git can't read, on filesystems that
+/// journal only metadata, like NTFS.
+pub fn commit_config(config: gix::config::FileTransaction) -> Result<()> {
     let path = config.meta().path.clone();
-    if let Err(err) = config.commit() {
+    config.commit().map_err(|err| {
         use std::io::ErrorKind::{PermissionDenied, ResourceBusy};
         let denied = err
             .downcast_any_ref::<std::io::Error>()
             // Bubblewrap protects a file by mounting it over itself, which makes it busy.
             .is_some_and(|err| matches!(err.kind(), PermissionDenied | ResourceBusy));
         let err = anyhow::Error::from(err);
-        return Err(match path {
+        match path {
             Some(path) if denied => err.context(WriteDenied(path)),
             _ => err,
-        });
-    }
-    // The edit is already in place, and some network filesystems can't flush, so a failure isn't an error.
-    if let Some(path) = path
-        && let Err(err) = std::fs::File::options()
-            .read(true)
-            // Windows flushes only files opened for writing.
-            .write(cfg!(windows))
-            .open(&path)
-            .and_then(|file| file.sync_all())
-    {
-        tracing::warn!(?err, path = %path.display(), "couldn't flush the git config to disk");
-    }
-    Ok(())
+        }
+    })
 }
 
 /// Open the Git config for `source` using `repo` when needed, let `edit` mutate it, and
@@ -92,14 +91,17 @@ pub fn edit_config(
     std::fs::create_dir_all(path.parent().context("git config path has no parent")?)?;
     let mut config = match repo {
         Some(repo) => repo.config_file_mut(&path),
-        None => gix::config_mut(source, &gix::open::Options::default()),
+        None => gix::config_mut(
+            source,
+            &gix::open::Options::default().config_overrides(FSYNC_CONFIG_OVERRIDES),
+        ),
     }
     .with_context(|| format!("failed to open {source:?} git config at {}", path.display()))?;
     let previous_contents = config.to_bstring();
     edit(&mut config)?;
     let changed = config.to_bstring() != previous_contents;
     if changed {
-        commit_and_flush(config)
+        commit_config(config)
             .with_context(|| format!("failed to commit git config at {}", path.display()))?;
     }
     Ok(changed)
