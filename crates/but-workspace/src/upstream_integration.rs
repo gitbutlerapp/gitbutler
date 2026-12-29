@@ -463,14 +463,9 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
                     local_target_ref.as_ref().map(|name| name.as_ref()),
                 )?);
             }
-            // A fully integrated lane can be headed by the upstream reference itself.
+            // A fully integrated lane can be headed by the upstream reference itself, or by a commit.
             // Disconnecting its workspace edge must not be confused with deleting the ref.
-            for head in &stack.heads {
-                let Step::Reference { .. } = editor.lookup_step(*head)? else {
-                    continue;
-                };
-                fully_integrated_workspace_parents.insert(*head);
-            }
+            fully_integrated_workspace_parents.extend(stack.heads.iter().copied());
         }
 
         // Remove integrated refs from the workspace and from git, whether or not their stack is
@@ -967,10 +962,14 @@ fn collect_stacks<'ws, 'meta, M: RefMetadata>(
         // considered historically integrated, we set the `reference_integrated`
         // flag which flags the reference for deletion, if it's a selected
         // target to be updated.
-        for (r_sel, r_name) in reference_nodes.iter() {
+        //
+        // A commit can head the stack instead, as when its branch was deleted, so start there too.
+        let commit_heads = (stack.heads.iter()).filter(|head| !reference_nodes.contains_key(head));
+        for r_sel in reference_nodes.keys().chain(commit_heads) {
+            let r_name = reference_nodes.get(r_sel);
             let mut tips = vec![*r_sel];
             let mut seen = tips.iter().cloned().collect::<HashSet<_>>();
-            let mut members = Vec::new();
+            let mut members = Vec::from_iter(r_name.is_none().then_some(*r_sel));
             let mut passed_through_references = Vec::new();
             let mut linear = true;
             let mut base = None;
@@ -1010,9 +1009,11 @@ fn collect_stacks<'ws, 'meta, M: RefMetadata>(
                     .get(m)
                     .is_some_and(|attrs| attrs.is_integrated())
             });
-            let is_local_reference = r_name.category() == Some(gix::refs::Category::LocalBranch);
+            let is_local_reference = r_name
+                .is_some_and(|name| name.category() == Some(gix::refs::Category::LocalBranch));
+            let is_tip = is_local_reference || stack.heads.contains(r_sel);
 
-            if is_local_reference
+            if is_tip
                 && members.len() > 1
                 && !all_integrated
                 && linear
@@ -1031,7 +1032,7 @@ fn collect_stacks<'ws, 'meta, M: RefMetadata>(
                 }
             }
 
-            if is_local_reference && traversed_commits && all_integrated {
+            if is_tip && traversed_commits && all_integrated {
                 for passed_sel in &passed_through_references {
                     if let (Some(node), Some(passed_name)) = (
                         stack.nodes.get_mut(passed_sel),
@@ -1051,10 +1052,11 @@ fn collect_stacks<'ws, 'meta, M: RefMetadata>(
                 // the segment is integrated so local work ahead of its tracking
                 // branch is not discarded.
                 if all_integrated {
-                    node.reference_integrated = Some(r_name.clone());
+                    node.reference_integrated = r_name.cloned();
                 }
                 continue;
             }
+            let Some(r_name) = r_name else { continue };
 
             let remote_tip_integrated = empty_local_reference_remote_tip_integrated(
                 editor,
