@@ -31,14 +31,36 @@ pub fn open_repo_local_config_for_reading(repo: &gix::Repository) -> Result<gix:
         .with_context(|| format!("failed to open {source:?} git config at {}", path.display()))
 }
 
-/// Commit `config`, then flush it to disk.
+/// The Git config at this path can't be replaced, as in the sandboxes that agents run in. These
+/// protect it because it can name programs for Git to run.
+#[derive(Debug)]
+pub struct WriteDenied(PathBuf);
+
+impl std::fmt::Display for WriteDenied {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "GitButler isn't allowed to write {}", self.0.display())
+    }
+}
+
+/// Commit `config`, then flush it to disk. Fails with [`WriteDenied`] if it may not be replaced.
 ///
 /// `gix` renames the new file into place without flushing it, so a system crash or power loss soon after can leave a
 /// config of nothing but NUL bytes on filesystems that journal only metadata, like NTFS. Git can't read such a
 /// repository.
 pub fn commit_and_flush(config: gix::config::FileTransaction) -> Result<()> {
     let path = config.meta().path.clone();
-    config.commit()?;
+    if let Err(err) = config.commit() {
+        use std::io::ErrorKind::{PermissionDenied, ResourceBusy};
+        let denied = err
+            .downcast_any_ref::<std::io::Error>()
+            // Bubblewrap protects a file by mounting it over itself, which makes it busy.
+            .is_some_and(|err| matches!(err.kind(), PermissionDenied | ResourceBusy));
+        let err = anyhow::Error::from(err);
+        return Err(match path {
+            Some(path) if denied => err.context(WriteDenied(path)),
+            _ => err,
+        });
+    }
     // The edit is already in place, and some network filesystems can't flush, so a failure isn't an error.
     if let Some(path) = path
         && let Err(err) = std::fs::File::options()

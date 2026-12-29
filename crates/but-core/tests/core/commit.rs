@@ -629,6 +629,30 @@ mod create {
     }
 
     #[test]
+    fn sign_commit_if_enabled_reports_signing_failure_when_config_is_not_writable()
+    -> anyhow::Result<()> {
+        let (mut repo, _tmp) = writable_scenario_with_ssh_key("single-signed");
+        repo.config_snapshot_mut()
+            .set_raw_value("user.signingKey", "BAD-key")?;
+        std::fs::write(repo.common_dir().join("config.lock"), "")?;
+
+        let err = commit::create(
+            &repo,
+            commit_from_head(&repo, "should not sign")?,
+            None,
+            SignCommit::IfSignCommitsEnabled,
+        )
+        .expect_err("commit creation should fail as there is no signing key configured");
+
+        assert_eq!(
+            err.downcast_ref(),
+            Some(&Code::CommitSigningFailed),
+            "why signing failed matters more than that it couldn't be turned off: {err:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn removes_existing_signature_when_not_signing() -> anyhow::Result<()> {
         let (repo, _tmp) = writable_scenario_with_ssh_key("single-signed");
         assert!(

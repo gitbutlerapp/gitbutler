@@ -463,3 +463,35 @@ Hint: run `but branch new` to create a new branch to work on
         "the local branch replaces the legacy target"
     );
 }
+
+// Agent sandboxes protect `.git/config`, as it can name programs for Git to run. macOS refuses to
+// replace an immutable file with the same error.
+#[cfg(target_os = "macos")]
+#[test]
+fn write_protected_git_config_stops_only_the_first_use() {
+    let env = Sandbox::open_with_default_settings("single-branch-mode");
+    env.file("new.txt", "new\n");
+
+    env.invoke_bash("chflags uchg .git/config");
+    let first_use = env.but("commit -b feat -m one").assert();
+    env.invoke_bash("chflags nouchg .git/config");
+    first_use
+        .failure()
+        .stdout_eq(snapbox::str![])
+        .stderr_eq(snapbox::str![[r#"
+Error: GitButler isn't allowed to write [..]/.git/config
+
+Hint: If a sandbox protects that file, run this command outside of it (an agent may have to ask the user to). GitButler has to write it when first used in a repository and for `but pull`, while most other commands work without
+
+"#]]);
+
+    env.but("status").assert().success();
+
+    env.invoke_bash("chflags uchg .git/config");
+    let later_use = env.but("commit -b feat -m one").assert();
+    env.invoke_bash("chflags nouchg .git/config");
+    later_use.success().stdout_eq(snapbox::str![[r#"
+Created commit nns on new branch 'feat'
+
+"#]]);
+}

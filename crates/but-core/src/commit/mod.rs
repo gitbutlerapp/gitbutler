@@ -211,7 +211,8 @@ pub enum SignCommit {
     ///
     /// If signing fails, `gitbutler.signCommits` is set to `false` locally, preventing further
     /// signing when this variant is supplied. This step is however skipped if
-    /// `gitbutler.signCommits` has been explicitly configured in non-local Git Config.
+    /// `gitbutler.signCommits` has been explicitly configured in non-local Git Config, or if the
+    /// local one can't be written.
     ///
     /// The need for `gitbutler.signCommits` stems from the fact that it can be difficult to
     /// impossible to validate before hand that signing is properly configured. Signing may also
@@ -263,10 +264,13 @@ pub fn create(
                             }),
                         Ok(None)
                     ) {
-                        repo.set_git_settings(&GitConfigSettings {
+                        // Sandboxes that keep the signing key from us tend to protect the config too.
+                        if let Err(err) = repo.set_git_settings(&GitConfigSettings {
                             gitbutler_sign_commits: Some(false),
                             ..GitConfigSettings::default()
-                        })?;
+                        }) {
+                            tracing::warn!(?err, "Commit signing failed but couldn't be disabled");
+                        }
                     } else {
                         tracing::warn!(
                             "Commit signing failed but remains enabled as gitbutler.signCommits is explicitly enabled globally"

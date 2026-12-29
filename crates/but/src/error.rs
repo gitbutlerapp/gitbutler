@@ -195,6 +195,17 @@ where
                     .hint("Run `but commit -b <branch> <file>` to keep those files or `but discard <file>` to drop them, then retry"),
             );
         }
+        if let Some(denied) = error.downcast_ref::<but_core::git_config::WriteDenied>() {
+            return CliError::BadInput(
+                bad_input(denied.to_string())
+                    .code("GitConfigWriteDenied")
+                    .hint(
+                        "If a sandbox protects that file, run this command outside of it (an agent \
+                        may have to ask the user to). GitButler has to write it when first used in \
+                        a repository and for `but pull`, while most other commands work without",
+                    ),
+            );
+        }
         if let Some(refusal) = error.downcast_ref::<gitbutler_oplog::BranchInOtherWorktree>() {
             return CliError::BadInput(bad_input(refusal.to_string()).hint(REVERSE_OPERATION_HINT));
         }
