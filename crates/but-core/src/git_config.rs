@@ -9,9 +9,9 @@ use gix::config::AsKey as _;
 /// Make `gix` sync configuration files but not loose objects, and make sync failures best-effort.
 ///
 /// The leading `+` keeps the rest of the existing component selection. Git syncs loose objects by default on Windows,
-/// where it batches them. `gix` syncs each one on its own, which makes a commit of 1,000 files take seconds, so leave
-/// them out even if they are configured. `best-effort` lets writes continue after a sync failure and preserves the
-/// configured sync method.
+/// where it batches them. `gix` syncs each one on its own, so a commit of 1,000 files waits for 1,000 disk flushes.
+/// Leave them out even if they are configured. `best-effort` lets writes continue after a sync failure and preserves
+/// the configured sync method.
 pub const FSYNC_CONFIG_OVERRIDES: [&str; 2] = [
     "core.fsync=+-loose-object,config",
     "core.fsyncMethod=best-effort",

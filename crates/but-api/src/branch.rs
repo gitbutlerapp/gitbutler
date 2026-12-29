@@ -1244,7 +1244,7 @@ pub fn branch_checkout_with_perm_only(
     branch: gix::refs::FullName,
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<BranchCheckoutResult> {
-    {
+    let tracking_saved = {
         let repo = ctx.repo.get()?;
         let reference_name = match branch.category() {
             Some(gix::refs::Category::LocalBranch) => branch.clone(),
@@ -1323,12 +1323,12 @@ pub fn branch_checkout_with_perm_only(
 
         // If saving the upstream fails, leave HEAD matching the index and worktree rather
         // than leaving the target's changes staged on the previous branch.
-        if let Some(config) = tracking_config {
-            but_core::git_config::commit_config(config)?;
-        }
-    }
+        tracking_config.map_or(Ok(()), but_core::git_config::commit_config)
+    };
 
+    // Before reporting that failure, as HEAD moved either way.
     ctx.reload_repo_and_invalidate_workspace(perm)?;
+    tracking_saved?;
     let mut meta = ctx.meta()?;
     let (repo, ws, mut db) = ctx.workspace_mut_and_db_mut_with_perm(perm)?;
     let workspace = WorkspaceState::from_workspace_with_db(

@@ -80,6 +80,11 @@ fn tracking_config_failure_leaves_head_on_the_checked_out_branch() -> anyhow::Re
     let target = repo.rev_parse_single("feature")?.detach();
     let mut ctx = but_ctx::Context::from_repo_for_testing(repo)?.with_memory_app_cache();
     let branch = "refs/remotes/origin/topic".try_into()?;
+    // Cache the workspace, which must not outlive the checkout.
+    assert_eq!(
+        (ctx.workspace_and_db()?.2.ref_name()).map(|name| name.as_bstr().to_owned()),
+        Some("refs/heads/main".into())
+    );
     let err = but_api::branch::branch_checkout(&mut ctx, branch)
         .expect_err("the tracking configuration could not be published");
     assert!(
@@ -101,6 +106,12 @@ fn tracking_config_failure_leaves_head_on_the_checked_out_branch() -> anyhow::Re
         git_status(&repo)?,
         "",
         "the index and worktree match the new HEAD"
+    );
+    drop(repo);
+    assert_eq!(
+        (ctx.workspace_and_db()?.2.ref_name()).map(|name| name.as_bstr().to_owned()),
+        Some("refs/heads/topic".into()),
+        "the workspace follows HEAD despite the error"
     );
     Ok(())
 }
