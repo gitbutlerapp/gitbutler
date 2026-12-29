@@ -484,6 +484,56 @@ fn commit_one_worktree_file_onto_its_own_branch() {
     );
 }
 
+/// A worktree on the tip of a stack is drawn above it, but the stack's own branch stays the first
+/// target when moving down from the uncommitted changes.
+#[test]
+fn uncommitted_changes_target_a_stack_before_the_worktrees_above_it() {
+    let (mut tui, _editor) = worktree_tui();
+    tui.env().file("main-file.txt", "content");
+    tui.reload();
+
+    for down in [(KeyModifiers::NONE, 'j'), (KeyModifiers::SHIFT, 'J')] {
+        tui.input('c');
+        tui.input(down).assert_current_line_eq(str!["┊├┄ g0 [A]"]);
+        tui.input([KeyCode::Esc, KeyCode::Char('g')]);
+
+        tui.input('r');
+        tui.input(down)
+            .assert_current_line_eq(str!["┊├┄ << amend >> g0 [A]"]);
+        tui.input([KeyCode::Esc, KeyCode::Char('g')]);
+
+        tui.input('b');
+        tui.input(down)
+            .assert_current_line_eq(str!["┊├┄ << branch >> g0 [A]"]);
+        tui.input([KeyCode::Esc, KeyCode::Char('g')]);
+    }
+}
+
+/// The same goes for moving down from another stack.
+#[test]
+fn commits_target_a_stack_before_the_worktrees_above_it() {
+    let (mut tui, _editor) = worktree_tui();
+
+    // A new stack before `A`, with a commit.
+    tui.input('b');
+    tui.input('n');
+    tui.input('n');
+
+    tui.input('m');
+    tui.input('j').assert_current_line_eq(str!["┊├┄ g0 [A]"]);
+    tui.input(KeyCode::Esc);
+    tui.input("gjj");
+
+    tui.input('p');
+    tui.input('j').assert_current_line_eq(str!["┊├┄ g0 [A]"]);
+    tui.input(KeyCode::Esc);
+    tui.input("gjj");
+
+    tui.input('r');
+    tui.input('j')
+        .assert_current_line_eq(str!["┊├┄ << squash >> g0 [A]"]);
+}
+
 /// The heading accepts changes from other checkouts too: a main-worktree change committed onto
 /// it leaves the main uncommitted area and lands on the branch the worktree has checked out.
 #[test]
@@ -497,7 +547,8 @@ fn commit_a_main_worktree_change_onto_a_worktree() {
     tui.input('c')
         .assert_current_line_eq(str!["╭┄ << source >> << noop >> @ [uncommitted]"]);
 
-    tui.input(KeyCode::Down)
+    // Up from the stack the worktree rests on, past the worktree's commit.
+    tui.input([KeyCode::Down, KeyCode::Up, KeyCode::Up])
         .assert_current_line_eq(str!["┊ ├┄ wt [wt-branch]"]);
 
     with_var("GIT_EDITOR", Some(editor), || {
@@ -737,7 +788,8 @@ fn cherry_picking_commits_into_worktrees() {
     tui.input('n');
 
     tui.input('p');
-    tui.input('j').assert_rendered_term_svg_eq(file![
+    // Up from the stack the worktree rests on, past the worktree's commit.
+    tui.input("jkk").assert_rendered_term_svg_eq(file![
         "snapshots/cherry_picking_commits_into_worktrees_001.svg"
     ]);
 

@@ -621,7 +621,48 @@ impl Cursor {
             .enumerate()
             .skip(self.0 + 1)
             .find(|(idx, _)| is_cursor_selectable_at_index(*idx, lines, mode, show_files))?;
-        Some(Self(idx))
+        Some(self.stack_before_worktrees_above_it(idx, lines, mode, show_files))
+    }
+
+    /// Where to go when moving down to `idx` from another stack or the uncommitted changes.
+    ///
+    /// Worktrees on the tip of a stack are drawn above it. While picking a target, the stack's own
+    /// branch still comes before them, as undo refuses to take back what lands on a branch that
+    /// another worktree has checked out. Moving up from the stack reaches them.
+    fn stack_before_worktrees_above_it(
+        self,
+        idx: usize,
+        lines: &[StatusOutputLine],
+        mode: &Mode,
+        show_files: FilesStatusFlag,
+    ) -> Self {
+        let is_separator =
+            |line: &StatusOutputLine| matches!(line.data, StatusOutputLineData::BetweenStacks);
+        let stack_start = lines[..idx]
+            .iter()
+            .rposition(is_separator)
+            .map_or(0, |separator| separator + 1);
+        if matches!(mode, Mode::Normal(..)) || self.0 >= stack_start {
+            return Self(idx);
+        }
+
+        let first_branch = lines[stack_start..]
+            .iter()
+            .take_while(|line| !is_separator(line))
+            .position(|line| {
+                matches!(&line.data, StatusOutputLineData::Branch { cli_id, .. }
+                    if matches!(cli_id.lane(), Some(LaneId::Stack(_))))
+            })
+            .map(|offset| stack_start + offset);
+        match first_branch {
+            Some(branch)
+                if branch > idx
+                    && is_cursor_selectable_at_index(branch, lines, mode, show_files) =>
+            {
+                Self(branch)
+            }
+            _ => Self(idx),
+        }
     }
 
     #[must_use]
@@ -727,7 +768,7 @@ impl Cursor {
             if let Some(idx) =
                 first_selectable_in_section(lines, mode, show_files, next_section_start)
             {
-                return Some(Self(idx));
+                return Some(self.stack_before_worktrees_above_it(idx, lines, mode, show_files));
             }
 
             next_section_start = find_next_section_start(lines, mode, next_section_start)?;
