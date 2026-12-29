@@ -1647,7 +1647,9 @@ impl Navigator {
         let ListTop::Stuck(stuck) = self.list_top(scale) else {
             return;
         };
-        if ix <= stuck.first {
+        // Only its own card's rows go under it.
+        let gap = |ix| matches!(self.built.rows.get(ix), Some(Row::Gap));
+        if ix <= stuck.first || (stuck.first..ix).any(gap) {
             return;
         }
         let top = self.list.logical_scroll_top();
