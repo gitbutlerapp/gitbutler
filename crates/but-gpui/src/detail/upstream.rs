@@ -240,7 +240,7 @@ enum Row {
 
 impl Detail {
     /// Load the newest target commits, or with `more` the next page; unless `force`, only
-    /// when the target moved or the list is a minute old.
+    /// when the target moved or the list is a minute old, and not while they're being read.
     pub(super) fn load_upstream(
         &mut self,
         project: &ProjectId,
@@ -258,9 +258,10 @@ impl Detail {
         let current = self.upstream_for(project);
         if !force
             && !more
-            && current.is_some_and(|u| {
-                u.failed.is_none() && u.seen.0 == seen && u.seen.1.elapsed() < STALE_AFTER
-            })
+            && (self.upstream_loading.as_ref() == Some(project)
+                || current.is_some_and(|u| {
+                    u.failed.is_none() && u.seen.0 == seen && u.seen.1.elapsed() < STALE_AFTER
+                }))
         {
             return;
         }
@@ -301,6 +302,8 @@ impl Detail {
         if newest && workspace.is_some_and(|ws| ws.target.is_some()) {
             self.load_branches(&project, false, cx);
         }
+        let refs = self.refs(&project, cx);
+        self.upstream_loading = newest.then(|| project.clone());
         self._upstream_load = cx.spawn(async move |this, cx| {
             let result = backend::run(move || {
                 // What merged lately takes longest, so it's read beside the page rather than
@@ -336,6 +339,10 @@ impl Detail {
             })
             .await;
             this.update(cx, |this, cx| {
+                this.upstream_loading = None;
+                let shown = this.on_tab(ProjectTab::Overview).as_ref() == Some(&project);
+                // Whether branches or pull requests changed while this was read.
+                let refs_moved = newest && refs != this.refs(&project, cx);
                 let ((commits, mut has_more), fetch, unconnected_forge, summary) = match result {
                     Ok(loaded) => loaded,
                     // Paging further back keeps what's listed.
@@ -371,6 +378,10 @@ impl Detail {
                             },
                         );
                         this.refresh_diff(false, cx);
+                        if shown && (refs_moved || seen != this.upstream_fingerprint(&project, cx))
+                        {
+                            this.load_upstream(&project, false, true, cx);
+                        }
                         return cx.notify();
                     }
                 };
@@ -459,7 +470,6 @@ impl Detail {
                 this.load_selected_merge(&project, cx);
                 // Left since, the page keeps the pick for later rather than taking over what's
                 // shown now, as a composer opened meanwhile.
-                let shown = this.on_tab(ProjectTab::Overview).as_ref() == Some(&project);
                 match found {
                     Some(id) if shown => {
                         this.pick_on_page(&project, Picked::Commit(id), None, cx);
@@ -475,11 +485,13 @@ impl Detail {
                 if shown {
                     this.open_waiting(true, cx);
                 }
-                // A page further back that cut short a reload of the newest reads them again.
+                // The newest are read again if they changed meanwhile: a reload left this read to
+                // land, or a page further back cut one short.
                 if pending.is_some() {
                     this.load_upstream(&project, true, false, cx);
-                } else if shown && seen.0 != this.upstream_fingerprint(&project, cx) {
-                    this.load_upstream(&project, false, false, cx);
+                } else if shown && (refs_moved || seen.0 != this.upstream_fingerprint(&project, cx))
+                {
+                    this.load_upstream(&project, false, true, cx);
                 }
                 cx.notify();
             })
