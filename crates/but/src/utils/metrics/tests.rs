@@ -871,6 +871,7 @@ fn cli_command_sampling_policy_matches_expected_rates() {
             ("status".into(), 0.01),
             ("diff".into(), 0.05),
             ("branch-list".into(), 0.10),
+            ("worktree-list".into(), 0.05),
             ("refresh-remote-data".into(), 0.05),
         ],
         "only the selected read-only commands should be sampled"
