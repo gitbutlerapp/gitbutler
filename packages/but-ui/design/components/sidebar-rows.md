@@ -32,7 +32,8 @@ card. A drawer has no fill, so it and its buttons keep a control's corners.
 ## The end, row by row
 
 A row shows a count only when it isn't zero, and only what the rows under it
-don't already say.
+don't already say. A drawer's badge follows the same rule: at zero there's no
+badge, and the drawer's empty state says so once it's open.
 
 | Row               | Folded                                                           | Open                                                     |
 | ----------------- | ---------------------------------------------------------------- | -------------------------------------------------------- |

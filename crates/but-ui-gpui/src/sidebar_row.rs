@@ -1414,7 +1414,7 @@ const DRAWER: &str = "drawer";
 
 /// A drawer at the foot of the sidebar, as React's `Drawer`: its row, `DrawerItem`'s glyph
 /// ([`Drawer::icon`], as a closed eye or a stack of terminals), its name, how many it holds
-/// (shown at zero too) and a chevron after them, and while it's open, what it holds
+/// (hidden at zero) and a chevron after them, and while it's open, what it holds
 /// under it, such as a card of the projects not watched. A press anywhere on the row opens or closes it.
 /// The host keeps whether it's `folded`.
 ///
@@ -1534,6 +1534,7 @@ impl Drawer {
             )
             .children(
                 self.count
+                    .filter(|&count| count > 0)
                     .map(|count| count_badge(count, theme).flex_none()),
             )
             .child(

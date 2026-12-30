@@ -911,7 +911,7 @@ export const TerminalItem: FC<{ name: string; place?: string } & RowProps> = ({
 /**
  * A drawer at the foot of the sidebar, such as the projects not watched or the terminals: the glyph that
  * names it (`icon`, as a closed eye or a stack of terminals), its name, how many it holds (`count`,
- * shown at zero too) and a chevron after them. A press anywhere on it opens
+ * hidden at zero) and a chevron after them. A press anywhere on it opens
  * or closes it (`folded`, `onToggleFolded`), and what it holds opens under it.
  *
  * Its buttons sit at its end and take their own clicks: `actions` always show, `hoverActions` only
@@ -958,7 +958,7 @@ export const DrawerItem: FC<
 						)}
 						<span className={classes("text-12", "text-semibold", styles.name)}>{name}</span>
 					</span>
-					{count !== undefined && (
+					{count !== undefined && count > 0 && (
 						<Badge variant="lightGray" className={styles.badge}>
 							{count}
 						</Badge>
