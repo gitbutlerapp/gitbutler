@@ -246,7 +246,12 @@ commands! {
     crate::app::CopyBranchName => "Copy branch name" {
         phrase: |_, _| Some("Copy name".to_owned()),
     },
-    crate::app::CopyPullRequestLink => "Copy pull request link",
+    crate::app::CopyPullRequestLink => "Copy pull request link" {
+        aliases: &["Copy top pull request link"],
+        phrase_at: |app, window, cx| {
+            on_stack(app, window, cx).then(|| "Copy top pull request link".to_owned())
+        },
+    },
     crate::app::CopySnapshotId => "Copy snapshot ID",
     crate::app::CopyPath => "Copy path",
     crate::app::CopyRelativePath => "Copy relative path",

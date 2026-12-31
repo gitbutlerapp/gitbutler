@@ -32,7 +32,7 @@ use super::panes::{
 use super::{Detail, PageFold};
 
 use crate::app::AppView;
-use crate::app::{CopyBranchName, CopyCommitId, OpenPullRequest};
+use crate::app::{CopyBranchName, CopyCommitId, CopyPullRequestLink, OpenPullRequest};
 use crate::backend::branches::{self, ApplyOutcome, DescribeBranch, OtherBranch};
 use crate::backend::upstream::{self, ACTIVITY_DAYS, TargetCommit};
 use crate::backend::{self, CommitId, DiffSource, FullName, ReviewState};
@@ -1025,6 +1025,7 @@ impl Detail {
             MenuItem::command(&ApplyBranch, cx),
             MenuItem::command(&NewWorktreeFromBranch, cx),
             MenuItem::command(&OpenPullRequest, cx),
+            MenuItem::command(&CopyPullRequestLink, cx),
             MenuItem::command(&CopyBranchName, cx).separated(),
             MenuItem::command(&EditDescription, cx),
         ];

@@ -537,6 +537,7 @@ impl Navigator {
             Selection::Stack(..) => vec![
                 command(&Push),
                 command(&OpenPullRequest),
+                command(&CopyPullRequestLink),
                 command(&crate::pr::MergeStack),
                 command(&NewBranchOnTop).separated(),
                 command(&crate::edits::MergeBranch),
