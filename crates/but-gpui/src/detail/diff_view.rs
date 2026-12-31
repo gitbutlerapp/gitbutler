@@ -2251,9 +2251,9 @@ fn line_menu(
 
 impl Detail {
     /// What right-clicking the line at `row` offers. Across selected text: copying it,
-    /// finding it when it's on one line, and opening the file at the line. Otherwise what can
-    /// be done to its hunk, which the cursor goes to, or to the picked lines when it's one of
-    /// them; to its file for an unchanged line outside the hunks.
+    /// finding it when it's on one line outside a conflict, and opening the file at the line.
+    /// Otherwise what can be done to its hunk, which the cursor goes to, or to the picked lines
+    /// when it's one of them; to its file for an unchanged line outside the hunks.
     fn line_menu(
         &mut self,
         row: usize,
@@ -2304,9 +2304,10 @@ impl Detail {
         let selected = (self.text_range())
             .filter(|(start, end)| (start.0..=end.0).contains(&row))
             .and_then(|_| self.selected_text());
+        let conflict = matches!(diff.rows.get(row), Some(DiffRow::Conflict { .. }));
         let Some(text) = selected else {
             // What can be done to a conflict is in its bar.
-            if matches!(diff.rows.get(row), Some(DiffRow::Conflict { .. })) {
+            if conflict {
                 return;
             }
             let place = match diff.rows.get(row) {
@@ -2352,7 +2353,8 @@ impl Detail {
         let query = text.trim().to_owned();
         let items = move |this: &mut Self, cx: &mut Context<Self>| {
             let mut items = vec![MenuItem::action("Copy", &crate::app::CopySelection, cx)];
-            if !query.is_empty() && !query.contains('\n') {
+            // Find doesn't search conflicts, so it would miss the very words picked.
+            if !conflict && !query.is_empty() && !query.contains('\n') {
                 let label = format!("Find {}", crate::ui::quoted(&query));
                 let entity = cx.entity().downgrade();
                 items.push(MenuItem::new(label, move |_, window, cx| {
