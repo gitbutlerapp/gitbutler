@@ -24,6 +24,7 @@ use ratatui::{
 };
 use syntect::{
     easy::HighlightLines,
+    highlighting,
     parsing::{SyntaxReference, SyntaxSet},
 };
 use unicode_width::UnicodeWidthStr as _;
@@ -161,8 +162,7 @@ pub trait DiffLineWriter {
 pub struct WithSyntaxHighlighting<'a, T> {
     inner: T,
     strings: Strings,
-    syntax_set: &'a SyntaxSet,
-    syntax_theme: &'a syntect::highlighting::Theme,
+    syntax: Option<&'a (SyntaxSet, highlighting::Theme)>,
     highlight_lines: Option<HighlightLines<'a>>,
     theme: &'static Theme,
 }
@@ -171,14 +171,12 @@ impl<'a, T> WithSyntaxHighlighting<'a, T> {
     pub fn new(
         inner: T,
         strings: Strings,
-        syntax_set: &'a SyntaxSet,
-        syntax_theme: &'a syntect::highlighting::Theme,
+        syntax: Option<&'a (SyntaxSet, highlighting::Theme)>,
     ) -> Self {
         Self {
             inner,
             strings,
-            syntax_set,
-            syntax_theme,
+            syntax,
             highlight_lines: None,
             theme: crate::theme::get(),
         }
@@ -192,21 +190,16 @@ where
     fn write(&mut self, line: DetailsLine) -> anyhow::Result<()> {
         match line {
             DetailsLine::Code(code_line) => {
-                if self.highlight_lines.is_none() {
-                    let syntax = code_line.syntax(self.syntax_set);
-                    self.highlight_lines = Some(HighlightLines::new(syntax, self.syntax_theme));
-                }
-
-                let highlight_lines = self.highlight_lines.as_mut().unwrap();
+                let highlighter = self.syntax.map(|(syntax_set, syntax_theme)| {
+                    let highlight_lines = self.highlight_lines.get_or_insert_with(|| {
+                        HighlightLines::new(code_line.syntax(syntax_set), syntax_theme)
+                    });
+                    (syntax_set, highlight_lines)
+                });
 
                 let mut strings = self.strings.lock();
 
-                code_line.ensure_highlighted(
-                    self.syntax_set,
-                    highlight_lines,
-                    self.theme,
-                    &mut strings,
-                );
+                code_line.ensure_highlighted(highlighter, self.theme, &mut strings);
 
                 self.inner.write(DetailsLine::Code(code_line))?;
             }
@@ -266,8 +259,7 @@ pub struct DetailsCodeLine {
 impl DetailsCodeLine {
     pub fn ensure_highlighted(
         &self,
-        syntax_set: &SyntaxSet,
-        highlight_lines: &mut HighlightLines<'_>,
+        highlighter: Option<(&SyntaxSet, &mut HighlightLines<'_>)>,
         theme: &'static Theme,
         strings: &mut SharedStrings,
     ) {
@@ -278,11 +270,11 @@ impl DetailsCodeLine {
         self.with_line_from_diff(|line| {
             let bg = self.line_numbers.kind.bg(theme);
             let line_numbers = self.line_numbers.spans(strings, theme);
-            let mut line = Line::from_iter(line_numbers.into_iter().chain(syntax_highlight(
-                line,
-                highlight_lines,
-                syntax_set,
-            )));
+            let mut line = Line::from_iter(
+                line_numbers
+                    .into_iter()
+                    .chain(syntax_highlight(line, highlighter)),
+            );
             if let Some(bg) = bg {
                 line = line.bg(bg);
             }
@@ -315,12 +307,13 @@ impl DetailsCodeLine {
 
 fn syntax_highlight(
     code: &str,
-    highlight_lines: &mut HighlightLines<'_>,
-    syntax_set: &SyntaxSet,
+    highlighter: Option<(&SyntaxSet, &mut HighlightLines<'_>)>,
 ) -> Vec<Span<'static>> {
     let mut visual_column = 0;
-    match highlight_lines.highlight_line(code, syntax_set) {
-        Ok(ranges) => ranges
+    let ranges =
+        highlighter.and_then(|(syntax_set, lines)| lines.highlight_line(code, syntax_set).ok());
+    match ranges {
+        Some(ranges) => ranges
             .iter()
             .map(|(style, text)| {
                 let color = Color::Rgb(style.foreground.r, style.foreground.g, style.foreground.b);
@@ -328,7 +321,7 @@ fn syntax_highlight(
                 expand_tabs_for_display(span, &mut visual_column)
             })
             .collect(),
-        Err(_) => Vec::from([expand_tabs_for_display(
+        None => Vec::from([expand_tabs_for_display(
             Span::raw(code.to_owned()),
             &mut visual_column,
         )]),
@@ -1487,6 +1480,21 @@ fn format_with_dot_thousands(value: u64) -> String {
 
 pub fn load_syntax_set() -> SyntaxSet {
     two_face::syntax::extra_no_newlines()
+}
+
+/// Load what [`WithSyntaxHighlighting`] needs, or `None` if no colors are printed.
+///
+/// Highlighting is most of the time it takes to print a diff, and can't be seen without colors.
+pub fn load_syntax_if_colored(
+    theme: &Theme,
+) -> anyhow::Result<Option<(SyntaxSet, highlighting::Theme)>> {
+    if !colored::control::SHOULD_COLORIZE.should_colorize() {
+        return Ok(None);
+    }
+    Ok(Some((
+        load_syntax_set(),
+        theme.load_syntax_highlighting_theme()?,
+    )))
 }
 
 #[cfg(test)]

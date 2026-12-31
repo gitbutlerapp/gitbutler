@@ -673,6 +673,38 @@ puts "\nA distant door unlocks."
 }
 
 #[test]
+fn syntax_highlighting_only_adds_colors() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("zero-stacks");
+    env.setup_metadata(&[]);
+    env.file("main.rs", "fn main() {\n\tprintln!(\"hello\");\n}\n");
+
+    env.but("diff")
+        .with_color_for_svg()
+        .assert()
+        .success()
+        .stdout_eq(snapbox::file![
+            "snapshots/diff/syntax-highlighted.stdout.term.svg"
+        ]);
+
+    // Without colors, tabs are expanded all the same.
+    env.but("diff")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+────────────────╮
+ mx:0 A main.rs │
+────────────────╯
+
+@@ -1,0 +1,3 @@
+───────────────
+  ┊ 1 │ +fn main() {
+  ┊ 2 │ +    println!("hello");
+  ┊ 3 │ +}
+
+"#]]);
+}
+
+#[test]
 fn path_prefix() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("zero-stacks");
     env.setup_metadata(&[]);
