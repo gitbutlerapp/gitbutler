@@ -1062,3 +1062,168 @@ Hint: you can run `but undo` to undo these changes
 "#]])
         .stderr_eq(str![]);
 }
+
+/// Among repeated lines, a diff that is made to read well can show a removed entry a few lines away
+/// from where merging sees it, and it is merging that can't take the edit below that commit.
+#[test]
+fn an_edit_next_to_a_removed_entry_goes_into_the_commit_that_removed_it() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    let file = std::fs::read_to_string(env.projects_root().join("file")).unwrap();
+    let list_below_55 = |names: &[&str]| {
+        let entries: String = (names.iter())
+            .map(|name| format!("{{\n  name: {name}\n  port: 80\n}}\n"))
+            .collect();
+        env.file("file", file.replace("55\n", &format!("55\n{entries}")));
+    };
+    list_below_55(&["a", "b", "c"]);
+    env.but("commit -b B -m 'List servers'").assert().success();
+    list_below_55(&["a", "c"]);
+    env.but("commit -b B -m 'Remove b'").assert().success();
+    list_below_55(&["a", "changed"]);
+
+    env.but("absorb")
+        .assert()
+        .success()
+        .stdout_eq(str![[r#"
+Found 1 changed file to absorb:
+
+Absorbed to commit: nqk Remove b
+  (files locked to commit due to hunk range overlap)
+    file @19,7 +19,7
+
+
+Hint: you can run `but undo` to undo these changes
+
+"#]])
+        .stderr_eq(str![]);
+}
+
+/// Merging sees such an entry start at its second line, as the entry below starts with the same one.
+#[test]
+fn a_line_above_an_added_entry_goes_into_the_commit_that_added_it() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    let file = std::fs::read_to_string(env.projects_root().join("file")).unwrap();
+    let tests_below_55 = |tests: &str| {
+        env.file("file", file.replace("55\n", &format!("55\n{tests}")));
+    };
+    tests_below_55("#[test]\nfn a() {\n}\n\n#[test]\nfn c() {\n}\n\n");
+    env.but("commit -b B -m 'Add tests'").assert().success();
+    tests_below_55("#[test]\nfn a() {\n}\n\n#[test]\nfn b() {\n}\n\n#[test]\nfn c() {\n}\n\n");
+    env.but("commit -b B -m 'Test b'").assert().success();
+    tests_below_55(
+        "#[test]\nfn a() {\n}\n\n/// Note\n#[test]\nfn b() {\n}\n\n#[test]\nfn c() {\n}\n\n",
+    );
+
+    env.but("absorb").assert().success();
+    assert_eq!(
+        env.invoke_git("log --format=%s -S Note B -- file"),
+        "Test b"
+    );
+    assert_eq!(env.invoke_git("status --short"), "");
+}
+
+/// The diff shows the later entry right below the line, and merging further down, so the commit that
+/// wrote the line can still take the edit.
+#[test]
+fn the_last_line_of_an_entry_goes_into_the_commit_that_wrote_it() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    let file = std::fs::read_to_string(env.projects_root().join("file")).unwrap();
+    let uploads_below_55 = |names: &[&str]| {
+        let steps: String = (names.iter())
+            .map(|name| format!("- uses: upload\n  with:\n    name: {name}\n"))
+            .collect();
+        env.file("file", file.replace("55\n", &format!("55\n{steps}")));
+    };
+    uploads_below_55(&["dist"]);
+    env.but("commit -b B -m 'Upload dist'").assert().success();
+    uploads_below_55(&["docs", "dist"]);
+    env.but("commit -b B -m 'Upload docs'").assert().success();
+    uploads_below_55(&["docs", "logs", "dist"]);
+    env.but("commit -b B -m 'Upload logs'").assert().success();
+    uploads_below_55(&["changed", "logs", "dist"]);
+
+    env.but("absorb").assert().success();
+    assert_eq!(
+        env.invoke_git("log --format=%s -S changed B -- file"),
+        "Upload docs"
+    );
+    assert_eq!(env.invoke_git("status --short"), "");
+}
+
+/// The diff shows the entry right below a line of `A`, and merging one line further down, so only
+/// `B` has to take it.
+#[test]
+fn a_removed_entry_next_to_a_line_of_another_branch_goes_into_the_commit_that_added_it() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    let file = std::fs::read_to_string(env.projects_root().join("file")).unwrap();
+    env.file("file", file.replace("50\n", "50\n  entry\n50\n"));
+    env.but("commit -b B -m 'Add an entry'").assert().success();
+    env.file("file", &file);
+
+    env.but("absorb").assert().success().stdout_eq(str![[r#"
+Found 1 changed file to absorb:
+
+Absorbed to commit: tyo Add an entry
+  (files locked to commit due to hunk range overlap)
+    file @8,8 +8,6
+
+
+Hint: you can run `but undo` to undo these changes
+
+"#]]);
+    assert_eq!(env.invoke_git("status --short"), "");
+}
+
+/// The diff shows the added line above the first one like it, and merging below, right above a line
+/// of a later commit.
+#[test]
+fn a_repeated_line_goes_into_the_commit_that_merging_sees_it_next_to() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    let file = std::fs::read_to_string(env.projects_root().join("file")).unwrap();
+    let lines_below_55 = |lines: &str| {
+        env.file("file", file.replace("55\n", &format!("55\n{lines}")));
+    };
+    lines_below_55("}\n  a\n}\n  a\n}\n");
+    env.but("commit -b B -m 'Add lines'").assert().success();
+    lines_below_55("}\n  b\n  a\n}\n  a\n}\n");
+    env.but("commit -b B -m 'Add b'").assert().success();
+    lines_below_55("}\n}\n  b\n  a\n}\n  a\n}\n");
+
+    env.but("absorb").assert().success();
+    assert_eq!(env.invoke_git("log --format=%s -1 B -- file"), "Add b");
+    assert_eq!(env.invoke_git("status --short"), "");
+}
+
+/// Whether the first or the second block moved depends on which way the commit is compared, and
+/// merging compares it both ways.
+#[test]
+fn edits_in_blocks_that_swapped_places_go_into_the_commit_that_swapped_them() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    let file = std::fs::read_to_string(env.projects_root().join("file")).unwrap();
+    let blocks_below_55 = |blocks: &str| {
+        env.file("file", file.replace("55\n", &format!("55\n{blocks}")));
+    };
+    blocks_below_55("a1\na2\n}\n  b\n}\n  b\n}\n");
+    env.but("commit -b B -m 'Add a and b'").assert().success();
+    blocks_below_55("  b\n}\n  b\n}\na1\na2\n}\n");
+    env.but("commit -b B -m 'Put b first'").assert().success();
+
+    for blocks in [
+        "  b\n}\nchanged\n}\na1\na2\n}\n",
+        "  b\n}\nchanged\n}\na1\nchanged\n}\n",
+    ] {
+        blocks_below_55(blocks);
+        env.but("absorb").assert().success();
+        assert_eq!(
+            env.invoke_git("log --format=%s -1 -S changed B -- file"),
+            "Put b first"
+        );
+        assert_eq!(env.invoke_git("status --short"), "");
+    }
+}

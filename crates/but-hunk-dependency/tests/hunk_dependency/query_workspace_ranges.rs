@@ -264,7 +264,7 @@ mod util {
                 commit.id,
             )?;
 
-            let files = tree_changes_to_input_files(repo, commit_changes)?;
+            let (files, _) = tree_changes_to_input_files(repo, commit_changes)?;
             let commit = InputCommit {
                 commit_id: commit.id,
                 files,

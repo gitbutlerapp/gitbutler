@@ -125,9 +125,10 @@
 //! so in that case it should be fine to fallback to using the first parent.
 mod input;
 
-use but_core::{TreeChange, UnifiedPatch};
+use but_core::{HunkHeader, TreeChange, UnifiedPatch, unified_diff::filter_from_state};
 use gix::trace;
 pub use input::{InputCommit, InputDiffHunk, InputFile, InputStack};
+use input::{combine_hunks, merged_hunks};
 
 mod ranges;
 pub use ranges::{CalculationError, HunkRange, WorkspaceRanges};
@@ -139,19 +140,22 @@ pub mod ui;
 
 pub mod rejection;
 
+/// The commits of each stack in `workspace` as [`tree_changes_to_input_files()`] has them, once with
+/// the changes where merging puts them, and once where we show them.
 #[instrument(skip_all, err(Debug))]
 pub fn new_stacks_to_input_stacks(
     repo: &gix::Repository,
     workspace: &but_graph::Workspace,
-) -> anyhow::Result<Vec<InputStack>> {
+) -> anyhow::Result<(Vec<InputStack>, Vec<InputStack>)> {
     workspace
         .stacks
         .iter()
         .map(|stack| {
-            let commits = stack
+            let (merged, shown) = stack
                 .segments
                 .iter()
                 .flat_map(|s| &s.commits)
+                .rev()
                 .map(|commit| {
                     let commit = repo.find_commit(commit.id)?;
                     let tree_changes = but_core::diff::tree_changes(
@@ -159,33 +163,41 @@ pub fn new_stacks_to_input_stacks(
                         commit.parent_ids().next().map(|id| id.detach()),
                         commit.id,
                     )?;
-                    let files = tree_changes_to_input_files(repo, tree_changes)?;
-
-                    Ok(InputCommit {
-                        commit_id: commit.id,
-                        files,
-                    })
+                    let (merged, shown) = tree_changes_to_input_files(repo, tree_changes)?;
+                    let commit_id = commit.id;
+                    let commit = |files| InputCommit { commit_id, files };
+                    Ok((commit(merged), commit(shown)))
                 })
-                .rev()
-                .collect::<anyhow::Result<Vec<_>>>()?;
+                .collect::<anyhow::Result<(Vec<_>, Vec<_>)>>()?;
 
-            Ok(InputStack {
-                target: stack
-                    .id
-                    .map_or(HunkLockTarget::Unidentified, HunkLockTarget::Stack),
-                commits_from_base_to_tip: commits,
-            })
+            let target = stack
+                .id
+                .map_or(HunkLockTarget::Unidentified, HunkLockTarget::Stack);
+            let stack = |commits_from_base_to_tip| InputStack {
+                target,
+                commits_from_base_to_tip,
+            };
+            Ok((stack(merged), stack(shown)))
         })
         .collect()
 }
 
+/// The files that a commit with these `changes` changes, once with the changes where merging puts
+/// them, and once where we show them. A change among repeated lines, like in a list of similar
+/// entries, fits in several places.
+///
+/// Merging takes a commit's change back to bring another one below it, and makes it again to put
+/// the commit back on top. When two blocks of the same size swap places, one sees the first block
+/// move and the other the second, so lines changed in either count.
 pub fn tree_changes_to_input_files(
     repo: &gix::Repository,
     changes: Vec<TreeChange>,
-) -> anyhow::Result<Vec<InputFile>> {
-    let mut files = Vec::new();
+) -> anyhow::Result<(Vec<InputFile>, Vec<InputFile>)> {
+    let mut files = (Vec::new(), Vec::new());
+    let mut filter = filter_from_state(repo, None, UnifiedPatch::CONVERSION_MODE)?;
     for change in changes {
-        let diff = change.unified_patch(repo, 0)?;
+        filter.clear_resource_cache_keep_allocation();
+        let diff = change.unified_patch_with_filter(repo, 0, &mut filter)?;
         let Some(UnifiedPatch::Patch { hunks, .. }) = diff else {
             trace::warn!(
                 "Skipping change at '{}' as it doesn't have hunks to calculate dependencies for (binary/too large)",
@@ -193,12 +205,17 @@ pub fn tree_changes_to_input_files(
             );
             continue;
         };
-        let change_type = change.status.kind();
-        files.push(InputFile {
-            path: change.path,
-            hunks: hunks.iter().map(InputDiffHunk::from_unified_diff).collect(),
-            change_type,
-        })
+        let merged = combine_hunks(
+            merged_hunks(&mut filter, false)?,
+            merged_hunks(&mut filter, true)?,
+        );
+        let file = |hunks: Vec<HunkHeader>| InputFile {
+            path: change.path.clone(),
+            hunks: hunks.into_iter().map(Into::into).collect(),
+            change_type: change.status.kind(),
+        };
+        files.0.push(file(merged));
+        files.1.push(file(hunks.iter().map(Into::into).collect()));
     }
     Ok(files)
 }

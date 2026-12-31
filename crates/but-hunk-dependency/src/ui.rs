@@ -1,8 +1,14 @@
 use std::fmt::Display;
 
-use but_core::{RepositoryExt, UnifiedPatch, ref_metadata::StackId, unified_diff::DiffHunk};
+use but_core::{
+    RepositoryExt, UnifiedPatch,
+    ref_metadata::StackId,
+    unified_diff::{DiffHunk, filter_from_state},
+};
 use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
+
+use crate::input::{combine_hunks, merged_hunks};
 
 fn hunk_dependencies_for_changes(
     repo: &gix::Repository,
@@ -10,9 +16,10 @@ fn hunk_dependencies_for_changes(
     changes: Vec<but_core::TreeChange>,
 ) -> anyhow::Result<HunkDependencies> {
     let repo = repo.clone().for_tree_diffing()?.with_object_memory();
-    let input_stacks = crate::new_stacks_to_input_stacks(&repo, workspace)?;
-    let ranges = crate::WorkspaceRanges::try_from_stacks(input_stacks)?;
-    HunkDependencies::try_from_workspace_ranges(&repo, ranges, changes)
+    let (merged, shown) = crate::new_stacks_to_input_stacks(&repo, workspace)?;
+    let merged = crate::WorkspaceRanges::try_from_stacks(merged)?;
+    let shown = crate::WorkspaceRanges::try_from_stacks(shown)?;
+    HunkDependencies::try_from_workspace_ranges(&repo, merged, shown, changes)
 }
 
 pub fn hunk_dependencies_for_workspace_changes_by_worktree_dir(
@@ -43,29 +50,44 @@ pub struct HunkDependencies {
 but_schemars::register_sdk_type!(HunkDependencies);
 
 impl HunkDependencies {
+    /// The `merged` ranges say which commits a hunk can't go below, and the `shown` ones which
+    /// commits its lines are from.
     pub fn try_from_workspace_ranges(
         repo: &gix::Repository,
-        ranges: crate::WorkspaceRanges,
+        merged: crate::WorkspaceRanges,
+        shown: crate::WorkspaceRanges,
         worktree_changes: Vec<but_core::TreeChange>,
     ) -> anyhow::Result<HunkDependencies> {
         let mut diffs = Vec::<(String, DiffHunk, Vec<HunkLock>)>::new();
         for change in worktree_changes {
-            let unidiff = change.unified_patch(repo, 0 /* zero context lines */)?;
-            let Some(UnifiedPatch::Patch { hunks, .. }) = unidiff else {
+            let mut filter =
+                filter_from_state(repo, change.status.state(), UnifiedPatch::CONVERSION_MODE)?;
+            let diff = change.unified_patch_with_filter(repo, 0, &mut filter)?;
+            let Some(UnifiedPatch::Patch { hunks, .. }) = diff else {
                 continue;
             };
+            let as_merged = merged_hunks(&mut filter, false)?;
+            let same_changes =
+                combine_hunks(as_merged.clone(), hunks.iter().map(Into::into).collect());
+            // The locks go with the hunks as they are shown, for clients to match them.
             for hunk in hunks {
-                if let Some(intersections) =
-                    ranges.intersection(&change.path, hunk.old_start, hunk.old_lines)
-                {
-                    let locks: Vec<_> = intersections
-                        .into_iter()
-                        .map(|dependency| HunkLock {
-                            commit_id: dependency.commit_id,
-                            target: dependency.target,
-                        })
-                        .unique()
-                        .collect();
+                let same_change =
+                    (same_changes.iter()).find(|same_change| same_change.contains((&hunk).into()));
+                // What merging needs comes first, as absorbing goes by the first stack.
+                let locks: Vec<_> = (as_merged.iter())
+                    .filter(|part| same_change.is_some_and(|same| same.contains(**part)))
+                    .filter_map(|part| {
+                        merged.intersection(&change.path, part.old_start, part.old_lines)
+                    })
+                    .chain(shown.owners(&change.path, hunk.old_start, hunk.old_lines))
+                    .flatten()
+                    .map(|dependency| HunkLock {
+                        commit_id: dependency.commit_id,
+                        target: dependency.target,
+                    })
+                    .unique()
+                    .collect();
+                if !locks.is_empty() {
                     diffs.push((change.path.to_string(), hunk, locks));
                 }
             }
@@ -73,7 +95,7 @@ impl HunkDependencies {
 
         Ok(HunkDependencies {
             diffs,
-            errors: ranges.errors,
+            errors: merged.errors,
         })
     }
 }

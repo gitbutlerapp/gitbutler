@@ -134,15 +134,33 @@ impl WorkspaceRanges {
         })
     }
 
-    /// The ranges of the commits that a hunk with these old lines depends on.
+    /// The ranges of the commits that a hunk with these old lines depends on, as it overlaps or
+    /// borders them.
     pub fn intersection(&self, path: &BString, start: u32, lines: u32) -> Option<Vec<&HunkRange>> {
+        self.ranges(path, |range| range.touches(start, lines))
+    }
+
+    /// The ranges of the commits that last changed the lines a hunk replaces, or the lines next to it
+    /// if it only adds some.
+    pub(crate) fn owners(&self, path: &BString, start: u32, lines: u32) -> Option<Vec<&HunkRange>> {
+        self.ranges(path, |range| match lines {
+            0 => range.touches(start, lines),
+            _ => range.start < start + lines && start < range.start + range.lines,
+        })
+    }
+
+    fn ranges(
+        &self,
+        path: &BString,
+        is_match: impl Fn(&HunkRange) -> bool,
+    ) -> Option<Vec<&HunkRange>> {
         let ranges = self
             .paths
             .get(path)?
             .iter()
             .filter(|range| {
                 // Every hunk depends on a commit that adds or deletes the file.
-                range.change_type != TreeStatusKind::Modification || range.touches(start, lines)
+                range.change_type != TreeStatusKind::Modification || is_match(range)
             })
             .collect_vec();
         (!ranges.is_empty()).then_some(ranges)

@@ -1498,6 +1498,51 @@ Hint: to apply these changes, stack above-a on top of B and try again with zzy â
     snapbox::assert_data_eq!(env.invoke_git("status --porcelain"), snapbox::str![]);
 }
 
+/// Merging can see an entry removed from a list of similar ones a few lines away from where the diff
+/// shows it.
+#[test]
+fn commit_names_the_lines_that_the_diff_shows() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    let file = std::fs::read_to_string(env.projects_root().join("file")).unwrap();
+    let list_below_55 = |names: &[&str]| {
+        let entries: String = (names.iter())
+            .map(|name| format!("{{\n  port: 80\n  name: {name}\n}}\n"))
+            .collect();
+        env.file("file", file.replace("55\n", &format!("55\n{entries}")));
+    };
+    list_below_55(&["a", "b", "c"]);
+    env.but("commit -b B -m 'List servers'").assert().success();
+    list_below_55(&["a", "c"]);
+
+    snapbox::assert_data_eq!(
+        env.invoke_git("diff --unified=0 gitbutler/workspace -- file"),
+        snapbox::str![[r#"
+diff --git a/file b/file
+index 775333e..8cc5ec0 100644
+--- a/file
++++ b/file
+@@ -21,4 +20,0 @@
+-{
+-  port: 80
+-  name: b
+-}
+"#]]
+    );
+    env.but("commit -b A -m change")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    around line 21 depends on B (mup)
+
+Hint: to apply these changes, stack A on top of B and try again with its full name â€” commits already on the branch move with it:
+  but move A --above B
+
+"#]]);
+}
+
 #[test]
 fn commit_building_on_several_stacks_suggests_moves_out_of_the_way_of_a_worktree() {
     let env = change_building_on_two_stacks();

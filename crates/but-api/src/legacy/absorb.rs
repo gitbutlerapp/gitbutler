@@ -345,7 +345,7 @@ fn locks_for_candidate(index: &LockIndex, candidate: &AbsorbCandidate) -> Vec<Hu
 // Find the lock that is highest in the application order (child-most commit)
 fn find_top_most_lock<'a>(locks: &'a [HunkLock], workspace: &RefInfo) -> Option<&'a HunkLock> {
     // These are all the stack IDs that the hunk is dependent on.
-    // If there are multiple, then the absorb will fail.
+    // If there are multiple, the first one wins, and the absorb can still fail.
     let all_stack_ids = locks
         .iter()
         .map(|lock| lock.target)
