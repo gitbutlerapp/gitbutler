@@ -1,4 +1,4 @@
-//! Opening a file in the user's editor, at the line they're on, and the project in their
+//! Opening a file in the user's editor, at the line they're on, and a checkout in their
 //! terminal. The first time with no editor chosen, a menu asks which and remembers it.
 
 use std::path::PathBuf;
@@ -8,7 +8,7 @@ use gpui::{Context, Pixels, Point, Window, actions};
 use crate::app::AppView;
 use crate::backend::{self, Checkout, settings};
 use crate::overlays::MenuItem;
-use crate::state::{ProjectId, Store};
+use crate::state::{ProjectId, Selection, Store};
 
 actions!(open_in, [OpenInEditor, OpenInTerminal]);
 
@@ -99,24 +99,28 @@ impl AppView {
         .detach();
     }
 
-    pub fn open_in_terminal(&mut self, project: &ProjectId, cx: &mut Context<Self>) {
+    /// Open the folder of the checkout the row the keys are on is in, a linked worktree's or the
+    /// project's, in the user's terminal.
+    pub fn open_selected_in_terminal(
+        &mut self,
+        _: &OpenInTerminal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let store = self.store.read(cx);
-        let Some(path) = store.path(project) else {
+        let Some(row) = self.row_with_keys(window, cx) else {
+            return;
+        };
+        let path = match &row {
+            // Another machine's checkout has no folder here, but its project does.
+            Selection::Mesh(project, ..) => store.path(project),
+            _ => store.checkout_dir(&row),
+        };
+        let Some(path) = path else {
             return;
         };
         let terminal = store.prefs.terminal.clone();
         let open = move || settings::open_in_terminal(&path, terminal);
         self.open_with("Couldn't open the terminal", open, cx);
-    }
-
-    pub fn open_selected_in_terminal(
-        &mut self,
-        _: &OpenInTerminal,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(project) = self.selected_project(cx) {
-            self.open_in_terminal(&project, cx);
-        }
     }
 }

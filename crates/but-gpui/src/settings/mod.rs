@@ -579,7 +579,7 @@ impl SettingsView {
             ),
             Row::new(
                 "Terminal",
-                "Where \"Open in terminal\" opens the project.",
+                "Where \"Open in terminal\" opens a project or worktree.",
                 terminal,
             ),
         ]
