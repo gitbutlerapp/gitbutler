@@ -3201,6 +3201,38 @@ pub(super) mod tests {
         })
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn deleting_a_linked_worktree_with_inaccessible_files_is_refused() {
+        use std::os::unix::fs::PermissionsExt as _;
+        but_testsupport::isolated_app_data_dir(|| {
+            let dir = repo_with("base\n");
+            let path = dir.path();
+            let (_outside, linked) = agent_worktree(path);
+            std::fs::write(linked.join("file"), "seen\n").unwrap();
+            let repo = gix::open(&linked).unwrap();
+            let (modified, size) = stamp(&repo, "file".into());
+            let delete = crate::backend::worktrees::DeleteWorktree {
+                name: "agent".into(),
+                lost: vec![("file".to_owned(), modified, size)],
+                keep_if_changed: false,
+            };
+
+            let data = linked.join("data");
+            std::fs::create_dir(&data).unwrap();
+            std::fs::write(data.join("unseen"), "new\n").unwrap();
+            let set_mode = |mode| {
+                std::fs::set_permissions(&data, std::fs::Permissions::from_mode(mode)).unwrap()
+            };
+            set_mode(0o444);
+            let deleted = crate::backend::apply(path, delete);
+            set_mode(0o755);
+            assert!(linked.join("file").exists(), "it's left as it was");
+            let err = deleted.unwrap_err();
+            assert!(format!("{err:#}").contains("data/unseen"), "{err:#}");
+        })
+    }
+
     #[test]
     fn a_failed_discard_in_a_linked_worktree_leaves_its_conflicts() {
         but_testsupport::isolated_app_data_dir(|| {

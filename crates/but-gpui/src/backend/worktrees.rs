@@ -6,6 +6,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use bstr::{BStr, BString, ByteSlice as _};
+use but_core::IgnoredWorktreeTreeChangeStatus;
 use but_ctx::Context;
 
 use super::intent::Run;
@@ -382,7 +383,8 @@ impl Intent for RecycleWorktree {
 /// Remove worktree `name` from disk as `git worktree remove` does, with the uncommitted
 /// files `lost`, by their write times and sizes then, which the user agreed to lose. Its
 /// branch stays. One with other uncommitted files, or those written to since, as by an agent
-/// meanwhile, is refused, and so is one with `lost` files that can't be read to check them.
+/// meanwhile, is refused, and so is one with `lost` files that can't be read to check them, or
+/// any there is no permission to access.
 /// With `keep_if_changed`, as for one an update found merged, one with any uncommitted file
 /// stays instead, without an error.
 pub struct DeleteWorktree {
@@ -409,6 +411,16 @@ impl Intent for DeleteWorktree {
                     worktree
                         .config_snapshot_mut()
                         .set_value(&gix::config::tree::Status::SHOW_UNTRACKED_FILES, "all")?;
+                    let ignored =
+                        but_core::diff::worktree_changes_no_renames(&worktree)?.ignored_changes;
+                    if let Some(change) = (ignored.iter())
+                        .find(|change| change.status == IgnoredWorktreeTreeChangeStatus::Inaccessible)
+                    {
+                        but_error::bail_precondition!(
+                            "There is no permission to access {} in {name}. Look at it before deleting.",
+                            change.path
+                        );
+                    }
                     worktree_files(&worktree, &LinkedRoots::new())?
                 }
                 Err(_) if lost.is_empty() => Vec::new(),

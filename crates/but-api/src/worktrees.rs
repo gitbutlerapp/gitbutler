@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use anyhow::{Context as _, Result, bail};
 use but_api_macros::but_api;
 use but_core::{
+    IgnoredWorktreeTreeChangeStatus,
     branch::unique_canned_refname,
     sync::{RepoExclusive, RepoShared},
 };
@@ -522,13 +523,17 @@ fn recyclable(
 }
 
 /// Whether `checkout` has nothing uncommitted, conflicts included, and no Git command partway
-/// through. One that can't be read isn't.
+/// through. One that can't be read, or only in part, isn't.
 fn is_clean(checkout: &gix::Repository) -> bool {
     let idle = checkout
         .state()
         .is_none_or(|state| state == gix::state::InProgress::Bisect);
-    idle && but_core::diff::worktree_changes(checkout)
-        .is_ok_and(|changes| changes.changes.is_empty() && changes.index_conflicts.is_empty())
+    idle && but_core::diff::worktree_changes(checkout).is_ok_and(|changes| {
+        changes.changes.is_empty()
+            && changes.index_conflicts.is_empty()
+            && !(changes.ignored_changes.iter())
+                .any(|change| change.status == IgnoredWorktreeTreeChangeStatus::Inaccessible)
+    })
 }
 
 /// The commit `name` points at, if it's there.

@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use anyhow::{Context as _, Result, bail};
 use bstr::{BString, ByteSlice};
 use but_core::{
-    Commit, RepositoryExt, TreeChange,
+    Commit, IgnoredWorktreeTreeChangeStatus, RepositoryExt, TreeChange,
     commit::{Headers, SignCommit},
     ensure_files_available,
     ref_metadata::StackId,
@@ -151,6 +151,16 @@ fn worktree_tree(repo: &gix::Repository) -> Result<gix::ObjectId> {
     let mut repo = repo.clone();
     repo.config_snapshot_mut()
         .set_value(&gix::config::tree::Status::SHOW_UNTRACKED_FILES, "all")?;
+    // The tree would lack its changes, and a checkout can fail halfway.
+    let ignored = but_core::diff::worktree_changes_no_renames(&repo)?.ignored_changes;
+    if let Some(change) = (ignored.iter())
+        .find(|change| change.status == IgnoredWorktreeTreeChangeStatus::Inaccessible)
+    {
+        bail!(
+            "There is no permission to access '{}'. Allow access to it and its directory, then try again",
+            change.path
+        );
+    }
     #[expect(deprecated)]
     repo.create_wd_tree(0)
 }

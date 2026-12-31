@@ -9,7 +9,7 @@ pub use tree_changes::{TreeChanges, commit_changes, tree_changes, tree_changes_w
 
 mod worktree;
 pub use worktree::{
-    status_monitor_options, worktree_changes, worktree_changes_from_status,
+    is_inaccessible, status_monitor_options, worktree_changes, worktree_changes_from_status,
     worktree_changes_no_renames,
 };
 

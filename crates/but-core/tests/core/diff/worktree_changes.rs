@@ -2717,20 +2717,24 @@ fn files_that_cannot_be_read() -> Result<()> {
     let worktree_dir = repo.workdir().expect("non-bare");
     std::fs::create_dir(worktree_dir.join("new-dir"))?;
     std::fs::write(worktree_dir.join("new-dir/file"), "new")?;
-    let unreadable = ["plain", "new.bin", "new-dir"].map(|name| worktree_dir.join(name));
+    std::fs::write(worktree_dir.join("data/new"), "new")?;
+    let unreadable = ["plain", "new.bin", "new-dir", "data"].map(|name| worktree_dir.join(name));
     let set_mode = |mode| {
         unreadable.iter().try_for_each(|path| {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
         })
     };
     set_mode(0o000)?;
+    // Its files can be listed, but not accessed.
+    std::fs::set_permissions(&unreadable[3], std::fs::Permissions::from_mode(0o444))?;
     let is_root = std::fs::read(&unreadable[0]).is_ok();
     let actual = paths_and_states(&repo);
+    let ignored = diff::worktree_changes(&repo).map(|changes| changes.ignored_changes);
     set_mode(0o755)?;
     if is_root {
         return Ok(()); // Root can read everything.
     }
-    // The files are listed like the others. Like in Git, the directory isn't.
+    // The files are listed like the others, but what's in the directories isn't.
     snapbox::assert_data_eq!(
         actual?,
         snapbox::str![[r#"
@@ -2741,6 +2745,26 @@ Addition new.bin Some(Blob)
 Modification plain Some(Blob)
 Addition renamed-to.bin Some(Blob)
 Deletion renamed.bin None
+
+"#]]
+    );
+    snapbox::assert_data_eq!(
+        ignored?.to_debug(),
+        snapbox::str![[r#"
+[
+    IgnoredWorktreeChange {
+        path: "data/.gitkeep",
+        status: Inaccessible,
+    },
+    IgnoredWorktreeChange {
+        path: "data/new",
+        status: Inaccessible,
+    },
+    IgnoredWorktreeChange {
+        path: "new-dir",
+        status: Inaccessible,
+    },
+]
 
 "#]]
     );

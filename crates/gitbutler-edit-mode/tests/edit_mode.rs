@@ -942,6 +942,33 @@ fn edit_mode_is_refused_if_a_partial_clone_lacks_files_to_return_to() -> Result<
     Ok(())
 }
 
+/// They would be missing when leaving, and the checkouts can't replace them.
+#[test]
+#[cfg(unix)]
+fn edit_mode_is_refused_if_there_are_inaccessible_files() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let (mut ctx, _tmp) = command_ctx("finish_merge")?;
+    let commit = ctx.repo.get()?.rev_parse_single("branchy^")?.detach();
+    let dir = ctx.repo.get()?.workdir().expect("non-bare").join("data");
+    std::fs::create_dir(&dir)?;
+    std::fs::write(dir.join("file"), "uncommitted\n")?;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o444))?;
+    let is_root = std::fs::metadata(dir.join("file")).is_ok();
+    let mut guard = ctx.exclusive_worktree_access();
+    let stack = StackId::from_number_for_testing(1);
+
+    let res = enter_edit_mode(&mut ctx, commit, stack, guard.write_permission());
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755))?;
+    if is_root {
+        return Ok(()); // Root can access everything.
+    }
+    let err = res.unwrap_err();
+    assert!(format!("{err:#}").contains("'data/file'"), "{err:#}");
+    assert_edit_mode_cleaned_up(&ctx)?;
+    Ok(())
+}
+
 #[test]
 fn a_failure_to_enter_edit_mode_returns_to_the_workspace() -> Result<()> {
     let (mut ctx, _tmp) = partial_clone_missing(

@@ -431,6 +431,8 @@ pub enum IgnoredWorktreeTreeChangeStatus {
     /// A tree-index change was effectively undone by an index-worktree change. Thus, the version in the worktree
     /// is the same as what Git is currently tracking.
     TreeIndexWorktreeChangeIneffective,
+    /// A file or directory that there is no permission to access, so it's unknown if it changed.
+    Inaccessible,
 }
 #[cfg(feature = "export-schema")]
 but_schemars::register_sdk_type!(IgnoredWorktreeTreeChangeStatus);
