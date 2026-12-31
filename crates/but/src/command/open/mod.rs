@@ -55,7 +55,7 @@ impl Openable {
         }
     }
 
-    fn try_from_hunk(repo: &gix::Repository, hunk: &SingleHunk) -> anyhow::Result<Self> {
+    pub fn try_from_hunk(repo: &gix::Repository, hunk: &SingleHunk) -> anyhow::Result<Self> {
         let path = repo
             .workdir_path(hunk.path.as_bstr())
             .ok_or_else(|| anyhow::anyhow!("Failed to resolve path to hunk"))?;
