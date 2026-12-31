@@ -3270,13 +3270,14 @@ impl Detail {
             .is_some_and(|diff| same_files(diff.files.iter().map(|shown| &shown.file), files))
     }
 
-    /// Open the file under the cursor in the editor, at its hunk.
+    /// Open the file under the cursor in the editor, at its hunk. With none, as on a worktree's
+    /// page, the app opens the folder of what the page shows, if it has one.
     fn open_in_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(diff) = &self.diff else {
-            return;
+            return cx.propagate();
         };
         let Some(file) = self.cursor.in_file().and_then(|file| diff.files.get(file)) else {
-            return;
+            return cx.propagate();
         };
         let line = (self.cursor.at.near())
             .and_then(|ix| file.hunks().get(ix))
