@@ -22,6 +22,9 @@ use crate::backend::{Conflict, DiffLine, LineKind};
 use crate::theme::{Highlight, Hue, Theme};
 use crate::ui::Text;
 
+/// How tall the heading above what's kept is, in the row with its lines.
+pub const HEADING: f32 = 28.;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Part {
     /// What to keep, above the conflict.
@@ -525,7 +528,7 @@ fn result(row: &Row, theme: &Theme) -> AnyElement {
         .w_full()
         .child(
             strip(row.layout, last && lines.is_empty(), theme)
-                .h(dp(28.))
+                .h(dp(HEADING))
                 .text_color(theme.muted_foreground)
                 .child(small_icon(Icon::Tick).text_color(theme.success_text))
                 .child(

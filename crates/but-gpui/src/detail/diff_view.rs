@@ -541,16 +541,14 @@ impl Detail {
 
     /// Where a drag selects text without scrolling: the diff's height, and the width the
     /// lines of the selection end's file show their text in, on its side, with the scroll that
-    /// moves that text sideways unless it wraps.
-    fn drag_area(&self, cx: &App) -> Option<(Bounds<Pixels>, Option<ScrollHandle>)> {
+    /// moves that text sideways unless it wraps. Lines that span both sides, as `spans` says,
+    /// scroll as the new one.
+    fn drag_area(&self, spans: bool, cx: &App) -> Option<(Bounds<Pixels>, Option<ScrollHandle>)> {
         let (_, (row, _)) = self.text_selection?;
         let diff = self.diff.as_ref()?;
-        let row = diff.rows.get(row)?;
-        let path = &diff.files.get(row.file()?)?.file.path;
+        let path = &diff.files.get(diff.rows.get(row)?.file()?)?.file.path;
         let prefs = &self.store.read(cx).prefs;
         let mut area = self.list.viewport_bounds();
-        // A conflict's lines span both sides, and scroll as the new one.
-        let spans = prefs.split && matches!(row, DiffRow::Conflict { .. });
         let side = if spans { 1 } else { self.text_side };
         if prefs.split && !spans {
             area.size.width /= 2.;
@@ -559,10 +557,39 @@ impl Detail {
         let sideways = (self.sideways.get(path))
             .and_then(|sides| sides.get(side).cloned())
             .filter(|_| !prefs.wrap);
-        if let Some(text) = (sideways.as_ref().filter(|_| !spans)).map(ScrollHandle::bounds) {
-            (area.origin.x, area.size.width) = (text.left(), text.size.width);
+        // These are the bounds of the line drawn last. On the new side that can be one that
+        // spans both, which starts further left.
+        let text = (sideways.as_ref().map(ScrollHandle::bounds))
+            .filter(|text| text.size.width > Pixels::ZERO);
+        if let Some(text) = text {
+            let left = match spans {
+                true => area.left(),
+                false => area.left().max(text.left()),
+            };
+            (area.origin.x, area.size.width) = (left, text.right() - left);
         }
         Some((area, sideways))
+    }
+
+    /// Whether a drag can select at `row`. Side by side, the line can be missing on its side.
+    fn selects_at(&self, row: usize) -> bool {
+        let row_at = (self.diff.as_ref()).and_then(|diff| diff.rows.get(row));
+        matches!(row_at, Some(DiffRow::Pair { .. })) || self.text_at(row).is_some()
+    }
+
+    /// Whether the line level with `pointer` spans both sides, as a conflict's do side by side.
+    /// Between lines and past the diff's top or bottom, it's the line the selection ends on.
+    fn spans_sides(&self, pointer: Point<Pixels>, cx: &App) -> bool {
+        let (Some(diff), Some((_, (end, _)))) = (&self.diff, self.text_selection) else {
+            return false;
+        };
+        let level = (self.list.logical_scroll_top().item_ix..diff.rows.len())
+            .map_while(|ix| Some((ix, self.list.bounds_for_item(ix)?)))
+            .find(|(_, row)| (row.top()..row.bottom()).contains(&pointer.y))
+            .filter(|(ix, _)| self.selects_at(*ix))
+            .map_or(end, |(ix, _)| ix);
+        self.store.read(cx).prefs.split
+            && matches!(diff.rows.get(level), Some(DiffRow::Conflict { .. }))
     }
 
     /// Draw the files folding or unfolding as far as they've got, and once one's there, the
@@ -762,7 +789,9 @@ impl Detail {
     /// The line level with the pointer then takes the selection's end.
     pub(super) fn follow_drag(&mut self, window: &mut Window, cx: &App) {
         let pointer = window.mouse_position();
-        let area = self.selecting.then(|| self.drag_area(cx)).flatten();
+        let area = (self.selecting)
+            .then(|| self.drag_area(self.spans_sides(pointer, cx), cx))
+            .flatten();
         self.follow =
             (area.filter(|(area, _)| !area.contains(&pointer))).and_then(|(area, sideways)| {
                 let step = |at: Pixels, start: Pixels, end: Pixels| {
@@ -792,35 +821,25 @@ impl Detail {
                 let at = pointer.clamp(&area.origin, &inside);
                 // The edge can fall on a header, or below the last line, which take no
                 // selection, so the line drawn nearest it does.
-                let rows = self.diff.as_ref()?.rows.iter().enumerate();
-                let top = self.list.logical_scroll_top().item_ix;
+                let rows = &self.diff.as_ref()?.rows;
                 let off =
                     |bounds: Bounds<Pixels>| (bounds.top() - at.y).max(at.y - bounds.bottom());
-                let line = (rows.skip(top))
-                    .map_while(|(ix, row)| Some((row, self.list.bounds_for_item(ix)?)))
+                let (ix, line) = (self.list.logical_scroll_top().item_ix..rows.len())
+                    .map_while(|ix| Some((ix, self.list.bounds_for_item(ix)?)))
                     .take_while(|(_, bounds)| bounds.top() < area.bottom())
-                    .filter(|(row, _)| {
-                        matches!(
-                            row,
-                            DiffRow::Line { .. }
-                                | DiffRow::Pair { .. }
-                                | DiffRow::Context { .. }
-                                | DiffRow::Conflict {
-                                    part: conflict::Part::Before(_)
-                                        | conflict::Part::After(_)
-                                        | conflict::Part::Line(..)
-                                        | conflict::Part::Result,
-                                    ..
-                                }
-                        )
-                    })
-                    .map(|(_, bounds)| bounds)
-                    .min_by_key(|bounds| off(*bounds))?;
-                let y = if off(line) <= Pixels::ZERO {
-                    at.y
-                } else {
-                    line.center().y
+                    .filter(|(ix, _)| self.selects_at(*ix))
+                    .min_by_key(|(_, bounds)| off(*bounds))?;
+                // Half a line in from its edges, as what's kept of a conflict is one row with
+                // several lines, under a heading.
+                let half = super::code_line(cx) / 2.;
+                let heading = match rows.get(ix) {
+                    Some(DiffRow::Conflict {
+                        part: conflict::Part::Result,
+                        ..
+                    }) => Theme::get(cx).scaled(conflict::HEADING),
+                    _ => Pixels::ZERO,
                 };
+                let y = (at.y.min(line.bottom() - half)).max(line.top() + heading + half);
                 Some(point(at.x, y))
             });
     }
@@ -979,8 +998,10 @@ impl Detail {
             Some(Entry::Message) | None => Pixels::ZERO,
         };
         // A drag that selects past the edge, out of the window too, draws the pane again,
-        // which scrolls toward the pointer.
-        let past_edge = (self.selecting.then(|| self.drag_area(cx)).flatten()).map(|(area, _)| {
+        // which scrolls toward the pointer. It's the edge of its own side, as a drag can go on
+        // from a line that spans both to one that doesn't.
+        let dragged = self.selecting.then(|| self.drag_area(false, cx)).flatten();
+        let past_edge = dragged.map(|(area, _)| {
             canvas(
                 |_, _, _| {},
                 move |_, _, window, _| {
