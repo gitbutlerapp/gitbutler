@@ -26,9 +26,7 @@ pub mod create_tree {
         /// The final merge of the workspace commit failed with a conflict,
         /// but the involved file wasn't anything the user provided as diff-spec.
         WorkspaceMergeConflictOfUnrelatedFile,
-        /// This is just a theoretical possibility that *could* happen if somebody deletes a file that was there before *right after* we checked its
-        /// metadata and found that it still exists.
-        /// So if you see this, you could also have won the lottery.
+        /// The file isn't on disk, as when it was moved after the change was listed.
         WorktreeFileMissingForObjectConversion,
         /// When performing a unified diff, it had to refused as the file was too large or turned out to be binary.
         /// Note that this only happens for binary files if there is no `diff.<name>.textconv` filters configured.
@@ -152,7 +150,14 @@ pub fn apply_worktree_changes<'repo>(
         let md = match gix::index::fs::Metadata::from_path_no_follow(&path) {
             Ok(md) => md,
             Err(err) if gix::fs::io_err::is_not_found(err.kind(), err.raw_os_error()) => {
-                base_tree_editor.remove_leaf(change_request.path.as_bstr())?;
+                if change_request.previous_path.is_some() {
+                    into_err_spec(
+                        possible_change,
+                        RejectionReason::WorktreeFileMissingForObjectConversion,
+                    );
+                } else {
+                    base_tree_editor.remove_leaf(change_request.path.as_bstr())?;
+                }
                 continue;
             }
             Err(err) => return Err(err.into()),

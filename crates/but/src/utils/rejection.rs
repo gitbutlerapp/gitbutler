@@ -582,9 +582,7 @@ fn reason_summary(reason: RejectionReason) -> &'static str {
         RejectionReason::WorkspaceMergeConflictOfUnrelatedFile => {
             "conflicts with another change in the workspace"
         }
-        RejectionReason::WorktreeFileMissingForObjectConversion => {
-            "the file went missing while committing"
-        }
+        RejectionReason::WorktreeFileMissingForObjectConversion => "the file isn't on disk",
         RejectionReason::FileToLargeOrBinary => "the file is too large or binary",
         RejectionReason::PathNotFoundInBaseTree => "the change was not found in the base tree",
         RejectionReason::UnsupportedDirectoryEntry => "unsupported directory entry",

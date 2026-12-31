@@ -202,26 +202,36 @@ fn rename_with_new_directory_at_old_path_keeps_directory() -> anyhow::Result<()>
 }
 
 #[test]
-fn a_rejected_rename_changes_nothing() -> anyhow::Result<()> {
+fn a_rename_that_is_left_out_keeps_the_original_file() -> anyhow::Result<()> {
     let (repo, _tmp) = writable_scenario("unborn-empty");
     let work_dir = repo.workdir().expect("non-bare repo");
     std::fs::write(work_dir.join("old"), "content\n")?;
     git(&repo).args(["add", "old"]).run();
     git(&repo).args(["commit", "-m", "base"]).run();
     std::fs::rename(work_dir.join("old"), work_dir.join("new"))?;
+    std::fs::write(work_dir.join("other"), "other\n")?;
 
+    let assert_left_out = |rename: DiffSpec, reason| -> anyhow::Result<()> {
+        let changes = vec![rename.clone(), spec(None, "other")];
+        let outcome = but_core::tree::create_tree(&repo, changes, 0)?;
+        assert_eq!(outcome.rejected_specs, [(reason, rename)]);
+        let tree = repo.find_tree(outcome.changed_tree.expect("`other` went in"))?;
+        let files: Vec<_> = tree.decode()?.entries.iter().map(|e| e.filename).collect();
+        assert_eq!(files, ["old", "other"]);
+        Ok(())
+    };
+    let rename = spec(Some("old"), "new");
     let stale_rename = DiffSpec {
         hunk_headers: vec![hunk_header("-9,1", "+9,1")],
-        ..spec(Some("old"), "new")
+        ..rename.clone()
     };
-    let outcome = but_core::tree::create_tree(&repo, vec![stale_rename.clone()], 0)?;
+    assert_left_out(stale_rename, RejectionReason::MissingDiffSpecAssociation)?;
 
-    assert_eq!(
-        outcome.rejected_specs,
-        [(RejectionReason::MissingDiffSpecAssociation, stale_rename)]
-    );
-    assert_eq!(outcome.changed_tree, None, "the old file is still there");
-    Ok(())
+    std::fs::rename(work_dir.join("new"), work_dir.join("moved-again"))?;
+    assert_left_out(
+        rename,
+        RejectionReason::WorktreeFileMissingForObjectConversion,
+    )
 }
 
 #[test]
