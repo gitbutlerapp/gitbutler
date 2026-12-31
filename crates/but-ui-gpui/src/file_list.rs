@@ -668,12 +668,12 @@ impl FileListItem {
         self
     }
 
-    /// Can't be acted on right now, or an action on it is running: faded, and it takes no clicks.
     pub fn key_focused(mut self, focused: bool) -> Self {
         self.key_focused = focused;
         self
     }
 
+    /// Can't be acted on right now, or an action on it is running: faded, and it takes no clicks.
     pub fn inert(mut self, inert: bool) -> Self {
         self.inert = inert;
         self
@@ -938,7 +938,6 @@ impl FileListItem {
                         .bg(line),
                 )
             })
-            .when(self.inert, |el| el.opacity(0.5))
             .child(
                 h_flex()
                     .flex_none()
@@ -958,6 +957,12 @@ impl FileListItem {
             .child(end)
             .when_some(self.on_click.filter(|_| !self.inert), |el, on_click| {
                 el.on_click(on_click)
+            })
+            // Covered, so neither its controls nor its host's listeners take the pointer.
+            .when(self.inert, |el| {
+                el.relative()
+                    .opacity(0.5)
+                    .child(div().absolute().inset_0().block_mouse_except_scroll())
             })
     }
 }
