@@ -227,10 +227,11 @@ impl AppView {
         } else {
             (self.render_notes(&theme, cx), Vec::new(), true)
         };
-        // How fresh the selected project's view of its remote is, which a click fetches again.
+        // How fresh the view of its remote is in the project with the keys, which a click
+        // fetches again.
         // A target with no upstream stands where it is whatever a fetch brings.
-        let fetched = (store.selection.as_ref()).and_then(|selection| {
-            let id = selection.project();
+        let fetched = (self.row_with_keys(window, cx)).and_then(|row| {
+            let id = row.project();
             store.workspace(id)?.target.as_ref().filter(|t| !t.local)?;
             match store.fetch_failed_at(id) {
                 Some(_) => Some((true, "Couldn't fetch".to_owned())),

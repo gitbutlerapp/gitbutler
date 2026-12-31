@@ -121,6 +121,9 @@ unseen is what a laptop's battery pays for.
   row. The home tile's `Detail` takes up the selection when the update that changed it ends, so
   its page, diff and checks change together. Code that acts on a page it has just selected calls
   `Detail::follow_selection` first.
+- A command acts on `AppView::row_with_keys`, not `Store::selection`: the keys can be in a page
+  pinned beside the selected row's. A click leaves the keys where they were, so a page's button
+  runs a command through `Detail::run_here`, which brings them to its page first.
 - How a page is being looked at goes in its `PageState` variant (`detail/page.rs`), not on
   `Detail`, so it stays with that item in that tile. A position in the loaded diff is kept by what
   it's on, as `Place` does. A field or an editor stays on `Detail`, which saves what it holds as

@@ -158,7 +158,7 @@ commands! {
             "Remove worktree",
             "Discard worktree",
         ],
-        listed: deletable,
+        listed_at: deletable,
     },
     crate::detail::CheckAll => "Check all files",
     crate::detail::UncheckAll => "Uncheck all files",
@@ -171,7 +171,7 @@ commands! {
     StartAmend => "Amend",
     Undo => "Undo",
     Redo => "Redo",
-    Push => "Push" risky { phrase: push_phrase, listed: pushable },
+    Push => "Push" risky { phrase_at: push_phrase, listed_at: pushable },
     OpenPullRequest => "Open pull request" {
         aliases: &["Open top pull request"],
         listed_at: has_pull_request,
@@ -181,18 +181,18 @@ commands! {
     },
     Fetch => "Fetch",
     Pull => "Pull",
-    UpdateFromTarget => "Update workspace and worktrees" { listed: target_moved },
-    UpdateWorkspace => "Update workspace" { listed: has_target },
-    UpdateWorktrees => "Update worktrees" { listed: has_target },
+    UpdateFromTarget => "Update workspace and worktrees" { listed_at: target_moved },
+    UpdateWorkspace => "Update workspace" { listed_at: has_target },
+    UpdateWorktrees => "Update worktrees" { listed_at: has_target },
     NewBranch => "New branch",
     NewBranchOnTop => "New branch above",
-    crate::app::NewWorktree => "New worktree" { listed: has_target },
+    crate::app::NewWorktree => "New worktree" { listed_at: has_target },
     crate::app::NewWorktreeWithName => "New worktree with name" {
-        listed: has_target,
+        listed_at: has_target,
         phrase: |_, _| Some("New worktree…".to_owned()),
     },
     crate::app::RecycleWorktree => "Recycle worktree" {
-        listed: has_target,
+        listed_at: has_target,
         aliases: &["Reuse worktree"],
     },
     Reword => "Reword" {
@@ -205,12 +205,12 @@ commands! {
     // What a terminal's menu called Reword before it had a command of its own.
     RenameTerminal => "Rename terminal" { aliases: &["Reword terminal"] },
     Uncommit => "Uncommit" risky {
-        phrase: |app, cx| picks(app, cx).map(|n| format!("Uncommit {n} commits")),
+        phrase_at: |app, window, cx| picks(app, window, cx).map(|n| format!("Uncommit {n} commits")),
     },
     CherryPick => "Cherry-pick" {
         // The workspace's commits picked, or the Branches page's.
-        phrase: |app, cx| {
-            let n = picks(app, cx).or_else(|| app.detail.read(cx).branch_cherry_picks())?;
+        phrase_at: |app, window, cx| {
+            let n = picks(app, window, cx).or_else(|| app.detail.read(cx).branch_cherry_picks())?;
             (n > 1).then(|| format!("Cherry-pick {n} commits"))
         },
     },
@@ -219,25 +219,27 @@ commands! {
     },
     AddEmptyCommitAbove => "Add empty commit above" {
         // On a branch, above is on top: it's the only place there.
-        phrase: |app, cx| on_branch(app, cx).then(|| "Add empty commit".to_owned()),
+        phrase_at: |app, window, cx| {
+            on_branch(app, window, cx).then(|| "Add empty commit".to_owned())
+        },
     },
     AddEmptyCommitBelow => "Add empty commit below",
     SquashAll => "Squash all commits" risky,
-    crate::edits::SquashPicked => "Squash picked commits" risky { phrase: squash_picked_phrase },
+    crate::edits::SquashPicked => "Squash picked commits" risky { phrase_at: squash_picked_phrase },
     crate::edits::SquashIntoSelected => "Squash picked commits into this one" risky {
-        phrase: |app, cx| picks(app, cx).map(|n| format!("Squash {n} commits into this one")),
+        phrase_at: |app, window, cx| picks(app, window, cx).map(|n| format!("Squash {n} commits into this one")),
     },
     crate::edits::MoveToNewBranch => "Move to a new branch" {
-        phrase: |app, cx| picks(app, cx).map(|n| format!("Move {n} commits to a new branch")),
+        phrase_at: |app, window, cx| picks(app, window, cx).map(|n| format!("Move {n} commits to a new branch")),
     },
-    crate::edits::PullRemote => "Pull from the remote" { phrase: pull_phrase },
+    crate::edits::PullRemote => "Pull from the remote" { phrase_at: pull_phrase },
     crate::edits::TakeRemote => "Replace with the remote's version" risky,
     NewBranchBelow => "New branch below",
     NewBranchHere => "New branch ending here",
     StackOn => "Stack on",
     Unstack => "Unstack",
-    UnapplyStack => "Unapply stack" risky { phrase: unapply_phrase },
-    crate::edits::MergeBranch => "Merge into target" risky { phrase: merge_phrase },
+    UnapplyStack => "Unapply stack" risky { phrase_at: unapply_phrase },
+    crate::edits::MergeBranch => "Merge into target" risky { phrase_at: merge_phrase },
     RewrapMessage => "Rewrap message",
     CopyChangeId => "Copy change ID",
     CopyMessage => "Copy message",
@@ -259,12 +261,14 @@ commands! {
     crate::app::CopyErrorMessage => "Copy error message",
     CopyMore => "Copy more",
     crate::app::MoveSelection => "Move" {
-        phrase: |app, cx| picks(app, cx).map(|n| format!("Move {n} commits")),
+        phrase_at: |app, window, cx| picks(app, window, cx).map(|n| format!("Move {n} commits")),
     },
     crate::app::SquashSelection => "Squash" {
         phrase_at: squash_phrase,
         // What's uncommitted is amended instead.
-        listed: |app, cx| !matches!(app.store.read(cx).selection, Some(Selection::Uncommitted(..))),
+        listed_at: |app, window, cx| {
+            !matches!(app.row_with_keys(window, cx), Some(Selection::Uncommitted(..)))
+        },
     },
     crate::app::SquashIntoSelection => "Squash uncommitted changes into this",
     ToggleNavigator => "Toggle navigator",
@@ -333,12 +337,12 @@ commands! {
         // In the single file diff the files stay beside the diff, and nothing hides them.
         listed: |app, cx| !app.detail.read(cx).single_file_diff(cx),
     },
-    crate::pr::CreatePullRequest => "Create pull request" { listed: pull_request_creatable },
+    crate::pr::CreatePullRequest => "Create pull request" { listed_at: pull_request_creatable },
     crate::pr::MergePullRequest => "Merge pull request" risky {
         // As the forge's button says it, for how the project merges.
-        phrase: |app, cx| {
-            let store = app.store.read(cx);
-            let method = crate::pr::merge_method(store, store.selection.as_ref()?.project());
+        phrase_at: |app, window, cx| {
+            let row = app.row_with_keys(window, cx)?;
+            let method = crate::pr::merge_method(app.store.read(cx), row.project());
             Some(crate::pr::Offer::Merge.label(method).to_owned())
         },
     },
@@ -351,9 +355,9 @@ commands! {
     crate::pr::MarkReadyForReview => "Ready for review",
     crate::detail::ResolveConflicts => "Resolve conflicts" {
         // A linked worktree's conflicts are resolved there.
-        listed: |app, cx| {
+        listed_at: |app, window, cx| {
             let store = app.store.read(cx);
-            (store.selection.as_ref()).is_none_or(|s| !store.in_linked(s))
+            (app.row_with_keys(window, cx)).is_none_or(|s| !store.in_linked(&s))
         },
     },
     crate::detail::ApplyBranch => "Apply branch",
@@ -430,7 +434,10 @@ commands! {
             "View repository",
         ],
         // The forge it's on.
-        phrase: |app, cx| Some(format!("Open on {}", selected_workspace(app, cx)?.forge?.name())),
+        phrase_at: |app, window, cx| {
+            let forge = workspace_with_keys(app, window, cx)?.forge?;
+            Some(format!("Open on {}", forge.name()))
+        },
     },
     crate::navigator::ArchiveWorktree => "Archive worktree" {
         phrase: |_, _| Some("Archive".to_owned()),
@@ -468,14 +475,13 @@ commands! {
     Quit => "Quit",
 }
 
-/// How many commits the selected commit acts on with those picked with it, when that's more
-/// than one.
-fn picks(app: &AppView, cx: &App) -> Option<usize> {
-    let store = app.store.read(cx);
-    let Some(Selection::Commit(project, id)) = &store.selection else {
+/// How many commits the commit with the keys acts on with those picked with it, when that's
+/// more than one.
+fn picks(app: &AppView, window: &Window, cx: &App) -> Option<usize> {
+    let Some(Selection::Commit(project, id)) = app.row_with_keys(window, cx) else {
         return None;
     };
-    let n = store.with_picks(project, *id).len();
+    let n = app.store.read(cx).with_picks(&project, id).len();
     (n > 1).then_some(n)
 }
 
@@ -484,35 +490,38 @@ fn navigator_on_top(app: &AppView, cx: &App) -> bool {
     app.store.read(cx).prefs.navigator_place == crate::state::NavigatorPlace::Top
 }
 
-fn on_branch(app: &AppView, cx: &App) -> bool {
-    matches!(app.store.read(cx).selection, Some(Selection::Branch(..)))
+fn on_branch(app: &AppView, window: &Window, cx: &App) -> bool {
+    matches!(app.row_with_keys(window, cx), Some(Selection::Branch(..)))
 }
 
-/// The branch the selection pushes, merges or unapplies, as Push takes it: a branch, a commit's
-/// branch or a stack's top, and the workspace it's in.
-fn selected_branch<'a>(app: &AppView, cx: &'a App) -> Option<(&'a Workspace, FullName)> {
-    let (project, ref_name) = app.branch_of_selection(cx)?;
+/// The branch the row with the keys pushes, merges or unapplies, as Push takes it: a branch, a
+/// commit's branch or a stack's top, and the workspace it's in.
+fn workspace_and_branch<'a>(
+    app: &AppView,
+    window: &Window,
+    cx: &'a App,
+) -> Option<(&'a Workspace, FullName)> {
+    let (project, ref_name) = app.branch_with_keys(window, cx)?;
     Some((app.store.read(cx).workspace(&project)?, ref_name?))
 }
 
-fn selected_workspace<'a>(app: &AppView, cx: &'a App) -> Option<&'a Workspace> {
-    let store = app.store.read(cx);
-    store.workspace(store.selection.as_ref()?.project())
+fn workspace_with_keys<'a>(app: &AppView, window: &Window, cx: &'a App) -> Option<&'a Workspace> {
+    (app.store.read(cx)).workspace(app.row_with_keys(window, cx)?.project())
 }
 
-fn push_phrase(app: &AppView, cx: &App) -> Option<String> {
-    let (workspace, ref_name) = selected_branch(app, cx)?;
+fn push_phrase(app: &AppView, window: &Window, cx: &App) -> Option<String> {
+    let (workspace, ref_name) = workspace_and_branch(app, window, cx)?;
     let push = workspace.push_label(&ref_name);
-    Some(match app.store.read(cx).selection {
-        Some(Selection::Stack(..)) => format!("{push} stack"),
-        _ => push.to_owned(),
+    Some(match on_stack(app, window, cx) {
+        true => format!("{push} stack"),
+        false => push.to_owned(),
     })
 }
 
 /// Not with nothing to push, or what stops it; from uncommitted changes, it pushes the branch
 /// they commit to, which its key says when it can't.
-fn pushable(app: &AppView, cx: &App) -> bool {
-    let Some((project, ref_name)) = app.branch_of_selection(cx) else {
+fn pushable(app: &AppView, window: &Window, cx: &App) -> bool {
+    let Some((project, ref_name)) = app.branch_with_keys(window, cx) else {
         return true;
     };
     (app.store.read(cx).workspace(&project))
@@ -552,26 +561,26 @@ fn has_pull_request(app: &AppView, window: &Window, cx: &App) -> bool {
 }
 
 /// Not where it would only say why not, as with nothing committed yet.
-fn pull_request_creatable(app: &AppView, cx: &App) -> bool {
+fn pull_request_creatable(app: &AppView, window: &Window, cx: &App) -> bool {
     let store = app.store.read(cx);
-    (store.selection.as_ref())
-        .is_none_or(|s| !matches!(crate::pr::create_offer(store, s), Some(Err(_))))
+    (app.row_with_keys(window, cx))
+        .is_none_or(|s| !matches!(crate::pr::create_offer(store, &s), Some(Err(_))))
 }
 
 /// Only when the target has moved on since the workspace last took it in.
-fn target_moved(app: &AppView, cx: &App) -> bool {
-    (selected_workspace(app, cx).and_then(|ws| ws.target.as_ref()))
+fn target_moved(app: &AppView, window: &Window, cx: &App) -> bool {
+    (workspace_with_keys(app, window, cx).and_then(|ws| ws.target.as_ref()))
         .is_some_and(|t| t.needs_update())
 }
 
 /// A worktree's branch starts from the target, so not before there is one.
-fn has_target(app: &AppView, cx: &App) -> bool {
-    selected_workspace(app, cx).is_some_and(|ws| ws.target.is_some())
+fn has_target(app: &AppView, window: &Window, cx: &App) -> bool {
+    workspace_with_keys(app, window, cx).is_some_and(|ws| ws.target.is_some())
 }
 
-fn pull_phrase(app: &AppView, cx: &App) -> Option<String> {
-    let store = app.store.read(cx);
-    let branch = store.branch_for(store.selection.as_ref()?)?;
+fn pull_phrase(app: &AppView, window: &Window, cx: &App) -> Option<String> {
+    let row = app.row_with_keys(window, cx)?;
+    let branch = app.store.read(cx).branch_for(&row)?;
     let commits = plural(branch.incoming.len(), "commit");
     Some(format!("Pull {commits} from the remote"))
 }
@@ -582,7 +591,7 @@ fn squash_phrase(app: &AppView, window: &Window, cx: &App) -> Option<String> {
     if app.detail_with_keys(window, cx).is_some() {
         return None;
     }
-    if let Some(n) = picks(app, cx) {
+    if let Some(n) = picks(app, window, cx) {
         return Some(format!("Squash {n} commits"));
     }
     match &app.store.read(cx).selection {
@@ -592,29 +601,29 @@ fn squash_phrase(app: &AppView, window: &Window, cx: &App) -> Option<String> {
 }
 
 /// Into the oldest picked, whose message the squash keeps: the commits list newest first.
-fn squash_picked_phrase(app: &AppView, cx: &App) -> Option<String> {
-    let n = picks(app, cx)?;
+fn squash_picked_phrase(app: &AppView, window: &Window, cx: &App) -> Option<String> {
+    let n = picks(app, window, cx)?;
     let store = app.store.read(cx);
-    let Some(Selection::Commit(project, id)) = &store.selection else {
+    let Some(Selection::Commit(project, id)) = app.row_with_keys(window, cx) else {
         return None;
     };
-    let (_, oldest) = (store.with_picks(project, *id).iter())
+    let (_, oldest) = (store.with_picks(&project, id).iter())
         .rev()
-        .find_map(|id| store.find_commit(project, *id))?;
+        .find_map(|id| store.find_commit(&project, *id))?;
     let title = quoted(&commit_title(&oldest.title));
     Some(format!("Squash {n} commits into {title}"))
 }
 
 /// A branch that leaves without the others in its stack is unapplied by itself. Outside the
 /// workspace, that's a stack's top when the target's branch is below it.
-fn unapply_phrase(app: &AppView, cx: &App) -> Option<String> {
-    let (workspace, ref_name) = selected_branch(app, cx)?;
+fn unapply_phrase(app: &AppView, window: &Window, cx: &App) -> Option<String> {
+    let (workspace, ref_name) = workspace_and_branch(app, window, cx)?;
     (BranchEdits::of(workspace, &ref_name).unapply.len() == 1).then(|| "Unapply branch".to_owned())
 }
 
 /// Merging a branch with others below it takes the whole stack.
-fn merge_phrase(app: &AppView, cx: &App) -> Option<String> {
-    let (workspace, ref_name) = selected_branch(app, cx)?;
+fn merge_phrase(app: &AppView, window: &Window, cx: &App) -> Option<String> {
+    let (workspace, ref_name) = workspace_and_branch(app, window, cx)?;
     let target = &workspace.target.as_ref()?.name;
     Some(match BranchEdits::of(workspace, &ref_name).merge? {
         true => format!("Merge the stack into {target}"),
@@ -623,12 +632,12 @@ fn merge_phrase(app: &AppView, cx: &App) -> Option<String> {
 }
 
 /// Not a linked worktree's last branch, which the worktree keeps.
-fn deletable(app: &AppView, cx: &App) -> bool {
-    let store = app.store.read(cx);
-    let Some(selection @ Selection::Branch(_, Some(ref_name))) = &store.selection else {
+fn deletable(app: &AppView, window: &Window, cx: &App) -> bool {
+    let row = app.row_with_keys(window, cx);
+    let Some(row @ Selection::Branch(_, Some(ref_name))) = &row else {
         return true;
     };
-    let Some((workspace, _)) = selected_branch(app, cx) else {
+    let Some((workspace, _)) = workspace_and_branch(app, window, cx) else {
         return true;
     };
     let last = (workspace.lane_of(Some(ref_name))).is_some_and(|(lane, _)| {
@@ -637,7 +646,7 @@ fn deletable(app: &AppView, cx: &App) -> bool {
             .count()
             < 2
     });
-    !(last && store.in_linked(selection))
+    !(last && app.store.read(cx).in_linked(row))
 }
 
 #[cfg(test)]

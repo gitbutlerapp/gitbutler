@@ -523,7 +523,7 @@ impl AppView {
             // when an agent's change moves them off what they opened on, they go rather than
             // act on something else. Menu items can hold the commit they opened on, so a menu
             // goes when an agent only rewrote it too, as ⌘K does while it lists such items;
-            // commands read the selection when run.
+            // commands read the row with the keys when run.
             cx.observe_in(&store, window, |this, store, window, cx| {
                 let store = store.read(cx);
                 let menu_gone =
@@ -573,8 +573,15 @@ impl AppView {
                     this.drop_stale_zoom(cx);
                     this.drop_stale_arranging(cx);
                     this.move_tiles(cx);
+                    let had_keys = (this.pages.iter())
+                        .find(|(_, page)| page.detail.read(cx).is_focused(window, cx))
+                        .map(|(row, _)| row.clone());
                     this.sync_pages(window, cx);
-                    this.forget_closed_tiles(cx)
+                    this.forget_closed_tiles(cx);
+                    // A renamed branch's tile has a new page, which the keys go on in.
+                    if had_keys.is_some_and(|row| !this.pages.contains_key(&row)) {
+                        this.focus_last_tile(window, cx);
+                    }
                 }
                 StoreEvent::TilingMoved { from, to } => this.move_pages(from, to, cx),
                 StoreEvent::Loaded(project) => this.forget_gone_rows(project, cx),
@@ -884,10 +891,6 @@ impl AppView {
         self.store.read(cx).selection.clone()
     }
 
-    pub(crate) fn selected_project(&self, cx: &App) -> Option<ProjectId> {
-        Some(self.store.read(cx).selection.as_ref()?.project().clone())
-    }
-
     pub fn quit(&mut self, _: &Quit, window: &mut Window, cx: &mut Context<Self>) {
         if self.can_quit(window, cx) {
             cx.quit();
@@ -1003,9 +1006,14 @@ impl AppView {
         .detach();
     }
 
-    /// Fetch the selected project, and ask its forge about pull requests and CI again.
-    fn fetch(&mut self, _: &Fetch, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(project) = self.selected_project(cx) {
+    /// The project of the row with the keys, as [`Self::row_with_keys`].
+    fn project_with_keys(&self, window: &Window, cx: &App) -> Option<ProjectId> {
+        Some(self.row_with_keys(window, cx)?.project().clone())
+    }
+
+    /// Fetch the project with the keys, and ask its forge about pull requests and CI again.
+    fn fetch(&mut self, _: &Fetch, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(project) = self.project_with_keys(window, cx) {
             self.store.update(cx, |store, cx| {
                 store.fetch(&project, None, cx);
                 store.refresh_forge(&project);
@@ -1013,9 +1021,10 @@ impl AppView {
         }
     }
 
-    /// Fetch the selected project, then update its workspace and worktrees, as `but pull` does.
-    fn pull(&mut self, _: &Pull, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(project) = self.selected_project(cx) {
+    /// Fetch the project with the keys, then update its workspace and worktrees, as `but pull`
+    /// does.
+    fn pull(&mut self, _: &Pull, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(project) = self.project_with_keys(window, cx) {
             self.store.update(cx, |store, cx| {
                 store.fetch(&project, Some(UpdateScope::All), cx);
                 store.refresh_forge(&project);
@@ -1023,13 +1032,13 @@ impl AppView {
         }
     }
 
-    /// The selected project, else the first watched one, to start a branch or worktree in. None
-    /// while a prompt or picker is open: it would be made out of sight behind it.
-    fn project_to_start_in(&self, cx: &App) -> Option<ProjectId> {
+    /// The project with the keys, else the first watched one, to start a branch or worktree in.
+    /// None while a prompt or picker is open: it would be made out of sight behind it.
+    fn project_to_start_in(&self, window: &Window, cx: &App) -> Option<ProjectId> {
         if self.covered() {
             return None;
         }
-        self.selected_project(cx).or_else(|| {
+        self.project_with_keys(window, cx).or_else(|| {
             let store = self.store.read(cx);
             (store.projects.iter())
                 .find(|p| p.expanded)
@@ -1038,23 +1047,28 @@ impl AppView {
     }
 
     fn new_branch(&mut self, _: &NewBranch, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.project_to_start_in(cx) else {
+        let Some(project) = self.project_to_start_in(window, cx) else {
             return;
         };
         let create = backend::CreateBranch { name: None };
         self.new_branch_at(project, true, None, BranchAt::Stack, window, cx, create);
     }
 
-    fn new_worktree(&mut self, _: &NewWorktree, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.project_to_start_in(cx) else {
+    fn new_worktree(&mut self, _: &NewWorktree, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.project_to_start_in(window, cx) else {
             return;
         };
         let create = backend::worktrees::CreateWorktree::New(None);
         (self.store).update(cx, |store, cx| store.create_worktree(&project, create, cx))
     }
 
-    fn recycle_worktree(&mut self, _: &RecycleWorktree, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.project_to_start_in(cx) else {
+    fn recycle_worktree(
+        &mut self,
+        _: &RecycleWorktree,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(project) = self.project_to_start_in(window, cx) else {
             return;
         };
         (self.store).update(cx, |store, cx| store.recycle_worktree(&project, cx))
@@ -1066,7 +1080,7 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(project) = self.project_to_start_in(cx) else {
+        let Some(project) = self.project_to_start_in(window, cx) else {
             return;
         };
         let Some(path) = self.store.read(cx).path(&project) else {
@@ -1274,23 +1288,26 @@ impl AppView {
     }
 
     /// Squash what's picked in the diff or the file list, with the keys in the navigator, from
-    /// the selection's row, which holds it. The navigator squashes what's selected there itself.
+    /// the row that holds it. The navigator squashes what's selected there itself.
     fn squash_from_detail(
         &mut self,
         _: &SquashSelection,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.detail.read(cx).is_focused(window, cx) {
+        let Some(detail) = (self
+            .detail_with_keys(window, cx)
+            .map(|detail| detail.read(cx)))
+        .filter(|detail| detail.is_focused(window, cx)) else {
             return;
-        }
-        let Some((project, changes)) = (self.detail_changes(cx))
+        };
+        let Some((project, changes)) = Self::detail_changes(detail, cx)
             .and_then(|(project, changes)| Some((project, changes.movable()?)))
         else {
             return;
         };
         // The composer's checks say what goes in, as it amends with them.
-        if changes.from.is_none() && self.detail.read(cx).composing() {
+        if changes.from.is_none() && detail.composing() {
             return window.dispatch_action(Box::new(StartAmend), cx);
         }
         self.catch_up_navigator(window, cx);
@@ -1301,9 +1318,8 @@ impl AppView {
 
     /// What the detail, which has the keys, squashes: the lines, hunk or file under the cursor
     /// of a diff, or what the composer has checked.
-    fn detail_changes(&self, cx: &App) -> Option<(ProjectId, Changes)> {
-        let detail = self.detail.read(cx);
-        match self.selection(cx) {
+    fn detail_changes(detail: &Detail, cx: &App) -> Option<(ProjectId, Changes)> {
+        match detail.selection() {
             // A branch's or a stack's diff has them of the commits that made them.
             Some(Selection::Commit(..) | Selection::Branch(..) | Selection::Stack(..)) => {
                 detail.cursor_changes(cx)
@@ -1516,14 +1532,15 @@ impl AppView {
         }
     }
 
-    /// Open a terminal on the checkout the selection is in, the main one when it's in none.
-    fn new_terminal(&mut self, _: &NewTerminal, _: &mut Window, cx: &mut Context<Self>) {
+    /// Open a terminal on the checkout the row with the keys is in, the main one when it's in
+    /// none.
+    fn new_terminal(&mut self, _: &NewTerminal, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = self.row_with_keys(window, cx) else {
+            return;
+        };
         self.store.update(cx, |store, cx| {
-            let Some(selection) = store.selection.clone() else {
-                return;
-            };
-            let checkout = store.checkout_of(&selection).unwrap_or(Checkout::Main);
-            store.open_terminal(selection.project().clone(), checkout, cx);
+            let checkout = store.checkout_of(&row).unwrap_or(Checkout::Main);
+            store.open_terminal(row.project().clone(), checkout, cx);
         });
     }
 
@@ -2065,7 +2082,7 @@ impl AppView {
         self.navigator_open || self.peek.open
     }
 
-    /// Commit the uncommitted changes of the selection's checkout, from the selection: the
+    /// Commit the uncommitted changes of the checkout with the keys, from the row with them: the
     /// composer opens with the keys in its message, and Escape gives them to the navigator, to
     /// step through where it can go. While one's being placed, as Return does there. With the
     /// navigator out of sight, the composer picks the branch itself. From a page without one,
@@ -2092,8 +2109,8 @@ impl AppView {
         self.place_changes(false, window, cx)
     }
 
-    /// Amend a commit with the uncommitted changes of the selection's checkout, from the
-    /// selection: the navigator steps through what they can go into, and the composer shows
+    /// Amend a commit with the uncommitted changes of the checkout with the keys, from the row
+    /// with them: the navigator steps through what they can go into, and the composer shows
     /// what goes in and the commit's message. While one's being placed, as Return does there:
     /// the keys go to the message, to keep or rewrite, and from there amend. With the navigator
     /// out of sight, the composer stays closed: Return, or this again, amends it with all of
@@ -2114,19 +2131,20 @@ impl AppView {
         }
     }
 
-    /// Start placing the uncommitted changes of the selection's checkout, as a new commit or
-    /// with `amend`, into one.
+    /// Start placing the uncommitted changes of the checkout the row with the keys is in, as a
+    /// new commit or with `amend`, into one.
     fn place_changes(&mut self, amend: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(selection) = self.selection(cx) else {
+        let (Some(row), Some(selection)) = (self.row_with_keys(window, cx), self.selection(cx))
+        else {
             return;
         };
         // Only what's on screen gets committed: from another page, ⌘↩ shows the changes
         // first, a linked worktree's from its branches and commits.
-        let project = selection.project().clone();
-        let checkout = match &selection {
-            Selection::Uncommitted(..) => selection.clone(),
+        let project = row.project().clone();
+        let checkout = match &row {
+            Selection::Uncommitted(..) => row.clone(),
             _ => {
-                let checkout = self.store.read(cx).checkout_of(&selection);
+                let checkout = self.store.read(cx).checkout_of(&row);
                 Selection::Uncommitted(project.clone(), checkout.unwrap_or_default())
             }
         };
@@ -2136,7 +2154,7 @@ impl AppView {
         self.catch_up_navigator(window, cx);
         // Refused here, what's shown stays as it is.
         let navigator = self.navigator.read(cx);
-        if amend && let Some(why) = navigator.amend_refused(&project, &worktree, &selection, cx) {
+        if amend && let Some(why) = navigator.amend_refused(&project, &worktree, &row, cx) {
             return snack(&self.store, why, cx);
         }
         // Esc goes back to it.
@@ -2148,8 +2166,8 @@ impl AppView {
         }
         // From where it's started, before the selection is the changes'.
         let start = (self.navigator).update(cx, |navigator, cx| match amend {
-            true => navigator.amend_start(&project, &selection, cx),
-            false => navigator.commit_start(&project, &selection, cx),
+            true => navigator.amend_start(&project, &row, cx),
+            false => navigator.commit_start(&project, &row, cx),
         });
         // The composer picks the branch itself, so the hidden navigator stays hidden.
         if !shown && !amend && selection == checkout && self.composer_in_sight(cx) {
@@ -2174,8 +2192,8 @@ impl AppView {
             }
             return;
         }
-        let row = self.store.read(cx).row_key(&checkout);
-        self.uncover_home(&row, cx);
+        let key = self.store.read(cx).row_key(&checkout);
+        self.uncover_home(&key, cx);
         if selection != checkout {
             self.store
                 .update(cx, |store, cx| store.select(Some(checkout), cx));
@@ -2359,8 +2377,13 @@ impl AppView {
             || self.icon_picker.is_some()
     }
 
-    fn update_selected_project(&mut self, scope: UpdateScope, cx: &mut Context<Self>) {
-        if let Some(project) = self.selected_project(cx) {
+    fn update_project_with_keys(
+        &mut self,
+        scope: UpdateScope,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(project) = self.project_with_keys(window, cx) {
             self.update_from_target(project, scope, cx);
         }
     }
@@ -3513,6 +3536,20 @@ impl AppView {
         (self.detail_with_keys(window, cx))
             .and_then(|detail| detail.read(cx).selection())
             .or_else(|| self.selection(cx))
+    }
+
+    /// Give the keys to `focus`, where `row` shows, unless that row has them: what's pressed there
+    /// runs commands, which act on the row with the keys.
+    pub(crate) fn keys_to_row(
+        &self,
+        row: &Option<Selection>,
+        focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.row_with_keys(window, cx) != *row {
+            window.focus(focus, cx);
+        }
     }
 
     /// The tile of the selected row's tiling that has the keys, if one does.
@@ -5874,12 +5911,12 @@ impl Render for AppView {
                 }))
             })
             // Here rather than around the navigator, so the details pane's buttons reach them.
-            .map(|el| self.pr_actions(el, cx))
+            .map(|el| self.pr_actions(el, window, cx))
             .map(|el| self.copy_actions(el, window, cx))
             .map(|el| self.navigator_actions(el, window, cx))
             .map(|el| self.discard_actions(el, window, cx))
             .map(|el| self.project_list_actions(el, cx))
-            .map(|el| self.resolve_actions(el, cx))
+            .map(|el| self.resolve_actions(el, window, cx))
             .on_action(cx.listener(Self::go_to))
             .on_action(cx.listener(Self::go_to_terminal))
             .on_action(cx.listener(Self::show_context_menu))
@@ -5950,11 +5987,11 @@ impl Render for AppView {
             .on_action(cx.listener(Self::new_worktree))
             .on_action(cx.listener(Self::new_worktree_with_name))
             .on_action(cx.listener(Self::recycle_worktree))
-            .on_action(cx.listener(Self::push_selected))
-            // Where the diff shows what's selected, which can squash.
+            .on_action(cx.listener(Self::push_with_keys))
+            // Where the diff shows what can squash.
             .when(
                 matches!(
-                    self.store.read(cx).selection,
+                    self.row_with_keys(window, cx),
                     Some(
                         Selection::Commit(..)
                             | Selection::Branch(..)
@@ -5966,15 +6003,15 @@ impl Render for AppView {
             )
             .on_action(cx.listener(Self::copy_selection))
             .on_action(cx.listener(Self::open_pull_request))
-            .on_action(cx.listener(|this, _: &ToggleRead, _, cx| {
-                if let Some(selection) = this.selection(cx) {
-                    (this.store).update(cx, |store, cx| store.toggle_read(&selection, cx))
+            .on_action(cx.listener(|this, _: &ToggleRead, window, cx| {
+                if let Some(row) = this.row_with_keys(window, cx) {
+                    (this.store).update(cx, |store, cx| store.toggle_read(&row, cx))
                 }
             }))
-            // The selected project's, from wherever in it the selection is.
-            .on_action(cx.listener(|this, _: &MarkAllRead, _, cx| {
-                if let Some(selection) = this.selection(cx) {
-                    let project = Selection::Project(selection.project().clone());
+            // The whole project's, from wherever in it the row with the keys is.
+            .on_action(cx.listener(|this, _: &MarkAllRead, window, cx| {
+                if let Some(project) = this.project_with_keys(window, cx) {
+                    let project = Selection::Project(project);
                     (this.store).update(cx, |store, cx| store.toggle_read(&project, cx))
                 }
             }))
@@ -6029,14 +6066,14 @@ impl Render for AppView {
             .on_action(cx.listener(Self::close_window))
             .on_action(cx.listener(Self::start_commit))
             .on_action(cx.listener(Self::start_amend))
-            .on_action(cx.listener(|this, _: &UpdateFromTarget, _, cx| {
-                this.update_selected_project(UpdateScope::All, cx)
+            .on_action(cx.listener(|this, _: &UpdateFromTarget, window, cx| {
+                this.update_project_with_keys(UpdateScope::All, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &UpdateWorkspace, _, cx| {
-                this.update_selected_project(UpdateScope::Workspace, cx)
+            .on_action(cx.listener(|this, _: &UpdateWorkspace, window, cx| {
+                this.update_project_with_keys(UpdateScope::Workspace, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &UpdateWorktrees, _, cx| {
-                this.update_selected_project(UpdateScope::Worktrees, cx)
+            .on_action(cx.listener(|this, _: &UpdateWorktrees, window, cx| {
+                this.update_project_with_keys(UpdateScope::Worktrees, window, cx)
             }))
             .on_action(cx.listener(Self::toggle_navigator))
             .on_action(cx.listener(|this, _: &GoBack, window, cx| this.travel(true, window, cx)))
@@ -6159,8 +6196,8 @@ impl Render for AppView {
                         // Ruled off from the page under it, as the location bar is.
                         .border_b_1()
                         .border_color(theme.border_subtle)
-                        // The keys on the tabs do to the selection what they do in the navigator.
-                        .map(|el| self.edit_actions(el, cx))
+                        // The keys on the tabs do to their row what they do in the navigator.
+                        .map(|el| self.edit_actions(el, window, cx))
                         .child(
                             div()
                                 .absolute()
@@ -6179,9 +6216,9 @@ impl Render for AppView {
                     .flex_1()
                     .min_h_0()
                     .relative()
-                    // What the navigator's menus and keys, and the commit header's menu, do to
-                    // the selection.
-                    .map(|el| self.edit_actions(el, cx))
+                    // What the navigator's menus and keys, and a page's ⋯, do to the row with
+                    // the keys.
+                    .map(|el| self.edit_actions(el, window, cx))
                     .on_drag_move(resize_pane(Pane::Navigator, 0., self.store.clone()))
                     .map(|el| match detail_share < 1. {
                         true => el.overflow_hidden().child(self.render_detail_aside(

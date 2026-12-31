@@ -7,8 +7,8 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, DragMoveEvent, Hsla, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, PlatformInput, Point, Window, div, prelude::*,
+    AnyElement, App, Bounds, Context, Div, DragMoveEvent, Focusable as _, Hsla, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Pixels, PlatformInput, Point, Window, div, prelude::*,
 };
 
 use super::Navigator;
@@ -102,6 +102,11 @@ impl Navigator {
             window.focus(&self.focus, cx);
         } else {
             self.select(target.clone(), window, cx);
+            // Under the tabs along the top, a tile zoomed over the row's page took the keys.
+            let row = Some(target.clone());
+            (self.app).update_later(window, cx, move |app, window, cx| {
+                app.keys_to_row(&row, &app.detail.focus_handle(cx), window, cx)
+            });
         }
         // After selecting, which reads a commit, so its menu offers to unread it.
         let target = target.clone();

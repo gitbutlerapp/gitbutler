@@ -1982,9 +1982,7 @@ impl Detail {
                                 "Fetch, and check pull requests and CI again",
                                 shortcut(&crate::app::Fetch, cx),
                             ))
-                            .on_click(|_, window, cx| {
-                                window.dispatch_action(Box::new(crate::app::Fetch), cx)
-                            })
+                            .on_click(self.run_here(&crate::app::Fetch))
                             .child(item)
                             .into_any_element()
                     }
@@ -2124,7 +2122,7 @@ impl Detail {
                 let last = fetched.map(|at| format!(" It last fetched {}.", crate::ui::ago(at)));
                 let again = super::resolve::banner_action("fetch-again", "Try again")
                     .busy(fetching.then_some("Fetching"))
-                    .dispatch(&crate::app::Fetch);
+                    .on_click(self.run_here(&crate::app::Fetch));
                 super::resolve::warn_banner(
                     "Couldn't fetch",
                     format!("{}{}", git_said(&err), last.unwrap_or_default()),
@@ -2510,7 +2508,7 @@ impl Detail {
                                             (this.store.read(cx).updating(&shown))
                                                 .then_some("Updating"),
                                         )
-                                        .dispatch(&crate::app::UpdateFromTarget),
+                                        .on_click(this.run_here(&crate::app::UpdateFromTarget)),
                                 )
                                 .into_any_element(),
                             // Under a merge's commits, the last thing under it.
