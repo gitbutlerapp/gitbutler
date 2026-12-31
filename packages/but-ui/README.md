@@ -170,7 +170,7 @@ Text classes are scoped to `@layer text`. They read the font-family tokens, whic
 | `.text-14`          | 14px (0.875rem)                                    |
 | `.text-15`          | 15px (0.938rem)                                    |
 | `.text-16`          | 16px (1rem)                                        |
-| `.text-accent-head` | 62px (3.875rem) — display / brand heading          |
+| `.text-accent-head` | 58px (3.625rem), But Head, 94% — brand heading     |
 | `.text-h1`          | 20px (1.25rem), semibold, 130% — markdown heading  |
 | `.text-h2`          | 18px (1.125rem), semibold, 130% — markdown heading |
 | `.text-h3`          | 16px (1rem), semibold, 130% — markdown heading     |
