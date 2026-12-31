@@ -2269,13 +2269,10 @@ impl AppView {
                     })
                 })
             }
-            Some(Selection::Checkout(project, Checkout::Linked(name))) => {
-                let worktree =
-                    (store.workspace(project)).and_then(|ws| ws.find_worktree(name.as_ref()));
-                el.when_some(worktree, |el, worktree| {
-                    clipboard::copy_on::<CopyPath>(el, &self.store, path(&worktree.path))
-                })
-            }
+            Some(Selection::Checkout(project, checkout)) => el
+                .when_some(store.checkout_path(project, checkout), |el, dir| {
+                    clipboard::copy_on::<CopyPath>(el, &self.store, path(&dir))
+                }),
             Some(Selection::Mesh(project, id, MeshPick::Checkout)) => {
                 el.when_some(store.mesh_checkout(project, id), |el, checkout| {
                     clipboard::copy_on::<CopyPath>(el, &self.store, checkout.path.clone())
