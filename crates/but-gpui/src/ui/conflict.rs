@@ -1,13 +1,17 @@
 //! A conflict inside its file's card, as but.dev draws one: what to keep above it, the
 //! new base's lines and the commit's below that, and once something is picked, what's kept.
 
+use std::borrow::Cow;
+use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, ElementId, Entity, SharedString, Window, div, prelude::*};
+use gpui::{
+    AnyElement, App, CursorStyle, ElementId, Entity, SharedString, Window, div, prelude::*,
+};
 
 use super::diff::{
-    DiffRow, Layout, Look, OnToggle, card, digit_width, line_card, line_text, look, number_cell,
-    text_cell,
+    DiffRow, Layout, LineSelect, Look, OnToggle, card, digit_width, line_card, line_text, look,
+    number_cell, pointed_at, selectable, text_cell,
 };
 use super::text_input::TextInput;
 use super::{
@@ -90,6 +94,32 @@ pub struct Name<'a> {
     pub phrase: &'a str,
 }
 
+/// The pointer selecting a row's text, as [`text`] gives it, and what's selected of it.
+pub struct Selecting {
+    pub select: LineSelect,
+    pub selected: Option<Range<usize>>,
+}
+
+impl Selecting {
+    /// The same for the row's line that's at `line` in the row's text.
+    fn within(&self, line: Range<usize>) -> Selecting {
+        let LineSelect { down, drag, follow } = self.select.clone();
+        let start = line.start;
+        let selected = (self.selected.as_ref())
+            .map(|all| all.start.max(start)..all.end.min(line.end))
+            .filter(|part| part.start < part.end)
+            .map(|part| part.start - start..part.end - start);
+        Selecting {
+            select: LineSelect {
+                down: Rc::new(move |at, event, window, cx| down(start + at, event, window, cx)),
+                drag: Rc::new(move |at, window, cx| drag(start + at, window, cx)),
+                follow,
+            },
+            selected,
+        }
+    }
+}
+
 pub struct Row<'a> {
     pub conflict: &'a Conflict,
     /// Its place among the conflicts shown, from 1, and how many there are.
@@ -108,6 +138,7 @@ pub struct Row<'a> {
     pub ancestor: bool,
     pub last: bool,
     pub layout: &'a Layout,
+    pub selecting: Selecting,
     pub actions: Actions,
 }
 
@@ -147,6 +178,27 @@ pub fn rows(rows: &mut Vec<DiffRow>, file: usize, conflict: &Conflict, view: Vie
     }
 }
 
+/// The line of `conflict` that `part` shows, when it shows just one.
+pub fn line(conflict: &Conflict, part: Part) -> Option<&DiffLine> {
+    match part {
+        Part::Before(ix) => conflict.before.get(ix),
+        Part::After(ix) => conflict.after.get(ix),
+        Part::Line(side, ix) => side_lines(conflict, side).get(ix),
+        Part::Bar | Part::Label(_) | Part::AncestorToggle | Part::Result => None,
+    }
+}
+
+/// The text that can be selected in `part`: its line's, or of what's `kept`, all its lines',
+/// as one row draws them.
+pub fn text<'a>(conflict: &'a Conflict, part: Part, kept: Option<&Kept>) -> Option<Cow<'a, str>> {
+    if part != Part::Result {
+        return Some(Cow::Borrowed(line(conflict, part)?.text.as_ref()));
+    }
+    let lines = kept_lines(conflict, kept?)?;
+    let texts: Vec<&str> = lines.iter().map(|line| line.text.as_ref()).collect();
+    (!texts.is_empty()).then(|| Cow::Owned(texts.join("\n")))
+}
+
 pub fn row(part: Part, row: Row, theme: &Theme) -> AnyElement {
     let id = |name: &'static str, ix: usize| -> ElementId {
         (name, row.conflict.at as usize * 4096 + ix).into()
@@ -164,7 +216,8 @@ pub fn row(part: Part, row: Row, theme: &Theme) -> AnyElement {
             let Some(line) = row.conflict.after.get(ix) else {
                 return div().into_any_element();
             };
-            let renumbered = kept(&row).map(|(_, kept)| DiffLine {
+            let kept = (row.kept.as_ref()).and_then(|kept| kept_lines(row.conflict, kept));
+            let renumbered = kept.map(|kept| DiffLine {
                 new: Some(row.conflict.at + (kept.len() + ix) as u32),
                 ..line.clone()
             });
@@ -186,6 +239,7 @@ pub fn row(part: Part, row: Row, theme: &Theme) -> AnyElement {
                 side_look(side, row.layout.plain, theme),
                 row.layout,
                 row.last,
+                &row.selecting,
                 theme,
             )
         }
@@ -194,37 +248,35 @@ pub fn row(part: Part, row: Row, theme: &Theme) -> AnyElement {
     }
 }
 
-/// The lines kept in the conflict's place, as they'd stand in the file, and the line saying
-/// which, once something is.
-fn kept(row: &Row) -> Option<(String, Vec<DiffLine>)> {
-    let (c, sides) = (row.conflict, &row.sides);
-    Some(match row.kept.as_ref()? {
-        Kept::Pick(Pick::NewBase) => (
-            format!("Keeping the lines from {}", sides[0].phrase),
-            c.new_base.clone(),
-        ),
-        Kept::Pick(Pick::Commit) => (
-            format!("Keeping the lines from {}", sides[1].phrase),
-            c.commit.clone(),
-        ),
-        Kept::Pick(Pick::Both) => (
-            format!("Keeping both, {} first", sides[0].phrase),
-            renumbered(c.new_base.iter().chain(&c.commit).cloned(), c.at),
-        ),
-        Kept::Text {
-            text,
-            suggested,
-            writing,
-        } => (
-            match (suggested, writing) {
-                (true, true) => "Suggesting…".into(),
-                (true, false) => "Keeping the suggested merge".into(),
-                (false, _) => "Keeping your edit".into(),
-            },
-            renumbered(text.lines().map(plain), c.at),
-        ),
+/// The lines kept in the conflict's place, as they'd stand in the file, unless they're still
+/// being written by hand.
+fn kept_lines(c: &Conflict, kept: &Kept) -> Option<Vec<DiffLine>> {
+    Some(match kept {
+        Kept::Pick(Pick::NewBase) => c.new_base.clone(),
+        Kept::Pick(Pick::Commit) => c.commit.clone(),
+        Kept::Pick(Pick::Both) => renumbered(c.new_base.iter().chain(&c.commit).cloned(), c.at),
+        Kept::Text { text, .. } => renumbered(text.lines().map(plain), c.at),
         Kept::Editing(_) => return None,
     })
+}
+
+/// The lines kept in the conflict's place, and the line saying which, once something is.
+fn kept(row: &Row) -> Option<(String, Vec<DiffLine>)> {
+    let (kept, sides) = (row.kept.as_ref()?, &row.sides);
+    let says = match kept {
+        Kept::Pick(Pick::NewBase) => format!("Keeping the lines from {}", sides[0].phrase),
+        Kept::Pick(Pick::Commit) => format!("Keeping the lines from {}", sides[1].phrase),
+        Kept::Pick(Pick::Both) => format!("Keeping both, {} first", sides[0].phrase),
+        Kept::Text {
+            suggested, writing, ..
+        } => match (suggested, writing) {
+            (true, true) => "Suggesting…".into(),
+            (true, false) => "Keeping the suggested merge".into(),
+            (false, _) => "Keeping your edit".into(),
+        },
+        Kept::Editing(_) => return None,
+    };
+    Some((says, kept_lines(row.conflict, kept)?))
 }
 
 fn side_lines(conflict: &Conflict, side: Side) -> &[DiffLine] {
@@ -415,7 +467,7 @@ fn ancestor_toggle(row: &Row, theme: &Theme) -> AnyElement {
 /// An unchanged line around the conflict.
 fn plain_line(id: ElementId, line: &DiffLine, row: &Row, theme: &Theme) -> AnyElement {
     let look = look(LineKind::Context, row.layout.plain, theme);
-    side_line(id, line, look, row.layout, row.last, theme)
+    side_line(id, line, look, row.layout, row.last, &row.selecting, theme)
 }
 
 fn side_line(
@@ -424,9 +476,12 @@ fn side_line(
     look: Look,
     layout: &Layout,
     last: bool,
+    Selecting { select, selected }: &Selecting,
     theme: &Theme,
 ) -> AnyElement {
-    line_card(id.clone(), last, layout, theme)
+    let text = line_text(line, look.emph, Vec::new(), selected.clone(), theme);
+    let at = pointed_at(&text, line);
+    let el = line_card(id.clone(), last, layout, theme)
         .when_some(look.bg, |el, bg| el.bg(bg))
         .child(number_cell(
             line.new,
@@ -437,14 +492,8 @@ fn side_line(
             last,
             theme,
         ))
-        .child(text_cell(
-            id,
-            line_text(line, look.emph, Vec::new(), None, theme),
-            layout.wrap,
-            &layout.sideways[1],
-            theme,
-        ))
-        .into_any_element()
+        .child(text_cell(id, text, layout.wrap, &layout.sideways[1], theme));
+    selectable(el.cursor(CursorStyle::IBeam), select.clone(), at).into_any_element()
 }
 
 /// What's kept in the conflict's place: the picked lines, the text written or suggested, or
@@ -471,6 +520,7 @@ fn result(row: &Row, theme: &Theme) -> AnyElement {
         bar: Some(theme.success_text.into()),
     };
     let last = row.last;
+    let mut start = 0;
     v_flex()
         .w_full()
         .child(
@@ -507,7 +557,18 @@ fn result(row: &Row, theme: &Theme) -> AnyElement {
         .children(lines.iter().enumerate().map(|(ix, line)| {
             let id: ElementId = ("conflict-result", conflict.at as usize * 4096 + ix).into();
             let last = last && ix + 1 == lines.len();
-            side_line(id, line, kept_look.clone(), row.layout, last, theme)
+            // Where it is in the row's text, as [`text`] joins the lines.
+            let place = start..start + line.text.len();
+            start = place.end + 1;
+            side_line(
+                id,
+                line,
+                kept_look.clone(),
+                row.layout,
+                last,
+                &row.selecting.within(place),
+                theme,
+            )
         }))
         .into_any_element()
 }
@@ -577,11 +638,13 @@ fn editor(input: Entity<TextInput>, row: &Row, theme: &Theme) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::{Part, Side, View};
+    use std::rc::Rc;
+
+    use super::{Kept, Part, Pick, Selecting, Side, View, text};
     use crate::backend::{
         Conflict, DiffBody, DiffLine, FileChange, FileDiff, Hunk, HunkKey, LineKind,
     };
-    use crate::ui::diff::{DiffRow, rows};
+    use crate::ui::diff::{DiffRow, LineSelect, rows};
 
     fn line(new: u32) -> DiffLine {
         DiffLine::new(LineKind::Context, Some(new), Some(new), "x")
@@ -664,6 +727,42 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_conflicts_lines_have_text_to_select_and_its_controls_none() {
+        let mut found = conflict(0, 12);
+        found.commit = vec![DiffLine::new(LineKind::Context, None, Some(12), "mine")];
+        let of = |part, kept: Option<Kept>| text(&found, part, kept.as_ref()).map(String::from);
+        let line = Part::Line(Side::Commit, 0);
+        assert_eq!(of(line, None).as_deref(), Some("mine"));
+        assert_eq!(of(Part::Before(0), None).as_deref(), Some("x"));
+        for part in [Part::Bar, Part::Label(Side::Commit), Part::AncestorToggle] {
+            assert_eq!(of(part, None), None, "a selection passes over {part:?}");
+        }
+        let both = of(Part::Result, Some(Kept::Pick(Pick::Both)));
+        assert_eq!(both.as_deref(), Some("x\nmine"), "one row, all its lines");
+        let nothing = Kept::Text {
+            text: "",
+            suggested: false,
+            writing: false,
+        };
+        assert_eq!(of(Part::Result, Some(nothing)), None);
+    }
+
+    #[test]
+    fn each_kept_line_shows_its_part_of_the_rows_selection() {
+        // "one\ntwo\nthree", selected from inside "one" to inside "three".
+        let all = Selecting {
+            select: LineSelect {
+                down: Rc::new(|_, _, _, _| {}),
+                drag: Rc::new(|_, _, _| {}),
+                follow: None,
+            },
+            selected: Some(1..10),
+        };
+        let shown = [0..3, 4..7, 8..13].map(|line| all.within(line).selected);
+        assert_eq!(shown, [Some(1..3), Some(0..3), Some(0..2)]);
     }
 
     #[test]
