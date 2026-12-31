@@ -297,14 +297,6 @@ fn build_lock_index(dependencies: &HunkDependencies) -> LockIndex {
     index
 }
 
-/// Ranges are `[start, start + lines)` (1-based start, length in lines).
-/// A range with 0 lines (pure insertion/deletion) is treated as a point at `start`.
-fn ranges_overlap(start_a: u32, lines_a: u32, start_b: u32, lines_b: u32) -> bool {
-    let end_a = start_a + lines_a.max(1);
-    let end_b = start_b + lines_b.max(1);
-    start_a < end_b && start_b < end_a
-}
-
 /// Look up the dependency locks for a candidate by finding dependency hunks
 /// whose ranges overlap with the candidate's hunk header.
 ///
@@ -321,15 +313,7 @@ fn locks_for_candidate(index: &LockIndex, candidate: &AbsorbCandidate) -> Vec<Hu
         Some(hunk_header) => {
             let mut locks = Vec::new();
             for (dep_hunk, dep_locks) in file_entries {
-                // Match on the new-file side: candidate hunks describe worktree
-                // state (new), and dependency hunks record which committed ranges
-                // they depend on.
-                if ranges_overlap(
-                    dep_hunk.new_start,
-                    dep_hunk.new_lines,
-                    hunk_header.new_start,
-                    hunk_header.new_lines,
-                ) {
+                if hunk_header.overlaps(dep_hunk.into()) {
                     locks.extend(dep_locks.iter().cloned());
                 }
             }

@@ -1227,3 +1227,32 @@ fn edits_in_blocks_that_swapped_places_go_into_the_commit_that_swapped_them() {
         assert_eq!(env.invoke_git("status --short"), "");
     }
 }
+
+#[test]
+fn a_removed_last_line_goes_into_the_commit_that_added_it() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    let file = std::fs::read_to_string(env.projects_root().join("file")).unwrap();
+    env.file("file", format!("{file}end\n"));
+    env.but("commit -b B -m 'Add an end'").assert().success();
+    env.file("unrelated", "content\n");
+    env.but("commit -b B -m 'Add a file'").assert().success();
+    env.file("file", &file);
+
+    env.but("absorb")
+        .assert()
+        .success()
+        .stdout_eq(str![[r#"
+Found 1 changed file to absorb:
+
+Absorbed to commit: zxq Add an end
+  (files locked to commit due to hunk range overlap)
+    file @39,4 +39,3
+
+
+Hint: you can run `but undo` to undo these changes
+
+"#]])
+        .stderr_eq(str![]);
+    assert_eq!(env.invoke_git("status --short"), "");
+}
