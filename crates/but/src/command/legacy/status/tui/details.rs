@@ -1019,8 +1019,7 @@ impl Details {
                     let mut strings = self.strings.lock();
 
                     line.ensure_highlighted(
-                        syntax_set,
-                        highlight_lines.as_mut().unwrap(),
+                        Some((syntax_set, highlight_lines.as_mut().unwrap())),
                         self.theme,
                         &mut strings,
                     );

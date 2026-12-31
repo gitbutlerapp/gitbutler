@@ -29,7 +29,8 @@ use crate::{
         CliOutput, CliOutputHuman, IntermediateChannel, WriteWithUtils,
         change_source::{ChangeSourceId, ChangeSourceRepo, InvokedFrom, conflicted_worktree_paths},
         diff_rendering::{
-            self, DetailsLine, DiffLineWriter, IdGen, WithSyntaxHighlighting, load_syntax_set,
+            self, DetailsLine, DiffLineWriter, IdGen, WithSyntaxHighlighting,
+            load_syntax_if_colored,
         },
         rejection::shell_quote,
         string_interning::Strings,
@@ -87,9 +88,8 @@ impl CliOutputHuman for DiffOutcome<'_> {
             return write_stat(&files, &targets, show_totals, theme, &mut writer);
         }
 
-        let syntax_set = load_syntax_set();
-        let syntax_theme = theme.load_syntax_highlighting_theme()?;
-        let mut writer = WithSyntaxHighlighting::new(writer, strings, &syntax_set, &syntax_theme);
+        let syntax = load_syntax_if_colored(theme)?;
+        let mut writer = WithSyntaxHighlighting::new(writer, strings, syntax.as_ref());
 
         let options = diff_rendering::Options {
             skip_commit_header: true,
@@ -586,7 +586,7 @@ impl DiffLineWriter for DiffWriter<'_> {
                 let syntax_highlighted_line = code_line.syntax_highlighted_line.borrow();
                 let syntax_highlighted_line = syntax_highlighted_line
                     .as_ref()
-                    .expect("WithSyntaxHighlighting ensures the line is highlighted");
+                    .expect("WithSyntaxHighlighting ensures the line is rendered");
 
                 let line_style = syntax_highlighted_line.style;
                 for span in syntax_highlighted_line {

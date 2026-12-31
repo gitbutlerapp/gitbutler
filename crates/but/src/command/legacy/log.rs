@@ -1,4 +1,4 @@
-use std::{cell::LazyCell, collections::HashMap, num::NonZeroUsize};
+use std::{collections::HashMap, num::NonZeroUsize};
 
 use bstr::{BStr, BString, ByteSlice as _};
 use but_api::json::{ChangeIdString, HexHash};
@@ -39,9 +39,7 @@ use crate::{
     utils::{
         CliOutput, CliOutputHuman, WriteWithUtils,
         change_source::{ChangeSourceRepo, InvokedFrom},
-        diff_rendering::{
-            self, IdGen, WithSyntaxHighlighting, is_change_in, is_file_in, load_syntax_set,
-        },
+        diff_rendering::{self, IdGen, WithSyntaxHighlighting, is_change_in, is_file_in},
         rejection::shell_quote,
         shorten_object_id,
         string_interning::Strings,
@@ -536,8 +534,11 @@ impl CliOutputHuman for LogOutcome<'_> {
 
         let count = self.commits.len();
         let strings = Strings::default();
-        let syntax_set = LazyCell::new(load_syntax_set);
-        let syntax_theme = t.load_syntax_highlighting_theme()?;
+        let syntax = if self.details.patch {
+            diff_rendering::load_syntax_if_colored(t)?
+        } else {
+            None
+        };
         for (index, commit) in self.commits.into_iter().enumerate() {
             if index > 0 && (self.details.verbose || self.details.patch) {
                 writeln!(out)?;
@@ -565,8 +566,7 @@ impl CliOutputHuman for LogOutcome<'_> {
                     &mut WithSyntaxHighlighting::new(
                         DiffWriter { out, theme: t },
                         strings.clone(),
-                        &syntax_set,
-                        &syntax_theme,
+                        syntax.as_ref(),
                     ),
                 )?;
             }
