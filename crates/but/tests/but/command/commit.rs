@@ -1447,6 +1447,103 @@ Hint: to apply these changes, stack the branches they depend on, with C on top, 
 }
 
 #[test]
+fn commit_building_on_its_own_branch_and_another_suggests_stacking_on_the_other() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    let edit = |line: &str| {
+        let file = std::fs::read_to_string(env.projects_root().join("file")).unwrap();
+        env.file("file", file.replace(line, &format!("changed {line}")));
+    };
+    env.but("branch new above-a --above A").assert().success();
+    edit("54\n");
+    env.but("commit -b B -m 'Change 54'").assert().success();
+    edit("56\n");
+    env.but("commit -b above-a -m 'Change 56'")
+        .assert()
+        .success();
+
+    // One hunk, with a line that B changed and one next to the line above-a changed.
+    edit("54\n");
+    edit("55\n");
+    env.but("commit -b above-a -m change")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    lines 15–16 depends on B (nvm)
+    lines 15–16 depends on above-a (zzy)
+
+Hint: to apply these changes, stack above-a on top of B and try again with its full name — commits already on the branch move with it:
+  but move above-a --above B
+
+"#]]);
+
+    env.but("amend file -t above-a")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot amend: 1 change could not be applied:
+  file
+    lines 15–16 depends on B (nvm)
+    lines 15–16 depends on above-a (zzy)
+
+Hint: to apply these changes, stack above-a on top of B and try again with zzy — commits already on the branch move with it:
+  but move above-a --above B
+
+"#]]);
+
+    env.but("move above-a --above B").assert().success();
+    env.but("commit -b above-a -m change").assert().success();
+    snapbox::assert_data_eq!(env.invoke_git("status --porcelain"), snapbox::str![]);
+}
+
+/// Merging can see an entry removed from a list of similar ones a few lines away from where the diff
+/// shows it.
+#[test]
+fn commit_names_the_lines_that_the_diff_shows() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    let file = std::fs::read_to_string(env.projects_root().join("file")).unwrap();
+    let list_below_55 = |names: &[&str]| {
+        let entries: String = (names.iter())
+            .map(|name| format!("{{\n  port: 80\n  name: {name}\n}}\n"))
+            .collect();
+        env.file("file", file.replace("55\n", &format!("55\n{entries}")));
+    };
+    list_below_55(&["a", "b", "c"]);
+    env.but("commit -b B -m 'List servers'").assert().success();
+    list_below_55(&["a", "c"]);
+
+    snapbox::assert_data_eq!(
+        env.invoke_git("diff --unified=0 gitbutler/workspace -- file"),
+        snapbox::str![[r#"
+diff --git a/file b/file
+index 775333e..8cc5ec0 100644
+--- a/file
++++ b/file
+@@ -21,4 +20,0 @@
+-{
+-  port: 80
+-  name: b
+-}
+"#]]
+    );
+    env.but("commit -b A -m change")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    around line 21 depends on B (mup)
+
+Hint: to apply these changes, stack A on top of B and try again with its full name — commits already on the branch move with it:
+  but move A --above B
+
+"#]]);
+}
+
+#[test]
 fn commit_building_on_several_stacks_suggests_moves_out_of_the_way_of_a_worktree() {
     let env = change_building_on_two_stacks();
     env.but("worktree new lane --above A").assert().success();
@@ -1472,32 +1569,19 @@ Hint: to apply these changes, stack the branches they depend on, with new on top
 
 #[test]
 fn commit_that_stacking_would_not_unblock_suggests_no_moves() {
-    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
-    env.setup_metadata(&["A", "B", "C"]);
-    env.but("branch new above-a --above A").assert().success();
-    env.invoke_bash("sed 's/^2$/second/' file >changed && mv changed file");
-    env.but("commit -b above-a -m above").assert().success();
-    env.invoke_bash("sed -e '1s/.*/first/' -e '$s/.*/last/' file >changed && mv changed file");
+    let env = change_building_on_two_stacks();
 
-    for command in [
-        // On top of A and B, it conflicts with the line that above-a changed next to it.
-        "commit -b new -m change",
-        // Below A's commit, it is still without the line it changes.
-        "commit --below psr -m change",
-        // The branch it suggests making would be in the way of the same command.
-        "commit --above C -b new -m change",
-    ] {
-        env.but(command)
-            .assert()
-            .failure()
-            .stderr_eq(snapbox::str![[r#"
+    // Below A's commit, it is still without the line it changes.
+    env.but("commit --below psr -m change")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
 Error: Cannot commit: 1 change could not be applied:
   file
     line 1 depends on A (psr)
     line 41 depends on B (ynm)
 
 "#]]);
-    }
 }
 
 #[test]
@@ -1520,7 +1604,7 @@ Error: Cannot commit: 1 change could not be applied:
 }
 
 #[test]
-fn commit_bordering_lines_of_several_stacks_suggests_no_moves() {
+fn commit_bordering_lines_of_several_stacks_suggests_moves() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
     env.setup_metadata(&["A", "B", "C"]);
     env.invoke_bash("sed 's/^52$/D/' file >changed && mv changed file");
@@ -1529,14 +1613,19 @@ fn commit_bordering_lines_of_several_stacks_suggests_no_moves() {
     env.but("commit -b E -m E").assert().success();
     env.invoke_bash("awk '{ print } /^[DE]$/ { print \"new\" }' file >changed && mv changed file");
 
-    // Every branch touching the file is named, whether the change needs it or not.
+    // A and B changed the file too, but not next to these lines.
     env.but("commit -b new -m change")
         .assert()
         .failure()
         .stderr_eq(snapbox::str![[r#"
 Error: Cannot commit: 1 change could not be applied:
   file
-    conflicts with commits on E, D, A, B (edits touch the same file)
+    line 14 depends on D (kzp)
+    line 21 depends on E (mnl)
+
+Hint: to apply these changes, stack the branches they depend on, with new on top, and try again:
+  but move D --above E
+  but branch new new --above D
 
 "#]]);
 }

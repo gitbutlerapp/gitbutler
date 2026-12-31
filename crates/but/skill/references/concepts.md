@@ -220,7 +220,8 @@ Uncommitted: Edit to a line inside foo()
 ```
 
 The uncommitted change **depends on** C1 because it changes lines that C1 added. Dependencies come
-from overlapping lines only: new code elsewhere that calls `foo()` does not depend on C1.
+from lines that overlap or are directly next to each other: new code elsewhere that calls `foo()`
+does not depend on C1.
 
 **Implications:**
 

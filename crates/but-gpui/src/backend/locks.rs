@@ -1,5 +1,5 @@
 //! What the main checkout's uncommitted hunks build on: the commits of its stacks they
-//! overlap. A hunk lands cleanly, amended or committed, on one of those or a commit above them
+//! touch. A hunk lands cleanly, amended or committed, on one of those or a commit above them
 //! in their stack, once every other stack it builds on is stacked below that one. Any lower in
 //! its own stack leaves the commits it builds on out of the commit it's in, which conflicts it.
 

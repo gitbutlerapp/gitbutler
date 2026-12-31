@@ -1,6 +1,10 @@
 use anyhow::anyhow;
-use but_core::TreeStatusKind;
-use gix::bstr::BString;
+use but_core::{HunkHeader, TreeStatusKind};
+use gix::{
+    bstr::BString,
+    diff::blob::{self, platform::prepare_diff::Operation},
+};
+use itertools::Itertools as _;
 
 use crate::ui::HunkLockTarget;
 
@@ -47,21 +51,67 @@ impl InputDiffHunk {
     }
 }
 
-impl InputDiffHunk {
-    pub fn from_unified_diff(
-        but_core::unified_diff::DiffHunk {
-            old_start,
-            old_lines,
-            new_start,
-            new_lines,
-            diff: _,
-        }: &but_core::unified_diff::DiffHunk,
-    ) -> Self {
+impl From<HunkHeader> for InputDiffHunk {
+    fn from(hunk: HunkHeader) -> Self {
         InputDiffHunk {
-            old_start: *old_start,
-            old_lines: *old_lines,
-            new_start: *new_start,
-            new_lines: *new_lines,
+            old_start: hunk.old_start,
+            old_lines: hunk.old_lines,
+            new_start: hunk.new_start,
+            new_lines: hunk.new_lines,
         }
     }
+}
+
+/// The hunks of the diff that `filter` was last used for, as merging sees them. With `reverse`, it's
+/// the diff that takes the change back.
+pub(crate) fn merged_hunks(
+    filter: &mut blob::Platform,
+    reverse: bool,
+) -> anyhow::Result<Vec<HunkHeader>> {
+    let Operation::InternalDiff { algorithm, change } = filter.prepare_diff()?.operation else {
+        return Ok(Vec::new());
+    };
+    let mut input = change.patch_input();
+    if reverse {
+        std::mem::swap(&mut input.before, &mut input.after);
+    }
+    let mut diff = blob::Diff::compute(algorithm, &input);
+    diff.postprocess_no_heuristic(&input);
+    Ok(diff
+        .hunks()
+        .map(|hunk| {
+            let header = HunkHeader {
+                old_start: hunk.before.start + 1,
+                old_lines: hunk.before.len() as u32,
+                new_start: hunk.after.start + 1,
+                new_lines: hunk.after.len() as u32,
+            };
+            if reverse { header.reverse() } else { header }
+        })
+        .collect())
+}
+
+/// Combine the hunks of two diffs of the same change, so that only the lines that both leave alone
+/// are between them.
+pub(crate) fn combine_hunks(a: Vec<HunkHeader>, b: Vec<HunkHeader>) -> Vec<HunkHeader> {
+    let mut hunks = Vec::<HunkHeader>::new();
+    // How far apart the two put the lines after the hunks so far.
+    let mut apart = 0;
+    let a = a.into_iter().map(|hunk| (hunk, 1));
+    let b = b.into_iter().map(|hunk| (hunk, -1));
+    for (hunk, sign) in a.chain(b).sorted_by_key(|(hunk, _)| hunk.old_start) {
+        match hunks.last_mut() {
+            Some(last) if apart != 0 || hunk.old_start <= last.old_start + last.old_lines => {
+                let old_end =
+                    (hunk.old_start + hunk.old_lines).max(last.old_start + last.old_lines);
+                let new_end =
+                    (hunk.new_start + hunk.new_lines).max(last.new_start + last.new_lines);
+                last.old_lines = old_end - last.old_start;
+                last.new_lines = new_end - last.new_start;
+            }
+            _ => hunks.push(hunk),
+        }
+        apart += sign * (i64::from(hunk.new_lines) - i64::from(hunk.old_lines));
+    }
+    hunks
 }
