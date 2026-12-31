@@ -1,5 +1,6 @@
 use anyhow::Context as _;
 use bstr::{BStr, BString, ByteSlice};
+use gix::object::tree::EntryKind;
 use nonempty::NonEmpty;
 use serde::{Deserialize, Serialize};
 
@@ -225,8 +226,8 @@ impl HunkDiffer {
     }
 }
 
-/// Convert `hunk` into a diff spec, completing it with the rename, addition and deletion
-/// metadata of the matching entry in `changes`.
+/// Convert `hunk` into a diff spec, completing it with the metadata of the matching entry in
+/// `changes`. Additions, deletions and changes from or to a symlink are always whole files.
 pub fn diff_spec_with_changes(hunk: SingleHunk, changes: &[crate::ui::TreeChange]) -> DiffSpec {
     let path = hunk.path.clone();
     let mut spec = DiffSpec::from(hunk);
@@ -244,7 +245,15 @@ pub fn diff_spec_with_changes(hunk: SingleHunk, changes: &[crate::ui::TreeChange
             crate::ui::TreeStatus::Addition { .. } | crate::ui::TreeStatus::Deletion { .. } => {
                 spec.hunk_headers.clear();
             }
-            crate::ui::TreeStatus::Modification { .. } => {}
+            crate::ui::TreeStatus::Modification {
+                previous_state,
+                state,
+                ..
+            } => {
+                if previous_state.kind == EntryKind::Link || state.kind == EntryKind::Link {
+                    spec.hunk_headers.clear();
+                }
+            }
         }
         break;
     }

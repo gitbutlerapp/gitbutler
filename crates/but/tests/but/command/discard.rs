@@ -294,6 +294,25 @@ Hint: run `but help` for all commands
 }
 
 #[test]
+#[cfg(unix)]
+fn discard_restores_changed_symlinks_and_files_they_replaced() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+    env.invoke_bash("ln -s M link; ln -s M other-link");
+    env.but("commit -b A -m 'add links'").assert().success();
+
+    env.invoke_bash("ln -sf M A; rm link; echo 'a file' >link; ln -sf A other-link");
+    assert_eq!(
+        env.invoke_git("status --short"),
+        "T A\n T link\n M other-link"
+    );
+
+    env.but("discard").assert().success();
+
+    assert_eq!(env.invoke_git("status --short"), "");
+}
+
+#[test]
 fn discarding_multiple_hunks_in_a_file_works() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
     env.setup_metadata(&["A"]);
