@@ -883,6 +883,48 @@ fn no_worktree_is_checked_out_if_a_partial_clone_lacks_files_for_one() -> Result
 }
 
 #[test]
+fn no_worktree_is_checked_out_if_the_index_of_a_later_one_is_not_ready() -> Result<()> {
+    let locked = (
+        "touch \"$(git rev-parse --git-dir)/index.lock\"",
+        "locked by another process",
+    );
+    let unresolved = (
+        "blob=$(git hash-object -w --stdin </dev/null)
+        printf \"100644 $blob %s\\tfile\\n\" 1 2 3 | git update-index --index-info",
+        "Unresolved conflicts",
+    );
+    for (linked, (obstacle, expected)) in [
+        (None, locked),
+        (None, unresolved),
+        (Some("wt-detached"), locked),
+        (Some("wt-detached"), unresolved),
+    ] {
+        let (repo, _tmpdir, mut meta, mut db) = worktree_fixture("worktree-checkout-heads")?;
+        let not_ready = match linked {
+            Some(name) => linked_repo(&repo, name)?,
+            None => repo.clone(),
+        };
+        but_testsupport::invoke_bash(obstacle, &not_ready);
+        let base = repo.rev_parse_single("middle~1")?.detach();
+        let tip = repo.rev_parse_single("HEAD")?.detach();
+        let graph = graph_with_worktrees(&repo, &*meta, &mut db)?.validated()?;
+        let mut ws = graph.into_workspace()?;
+        let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+        editor.set_worktree_checkout(gix::bstr::BStr::new("wt"), base)?;
+        editor.set_worktree_checkout(gix::bstr::BStr::new("wt-detached"), tip)?;
+        editor.switch_head(base)?;
+        let err = editor
+            .rebase()?
+            .materialize(Default::default())
+            .expect_err("one of the worktrees can't be checked out");
+
+        assert!(format!("{err:#}").contains(expected), "{err:#}");
+        snapbox::assert_data_eq!(git_status(&linked_repo(&repo, "wt")?)?, snapbox::str![""]);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_worktree_head_follows_its_checkout() -> Result<()> {
     let (repo, _tmpdir, mut meta, mut db) = worktree_fixture("worktree-checkout-heads")?;
     let base = repo.rev_parse_single("middle~1")?.detach();

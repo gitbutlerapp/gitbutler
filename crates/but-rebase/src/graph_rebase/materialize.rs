@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 use but_core::{
     ObjectStorageExt as _, RefMetadata, ensure_files_available,
-    worktree::{checkout::Options, safe_checkout_from_head},
+    worktree::{checkout::Options, ensure_index_ready, safe_checkout_from_head},
 };
 use gix::{
     bstr::{BString, ByteSlice as _},
@@ -432,6 +432,19 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
                     None => repo.head_tree_id_or_empty()?.detach(),
                 };
                 ensure_files_available(repo, from, to)?;
+            }
+            // The first one that moves isn't checked, as nothing has changed yet if it fails.
+            let mut moving = linked_repos.iter().filter(|linked| {
+                linked.merge_base_override.is_some()
+                    || !linked.repo.head_id().is_ok_and(|id| id == linked.target)
+            });
+            let any_moves = moving.next().is_some();
+            for linked in moving {
+                ensure_index_ready(linked.target, &linked.repo, linked.merge_base_override)
+                    .with_context(|| linked.worktree.clone())?;
+            }
+            if let Some(head) = head.as_ref().filter(|_| any_moves) {
+                ensure_index_ready(head.target, &repo, head.merge_base_override)?;
             }
             for linked_repo in linked_repos {
                 let outcome = safe_checkout_from_head(
