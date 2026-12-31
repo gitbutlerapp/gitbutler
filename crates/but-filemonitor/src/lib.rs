@@ -44,9 +44,9 @@
 #![deny(unsafe_code)]
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::PathBuf,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use anyhow::{Context as _, Result};
@@ -116,6 +116,8 @@ struct Project<F> {
     checkouts: HashSet<CheckoutId>,
     reconcile: bool,
     retry: Option<SubscriptionRetry>,
+    /// Modification time and size of each signal file when it was last reported, on Windows.
+    signals: HashMap<PathBuf, Option<(SystemTime, u64)>>,
     forge: ForgeSignal,
 }
 
@@ -150,6 +152,7 @@ where
             checkouts: HashSet::new(),
             reconcile: false,
             retry: None,
+            signals: HashMap::new(),
             forge: ForgeSignal::default(),
         };
         Ok(Self { repository, state })
@@ -262,6 +265,18 @@ where
             _ => {}
         }
         let mut outcome = self.service_repository(repository);
+        // Windows reports a folder when files in it come and go, and Gix takes that as a change to
+        // every signal below it. The database is one of those files, so a reload would cause the next.
+        if cfg!(windows) {
+            let paths = &repository.options().additional_paths;
+            outcome.additional_invalidations.retain(|id| {
+                let Some(signal) = paths.iter().find(|signal| signal.id == *id) else {
+                    return true;
+                };
+                let now = events::stamp(&signal.path);
+                self.signals.insert(signal.path.clone(), now) != Some(now)
+            });
+        }
         if outcome.primary.is_some() {
             self.reconcile = true;
             self.retry = None;
