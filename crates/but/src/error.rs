@@ -209,6 +209,13 @@ where
         if let Some(refusal) = error.downcast_ref::<gitbutler_oplog::BranchInOtherWorktree>() {
             return CliError::BadInput(bad_input(refusal.to_string()).hint(REVERSE_OPERATION_HINT));
         }
+        if let Some(refusal) = error.downcast_ref::<gitbutler_oplog::OtherWorktreeSwitched>() {
+            return CliError::BadInput(bad_input(refusal.to_string()).hint(format!(
+                "Run `git -C {} switch {}`, then retry",
+                crate::utils::rejection::shell_quote(&refusal.dir.to_string_lossy()),
+                crate::utils::rejection::shell_quote(&refusal.before.shorten().to_string())
+            )));
+        }
         if error.is::<but_workspace::legacy::push::PrePushHookFailed>()
             && let Some(refusal) = error.downcast_ref::<but_error::Context>()
         {

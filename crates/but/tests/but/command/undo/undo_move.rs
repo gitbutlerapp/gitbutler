@@ -772,3 +772,98 @@ fn undo_keeps_commits_made_in_a_linked_worktree_since() {
         "undo must leave the commit made in the worktree since"
     );
 }
+
+/// Stacking a branch onto the one a worktree has checked out switches that worktree to it. Undo
+/// must not take the branch away from under the worktree, which would leave the worktree's files
+/// showing up as uncommitted changes on it.
+#[test]
+fn undo_refuses_moving_a_workspace_branch_onto_a_worktrees_branch() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+    env.setup_metadata(&["A", "B"]);
+    env.but("status").assert().success();
+    // Two stacks must remain after the move, or a single branch is checked out.
+    env.but("branch new C").assert().success();
+    let wt_dir = add_worktree_with_commit(&env, "wt-inside", "main");
+    let tips_before_move = env.invoke_git("rev-parse HEAD A B wt-inside");
+    env.but("move B --above wt-inside").assert().success();
+    let tips_after_move = env.invoke_git("rev-parse HEAD A B wt-inside");
+
+    env.but("undo")
+        .assert()
+        .failure()
+        .stdout_eq(snapbox::str![])
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot restore this snapshot because worktree "[..]wt-inside" had 'wt-inside' checked out and now has 'B'
+
+Hint: Run `git -C [..]wt-inside switch wt-inside`, then retry
+
+"#]]);
+
+    assert_eq!(
+        env.invoke_git("rev-parse HEAD A B wt-inside"),
+        tips_after_move,
+        "a refused undo must leave all branches where they are"
+    );
+
+    env.invoke_git(&format!(
+        "-C '{}' commit -q --allow-empty -m since",
+        wt_dir.display()
+    ));
+    let tips_before_undo = env.invoke_git("rev-parse A B wt-inside");
+    env.invoke_git(&format!("-C '{}' switch -q wt-inside", wt_dir.display()));
+    env.but("undo").assert().success();
+    assert_eq!(
+        env.invoke_git("rev-parse HEAD A B wt-inside"),
+        tips_before_move,
+        "once the worktree is switched back, undo restores all branches"
+    );
+    let status = env.invoke_git(&format!("-C '{}' status --short", wt_dir.display()));
+    assert_eq!(status, "", "the worktree must stay clean");
+
+    env.but("redo").assert().success();
+    assert_eq!(
+        env.invoke_git("rev-parse A B wt-inside"),
+        tips_before_undo,
+        "redo must bring back the commit made in the worktree since the move"
+    );
+}
+
+/// The stacked branch moved too, but switching the worktree back is still what lets undo restore it.
+#[test]
+fn undo_after_stacking_worktree_branches_restores_both_once_the_worktree_is_switched_back() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+    env.setup_metadata(&["A", "B"]);
+    env.but("status").assert().success();
+    let lower = add_worktree_with_commit(&env, "lower", "main");
+    add_worktree_with_commit(&env, "upper", "main");
+    let tips_before_move = env.invoke_git("rev-parse lower upper");
+    env.but("move upper --above lower").assert().success();
+
+    env.but("undo")
+        .assert()
+        .failure()
+        .stdout_eq(snapbox::str![])
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot restore this snapshot because worktree "[..]lower" had 'lower' checked out and now has 'upper'
+
+Hint: Run `git -C [..]lower switch lower`, then retry
+
+"#]]);
+
+    env.invoke_git(&format!("-C '{}' switch -q lower", lower.display()));
+    env.but("undo").assert().success();
+    assert_eq!(env.invoke_git("rev-parse lower upper"), tips_before_move);
+}
+
+/// The new branch only names what the worktree has checked out already.
+#[test]
+fn undo_creating_a_branch_above_a_worktrees_branch_is_not_refused() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+    env.setup_metadata(&["A", "B"]);
+    env.but("status").assert().success();
+    add_worktree_with_commit(&env, "wt-inside", "A");
+    env.but("branch new above --above wt-inside")
+        .assert()
+        .success();
+    env.but("undo").assert().success();
+}
