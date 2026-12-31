@@ -781,7 +781,10 @@ fn undo_refuses_moving_a_workspace_branch_onto_a_worktrees_branch() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
     env.setup_metadata(&["A", "B"]);
     env.but("status").assert().success();
-    let wt_dir = add_worktree_with_commit(&env, "wt-inside", "A");
+    // Two stacks must remain after the move, or a single branch is checked out.
+    env.but("branch new C").assert().success();
+    let wt_dir = add_worktree_with_commit(&env, "wt-inside", "main");
+    let tips_before_move = env.invoke_git("rev-parse HEAD A B wt-inside");
     env.but("move B --above wt-inside").assert().success();
     let tips_after_move = env.invoke_git("rev-parse HEAD A B wt-inside");
 
@@ -792,7 +795,7 @@ fn undo_refuses_moving_a_workspace_branch_onto_a_worktrees_branch() {
         .stderr_eq(snapbox::str![[r#"
 Error: Cannot restore this snapshot because worktree "[..]wt-inside" had 'wt-inside' checked out and now has 'B'
 
-Hint: Reverse the operation with its inverse instead, such as `but move <commit> --branch <branch>`, `but reword <commit>` or `but uncommit <commit>`
+Hint: Run `git -C [..]wt-inside switch wt-inside`, then retry
 
 "#]]);
 
@@ -801,47 +804,66 @@ Hint: Reverse the operation with its inverse instead, such as `but move <commit>
         tips_after_move,
         "a refused undo must leave all branches where they are"
     );
+
+    env.invoke_git(&format!(
+        "-C '{}' commit -q --allow-empty -m since",
+        wt_dir.display()
+    ));
+    let tips_before_undo = env.invoke_git("rev-parse A B wt-inside");
+    env.invoke_git(&format!("-C '{}' switch -q wt-inside", wt_dir.display()));
+    env.but("undo").assert().success();
+    assert_eq!(
+        env.invoke_git("rev-parse HEAD A B wt-inside"),
+        tips_before_move,
+        "once the worktree is switched back, undo restores all branches"
+    );
     let status = env.invoke_git(&format!("-C '{}' status --short", wt_dir.display()));
     assert_eq!(status, "", "the worktree must stay clean");
+
+    env.but("redo").assert().success();
+    assert_eq!(
+        env.invoke_git("rev-parse A B wt-inside"),
+        tips_before_undo,
+        "redo must bring back the commit made in the worktree since the move"
+    );
 }
 
-/// Branches without commits don't move when they are stacked, but the worktrees still switch.
+/// The stacked branch moved too, but switching the worktree back is still what lets undo restore it.
 #[test]
-fn undo_refuses_stacking_empty_worktree_branches_until_the_worktrees_are_switched_back() {
+fn undo_after_stacking_worktree_branches_restores_both_once_the_worktree_is_switched_back() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
     env.setup_metadata(&["A", "B"]);
     env.but("status").assert().success();
-    let worktrees = env.app_data_dir().join("worktrees");
-    let [lower, upper] = ["lower", "upper"].map(|name| {
-        let dir = worktrees.join(format!("wt-{name}"));
-        env.invoke_git(&format!(
-            "worktree add -q -b {name} '{}' main",
-            dir.display()
-        ));
-        dir
-    });
-    let head = |dir: &std::path::Path| {
-        env.invoke_git(&format!(
-            "-C '{}' rev-parse --abbrev-ref HEAD",
-            dir.display()
-        ))
-    };
+    let lower = add_worktree_with_commit(&env, "lower", "main");
+    add_worktree_with_commit(&env, "upper", "main");
+    let tips_before_move = env.invoke_git("rev-parse lower upper");
     env.but("move upper --above lower").assert().success();
-    assert_eq!([head(&lower), head(&upper)], ["upper", "HEAD"]);
 
     env.but("undo")
         .assert()
         .failure()
         .stdout_eq(snapbox::str![])
         .stderr_eq(snapbox::str![[r#"
-Error: Cannot restore this snapshot because worktree "[..]wt-lower" had 'lower' checked out and now has 'upper'
+Error: Cannot restore this snapshot because worktree "[..]lower" had 'lower' checked out and now has 'upper'
 
-Hint: Reverse the operation with its inverse instead, such as `but move <commit> --branch <branch>`, `but reword <commit>` or `but uncommit <commit>`
+Hint: Run `git -C [..]lower switch lower`, then retry
 
 "#]]);
 
     env.invoke_git(&format!("-C '{}' switch -q lower", lower.display()));
-    env.invoke_git(&format!("-C '{}' switch -q upper", upper.display()));
     env.but("undo").assert().success();
-    assert_eq!([head(&lower), head(&upper)], ["lower", "upper"]);
+    assert_eq!(env.invoke_git("rev-parse lower upper"), tips_before_move);
+}
+
+/// The new branch only names what the worktree has checked out already.
+#[test]
+fn undo_creating_a_branch_above_a_worktrees_branch_is_not_refused() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+    env.setup_metadata(&["A", "B"]);
+    env.but("status").assert().success();
+    add_worktree_with_commit(&env, "wt-inside", "A");
+    env.but("branch new above --above wt-inside")
+        .assert()
+        .success();
+    env.but("undo").assert().success();
 }
