@@ -200,8 +200,10 @@ impl Navigator {
         // What heads the box outlined for a hidden row: its project's, or the folded drawer's bar.
         let hidden = (current.as_ref()).filter(|_| at.is_none() && !self.off_rows());
         let head = hidden.and_then(|selection| {
-            let project = Selection::Project(selection.project().clone());
-            let row = items.iter().position(|item| **item == project);
+            let project = selection.project().cloned().map(Selection::Project);
+            let row = items
+                .iter()
+                .position(|item| Some(*item) == project.as_ref());
             let on_drawer = || bar.is_some() && self.card_with_keys(cx).is_none();
             row.map(Step::Item)
                 .or_else(|| on_drawer().then_some(Step::Bar))
@@ -346,8 +348,11 @@ impl Navigator {
         if projects.is_empty() {
             return false;
         }
-        let at = (store.selection.as_ref())
-            .and_then(|s| projects.iter().position(|project| *project == s.project()));
+        let at = (store.selection.as_ref()).and_then(|s| {
+            projects
+                .iter()
+                .position(|project| Some(*project) == s.project())
+        });
         let delta = if forward { 1 } else { -1 };
         let Some(Step::Item(next)) = step_to(at, projects.len(), Stops::default(), delta) else {
             return false;
@@ -529,8 +534,10 @@ impl Navigator {
             // Jump up, like closing a folder in a tree.
             Some(selection) => {
                 let up = parent(store, &selection)
-                    .unwrap_or_else(|| Selection::Project(selection.project().clone()));
-                self.select(up, window, cx)
+                    .or_else(|| selection.project().cloned().map(Selection::Project));
+                if let Some(up) = up {
+                    self.select(up, window, cx)
+                }
             }
             None => {}
         }

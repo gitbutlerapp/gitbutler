@@ -16,7 +16,7 @@ use super::{AppView, KeyPlace, tile_label};
 use crate::commands::{COMMANDS, title_of};
 use crate::control::Reply;
 use crate::detail::KeyPane;
-use crate::state::{RowKey, Selection, Side, Store, Tile};
+use crate::state::{RowKey, Selection, Side, Store, TerminalPlace, Tile};
 use crate::terminal::{Terminal, TerminalId};
 
 /// The actions a person never runs by name, as a field's own editing keys.
@@ -316,7 +316,7 @@ fn open_on_checkout(
     cx: &mut App,
 ) {
     let store = app.read(cx).store.clone();
-    let Some((project, checkout)) = crate::palette::go_to_checkout(store.read(cx), name) else {
+    let Some(on) = crate::palette::go_to_checkout(store.read(cx), name) else {
         return reply.err(RpcError::new(
             code::NOT_FOUND,
             format!("Go to anything finds no worktree called {name}"),
@@ -324,7 +324,7 @@ fn open_on_checkout(
     };
     let (sender, went) = futures::channel::oneshot::channel();
     let starting = store.update(cx, |store, cx| {
-        store.open_terminal_quietly(project, checkout, run, sender, cx)
+        store.open_terminal_quietly(TerminalPlace::Checkout(on), run, sender, cx)
     });
     if !starting {
         return reply.err(RpcError::new(
@@ -788,10 +788,10 @@ impl AppView {
         let store = self.store.read(cx);
         let (_, label) = tile_label(store, row);
         let (kind, project) = match row {
-            RowKey::Row(selection) => (kind_of(selection), Some(selection.project())),
+            RowKey::Row(selection) => (kind_of(selection), selection.project()),
             RowKey::Commit(project, _) => ("commit", Some(project)),
             RowKey::Tab(project, _) => ("tab", Some(project)),
-            RowKey::Changes(selection) => ("changes", Some(selection.project())),
+            RowKey::Changes(selection) => ("changes", selection.project()),
         };
         Row {
             project: project
@@ -839,7 +839,8 @@ fn keystroke_for(ch: char) -> Result<Keystroke, RpcError> {
 fn row_of(store: &Store, selection: &Selection) -> Row {
     let (_, label) = tile_label(store, &store.row_key(selection));
     Row {
-        project: (store.project(selection.project())).map(|e| e.project.name.clone()),
+        project: (selection.project().and_then(|id| store.project(id)))
+            .map(|e| e.project.name.clone()),
         kind: kind_of(selection).to_owned(),
         label: label.to_string(),
     }

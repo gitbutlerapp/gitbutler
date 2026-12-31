@@ -103,7 +103,9 @@ impl Detail {
     /// Show `row`, a branch or a commit, pinned on its project's Graph tab, unless an agent took
     /// it away since its menu opened.
     pub(crate) fn show_in_graph(&self, row: Selection, cx: &mut App) {
-        let project = row.project().clone();
+        let Some(project) = row.project().cloned() else {
+            return;
+        };
         let shown = self.store.read(cx).branch_for(&row).is_some()
             && (self.store).update(cx, |store, cx| {
                 store.show_tab(project, ProjectTab::Graph, cx)

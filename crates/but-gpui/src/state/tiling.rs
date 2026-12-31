@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use but_tty::Status;
 use gpui::{Context, Entity};
 
-use super::{Pane, ProjectId, ProjectTab, Selection, Store, StoreEvent};
-use crate::backend::{Checkout, FullName};
+use super::{Pane, ProjectId, ProjectTab, Selection, Store, StoreEvent, TerminalPlace};
+use crate::backend::FullName;
 use crate::terminal::{Terminal, TerminalId};
 
 /// A navigator row, by what stays the same while agents rewrite it: a commit by its change ID,
@@ -24,10 +24,10 @@ pub enum RowKey {
 }
 
 impl RowKey {
-    /// The project it's in.
-    pub fn project(&self) -> &ProjectId {
+    /// The project it's in, as [`Selection::project`].
+    pub fn project(&self) -> Option<&ProjectId> {
         match self {
-            RowKey::Commit(project, _) | RowKey::Tab(project, _) => project,
+            RowKey::Commit(project, _) | RowKey::Tab(project, _) => Some(project),
             RowKey::Row(selection) | RowKey::Changes(selection) => selection.project(),
         }
     }
@@ -1699,24 +1699,22 @@ impl Store {
             return;
         };
         let row = self.row_key(selection);
-        let Some((project, checkout)) = self.checkout_beside(&row, &at) else {
+        let Some(place) = self.place_beside(&row, &at) else {
             return;
         };
-        self.open_terminal_then(project, checkout, run, Then::Pin((row, at, side)), cx);
+        self.open_terminal_then(place, run, Then::Pin((row, at, side)), cx);
     }
 
-    /// The project and checkout a terminal opened beside `at` of `row`'s tiling goes on: those
-    /// of what `at` shows.
-    fn checkout_beside(&self, row: &RowKey, at: &Tile) -> Option<(ProjectId, Checkout)> {
-        let shown = self.selection_of(at.shows(row))?;
-        let checkout = self.checkout_of(&shown).unwrap_or(Checkout::Main);
-        Some((shown.project().clone(), checkout))
+    /// Where a terminal opened beside `at` of `row`'s tiling goes: where one opened from what
+    /// `at` shows does.
+    fn place_beside(&self, row: &RowKey, at: &Tile) -> Option<TerminalPlace> {
+        self.terminal_place(&self.selection_of(at.shows(row))?)
     }
 
-    /// Open a terminal beside `at` in `row`'s tiling, along `axis`, on the checkout of what `at`
-    /// shows, running `run`, as `but _ui open` does: whichever row is selected, and leaving
-    /// the keys where they are. `opened` is told where it went once its shell has started.
-    /// Whether there was a checkout to open it on.
+    /// Open a terminal beside `at` in `row`'s tiling, along `axis`, where one opened from what
+    /// `at` shows goes, running `run`, as `but _ui open` does: whichever row is selected, and
+    /// leaving the keys where they are. `opened` is told where it went once its shell has
+    /// started. Whether there was a checkout to open it on.
     pub fn pin_terminal_quietly(
         &mut self,
         (row, at, side): (RowKey, Tile, Side),
@@ -1724,11 +1722,11 @@ impl Store {
         opened: futures::channel::oneshot::Sender<Opened>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some((project, checkout)) = self.checkout_beside(&row, &at) else {
+        let Some(place) = self.place_beside(&row, &at) else {
             return false;
         };
         let then = Then::PinQuietly((row, at, side), opened);
-        self.open_terminal_then(project, checkout, run, then, cx)
+        self.open_terminal_then(place, run, then, cx)
     }
 
     /// Pin `pinned` beside `at` in the selected row's tiling, along `axis`, unless it's
@@ -2077,14 +2075,9 @@ impl Store {
     }
 
     /// The terminal that closes with the tile showing `pinned`: one living in the tile alone.
-    pub fn terminal_closing_with<'a>(
-        &self,
-        pinned: &'a RowKey,
-    ) -> Option<(&'a ProjectId, TerminalId)> {
+    pub fn terminal_closing_with(&self, pinned: &RowKey) -> Option<TerminalId> {
         match pinned {
-            RowKey::Row(Selection::Terminal(project, id)) if self.terminals.tiled(*id) => {
-                Some((project, *id))
-            }
+            RowKey::Row(Selection::Terminal(_, id)) if self.terminals.tiled(*id) => Some(*id),
             _ => None,
         }
     }
@@ -2104,7 +2097,7 @@ impl Store {
     /// whichever row is selected, as `but _ui close` does. It's drawn going only in the selected
     /// row's tiling, the one on screen.
     pub fn close_tile_in(&mut self, row: &RowKey, pinned: &RowKey, cx: &mut Context<Self>) {
-        if let Some((_, id)) = self.terminal_closing_with(pinned) {
+        if let Some(id) = self.terminal_closing_with(pinned) {
             return self.close_terminal(id, cx);
         }
         let selected = (self.selection.as_ref()).map(|selection| self.row_key(selection));
@@ -2360,7 +2353,7 @@ mod tests {
     use super::*;
 
     fn terminal(n: u64) -> RowKey {
-        RowKey::Row(Selection::Terminal("project".into(), TerminalId(n)))
+        RowKey::Row(Selection::Terminal(Some("project".into()), TerminalId(n)))
     }
 
     fn area(left: f32, top: f32, width: f32, height: f32) -> Area {

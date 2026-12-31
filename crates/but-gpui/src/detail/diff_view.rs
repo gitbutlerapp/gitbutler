@@ -1032,7 +1032,7 @@ impl Detail {
     fn nothing_committed(&self, cx: &App) -> Option<SharedString> {
         let store = self.store.read(cx);
         let selection = self.selection()?;
-        let project = selection.project();
+        let project = selection.project()?;
         let made = (store.new_branch(project)).map(|(new, _)| {
             (
                 &new.branch,
@@ -1050,11 +1050,11 @@ impl Detail {
             return "No changes".into();
         };
         let selection = &selection;
-        let workspace = store.workspace(selection.project());
+        let workspace = selection.project().and_then(|id| store.workspace(id));
         let branches: Vec<_> = match selection {
             // As when a merge's rename detection conflicts with no file to show for it.
-            Selection::Commit(_, id)
-                if (store.find_commit(selection.project(), *id))
+            Selection::Commit(project, id)
+                if (store.find_commit(project, *id))
                     .is_some_and(|(_, commit)| commit.conflicted) =>
             {
                 return "GitButler marked this commit conflicted, but Git names no file to \

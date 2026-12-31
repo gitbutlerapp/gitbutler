@@ -2894,7 +2894,8 @@ impl Navigator {
         let store = self.store.read(cx);
         let (rows, hidden) = (&self.built.rows, &self.built.drawer.rows);
         let selection = store.selected_row();
-        let project = (selection.as_ref()).map(|s| Selection::Project(s.project().clone()));
+        let project =
+            (selection.as_ref()).and_then(|s| Some(Selection::Project(s.project()?.clone())));
         for item in [&selection, &project].into_iter().flatten() {
             let card = card_of(rows, item);
             if card.is_some() || card_of(hidden, item).is_some() {
@@ -2904,7 +2905,7 @@ impl Navigator {
         // Folded, the drawer lists none of its projects. Under the filter it lists what matches.
         let folded_away = !self.filtering(cx)
             && (selection.as_ref())
-                .and_then(|s| store.project(s.project()))
+                .and_then(|s| store.project(s.project()?))
                 .is_some_and(|entry| !entry.expanded);
         let gap = rows.iter().position(|row| matches!(row, Row::Gap));
         (!folded_away && !rows.is_empty()).then(|| 0..gap.unwrap_or(rows.len()))
@@ -3475,12 +3476,13 @@ impl Navigator {
         cx: &App,
     ) -> Option<Stateful<Div>> {
         let store = self.store.read(cx);
+        let project = on.project()?;
         let (lane, at) = store.lane_for(on)?;
         let branch = lane.branches.get(at)?;
-        let name = store.name_of(on.project(), branch).to_owned();
+        let name = store.name_of(project, branch).to_owned();
         let (value, tip) = match on {
             Selection::Commit(_, id) if branch.commits.first()?.id != *id => {
-                let short = store.short_reference(on.project(), *id);
+                let short = store.short_reference(project, *id);
                 (
                     format!("{name} at {short}"),
                     format!("No branch: on {short}, a commit in {name}"),
@@ -3510,6 +3512,7 @@ impl Navigator {
         cx: &App,
     ) -> Option<String> {
         let store = self.store.read(cx);
+        let project = item.project()?;
         let left = self.left_from().and_then(|ws| match item {
             Selection::Commit(_, id) => ws.lane_holding(*id),
             Selection::Branch(_, name) => ws.lane_of(name.as_ref()),
@@ -3517,10 +3520,10 @@ impl Navigator {
         });
         let (lane, at) = left.or_else(|| store.lane_for(item))?;
         let branch = lane.branches.get(at)?;
-        let name = store.name_of(item.project(), branch);
+        let name = store.name_of(project, branch);
         let below_tip = match item {
             Selection::Commit(_, id) if branch.commits.first()?.id != *id => {
-                format!(" at {}", store.short_reference(item.project(), *id))
+                format!(" at {}", store.short_reference(project, *id))
             }
             _ => String::new(),
         };
@@ -3542,7 +3545,7 @@ impl Navigator {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
-        let id = item.project();
+        let id = item.project()?;
         let entry = store.project(id)?;
         let workspace = self.left_from().or(entry.workspace.as_deref())?;
         let worktree = (checkout.linked()).and_then(|name| workspace.find_worktree(name));
@@ -3619,7 +3622,7 @@ impl Navigator {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
-        let id = item.project();
+        let id = item.project()?;
         let left = self.left_from();
         let workspace = left.or_else(|| store.workspace(id))?;
         let checkout = store.checkout_of(item)?;
@@ -3693,8 +3696,9 @@ impl Navigator {
         if open && !workspace.is_some_and(|ws| checkout_holds(store, ws, project, &checkout)) {
             return;
         }
-        let inside = (store.selection.as_ref().zip(workspace))
-            .is_some_and(|(s, ws)| s.project() == project && in_checkout(store, s, ws, &checkout));
+        let inside = (store.selection.as_ref().zip(workspace)).is_some_and(|(s, ws)| {
+            s.project() == Some(project) && in_checkout(store, s, ws, &checkout)
+        });
         let heading = Selection::Checkout(project.clone(), checkout);
         self.fold_heading(heading, open, inside, window, cx)
     }
@@ -3848,7 +3852,7 @@ impl Navigator {
         let closed = !self.is_open(&clicked) && !branch.commits.is_empty();
         // What's selected under it keeps it open.
         let holds_selected =
-            (store.selection.as_ref()).is_some_and(|s| s.project() == id && s.under(branch));
+            (store.selection.as_ref()).is_some_and(|s| s.project() == Some(id) && s.under(branch));
         let open = !closed || holds_selected;
         // Its icon turns into the chevron that folds the commits away.
         let toggle = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
@@ -4662,7 +4666,7 @@ fn items<'a>(rows: impl IntoIterator<Item = &'a Row>) -> Vec<&'a Selection> {
 /// a branch alone, a terminal or uncommitted changes its worktree's heading, else the project's
 /// row standing in for it. Not while a commit is edited, which lists its files without one.
 fn parent(store: &Store, selection: &Selection) -> Option<Selection> {
-    let project = selection.project();
+    let project = selection.project()?;
     let workspace = store.workspace(project)?;
     if workspace.editing.is_some() {
         return None;
@@ -4691,7 +4695,7 @@ fn parent(store: &Store, selection: &Selection) -> Option<Selection> {
 /// The row folding hides `item` under, as ⇧← goes up to it, up to its project's: a commit's
 /// branch, the row an inactive worktree folds behind, else as [`parent`] says.
 fn holder(store: &Store, item: &Selection) -> Option<Selection> {
-    let project = item.project().clone();
+    let project = item.project()?.clone();
     let up = match item {
         Selection::Project(_) => return None,
         Selection::Commit(_, id) => (store.find_commit(&project, *id))
@@ -5174,7 +5178,7 @@ mod tests {
     #[test]
     fn a_terminal_moving_to_another_project_is_in_that_ones_card() {
         let project = |id: &str| Row::Item(Selection::Project(ProjectId::from(id)));
-        let terminal = |id: &str| Selection::Terminal(ProjectId::from(id), TerminalId(1));
+        let terminal = |id: &str| Selection::Terminal(Some(ProjectId::from(id)), TerminalId(1));
         let rows = [
             project("p"),
             Row::Gap,

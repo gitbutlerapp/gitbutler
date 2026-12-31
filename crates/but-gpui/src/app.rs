@@ -480,7 +480,7 @@ impl AppView {
                 }
                 RowKey::Commit(of, _) => store.project(of).is_some(),
                 RowKey::Row(selection) | RowKey::Changes(selection) => {
-                    store.project(selection.project()).is_some()
+                    (selection.project()).is_none_or(|project| store.project(project).is_some())
                 }
                 RowKey::Tab(of, _) => store.project(of).is_some(),
             });
@@ -1006,9 +1006,51 @@ impl AppView {
         .detach();
     }
 
+    /// Register what acts on the project of the row with the keys. A terminal in a folder is in
+    /// none, so with the keys on one the menus and the command palette don't offer these, but
+    /// while something is being placed, as a commit, which Return makes with its own.
+    fn project_actions(
+        &self,
+        el: gpui::Stateful<Div>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        if self.store.read(cx).moving.is_none()
+            && (self.row_with_keys(window, cx)).is_some_and(|row| row.project().is_none())
+        {
+            return el;
+        }
+        el.on_action(cx.listener(Self::fetch))
+            .on_action(cx.listener(Self::pull))
+            .on_action(cx.listener(Self::new_branch))
+            .on_action(cx.listener(Self::new_worktree))
+            .on_action(cx.listener(Self::new_worktree_with_name))
+            .on_action(cx.listener(Self::recycle_worktree))
+            .on_action(cx.listener(Self::push_with_keys))
+            .on_action(cx.listener(Self::operations_history))
+            .on_action(cx.listener(Self::start_commit))
+            .on_action(cx.listener(Self::start_amend))
+            .on_action(cx.listener(|this, _: &UpdateFromTarget, window, cx| {
+                this.update_project_with_keys(UpdateScope::All, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &UpdateWorkspace, window, cx| {
+                this.update_project_with_keys(UpdateScope::Workspace, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &UpdateWorktrees, window, cx| {
+                this.update_project_with_keys(UpdateScope::Worktrees, window, cx)
+            }))
+            // The whole project's, from wherever in it the row with the keys is.
+            .on_action(cx.listener(|this, _: &MarkAllRead, window, cx| {
+                if let Some(project) = this.project_with_keys(window, cx) {
+                    let project = Selection::Project(project);
+                    (this.store).update(cx, |store, cx| store.toggle_read(&project, cx))
+                }
+            }))
+    }
+
     /// The project of the row with the keys, as [`Self::row_with_keys`].
     fn project_with_keys(&self, window: &Window, cx: &App) -> Option<ProjectId> {
-        Some(self.row_with_keys(window, cx)?.project().clone())
+        self.row_with_keys(window, cx)?.project().cloned()
     }
 
     /// Fetch the project with the keys, and ask its forge about pull requests and CI again.
@@ -1385,7 +1427,9 @@ impl AppView {
             snack(&self.store, "That can't go there", cx);
             return;
         };
-        let project = target.project().clone();
+        let Some(project) = target.project().cloned() else {
+            return;
+        };
         let staged =
             (self.store).update(cx, |store, cx| transfer.perform(&project, lands, store, cx));
         if let Some((branch, files)) = staged {
@@ -1533,14 +1577,15 @@ impl AppView {
     }
 
     /// Open a terminal on the checkout the row with the keys is in, the main one when it's in
-    /// none.
+    /// none, or in the folder of a terminal in one.
     fn new_terminal(&mut self, _: &NewTerminal, window: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self.row_with_keys(window, cx) else {
             return;
         };
         self.store.update(cx, |store, cx| {
-            let checkout = store.checkout_of(&row).unwrap_or(Checkout::Main);
-            store.open_terminal(row.project().clone(), checkout, cx);
+            if let Some(place) = store.terminal_place(&row) {
+                store.open_terminal(place, cx);
+            }
         });
     }
 
@@ -1641,7 +1686,12 @@ impl AppView {
     /// Give the terminal overview the keys, bringing the navigator it's under back beside the
     /// panes and the overview into it, as Settings would. Across the top, the card under its tab
     /// comes down with them.
-    fn focus_terminals(&mut self, _: &FocusTerminals, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn focus_terminals(
+        &mut self,
+        _: &FocusTerminals,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.covered() {
             return;
         }
@@ -1996,8 +2046,8 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(selection) = self.selection(cx) {
-            self.open_project_tab(selection.project().clone(), ProjectTab::History, window, cx);
+        if let Some(project) = self.selection(cx).and_then(|s| s.project().cloned()) {
+            self.open_project_tab(project, ProjectTab::History, window, cx);
         }
     }
 
@@ -2140,7 +2190,9 @@ impl AppView {
         };
         // Only what's on screen gets committed: from another page, ⌘↩ shows the changes
         // first, a linked worktree's from its branches and commits.
-        let project = row.project().clone();
+        let Some(project) = row.project().cloned() else {
+            return;
+        };
         let checkout = match &row {
             Selection::Uncommitted(..) => row.clone(),
             _ => {
@@ -4709,13 +4761,12 @@ impl AppView {
         &self,
         cx: &Context<AppView>,
     ) -> Option<impl Fn(&mut Window, &mut App) + Clone + 'static> {
-        let Some(Selection::Terminal(project, id)) = self.store.read(cx).selection.clone() else {
+        let Some(Selection::Terminal(_, id)) = self.store.read(cx).selection else {
             return None;
         };
         let app = cx.weak_entity();
         Some(move |window: &mut Window, cx: &mut App| {
-            let project = project.clone();
-            app.update(cx, |app, cx| app.close_terminal(project, id, window, cx))
+            app.update(cx, |app, cx| app.close_terminal(id, window, cx))
                 .ok();
         })
     }
@@ -4728,7 +4779,7 @@ impl AppView {
         cx: &mut Context<AppView>,
     ) {
         match self.store.read(cx).terminal_closing_with(pinned) {
-            Some((project, id)) => self.close_terminal(project.clone(), id, window, cx),
+            Some(id) => self.close_terminal(id, window, cx),
             None => (self.store).update(cx, |store, cx| store.close_tile(pinned, cx)),
         }
     }
@@ -5052,10 +5103,11 @@ enum Column {
     Out,
 }
 
-/// The project and id of the terminal `tile` shows, if it's a pinned terminal.
+/// The project and id of the terminal `tile` shows, if it's a pinned terminal the navigator can
+/// list, as it can't one in a folder.
 fn terminal_of(tile: &Tile) -> Option<(&ProjectId, TerminalId)> {
     match tile {
-        Tile::Pinned(RowKey::Row(Selection::Terminal(project, id))) => Some((project, *id)),
+        Tile::Pinned(RowKey::Row(Selection::Terminal(Some(project), id))) => Some((project, *id)),
         Tile::Pinned(_) | Tile::Home => None,
     }
 }
@@ -5225,7 +5277,7 @@ pub(crate) fn tile_label(store: &Store, row: &RowKey) -> (Icon, SharedString) {
     let Some(selection) = store.selection_of(row) else {
         return (Icon::Commit, "Gone".into());
     };
-    let workspace = store.workspace(selection.project());
+    let workspace = selection.project().and_then(|id| store.workspace(id));
     let worktree = |checkout: &Checkout| -> SharedString {
         checkout
             .linked()
@@ -5927,6 +5979,7 @@ impl Render for AppView {
             .on_action(cx.listener(Self::open_selected_in_terminal))
             .on_action(cx.listener(Self::new_terminal))
             .on_action(cx.listener(Self::new_terminal_with))
+            .on_action(cx.listener(Self::new_terminal_in))
             .on_action(
                 cx.listener(|this, _: &SplitRight, window, cx| this.split(Side::Right, window, cx)),
             )
@@ -5981,13 +6034,7 @@ impl Render for AppView {
             // still the last thing done.
             .on_action(cx.listener(|this, _: &Undo, _, cx| this.store.update(cx, Store::undo_last)))
             .on_action(cx.listener(|this, _: &Redo, _, cx| this.store.update(cx, Store::redo_last)))
-            .on_action(cx.listener(Self::fetch))
-            .on_action(cx.listener(Self::pull))
-            .on_action(cx.listener(Self::new_branch))
-            .on_action(cx.listener(Self::new_worktree))
-            .on_action(cx.listener(Self::new_worktree_with_name))
-            .on_action(cx.listener(Self::recycle_worktree))
-            .on_action(cx.listener(Self::push_with_keys))
+            .map(|el| self.project_actions(el, window, cx))
             // Where the diff shows what can squash.
             .when(
                 matches!(
@@ -6006,13 +6053,6 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &ToggleRead, window, cx| {
                 if let Some(row) = this.row_with_keys(window, cx) {
                     (this.store).update(cx, |store, cx| store.toggle_read(&row, cx))
-                }
-            }))
-            // The whole project's, from wherever in it the row with the keys is.
-            .on_action(cx.listener(|this, _: &MarkAllRead, window, cx| {
-                if let Some(project) = this.project_with_keys(window, cx) {
-                    let project = Selection::Project(project);
-                    (this.store).update(cx, |store, cx| store.toggle_read(&project, cx))
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleFileTree, _, cx| {
@@ -6056,7 +6096,6 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &FocusTileDown, window, cx| {
                 this.move_keys(KeyMove::TileBeside(Side::Bottom), window, cx)
             }))
-            .on_action(cx.listener(Self::operations_history))
             .on_action(cx.listener(|this, _: &NextNavigatorTab, window, cx| {
                 this.step_navigator_tab(true, window, cx)
             }))
@@ -6064,17 +6103,6 @@ impl Render for AppView {
                 this.step_navigator_tab(false, window, cx)
             }))
             .on_action(cx.listener(Self::close_window))
-            .on_action(cx.listener(Self::start_commit))
-            .on_action(cx.listener(Self::start_amend))
-            .on_action(cx.listener(|this, _: &UpdateFromTarget, window, cx| {
-                this.update_project_with_keys(UpdateScope::All, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &UpdateWorkspace, window, cx| {
-                this.update_project_with_keys(UpdateScope::Workspace, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &UpdateWorktrees, window, cx| {
-                this.update_project_with_keys(UpdateScope::Worktrees, window, cx)
-            }))
             .on_action(cx.listener(Self::toggle_navigator))
             .on_action(cx.listener(|this, _: &GoBack, window, cx| this.travel(true, window, cx)))
             .on_action(
@@ -6130,7 +6158,7 @@ impl Render for AppView {
                         .read(cx)
                         .selection
                         .as_ref()
-                        .map(|s| s.project().clone());
+                        .and_then(|s| s.project().cloned());
                     if let Some(project) = project {
                         this.open_project_tab(
                             project.clone(),
@@ -6489,7 +6517,7 @@ mod tests {
 
     #[test]
     fn a_tile_has_a_zone_along_the_left_of_the_room_unless_it_is_there_already() {
-        let terminal = RowKey::Row(Selection::Terminal("p".into(), TerminalId(1)));
+        let terminal = RowKey::Row(Selection::Terminal(Some("p".into()), TerminalId(1)));
         let tile = Tile::Pinned(terminal.clone());
         let mut tiling = Tiling::default();
         tiling.pin(&Tile::Home, Axis::Across, terminal);

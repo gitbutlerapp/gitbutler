@@ -49,7 +49,7 @@ pub use saved::{
 use saved::{Restored, Saved};
 use seen::Seen;
 pub use seen::{GLOW, Seeable};
-pub use terminals::{ProjectCheckout, TerminalCounts, Terminals};
+pub use terminals::{ListedTerminal, ProjectCheckout, TerminalCounts, TerminalPlace, Terminals};
 pub use tiling::{
     Area, Axis, Divider, DividerDrag, Drawn, Junction, Landing, Opened, RowKey, Side, Tile,
     TileCounts, TileDragFeel, TileIds, Tiling, Zones, along_edge, junctions, nearest_beside,
@@ -89,8 +89,9 @@ pub enum Selection {
     /// A worktree's uncommitted changes, first under its heading, whose page is their files
     /// and diff; the main worktree's are also the files of a commit being edited.
     Uncommitted(ProjectId, Checkout),
-    /// A terminal open on one of the project's worktrees.
-    Terminal(ProjectId, crate::terminal::TerminalId),
+    /// A terminal open on one of the project's worktrees, or with no project in a folder of its
+    /// own.
+    Terminal(Option<ProjectId>, crate::terminal::TerminalId),
     /// A branch by its full ref, or `None` for an unnamed one.
     Branch(ProjectId, Option<FullName>),
     /// A stack of two or more branches, by its bottom branch, and what they change together.
@@ -188,7 +189,8 @@ pub enum Section {
 }
 
 impl Selection {
-    pub fn project(&self) -> &ProjectId {
+    /// The project it's in, which only a terminal in a folder of its own isn't.
+    pub fn project(&self) -> Option<&ProjectId> {
         match self {
             Selection::Project(project)
             | Selection::Checkout(project, _)
@@ -199,8 +201,8 @@ impl Selection {
             | Selection::Stack(project, _)
             | Selection::Mesh(project, ..)
             | Selection::Upstream(project, ..)
-            | Selection::Section(project, _)
-            | Selection::Terminal(project, _) => project,
+            | Selection::Section(project, _) => Some(project),
+            Selection::Terminal(project, _) => project.as_ref(),
         }
     }
 
@@ -938,7 +940,7 @@ impl Store {
 
     /// The branch `selection` is, or the one holding the commit it is.
     pub fn branch_for(&self, selection: &Selection) -> Option<&Branch> {
-        let workspace = self.workspace(selection.project())?;
+        let workspace = self.workspace(selection.project()?)?;
         match selection {
             // The one being made, too, from the key press on.
             Selection::Branch(project, ref_name) => (workspace.find_branch(ref_name.as_ref()))
@@ -965,14 +967,14 @@ impl Store {
     pub fn project_folded(&self, id: &ProjectId) -> bool {
         self.prefs.folded_projects.contains(id.as_ref())
             && !(self.selection.as_ref())
-                .is_some_and(|s| s.project() == id && !matches!(s, Selection::Project(_)))
+                .is_some_and(|s| s.project() == Some(id) && !matches!(s, Selection::Project(_)))
     }
 
     /// Fold watched project `id`'s card to its row, or unfold it. Folding it over the selection
     /// takes the selection up to the project, as the navigator's other folds do.
     pub fn set_project_folded(&mut self, id: &ProjectId, folded: bool, cx: &mut Context<Self>) {
         let inside = (self.selection.as_ref())
-            .is_some_and(|s| s.project() == id && !matches!(s, Selection::Project(_)));
+            .is_some_and(|s| s.project() == Some(id) && !matches!(s, Selection::Project(_)));
         self.set_prefs(
             |prefs| {
                 match folded {
@@ -999,7 +1001,7 @@ impl Store {
     /// Unfold the card of the project the selection was taken into, when it's on a row in it, so
     /// it stays open once the selection leaves, as jumping there should.
     pub fn unfold_to_selection(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.selection.as_ref().map(|s| s.project().clone()) else {
+        let Some(id) = self.selection.as_ref().and_then(|s| s.project().cloned()) else {
             return;
         };
         if self.prefs.folded_projects.contains(id.as_ref()) && !self.project_folded(&id) {
@@ -1019,7 +1021,7 @@ impl Store {
             cx,
         );
         if folded
-            && let Some(project) = self.selection.as_ref().map(|s| s.project().clone())
+            && let Some(project) = self.selection.as_ref().and_then(|s| s.project().cloned())
             && watched.contains(&project)
         {
             self.select(Some(Selection::Project(project)), cx);
@@ -1068,10 +1070,10 @@ impl Store {
     /// Another project's selection waits for its own reload: it may be what an operation
     /// there just made.
     fn validate_selection(&mut self, id: &ProjectId, cx: &mut Context<Self>) {
-        let Some(selection) = self.selection.clone().filter(|s| s.project() == id) else {
+        let Some(selection) = self.selection.clone().filter(|s| s.project() == Some(id)) else {
             return;
         };
-        let Some(workspace) = self.workspace(selection.project()) else {
+        let Some(workspace) = self.workspace(id) else {
             // Of a project that's gone, or has commits made on top of its workspace, only its
             // page is left, which offers to remove it or to uncommit them.
             if (self.project(id)).is_some_and(|entry| entry.gone || entry.commits_above.is_some())
@@ -1084,7 +1086,7 @@ impl Store {
         if !self.still_there(&selection) {
             // A remote's commit, pulled or brought in by an update, goes up to its branch while
             // it's there, else to the project's page, as does a section emptied.
-            let project = selection.project().clone();
+            let project = id.clone();
             let home = match selection {
                 Selection::Upstream(_, ref_name, _)
                 | Selection::Section(_, Section::Upstream(ref_name))
@@ -1130,18 +1132,34 @@ impl Store {
         self.travelling = false;
     }
 
-    /// Whether Back or Forward can go to `place`: in a project still listed, at something
-    /// still there, and not a commit an operation is still making.
+    /// Whether Back or Forward can go to `place`: in a project still listed, if it's in one, at
+    /// something still there, and not a commit an operation is still making.
     fn reachable(&self, place: &Selection) -> bool {
-        self.project(place.project()).is_some()
+        (place.project()).is_none_or(|project| self.project(project).is_some())
             && !matches!(place, Selection::Pending(..))
             && self.still_there(place)
+    }
+
+    /// The selection, or while that's a terminal in a folder, what was selected in a project
+    /// before it.
+    fn last_in_project(&self) -> Option<&Selection> {
+        let in_project = |place: &Selection| place.project().is_some();
+        (self.selection.as_ref())
+            .filter(|selection| in_project(selection))
+            .or_else(|| {
+                (self.history).next(true, None, |place| {
+                    in_project(place) && self.reachable(place)
+                })
+            })
     }
 
     /// Whether `selection` points at something its project's last read still has, or at
     /// something in a project not read yet.
     pub fn still_there(&self, selection: &Selection) -> bool {
-        let Some(workspace) = self.workspace(selection.project()) else {
+        let Some(project) = selection.project() else {
+            return self.terminals.place_of(selection).is_some();
+        };
+        let Some(workspace) = self.workspace(project) else {
             return true;
         };
         match selection {
@@ -1218,25 +1236,28 @@ impl Store {
             self.mark_read(project, [*id], true, cx);
         }
         if let Some(selection) = &selection
-            && let Some(id) = (self.workspace(selection.project()))
+            && let Some(project) = selection.project()
+            && let Some(id) = (self.workspace(project))
                 .and_then(|workspace| seen::lone_commit(workspace, selection))
         {
-            self.mark_read(selection.project(), [id], true, cx);
+            self.mark_read(project, [id], true, cx);
         }
         if let Some(left) = &self.selection
+            && let Some(project) = left.project()
             && selection
                 .as_ref()
-                .is_none_or(|s| s.project() != left.project())
+                .is_none_or(|s| s.project() != Some(project))
         {
-            self.left_on.insert(left.project().clone(), left.clone());
+            self.left_on.insert(project.clone(), left.clone());
         }
         if let Some(left) = &self.selection
+            && let Some(project) = left.project()
             && let Some(checkout) = self.checkout_of(left)
             && selection.as_ref().is_none_or(|s| {
-                s.project() != left.project() || self.checkout_of(s).as_ref() != Some(&checkout)
+                s.project() != Some(project) || self.checkout_of(s).as_ref() != Some(&checkout)
             })
         {
-            let at = (left.project().clone(), checkout);
+            let at = (project.clone(), checkout);
             self.left_in.insert(at, left.clone());
         }
         if !self.travelling
@@ -1272,7 +1293,9 @@ impl Store {
             Selection::Terminal(..) => "terminal",
         };
         backend::metrics::shown(Some(view));
-        self.count_view_named(view, selection.project());
+        if let Some(project) = selection.project() {
+            self.count_view_named(view, project);
+        }
     }
 
     /// For the metrics: the user opened `tab` of `project`'s page.
@@ -1494,7 +1517,7 @@ impl Store {
     /// Whether commit `id` of `project` is picked. Picks are the selected project's: another
     /// project can have the same commits, as a second clone of a repository does.
     pub fn is_picked(&self, project: &ProjectId, id: CommitId) -> bool {
-        (self.selection.as_ref()).is_some_and(|s| s.project() == project)
+        (self.selection.as_ref()).is_some_and(|s| s.project() == Some(project))
             && self.picked.contains(&id)
     }
 
@@ -1587,7 +1610,9 @@ impl Store {
     /// " in shop" when `project` isn't the one shown, for a card's text to say where it was.
     pub fn in_project(&self, project: &ProjectId) -> String {
         match self.project(project) {
-            Some(entry) if (self.selection.as_ref()).is_some_and(|s| s.project() != project) => {
+            Some(entry)
+                if (self.selection.as_ref()).is_some_and(|s| s.project() != Some(project)) =>
+            {
                 format!(" in {}", entry.project.name)
             }
             _ => String::new(),

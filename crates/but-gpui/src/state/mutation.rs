@@ -291,7 +291,7 @@ impl Overlay {
     /// stack it is, once this has taken branches of its checkout away: see
     /// [`backend::in_place_of`].
     fn in_place_of<'a>(&self, selection: &Selection, store: &'a Store) -> Option<&'a Branch> {
-        let project = selection.project();
+        let project = selection.project()?;
         let workspace = store.workspace(project)?;
         let ref_name = match selection {
             Selection::Stack(_, bottom) => bottom.as_ref(),
@@ -1685,7 +1685,7 @@ impl Store {
         // on after a delete, or with none, to the project's page.
         let selection = self.selection.as_ref();
         let moved = selection
-            .filter(|s| s.project() == project && overlay.takes_away(s, self))
+            .filter(|s| s.project() == Some(project) && overlay.takes_away(s, self))
             .map(|s| {
                 let instead = match overlay.in_place_of(s, self) {
                     Some(branch) => Selection::Branch(project.clone(), branch.ref_name.clone()),
@@ -1836,7 +1836,7 @@ impl Store {
                             // finished selects, as the commit it made, doesn't take them back,
                             // and what it says names its project.
                             store.staying = (store.selection.as_ref()).is_some_and(|selection| {
-                                *selection.project() != finished
+                                selection.project() != Some(&finished)
                                     || pending.as_ref().is_some_and(|pending| selection != pending)
                             });
                             // Its Undo is its own, though another finished since, as a fetch

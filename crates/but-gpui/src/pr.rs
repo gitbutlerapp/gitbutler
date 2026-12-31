@@ -418,14 +418,13 @@ impl AppView {
                 |el| el.on_action(cx.listener(Self::merge_stack)),
             );
         }
-        let Some((selection, branch)) = (row.as_ref())
+        let Some((project, branch)) = (row.as_ref())
             .filter(|s| on_forge(store, s))
-            .and_then(|s| Some((s, store.branch_for(s)?)))
+            .and_then(|s| Some((s.project()?, store.branch_for(s)?)))
             .filter(|(_, b)| b.ref_name.is_some())
         else {
             return el;
         };
-        let project = selection.project();
         let drafts = has_drafts(store, project);
         match (branch.review.as_ref()).map(|r| (r, store.review_state(project, r))) {
             None => el.when(!branch.commits.is_empty(), |el| {
@@ -464,16 +463,13 @@ impl AppView {
     ) -> Option<(ProjectId, FullName, Option<Review>)> {
         let store = self.store.read(cx);
         let selection = self.row_with_keys(window, cx)?;
+        let project = selection.project()?;
         let branch = store.branch_for(&selection)?;
         let review = branch.review.clone().map(|review| Review {
-            state: store.review_state(selection.project(), &review),
+            state: store.review_state(project, &review),
             ..review
         });
-        Some((
-            selection.project().clone(),
-            branch.ref_name.clone()?,
-            review,
-        ))
+        Some((project.clone(), branch.ref_name.clone()?, review))
     }
 
     pub fn create_pull_request(
@@ -949,9 +945,8 @@ pub fn has_drafts(store: &Store, project: &ProjectId) -> bool {
 
 /// Whether `selection`'s project is on a forge, so pull requests apply.
 pub fn on_forge(store: &Store, selection: &Selection) -> bool {
-    store
-        .workspace(selection.project())
-        .is_some_and(|ws| ws.forge.is_some())
+    let workspace = selection.project().and_then(|id| store.workspace(id));
+    workspace.is_some_and(|ws| ws.forge.is_some())
 }
 
 /// Whether the selected branch is offered a pull request to create, a named one on a forge

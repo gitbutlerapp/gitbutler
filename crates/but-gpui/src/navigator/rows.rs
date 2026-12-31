@@ -625,7 +625,7 @@ impl Rows {
         }
         let main = matches!(
             self.rows.get(at + 1),
-            Some(Row::Item(next)) if next.project() == project && !matches!(next, Selection::Checkout(..))
+            Some(Row::Item(next)) if next.project() == Some(project) && !matches!(next, Selection::Checkout(..))
         );
         if let Some(rule) = self.rows.get_mut(at) {
             *rule = Row::HeaderRule(main);
@@ -789,7 +789,7 @@ impl Navigator {
         // Alone, the main worktree's rows go right under the project's, which stands in for
         // its heading. Beside other checkouts its heading folds its branches away, which step
         // in under it, and each linked worktree is a section too, ruled off from the next.
-        let selection = store.selection.as_ref().filter(|s| s.project() == id);
+        let selection = store.selection.as_ref().filter(|s| s.project() == Some(id));
         if !store.main_headed(id) {
             self.main_checkout_rows(store, id, workspace, rows);
         } else {
@@ -1082,7 +1082,7 @@ impl Navigator {
             return rows.close();
         };
         let selected = (store.selection.as_ref())
-            .is_some_and(|s| s.project() == id && branches.iter().any(|b| s.on(b)));
+            .is_some_and(|s| s.project() == Some(id) && branches.iter().any(|b| s.on(b)));
         let open = self.shows_under(&caption, selected);
         rows.push(Row::Item(caption.clone()));
         rows.fold(Fold::Under(caption), open, &self.folds, |rows| {
@@ -1222,7 +1222,8 @@ impl Navigator {
         if branch.commits.is_empty() {
             return inside(rows);
         }
-        let open = (store.selection.as_ref()).is_some_and(|s| s.project() == id && s.under(branch))
+        let open = (store.selection.as_ref())
+            .is_some_and(|s| s.project() == Some(id) && s.under(branch))
             || self.is_open(&ClickOpened::Here(key.clone()));
         let fold = Fold::Under(item);
         let shown = self.folds.shows(&fold, open);
@@ -1402,7 +1403,7 @@ fn active_lately(at: i64) -> bool {
 /// Whether the selection's in one of project `id`'s `inactive` worktrees.
 pub(super) fn in_inactive(store: &Store, id: &ProjectId, inactive: &[&Worktree]) -> bool {
     (store.selection.as_ref())
-        .filter(|s| s.project() == id)
+        .filter(|s| s.project() == Some(id))
         .is_some_and(|s| {
             let workspace = store.workspace(id);
             (inactive.iter()).any(|wt| {
@@ -1492,7 +1493,7 @@ pub(super) fn heads(row: &Row, next: Option<&Row>) -> Option<Checkout> {
     match (row, next) {
         (Row::Item(Selection::Checkout(_, checkout)), _) => Some(checkout.clone()),
         (Row::Item(Selection::Project(p)), Some(Row::Item(next)))
-            if next.project() == p && !matches!(next, Selection::Checkout(..)) =>
+            if next.project() == Some(p) && !matches!(next, Selection::Checkout(..)) =>
         {
             Some(Checkout::Main)
         }
@@ -1509,7 +1510,7 @@ pub(super) fn in_checkout(
     workspace: &Workspace,
     checkout: &Checkout,
 ) -> bool {
-    *selection == Selection::Uncommitted(selection.project().clone(), checkout.clone())
+    matches!(selection, Selection::Uncommitted(_, of) if of == checkout)
         || within(selection, workspace.branches_in(checkout))
         || store.terminals.checkout_of(selection) == Some(checkout)
 }
@@ -1587,7 +1588,7 @@ fn terminal_rows(store: &Store, project: &ProjectId, checkout: &Checkout, rows: 
     rows.extend(
         terminals
             .into_iter()
-            .map(|id| Row::Item(Selection::Terminal(project.clone(), id))),
+            .map(|id| Row::Item(Selection::Terminal(Some(project.clone()), id))),
     );
 }
 
@@ -1856,7 +1857,7 @@ mod row_key_tests {
     fn a_terminal_moving_to_another_project_slides_there() {
         let terminal = |project: &str, id| {
             let key = item_key(
-                &Selection::Terminal(project.into(), TerminalId(id)),
+                &Selection::Terminal(Some(project.into()), TerminalId(id)),
                 &HashMap::new(),
             );
             (Some(key), 28.)

@@ -103,7 +103,7 @@ impl Detail {
                     };
                     // In a tile, it stays in view: beside this, if it's another branch's so far.
                     (this.store).update(cx, |store, cx| {
-                        let selection = Selection::Terminal(project, id);
+                        let selection = Selection::Terminal(Some(project), id);
                         match tiled {
                             true => store.pin(Tile::Home, Side::Right, RowKey::Row(selection), cx),
                             false => store.select(Some(selection), cx),

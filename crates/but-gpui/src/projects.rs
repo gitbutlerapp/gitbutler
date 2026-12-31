@@ -216,7 +216,10 @@ impl AppView {
                             let changes = Selection::Uncommitted(project, Checkout::Main);
                             app.store
                                 .update(cx, |store, cx| store.select(Some(changes), cx));
-                            window.dispatch_action(Box::new(StartCommit), cx);
+                            // Not registered while a terminal in a folder was selected.
+                            AppView::once_drawn(window, cx, |_, window, cx| {
+                                window.dispatch_action(Box::new(StartCommit), cx)
+                            });
                         }
                     })
                     .ok();

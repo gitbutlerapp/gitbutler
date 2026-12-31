@@ -819,7 +819,7 @@ impl Move {
 
     pub fn squashes_into(&self, item: &Selection) -> bool {
         matches!(&self.at, Stop::Into(target)
-            if *item.project() == self.project && Target::of(item).as_ref() == Some(target))
+            if item.project() == Some(&self.project) && Target::of(item).as_ref() == Some(target))
     }
 
     /// Whether it's a checkout's uncommitted changes being squashed, which amends the commit
@@ -1048,12 +1048,12 @@ impl Transfer {
         {
             return None;
         }
-        let workspace = store.workspace(target.project())?;
+        let project = target.project()?;
+        let workspace = store.workspace(project)?;
         // A branch moves into any lane, the workspace's or a linked worktree's, and under a
         // worktree's other branches from its heading. Not out of a worktree's lane when it's
         // the only branch there, which would leave the worktree detached, nor across lanes
         // with one branch checked out on its own, which the engine refuses.
-        let project = target.project();
         if let Moving::Branch(branch) = what {
             let side = |s: &Selection| store.worktree_for(s).map(|wt| wt.name.clone());
             let from = side(&Selection::Branch(project.clone(), Some(branch.clone())));

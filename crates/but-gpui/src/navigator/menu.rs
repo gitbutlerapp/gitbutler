@@ -51,7 +51,7 @@ impl AppView {
     ) -> Stateful<Div> {
         let store = self.store.read(cx);
         let row = self.row_with_keys(window, cx);
-        let selected = row.as_ref().map(|row| row.project().clone());
+        let selected = row.as_ref().and_then(|row| row.project().cloned());
         let unarchivable = selected.clone().filter(|project| {
             (store.workspace(project)).is_some_and(|ws| !ws.archived_worktrees.is_empty())
         });
