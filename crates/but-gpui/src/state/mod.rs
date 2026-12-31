@@ -805,7 +805,6 @@ impl Store {
             _app_settings_watch: Self::watch_app_settings(cx),
             _update_check: Self::check_for_updates(cx),
         };
-        store.load_projects(cx);
         store.load_account(cx);
         store.read_cli(cx);
         store
