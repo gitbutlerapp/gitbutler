@@ -1556,3 +1556,59 @@ fn materialize_moves_a_detached_head_along_with_its_rewritten_commit() -> Result
 
     Ok(())
 }
+
+/// Drop the commit at `HEAD` and materialize that.
+fn drop_head_commit(
+    repo: &gix::Repository,
+    meta: &mut but_meta::VirtualBranchesMetadata,
+    db: &mut but_db::DbHandle,
+) -> Result<()> {
+    let mut ws =
+        but_testsupport::graph_from_head(repo, &*meta, Default::default(), db, standard_options())?
+            .validated()?
+            .into_workspace()?;
+    let mut editor = Editor::create(&mut ws, meta, repo, db)?;
+    let head = editor.select_commit(repo.head_id()?.detach())?;
+    editor.replace_with_none(head)?;
+    editor.rebase()?.materialize(Default::default())?;
+    Ok(())
+}
+
+#[test]
+fn a_locked_branch_leaves_the_worktree_as_it_was() -> Result<()> {
+    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("four-commits")?;
+    let head = repo.head_id()?.detach();
+    std::fs::write(repo.git_dir().join("refs/heads/main.lock"), "")?;
+
+    drop_head_commit(&repo, &mut meta, &mut db)
+        .expect_err("the branch can't move while it's locked");
+
+    assert_eq!(repo.head_id()?, head);
+    assert!(
+        repo.workdir().unwrap().join("c").is_file(),
+        "the dropped commit's file"
+    );
+    assert_eq!(git_status(&repo)?, "");
+    Ok(())
+}
+
+#[test]
+#[cfg(unix)]
+fn an_index_that_cannot_be_replaced_leaves_references_as_they_were() -> Result<()> {
+    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("four-commits")?;
+    // Dropping this commit writes `a` again. The filter that runs for it takes the lock away, so
+    // the new index can't be moved into place.
+    but_testsupport::invoke_bash(
+        r#"git rm -q a && git commit -qm "remove a"
+        echo "a filter=unlock" >.git/info/attributes
+        git config filter.unlock.smudge 'rm "$GIT_DIR/index.lock"; cat'"#,
+        &repo,
+    );
+    let head = repo.head_id()?.detach();
+
+    drop_head_commit(&repo, &mut meta, &mut db).expect_err("the index lock is gone");
+
+    assert_eq!(repo.head_id()?, head);
+    assert_eq!(git_status(&repo)?, "");
+    Ok(())
+}
