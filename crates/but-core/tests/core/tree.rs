@@ -1,5 +1,5 @@
 use bstr::ByteSlice;
-use but_core::DiffSpec;
+use but_core::{DiffSpec, tree::create_tree::RejectionReason};
 use but_testsupport::{CommandExt, git, hunk_header, writable_scenario};
 use gix::object::tree::EntryKind;
 
@@ -198,6 +198,29 @@ fn rename_with_new_directory_at_old_path_keeps_directory() -> anyhow::Result<()>
         a.mode().is_tree(),
         "`A` must be a directory, not a leftover blob"
     );
+    Ok(())
+}
+
+#[test]
+fn a_rejected_rename_changes_nothing() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("unborn-empty");
+    let work_dir = repo.workdir().expect("non-bare repo");
+    std::fs::write(work_dir.join("old"), "content\n")?;
+    git(&repo).args(["add", "old"]).run();
+    git(&repo).args(["commit", "-m", "base"]).run();
+    std::fs::rename(work_dir.join("old"), work_dir.join("new"))?;
+
+    let stale_rename = DiffSpec {
+        hunk_headers: vec![hunk_header("-9,1", "+9,1")],
+        ..spec(Some("old"), "new")
+    };
+    let outcome = but_core::tree::create_tree(&repo, vec![stale_rename.clone()], 0)?;
+
+    assert_eq!(
+        outcome.rejected_specs,
+        [(RejectionReason::MissingDiffSpecAssociation, stale_rename)]
+    );
+    assert_eq!(outcome.changed_tree, None, "the old file is still there");
     Ok(())
 }
 

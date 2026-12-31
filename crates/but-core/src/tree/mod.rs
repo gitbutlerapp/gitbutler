@@ -142,15 +142,7 @@ pub fn apply_worktree_changes<'repo>(
     let mut current_worktree = Vec::new();
 
     let work_dir = repo.workdir().expect("non-bare repo");
-    for possible_change in changes.iter() {
-        let change_request = match possible_change {
-            Ok(change) => change,
-            Err(_) => continue,
-        };
-        if let Some(previous_path) = change_request.previous_path.as_ref().map(|p| p.as_bstr()) {
-            base_tree_editor.remove_leaf(previous_path)?;
-        }
-    }
+    let mut upserts = Vec::new();
     'each_change: for possible_change in changes.iter_mut() {
         let change_request = match possible_change {
             Ok(change) => change,
@@ -170,12 +162,12 @@ pub fn apply_worktree_changes<'repo>(
             if md.is_symlink() {
                 // Unlike Git, gix keeps the `\` separators that Windows reports in link targets.
                 let id = repo.write_blob(symlink_target_in_git_form(&path)?)?;
-                base_tree_editor.upsert(rela_path, EntryKind::Link, id)?;
+                upserts.push((rela_path.to_owned(), EntryKind::Link, id.detach()));
                 continue;
             }
             match pipeline.worktree_file_to_object(rela_path, &index)? {
                 Some((id, kind, _fs_metadata)) => {
-                    base_tree_editor.upsert(rela_path, entry_kind(rela_path, kind), id)?;
+                    upserts.push((rela_path.to_owned(), entry_kind(rela_path, kind), id));
                 }
                 None => into_err_spec(
                     possible_change,
@@ -295,14 +287,25 @@ pub fn apply_worktree_changes<'repo>(
                 &hunks_to_commit,
             )?;
             let blob_with_selected_patches = repo.write_blob(base_with_patches.as_slice())?;
-            base_tree_editor.upsert(
-                change_request.path.as_bstr(),
+            upserts.push((
+                change_request.path.clone(),
                 entry_kind(change_request.path.as_bstr(), current_entry_kind),
-                blob_with_selected_patches,
-            )?;
+                blob_with_selected_patches.detach(),
+            ));
         } else {
             unreachable!("worktree-changes are always set if there are hunks")
         }
+    }
+
+    // Only renames that applied lose their source. This has to happen before anything is added, as
+    // another change can add a file or directory at that path.
+    for change in changes.iter().flatten() {
+        if let Some(previous_path) = &change.previous_path {
+            base_tree_editor.remove_leaf(previous_path)?;
+        }
+    }
+    for (path, kind, id) in upserts {
+        base_tree_editor.upsert(path, kind, id)?;
     }
 
     let altered_base_tree_id = crate::write_edited_tree(&mut base_tree_editor)?.attach(repo);
