@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, CursorStyle, ElementId, Entity, SharedString, Window, div, prelude::*,
+    AnyElement, App, CursorStyle, ElementId, Entity, Role, SharedString, Window, div, prelude::*,
 };
 
 use super::diff::{
@@ -485,6 +485,8 @@ fn side_line(
     let text = line_text(line, look.emph, Vec::new(), selected.clone(), theme);
     let at = pointed_at(&text, line);
     let el = line_card(id.clone(), last, layout, theme)
+        .role(Role::Label)
+        .aria_label(SharedString::from(line.text.clone()))
         .when_some(look.bg, |el, bg| el.bg(bg))
         .child(number_cell(
             line.new,
