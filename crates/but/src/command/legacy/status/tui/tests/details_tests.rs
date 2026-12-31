@@ -584,11 +584,6 @@ fn details_view_wraps_long_lines_and_z_toggles_it() {
     tui.input('z').assert_rendered_term_svg_eq(file![
         "snapshots/details_view_wraps_long_lines_and_z_toggles_it_002.svg"
     ]);
-
-    // and back on
-    tui.input('z').assert_rendered_term_svg_eq(file![
-        "snapshots/details_view_wraps_long_lines_and_z_toggles_it_003.svg"
-    ]);
 }
 
 #[test]

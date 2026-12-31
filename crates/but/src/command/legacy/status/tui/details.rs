@@ -22,6 +22,7 @@ use ratatui::{
     widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState},
 };
 use syntect::{easy::HighlightLines, highlighting, parsing::SyntaxSet};
+use unicode_segmentation::UnicodeSegmentation as _;
 use unicode_width::UnicodeWidthStr as _;
 
 use crate::{
@@ -55,7 +56,7 @@ use crate::{
         DebugAsType,
         diff_rendering::{
             self, CODE_GUTTER_SPANS, CodeLineKind, CodeLineNumbers, DetailsCodeLine, DetailsLine,
-            DiffLineWriter, IdGen, SectionId, TAB_WIDTH, load_syntax_set,
+            DiffLineWriter, IdGen, SectionId, expand_tabs_for_display, load_syntax_set,
         },
         string_interning::Strings,
     },
@@ -1038,50 +1039,64 @@ impl Details {
                     .as_ref()
                     .expect("line should have been highlighted by now");
 
-                let available = code_wrap_width(width, line.line_numbers);
-                let fits = !self.wrap_code_lines
-                    || syntax_highlighted_line.spans[CODE_GUTTER_SPANS..]
-                        .iter()
-                        .map(|span| span.content.chars().map(char_display_width).sum::<usize>())
-                        .sum::<usize>()
-                        <= available;
-
-                if fits {
-                    if skip_display_lines == 0 {
-                        let Some(line_area) = areas.next() else {
-                            return RenderedLine::viewport_filled();
-                        };
-                        self.render_code_row(
-                            line,
-                            syntax_highlighted_line,
-                            line_area,
-                            marks,
-                            frame,
-                        );
-                    }
+                let available = if self.wrap_code_lines {
+                    code_wrap_width(width, line.line_numbers)
                 } else {
-                    let (gutter, code) = syntax_highlighted_line.spans.split_at(CODE_GUTTER_SPANS);
-                    let continuation_gutter = continuation_gutter(gutter);
-                    for (row_index, row) in wrap_code_spans(code, available)
-                        .into_iter()
-                        .enumerate()
-                        .skip(skip_display_lines)
+                    usize::MAX
+                };
+                let (gutter, code) = syntax_highlighted_line.spans.split_at(CODE_GUTTER_SPANS);
+                let continuation_gutter = line
+                    .line_numbers
+                    .continuation_spans(&mut self.strings.lock(), self.theme);
+                let to_be_discarded = self.section_is_to_be_discarded(line.id);
+                for (row_index, code) in wrap_code_spans(code, available)
+                    .into_iter()
+                    .enumerate()
+                    .skip(skip_display_lines)
+                {
+                    let Some(line_area) = areas.next() else {
+                        return RenderedLine::viewport_filled();
+                    };
+
+                    let gutter = if row_index == 0 {
+                        gutter
+                    } else {
+                        &continuation_gutter
+                    };
+                    let row = gutter
+                        .iter()
+                        .cloned()
+                        .chain(code)
+                        .map(|span| {
+                            if to_be_discarded {
+                                span.crossed_out()
+                            } else {
+                                span
+                            }
+                        })
+                        .collect::<Line<'_>>()
+                        .style(syntax_highlighted_line.style);
+                    frame.render_widget(row, line_area);
+
+                    if line
+                        .cli_id
+                        .as_ref()
+                        .is_some_and(|id| marks.contains_cli_id(id))
                     {
-                        let Some(line_area) = areas.next() else {
-                            return RenderedLine::viewport_filled();
-                        };
-                        let gutter = if row_index == 0 {
-                            gutter
+                        if let Some(color) = line.line_numbers.kind.bg(self.theme) {
+                            if let Color::Rgb(r, g, b) = color {
+                                let base = Rgb(r, g, b);
+                                let mix = Rgb(150, 150, 150);
+                                let weight = 0.3;
+                                frame
+                                    .buffer_mut()
+                                    .set_style(line_area, base.lerp(mix, weight).into_bg_style());
+                            }
                         } else {
-                            &continuation_gutter
-                        };
-                        let row = gutter
-                            .iter()
-                            .cloned()
-                            .chain(row)
-                            .collect::<Line<'_>>()
-                            .style(syntax_highlighted_line.style);
-                        self.render_code_row(line, &row, line_area, marks, frame);
+                            frame
+                                .buffer_mut()
+                                .set_style(line_area, self.theme.tui_details_context_lines_marked);
+                        }
                     }
                 }
             }
@@ -1099,51 +1114,6 @@ impl Details {
         }
 
         RenderedLine::line_finished()
-    }
-
-    /// Renders one row of a code line, crossed out when it is about to be discarded and
-    /// highlighted when it is marked.
-    fn render_code_row(
-        &self,
-        code_line: &DetailsCodeLine,
-        row: &Line<'_>,
-        area: Rect,
-        marks: MarksRef<'_>,
-        frame: &mut Frame,
-    ) {
-        if self.section_is_to_be_discarded(code_line.id) {
-            let crossed_out_row = row
-                .spans
-                .iter()
-                .cloned()
-                .map(|span| span.crossed_out())
-                .collect::<Line<'_>>()
-                .style(row.style);
-            frame.render_widget(crossed_out_row, area);
-        } else {
-            frame.render_widget(row, area);
-        }
-
-        if code_line
-            .cli_id
-            .as_ref()
-            .is_some_and(|id| marks.contains_cli_id(id))
-        {
-            if let Some(color) = code_line.line_numbers.kind.bg(self.theme) {
-                if let Color::Rgb(r, g, b) = color {
-                    let base = Rgb(r, g, b);
-                    let mix = Rgb(150, 150, 150);
-                    let weight = 0.3;
-                    frame
-                        .buffer_mut()
-                        .set_style(area, base.lerp(mix, weight).into_bg_style());
-                }
-            } else {
-                frame
-                    .buffer_mut()
-                    .set_style(area, self.theme.tui_details_context_lines_marked);
-            }
-        }
     }
 
     fn reset_scroll(&self) {
@@ -2126,25 +2096,22 @@ fn code_wrap_width(width: u16, line_numbers: CodeLineNumbers) -> usize {
         .max(1)
 }
 
-fn char_display_width(c: char) -> usize {
-    unicode_width::UnicodeWidthChar::width(c).unwrap_or(0)
-}
-
-/// Returns the char indices where each row of wrapped code starts, so that no row is wider
-/// than `available` columns. Rows break after the last whitespace that fits, and only break in
-/// the middle of a word when the word alone is wider than a row.
+/// Returns the byte indices where each row of wrapped code starts, so that no row is wider than
+/// `available` columns. Rows break after the last whitespace that fits, and only break in the middle
+/// of a word when the word alone is wider than a row.
 ///
 /// Both the layout cache and the renderer go through this so that a line takes up exactly as
 /// many rows as it is counted with.
-fn code_row_starts(code: impl Iterator<Item = char>, available: usize) -> Vec<usize> {
+fn code_row_starts(code: &str, available: usize) -> Vec<usize> {
     let mut starts = vec![0];
     let mut row_width = 0;
     // Where the row would continue if it was broken after the last whitespace in it, and the
     // width of what comes after that whitespace so far.
     let mut after_whitespace: Option<(usize, usize)> = None;
-    for (index, c) in code.enumerate() {
-        let width = char_display_width(c);
-        if row_width > 0 && row_width + width > available {
+    // Like the terminal, measure whole graphemes: `⚠️` is two chars that are wider together.
+    for (index, grapheme) in code.grapheme_indices(true) {
+        let width = grapheme.width();
+        while row_width > 0 && row_width + width > available {
             match after_whitespace.take() {
                 Some((start, width_after)) => {
                     starts.push(start);
@@ -2160,8 +2127,8 @@ fn code_row_starts(code: impl Iterator<Item = char>, available: usize) -> Vec<us
         if let Some((_, width_after)) = &mut after_whitespace {
             *width_after += width;
         }
-        if c.is_whitespace() {
-            after_whitespace = Some((index + 1, 0));
+        if grapheme.chars().all(char::is_whitespace) {
+            after_whitespace = Some((index + grapheme.len(), 0));
         }
     }
     starts
@@ -2170,69 +2137,35 @@ fn code_row_starts(code: impl Iterator<Item = char>, available: usize) -> Vec<us
 fn code_line_display_height(line: &DetailsCodeLine, width: u16) -> usize {
     let available = code_wrap_width(width, line.line_numbers);
     line.with_line_from_diff(|code| {
-        // Tabs are expanded when the line is highlighted, so expand them the same way here.
-        let mut column = 0;
-        let expanded = code.chars().flat_map(|c| {
-            let (c, count) = if c == '\t' {
-                (' ', TAB_WIDTH - column % TAB_WIDTH)
-            } else {
-                (c, 1)
-            };
-            column += char_display_width(c) * count;
-            std::iter::repeat_n(c, count)
-        });
-        code_row_starts(expanded, available).len()
+        let code = expand_tabs_for_display(Span::raw(code), &mut 0);
+        code_row_starts(&code.content, available).len()
     })
 }
 
 /// Splits the code spans of a highlighted line into rows that fit `available` columns.
-fn wrap_code_spans(spans: &[Span<'static>], available: usize) -> Vec<Vec<Span<'static>>> {
-    let row_starts = code_row_starts(
-        spans.iter().flat_map(|span| span.content.chars()),
-        available,
-    );
-    let mut next_row_starts = row_starts.into_iter().skip(1).peekable();
-    let mut rows = vec![Vec::new()];
-    let mut char_index = 0;
+fn wrap_code_spans<'a>(spans: &'a [Span<'_>], available: usize) -> Vec<Vec<Span<'a>>> {
+    let code = spans.iter().map(|span| &*span.content).collect::<String>();
+    let mut next_starts = code_row_starts(&code, available)
+        .into_iter()
+        .skip(1)
+        .peekable();
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut index = 0;
     for span in spans {
-        let mut start = 0;
-        for (byte_index, _) in span.content.char_indices() {
-            if next_row_starts.next_if_eq(&char_index).is_some() {
-                if byte_index > start {
-                    rows.last_mut()
-                        .expect("there is always a row")
-                        .push(Span::styled(
-                            span.content[start..byte_index].to_owned(),
-                            span.style,
-                        ));
-                }
-                rows.push(Vec::new());
-                start = byte_index;
-            }
-            char_index += 1;
+        let mut content = &*span.content;
+        while let Some(start) = next_starts.next_if(|start| *start < index + content.len()) {
+            let (head, tail) = content.split_at(start - index);
+            row.push(Span::styled(head, span.style));
+            rows.push(std::mem::take(&mut row));
+            content = tail;
+            index = start;
         }
-        if span.content.len() > start {
-            rows.last_mut()
-                .expect("there is always a row")
-                .push(Span::styled(span.content[start..].to_owned(), span.style));
-        }
+        row.push(Span::styled(content, span.style));
+        index += content.len();
     }
+    rows.push(row);
     rows
-}
-
-/// The gutter for the rows a wrapped code line continues on: the separators stay so the
-/// columns line up, but the line numbers and the `+`/`-` marker are only shown on the first row.
-fn continuation_gutter(gutter: &[Span<'static>]) -> Vec<Span<'static>> {
-    gutter
-        .iter()
-        .map(|span| {
-            if span.content.contains(['┊', '│']) {
-                span.clone()
-            } else {
-                Span::styled(" ".repeat(span.content.width()), span.style)
-            }
-        })
-        .collect()
 }
 
 struct RenderedLine {
@@ -2484,14 +2417,9 @@ mod tests {
         use super::super::code_row_starts;
 
         #[test]
-        fn short_code_stays_on_one_row() {
-            assert_eq!(code_row_starts("fits".chars(), 10), [0], "nothing to wrap");
-        }
-
-        #[test]
         fn breaks_after_the_last_whitespace_that_fits() {
             assert_eq!(
-                code_row_starts("the end of it is cut".chars(), 12),
+                code_row_starts("the end of it is cut", 12),
                 [0, 11],
                 "`it` moves to the next row whole instead of being split after `i`",
             );
@@ -2500,18 +2428,18 @@ mod tests {
         #[test]
         fn breaks_inside_a_word_that_is_wider_than_a_row() {
             assert_eq!(
-                code_row_starts("abcdefghij".chars(), 4),
+                code_row_starts("abcdefghij", 4),
                 [0, 4, 8],
                 "without whitespace there is nowhere else to break",
             );
         }
 
         #[test]
-        fn double_width_chars_never_straddle_rows() {
+        fn wide_characters_never_straddle_rows() {
             assert_eq!(
-                code_row_starts("ああああ".chars(), 3),
-                [0, 1, 2, 3],
-                "a two-column char does not fit next to another one in three columns",
+                code_row_starts(" ああ⚠️⚠️", 3),
+                [0, 1, 4, 7, 13],
+                "two columns wide, also when it takes two chars to make one that wide",
             );
         }
     }

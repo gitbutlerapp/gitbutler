@@ -1282,6 +1282,7 @@ dependencies = [
  "tracing-forest",
  "tracing-subscriber",
  "two-face",
+ "unicode-segmentation",
  "unicode-width",
  "url",
 ]
