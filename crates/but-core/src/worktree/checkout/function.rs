@@ -48,17 +48,10 @@ pub fn safe_checkout_from_head(
         );
     }
 
-    let head_tree = repo.head_tree_id_or_empty()?.detach();
-    let old_tree = match merge_base_override {
-        Some(id) => repo.find_object(id)?.peel_to_tree()?.id,
-        None => head_tree,
-    };
-    let new_tree = repo.find_object(new_head_id)?.peel_to_tree()?.id;
     let mut conflict_occurred = false;
-    if merge_base_override.is_some() || old_tree != new_tree {
-        let mut index = write::LockedIndex::acquire(repo)?;
-        let carried = merge_base_override.is_some()
-            && write::carry_into_index(repo, &mut index.entries, [head_tree, old_tree])?;
+    if let Some(([old_tree, new_tree], mut index, carried)) =
+        lock_index(new_head_id, repo, merge_base_override)?
+    {
         if old_tree != new_tree {
             conflict_occurred = write_merged_worktree(
                 repo,
@@ -98,6 +91,58 @@ pub fn safe_checkout_from_head(
     })
 }
 
+/// Fail if [`safe_checkout_from_head()`] would refuse `new_head_id` because another process has the
+/// index of `repo` locked, or because the index has unresolved conflicts.
+///
+/// Call it before the first of several checkouts, as failing at a later one would leave the work
+/// half done.
+pub fn ensure_index_ready(
+    new_head_id: gix::ObjectId,
+    repo: &gix::Repository,
+    merge_base_override: Option<gix::ObjectId>,
+) -> anyhow::Result<()> {
+    lock_index(new_head_id, repo, merge_base_override).map(drop)
+}
+
+/// The trees that checking out `new_head_id` moves between, the locked index with the changes
+/// `merge_base_override` consumed, and whether these changed it. `None` if there is nothing to do.
+fn lock_index(
+    new_head_id: gix::ObjectId,
+    repo: &gix::Repository,
+    merge_base_override: Option<gix::ObjectId>,
+) -> anyhow::Result<Option<([gix::ObjectId; 2], write::LockedIndex, bool)>> {
+    let head_tree = repo.head_tree_id_or_empty()?.detach();
+    let old_tree = match merge_base_override {
+        Some(id) => repo.find_object(id)?.peel_to_tree()?.id,
+        None => head_tree,
+    };
+    let new_tree = repo.find_object(new_head_id)?.peel_to_tree()?.id;
+    if merge_base_override.is_none() && old_tree == new_tree {
+        return Ok(None);
+    }
+    let mut index = write::LockedIndex::acquire(repo)?;
+    let carried = merge_base_override.is_some()
+        && write::carry_into_index(repo, &mut index.entries, [head_tree, old_tree])?;
+    if old_tree != new_tree {
+        // Like Git, don't write over an unresolved conflict, as the write would replace its stages.
+        let mut conflicted: Vec<_> = index
+            .entries
+            .entries()
+            .iter()
+            .filter(|entry| entry.stage() != gix::index::entry::Stage::Unconflicted)
+            .map(|entry| format!("{:?}", entry.path(&index.entries)))
+            .collect();
+        if !conflicted.is_empty() {
+            conflicted.dedup();
+            bail_precondition!(
+                "Unresolved conflicts in the index must be resolved before checkout: {}",
+                conflicted.join(", ")
+            );
+        }
+    }
+    Ok(Some(([old_tree, new_tree], index, carried)))
+}
+
 /// Merge the worktree into the change from `old_tree` to `new_tree`, and write the result to the
 /// worktree and `index`. Return `true` if conflicts were written, which `allow_conflicts` permits.
 fn write_merged_worktree(
@@ -112,21 +157,6 @@ fn write_merged_worktree(
         repo.git_dir(),
         gix::open::Options::default().config_overrides(FSYNC_CONFIG_OVERRIDES),
     )?;
-    // Like Git, don't write over an unresolved conflict, as the write would replace its stages.
-    let mut conflicted: Vec<_> = index
-        .entries
-        .entries()
-        .iter()
-        .filter(|entry| entry.stage() != gix::index::entry::Stage::Unconflicted)
-        .map(|entry| format!("{:?}", entry.path(&index.entries)))
-        .collect();
-    if !conflicted.is_empty() {
-        conflicted.dedup();
-        bail_precondition!(
-            "Unresolved conflicts in the index must be resolved before checkout: {}",
-            conflicted.join(", ")
-        );
-    }
     #[allow(deprecated)]
     let wd_tree_id = repo.create_wd_tree(u64::MAX)?;
     repo.config_snapshot_mut()
