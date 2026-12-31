@@ -37,9 +37,9 @@ use crate::ui::{
 /// shows where it went. A project's card, a linked worktree and a terminal go where they'd land
 /// themselves (see [`Navigator::watched`] and the rows' worktrees and terminals), the last two
 /// held while they move ([`Mark::Held`]).
-fn shown<'a>(store: &'a Store, project: &ProjectId) -> Option<&'a Move> {
+fn shown<'a>(store: &'a Store, project: Option<&ProjectId>) -> Option<&'a Move> {
     (store.moving.as_ref().or_else(|| store.landing())).filter(|moving| {
-        moving.project == *project
+        Some(&moving.project) == project
             && matches!(
                 moving.what,
                 Moving::Commits(_) | Moving::Branch(_) | Moving::Files(_) | Moving::Copies(_)
@@ -55,7 +55,7 @@ pub(super) fn landing_at<'a>(
     project: &ProjectId,
     at: impl Fn(&Stop) -> bool,
 ) -> Option<&'a Move> {
-    shown(store, project)
+    shown(store, Some(project))
         .filter(|moving| !moving.dragged(store) && at(&moving.at) && moving.shows_landing(store))
 }
 
@@ -116,7 +116,7 @@ pub(super) fn mark(store: &Store, item: &Selection) -> Option<Mark> {
 
 /// The hue of the outline over what the squash shown in `project` goes into: a move's, or a
 /// conflict's where it leaves that conflicted.
-pub(super) fn outline_hue(store: &Store, project: &ProjectId) -> Hue {
+pub(super) fn outline_hue(store: &Store, project: Option<&ProjectId>) -> Hue {
     let conflicts = shown(store, project)
         .and_then(|moving| moving.squashed(store))
         .is_some_and(|transfer| !transfer.lands_cleanly());
@@ -253,7 +253,7 @@ pub(super) fn stack_label(store: &Store, item: &Selection) -> Option<&'static st
         return None;
     };
     let stacks = lands_on(store, item)
-        && shown(store, project).is_some_and(|moving| stacks_with(moving, store, item));
+        && shown(store, Some(project)).is_some_and(|moving| stacks_with(moving, store, item));
     let (lane, _) = store.workspace(project)?.lane_of(Some(name))?;
     stacks.then_some(match lane.branches.len() {
         1 => "New stack",
@@ -490,7 +490,7 @@ pub(super) fn stops<'a>(
         match row {
             // The main checkout's heading, or the project's row standing in for it.
             Row::Item(heading)
-                if heading.project() == project
+                if heading.project() == Some(project)
                     && heads(row, rows.peek().copied()) == Some(Checkout::Main) =>
             {
                 end_stack(&mut stops, &mut bottom);
@@ -972,7 +972,7 @@ impl Navigator {
                 (project, Moving::Worktree { name, order })
             }
             // Among the terminals of the watched projects' worktrees as they're listed now.
-            Some(Selection::Terminal(project, id)) => {
+            Some(Selection::Terminal(Some(project), id)) => {
                 let lists = self.listed_terminals(store);
                 (project, Moving::Terminal { id, lists })
             }
@@ -1775,14 +1775,15 @@ fn terminal_lists<'a>(
         if let Selection::Terminal(p, id) = item {
             if under
                 && let Some((on, list)) = lists.last_mut()
-                && on.project == *p
+                && Some(&on.project) == p.as_ref()
             {
                 list.push(*id);
             }
-        } else if let Some(checkout) = heads(row, rows.peek().copied()) {
+        } else if let Some(checkout) = heads(row, rows.peek().copied())
+            && let Some(project) = item.project().cloned()
+        {
             under = open(item);
             if under {
-                let project = item.project().clone();
                 lists.push((ProjectCheckout { project, checkout }, Vec::new()));
             }
         }
@@ -1822,7 +1823,7 @@ fn clicked_stop(
     let find = |stop: Stop| stops.iter().position(|other| *other == stop);
     // Before the one clicked coming from below it, after it coming from above.
     let instead_of = |stop: Stop| find(stop).map(|ix| if ix < at { ix } else { ix + 1 });
-    let project = item.project();
+    let project = item.project()?;
     match &moving.what {
         Moving::Project(_) if *project == moving.project => Some(at),
         Moving::Project(_) => instead_of(Stop::Card(Slot::Before(project.clone()))),
@@ -1914,7 +1915,7 @@ fn branch_stops(
 /// The title of commit `id` that the cherry-pick shown in `project` copies from outside the
 /// workspace, if it's one of those.
 fn copied_title(store: &Store, project: &ProjectId, id: CommitId) -> Option<SharedString> {
-    let Moving::Copies(copies) = &shown(store, project)?.what else {
+    let Moving::Copies(copies) = &shown(store, Some(project))?.what else {
         return None;
     };
     let (_, title) = copies.iter().find(|(copy, _)| *copy == id)?;
@@ -1970,7 +1971,7 @@ pub(super) fn new_commit_row(
     store: &Store,
     theme: &Theme,
 ) -> AnyElement {
-    let moving = shown(store, project);
+    let moving = shown(store, Some(project));
     let conflicts = moving.is_some_and(|moving| moving.conflicts(store));
     let style = RowStyle {
         held: true,
@@ -2280,7 +2281,7 @@ mod tests {
             Row::Item(Selection::Checkout(p(), Checkout::Main)),
             Row::Item(Selection::Uncommitted(p(), Checkout::Main)),
             // Listed above the stacks, which it doesn't part from the heading either.
-            Row::Item(Selection::Terminal(p(), TerminalId(1))),
+            Row::Item(Selection::Terminal(Some(p()), TerminalId(1))),
             // The caption over ui and api, which a new stack goes above.
             Row::Item(Selection::Stack(p(), named("api"))),
             Row::Item(Selection::Branch(p(), named("ui"))),
@@ -2794,7 +2795,7 @@ new stack
     fn a_terminal_stops_among_the_terminals_of_every_open_worktree() {
         let project = ProjectId::from("p");
         let p = || project.clone();
-        let terminal = |n| Row::Item(Selection::Terminal(p(), TerminalId(n)));
+        let terminal = |n| Row::Item(Selection::Terminal(Some(p()), TerminalId(n)));
         let rows = [
             Row::Item(Selection::Project(p())),
             Row::Item(Selection::Checkout(p(), Checkout::Main)),
@@ -3000,7 +3001,7 @@ last on p/empty
     fn a_click_on_a_row_commits_cant_land_at_leaves_them_where_they_are() {
         let project = ProjectId::from("p");
         let (moving, stops, start) = moving_commit(&project, Op::Move);
-        let terminal = Selection::Terminal(project, TerminalId(1));
+        let terminal = Selection::Terminal(Some(project), TerminalId(1));
         let clicked = clicked_stop(&stops, (start, start), &moving, &terminal, false, None);
         assert_eq!(clicked, None, "a terminal takes no commits");
     }
@@ -3095,7 +3096,7 @@ last on p/empty
             at: stops[start].clone(),
             op: Op::Squash(Messages::Both),
         };
-        let terminal = Selection::Terminal(project, TerminalId(1));
+        let terminal = Selection::Terminal(Some(project), TerminalId(1));
         let clicked = clicked_stop(&stops, (start, start), &moving, &terminal, false, None);
         assert_eq!(clicked, None, "a terminal is nothing to squash into");
     }
@@ -3242,7 +3243,7 @@ last on p/empty
             at: stops[start].clone(),
             op: Op::Move,
         };
-        let two = Selection::Terminal(project.clone(), TerminalId(2));
+        let two = Selection::Terminal(Some(project.clone()), TerminalId(2));
         let clicked = clicked_stop(
             &stops,
             (start, start),

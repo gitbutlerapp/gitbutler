@@ -670,7 +670,7 @@ impl GraphView {
     /// Pin what Show in graph asked for and glide to it, at 100% or nearer, as Target does: a
     /// commit, or a branch's newest commit, or its tags while it has none.
     fn go_to_row(&mut self, cx: &mut Context<Self>) {
-        let row = (self.to_show.take()).filter(|row| self.project.as_ref() == Some(row.project()));
+        let row = (self.to_show.take()).filter(|row| self.project.as_ref() == row.project());
         let (Some(scene), Some(row)) = (self.scene.clone(), row) else {
             return;
         };

@@ -49,7 +49,7 @@ impl AppView {
         // A conflicted commit is resolved, not uncommitted, as its files are one side's.
         let conflicted = |id: &CommitId| {
             (store.selection.as_ref())
-                .and_then(|s| store.find_commit(s.project(), *id))
+                .and_then(|s| store.find_commit(s.project()?, *id))
                 .is_some_and(|(_, commit)| commit.conflicted)
         };
         let picks_conflicted = store.picked.iter().any(conflicted);
@@ -231,7 +231,7 @@ impl AppView {
         // fetches again.
         // A target with no upstream stands where it is whatever a fetch brings.
         let fetched = (self.row_with_keys(window, cx)).and_then(|row| {
-            let id = row.project();
+            let id = row.project()?;
             store.workspace(id)?.target.as_ref().filter(|t| !t.local)?;
             match store.fetch_failed_at(id) {
                 Some(_) => Some((true, "Couldn't fetch".to_owned())),
@@ -430,14 +430,15 @@ impl AppView {
     /// doesn't fit goes whole, from the end.
     fn render_notes(&self, theme: &Theme, cx: &Context<Self>) -> Vec<AnyElement> {
         let store = self.store.read(cx);
-        let Some(project) = (store.selection.as_ref()).map(|s| s.project().clone()) else {
+        let Some(shown) = store.selection.as_ref() else {
             return Vec::new();
         };
-        let shown = store.selection.as_ref();
         let mut conflicts = Vec::new();
         let mut notes = Vec::new();
-        if let Some(workspace) = store.workspace(&project) {
-            for (need, text, to) in needs(&project, workspace, shown) {
+        if let Some(project) = shown.project()
+            && let Some(workspace) = store.workspace(project)
+        {
+            for (need, text, to) in needs(project, workspace, Some(shown)) {
                 let (id, icon, tone, tip) = match need {
                     Need::ConflictedCommits => (
                         "conflicted-commits",
@@ -472,7 +473,7 @@ impl AppView {
             }
             // The checkout selected says both of its own, so only the others' count.
             let here = (self.detail.read(cx).selected_checkout()).map(|(_, checkout)| checkout);
-            let writing: Vec<Checkout> = (store.being_written(&project).into_iter())
+            let writing: Vec<Checkout> = (store.being_written(project).into_iter())
                 .filter(|checkout| Some(checkout) != here.as_ref())
                 .collect();
             let names: Vec<String> = (writing.iter())
@@ -482,7 +483,7 @@ impl AppView {
                 })
                 .collect();
             // Alone, the main checkout is the only one there is to name.
-            let text = match store.main_headed(&project) {
+            let text = match store.main_headed(project) {
                 true => written_in(&names),
                 false => (!names.is_empty()).then(|| "Being written now".to_owned()),
             };
@@ -498,7 +499,7 @@ impl AppView {
             let unread: Vec<CommitId> = (workspace.lanes.iter())
                 .filter(|lane| Some(&lane.checkout) != here.as_ref())
                 .flat_map(|lane| lane.branches.iter().flat_map(|branch| &branch.commits))
-                .filter(|commit| store.is_unread(&project, *commit))
+                .filter(|commit| store.is_unread(project, *commit))
                 .map(|commit| commit.id)
                 .collect();
             if let Some(first) = unread.first() {
@@ -515,7 +516,7 @@ impl AppView {
         // history lists it first.
         if let Some((done_in, said, at)) = store.last_done()
             && store.project(done_in).is_some()
-            && (shown != Some(&Selection::Project(done_in.clone()))
+            && (*shown != Selection::Project(done_in.clone())
                 || self.detail.read(cx).project_tab() != ProjectTab::History)
         {
             notes.push(Note {
@@ -536,10 +537,14 @@ impl AppView {
             let name = note.note.label.clone().unwrap_or_default();
             status_note(note.id, name, note.note, theme)
                 .tooltip(Tooltip::text(note.tip))
-                .on_click(cx.listener(move |this, _, window, cx| match tab {
-                    Some(tab) => this.open_project_tab(to.project().clone(), tab, window, cx),
-                    None => this.select(to.clone(), window, cx),
-                }))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| match (tab, to.project()) {
+                        (Some(tab), Some(project)) => {
+                            this.open_project_tab(project.clone(), tab, window, cx)
+                        }
+                        _ => this.select(to.clone(), window, cx),
+                    }),
+                )
                 .into_any_element()
         };
         let alert = (!conflicts.is_empty())

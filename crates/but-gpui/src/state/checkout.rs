@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use gpui::SharedString;
 
-use super::{NavigatorPlace, NewAt, ProjectId, Section, Selection, Store};
+use super::{NavigatorPlace, NewAt, ProjectId, Section, Selection, Store, TerminalPlace};
 use crate::backend::{Checkout, CommitId, Lane, Worktree};
 
 impl Store {
@@ -11,7 +11,7 @@ impl Store {
     /// branch's, a commit's, one on its way's, a remote commit's of a branch, or a stack's by its
     /// bottom branch.
     pub fn lane_for(&self, selection: &Selection) -> Option<(&Lane, usize)> {
-        let workspace = self.workspace(selection.project())?;
+        let workspace = self.workspace(selection.project()?)?;
         match selection {
             // The branch being made, too, and a stack named by it at its bottom.
             Selection::Branch(project, ref_name) | Selection::Stack(project, ref_name) => {
@@ -101,7 +101,7 @@ impl Store {
     pub fn worktree_for(&self, selection: &Selection) -> Option<&Worktree> {
         let checkout = self.checkout_of(selection)?;
         let name = checkout.linked()?;
-        let workspace = self.workspace(selection.project())?;
+        let workspace = self.workspace(selection.project()?)?;
         workspace.worktrees.iter().find(|wt| *wt.name == *name)
     }
 
@@ -114,10 +114,13 @@ impl Store {
         }
     }
 
-    /// The folder of the checkout `selection` is in: a linked worktree's, or the main one's.
-    /// `None` for another machine's checkout.
+    /// The folder of the checkout `selection` is in: a linked worktree's, or the main one's; or
+    /// the one a terminal in none is in. `None` for another machine's checkout.
     pub fn checkout_dir(&self, selection: &Selection) -> Option<PathBuf> {
-        let project = selection.project();
+        if let Some(TerminalPlace::Folder(folder)) = self.terminals.place_of(selection) {
+            return Some(folder.clone());
+        }
+        let project = selection.project()?;
         match selection {
             Selection::Checkout(_, checkout) | Selection::Uncommitted(_, checkout) => {
                 self.checkout_path(project, checkout)
@@ -132,9 +135,15 @@ impl Store {
 
     /// Where an action on `at` happens, for a prompt or a confirmation to say, named as the
     /// breadcrumbs name it: the project, then the linked worktree or other machine's
-    /// checkout when it isn't the main one, as "shop › agent-x".
+    /// checkout when it isn't the main one, as "shop › agent-x"; or a terminal's folder when it's
+    /// in no project.
     pub fn place(&self, at: &Selection) -> SharedString {
-        let project = at.project();
+        if let Some(TerminalPlace::Folder(folder)) = self.terminals.place_of(at) {
+            return crate::ui::short_path(folder).into();
+        }
+        let Some(project) = at.project() else {
+            return SharedString::default();
+        };
         let name = self
             .project(project)
             .map_or("", |entry| &entry.project.name);

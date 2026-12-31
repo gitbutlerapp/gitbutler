@@ -749,10 +749,13 @@ impl Detail {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let target = target.clone();
                         let tab = opening.as_ref().map(|(tab, _)| *tab);
-                        let shown = (this.store).update(cx, |store, cx| match tab {
-                            Some(tab) => store.show_tab(target.project().clone(), tab, cx),
-                            None => store.select_by_hand(target, cx),
-                        });
+                        let shown =
+                            (this.store).update(cx, |store, cx| match (tab, target.project()) {
+                                (Some(tab), Some(project)) => {
+                                    store.show_tab(project.clone(), tab, cx)
+                                }
+                                _ => store.select_by_hand(target, cx),
+                            });
                         if shown {
                             this.opening = opening.clone();
                         }

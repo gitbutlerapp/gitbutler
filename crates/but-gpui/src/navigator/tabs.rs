@@ -553,8 +553,11 @@ impl NavigatorTabs {
 
     /// The project opened out: the selection's, none for one not watched, else the first.
     fn current_project(store: &Store, watched: &[ProjectId]) -> Option<ProjectId> {
-        match store.selection.as_ref().map(Selection::project) {
-            Some(selected) => watched.contains(selected).then(|| selected.clone()),
+        match &store.selection {
+            Some(selection) => selection
+                .project()
+                .filter(|id| watched.contains(id))
+                .cloned(),
             None => watched.first().cloned(),
         }
     }
@@ -564,7 +567,10 @@ impl NavigatorTabs {
     }
 
     fn tab_of(store: &Store, selection: &Selection) -> TabKey {
-        let project = selection.project().clone();
+        // A terminal in a folder is listed with the terminals alone.
+        let Some(project) = selection.project().cloned() else {
+            return TabKey::Terminals;
+        };
         if store.project(&project).is_some_and(|entry| !entry.expanded) {
             return TabKey::More;
         }
@@ -1165,11 +1171,18 @@ impl NavigatorTabs {
             }
             return;
         }
-        let from = self.keyed.as_ref().or(self.active.as_ref());
-        let Some(key) = stepped(&self.order, from, forward, projects_only) else {
-            return;
+        let mut from = self.keyed.clone().or_else(|| self.active.clone());
+        let (key, selection) = loop {
+            let Some(key) = stepped(&self.order, from.as_ref(), forward, projects_only) else {
+                return;
+            };
+            let selection = self.landing(&key, cx);
+            // With the keys elsewhere, there's nothing to stop at on a tab that selects nothing.
+            if selection.is_some() || self.keyed.is_some() {
+                break (key, selection);
+            }
+            from = Some(key);
         };
-        let selection = self.landing(&key, cx);
         // Where that is, which can be a worktree's tab past the project's stepped to.
         let store = self.store.read(cx);
         let key = (selection.as_ref()).map_or(key, |selection| Self::tab_of(store, selection));

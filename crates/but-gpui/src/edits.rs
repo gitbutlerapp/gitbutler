@@ -11,7 +11,7 @@ use gpui::{
     App, Context, Div, Entity, Focusable, SharedString, Stateful, Window, actions, prelude::*,
 };
 
-use crate::app::{AppView, FocusNavigator, NewBranchOnTop, Push};
+use crate::app::{AppView, FocusNavigator, FocusTerminals, NewBranchOnTop, Push};
 use crate::backend::{
     self, Branch, Checkout, Commit, CommitId, Destination, FullName, Lane, Selected, Undiscarded,
     Workspace, short_ref,
@@ -299,13 +299,17 @@ impl CommitEdits {
 
 impl AppView {
     /// Register the edits on the element around the navigator and the detail. New branch above
-    /// is always there; the rest only where the row with the keys lets them do something, which
-    /// is also what the palette offers. Where one key does what fits the row, as r rewords a
+    /// is there in any project; the rest only where the row with the keys lets them do something,
+    /// which is also what the palette offers. Where one key does what fits the row, as r rewords a
     /// commit and renames a branch, it's bound to each, and runs the one registered here.
     pub fn edit_actions(&self, el: Div, window: &Window, cx: &mut Context<Self>) -> Div {
         let store = self.store.read(cx);
-        let el = el.on_action(cx.listener(Self::new_branch_on_top));
-        match &self.row_with_keys(window, cx) {
+        let row = self.row_with_keys(window, cx);
+        let in_project = row.as_ref().is_none_or(|row| row.project().is_some());
+        let el = el.when(in_project, |el| {
+            el.on_action(cx.listener(Self::new_branch_on_top))
+        });
+        match &row {
             Some(Selection::Commit(project, id)) => {
                 let edits = (store.find_commit(project, *id))
                     .map_or_else(CommitEdits::default, |(branch, commit)| {
@@ -510,7 +514,7 @@ impl AppView {
                 .first()?,
             _ => store.branch_for(&selection)?,
         };
-        Some((selection.project().clone(), branch.ref_name.clone()))
+        Some((selection.project()?.clone(), branch.ref_name.clone()))
     }
 
     /// Push the branch with the keys, or from the uncommitted changes the branch they commit to.
@@ -705,10 +709,10 @@ impl AppView {
                     this.discard(project, checkout, changes, window, cx);
                 })
             }
-            Selection::Terminal(project, id) => {
+            Selection::Terminal(_, id) => {
                 let aliases = &["Remove terminal", "Delete terminal", "Discard terminal"];
                 discarding("Close terminal", aliases, move |this, window, cx| {
-                    this.close_terminal(project, id, window, cx)
+                    this.close_terminal(id, window, cx)
                 })
             }
             Selection::Checkout(project, Checkout::Linked(name)) => {
@@ -733,7 +737,6 @@ impl AppView {
     /// what's running in it goes with it.
     pub(crate) fn close_terminal(
         &mut self,
-        project: ProjectId,
         id: TerminalId,
         window: &mut Window,
         cx: &mut Context<AppView>,
@@ -747,7 +750,7 @@ impl AppView {
         };
         let message = format!("Close terminal {}?", quoted(title));
         self.confirm_then(
-            Some(Selection::Terminal(project, id)),
+            store.terminals.selection(id),
             message,
             "Its shell stops, and whatever is running in it.",
             "Close",
@@ -787,6 +790,16 @@ impl AppView {
     fn rename_terminal(&mut self, _: &RenameTerminal, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Selection::Terminal(project, id)) = self.selection(cx) else {
             return;
+        };
+        // Only the terminal overview lists one in a folder.
+        let Some(project) = project else {
+            self.focus_terminals(&FocusTerminals, window, cx);
+            // It has the keys a draw later, and across the top is drawn only once it has them.
+            return Self::once_drawn(window, cx, move |_, window, cx| {
+                Self::once_drawn(window, cx, move |this, window, cx| {
+                    (this.terminals.clone()).update(cx, |this, cx| this.rename(id, window, cx))
+                })
+            });
         };
         if !self.rows_in_sight() {
             self.set_navigator(true, window, cx);

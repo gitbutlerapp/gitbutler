@@ -197,7 +197,7 @@ fn crossed_cards(old: &[Row], new: &[Row]) -> Option<TerminalId> {
     let terminals = |rows: &'_ [Row]| -> HashMap<TerminalId, ProjectId> {
         (rows.iter())
             .filter_map(|row| match row {
-                Row::Item(Selection::Terminal(project, id)) => Some((*id, project.clone())),
+                Row::Item(Selection::Terminal(project, id)) => Some((*id, project.clone()?)),
                 _ => None,
             })
             .collect()
@@ -607,8 +607,8 @@ impl Navigator {
             }
             if !self.scroll_to_row(ghost, row) && !self.scroll_to_row(selected, row) {
                 // A project just added has its rows once it's loaded.
-                self.reveal_selection =
-                    (store.project(selection.project())).is_some_and(|entry| entry.is_loading())
+                let project = selection.project().and_then(|id| store.project(id));
+                self.reveal_selection = project.is_some_and(|entry| entry.is_loading())
             }
         }
         // Up from where Go to anything goes, as ⇧← steps, to the first row listed.

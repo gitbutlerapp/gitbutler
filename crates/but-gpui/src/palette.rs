@@ -4,7 +4,9 @@
 //! the selection offers, worded as there, under what it acts on and where.
 
 use std::cell::Cell;
+use std::cmp::Reverse;
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use but_tty::Status;
@@ -27,18 +29,19 @@ use crate::navigator::{
     RowStyle, lists_changes, mesh_choices, mesh_heading_choice, status_mark, worktrees_listed,
 };
 use crate::overlays::{backdrop, floating, overlay};
+use crate::projects::pick_folder;
 use crate::state::{
-    Axis, Notice, ProjectEntry, ProjectId, ProjectTab, RowKey, Section, SectionKind, Selection,
-    SelectionKind, Side, Store, Tile, snack,
+    Axis, ListedTerminal, Notice, ProjectCheckout, ProjectEntry, ProjectId, ProjectTab, RowKey,
+    Section, SectionKind, Selection, SelectionKind, Side, Store, TerminalPlace, Tile, snack,
 };
-use crate::terminal::{NewTerminalWith, TerminalId};
+use crate::terminal::{NewTerminalIn, NewTerminalWith};
 use crate::theme::{ColorScheme, Shade, Theme, tokens};
 use crate::ui::Text;
 use crate::ui::scrollbar::{Scroll, scrollbar};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{
     Icon, commit_title, dp, fixed, h_flex, icon_at, kbd, list_row, matched, muted, plural, popover,
-    popup_search, popup_section_label, shortcut_here, tab_after, tab_stop, v_flex,
+    popup_search, popup_section_label, short_path, shortcut_here, tab_after, tab_stop, v_flex,
 };
 
 actions!(
@@ -798,6 +801,7 @@ fn kind_choices(
             .collect(),
         SelectionKind::Terminal => unedited()
             .flat_map(|(entry, workspace)| terminal_choices(store, entry, workspace, several))
+            .chain(folder_terminal_choices(store))
             .collect(),
         SelectionKind::Branch => (open.iter())
             .flat_map(|(entry, workspace)| {
@@ -860,9 +864,10 @@ fn page_choice(
     several: bool,
 ) -> Choice {
     let gone = format!("{} was removed meanwhile", entry.project.name);
+    let id = entry.id.clone();
     let goes_to = page.clone();
     let choice = Choice::new(label, move |this, window, cx| {
-        if this.store.read(cx).project(page.project()).is_none() {
+        if this.store.read(cx).project(&id).is_none() {
             return snack(&this.store, gone, cx);
         }
         this.select(page, window, cx)
@@ -1141,19 +1146,23 @@ pub(crate) fn go_to_row(store: &Store, query: &str) -> Option<Selection> {
 
 /// The worktree Go to anything lists as `name` in full, ignoring case, as "Main worktree" for a
 /// project's main checkout: the selected project's before the others'.
-pub(crate) fn go_to_checkout(store: &Store, name: &str) -> Option<(ProjectId, Checkout)> {
+pub(crate) fn go_to_checkout(store: &Store, name: &str) -> Option<ProjectCheckout> {
     let name = name.to_lowercase();
     (go_to_choices(store).into_iter())
         .filter(|choice| choice.label.to_lowercase() == name)
         .find_map(|choice| match choice.goes_to? {
-            Selection::Checkout(project, checkout) => Some((project, checkout)),
+            Selection::Checkout(project, checkout) => Some(ProjectCheckout { project, checkout }),
             _ => None,
         })
 }
 
 /// What Go to anything finds as `query`, typed in full or in part, as a tile would show it: a
 /// row, or a project's page. Those called `query` in full first, then those in `project`.
-pub(crate) fn go_to_tile(store: &Store, query: &str, project: &ProjectId) -> Option<RowKey> {
+pub(crate) fn go_to_tile(
+    store: &Store,
+    query: &str,
+    project: Option<&ProjectId>,
+) -> Option<RowKey> {
     let query = query.to_lowercase();
     let mut rows: Vec<(bool, bool, RowKey)> = (go_to_choices(store).into_iter())
         .filter_map(|choice| {
@@ -1178,31 +1187,49 @@ fn terminal_choices(
 ) -> Vec<Choice> {
     let linked = (worktrees_listed(store, &entry.id, workspace).into_iter())
         .map(|wt| Checkout::Linked(wt.name.clone()));
-    let mut choices = Vec::new();
-    for checkout in std::iter::once(Checkout::Main).chain(linked) {
-        for (id, _) in store.terminals.on(&entry.id, &checkout) {
-            if let Some(title) = store.terminals.title(id) {
-                choices.push(terminal_choice(entry, &checkout, id, title, several));
-            }
-        }
-    }
-    choices
+    std::iter::once(Checkout::Main)
+        .chain(linked)
+        .flat_map(|checkout| {
+            let project = entry.id.clone();
+            let on = TerminalPlace::Checkout(ProjectCheckout { project, checkout });
+            (store.terminals.all())
+                .filter(move |terminal| !terminal.tiled && *terminal.place == on)
+                .map(|terminal| terminal_choice(store, &terminal, several))
+        })
+        .collect()
 }
 
-/// Go to anything's row for a terminal, by its title, the worktree it's open on beside it.
-fn terminal_choice(
-    entry: &ProjectEntry,
-    checkout: &Checkout,
-    id: TerminalId,
-    title: &SharedString,
-    several: bool,
-) -> Choice {
-    let goes_to = Selection::Terminal(entry.id.clone(), id);
+/// Go to anything's rows for the terminals open in folders, which it lists after those on
+/// worktrees.
+fn folder_terminal_choices(store: &Store) -> impl Iterator<Item = Choice> {
+    (store.terminals.all())
+        .filter(|terminal| !terminal.tiled && terminal.place.project().is_none())
+        .map(|terminal| terminal_choice(store, &terminal, false))
+}
+
+/// Where `place` is, as a terminal's row says it: its worktree, and its project among `several`;
+/// or its folder.
+fn terminal_details(store: &Store, place: &TerminalPlace, several: bool) -> Vec<String> {
+    match place {
+        TerminalPlace::Checkout(on) => {
+            let worktree =
+                (on.checkout.linked()).map_or("Main worktree".to_owned(), |name| name.to_string());
+            let project = store.project(&on.project).filter(|_| several);
+            std::iter::once(worktree)
+                .chain(project.map(|entry| entry.project.name.clone()))
+                .collect()
+        }
+        TerminalPlace::Folder(folder) => vec![short_path(folder)],
+    }
+}
+
+/// Go to anything's row for a terminal, by its title, where it's open beside it.
+fn terminal_choice(store: &Store, terminal: &ListedTerminal, several: bool) -> Choice {
+    let id = terminal.id;
+    let goes_to = Selection::Terminal(terminal.place.project().cloned(), id);
     let selection = goes_to.clone();
-    let gone = format!("{title} was closed meanwhile");
-    let worktree = (checkout.linked()).map_or("Main worktree".to_owned(), |name| name.to_string());
-    let project = several.then_some(entry.project.name.as_str());
-    let choice = Choice::new(title.clone(), move |this, window, cx| {
+    let gone = format!("{} was closed meanwhile", terminal.title);
+    let choice = Choice::new(terminal.title.clone(), move |this, window, cx| {
         // Closed since the picker opened, as when its shell exited.
         if this.store.read(cx).terminals.get(id).is_none() {
             return snack(&this.store, gone, cx);
@@ -1211,10 +1238,10 @@ fn terminal_choice(
         this.select(selection, window, cx);
         this.enter_terminal(window, cx);
     });
-    let details = std::iter::once(worktree.as_str()).chain(project);
+    let details = terminal_details(store, terminal.place, several);
     choice
         .icon(Icon::Terminal)
-        .details(details)
+        .details(details.iter().map(String::as_str))
         .status_of(goes_to.clone())
         .goes_to(goes_to)
 }
@@ -1260,24 +1287,62 @@ fn terminal_place_choice(
         if !there {
             return snack(&this.store, gone, cx);
         }
-        (this.store).update(cx, |store, cx| store.open_terminal(id, checkout, cx));
+        let place = TerminalPlace::Checkout(ProjectCheckout {
+            project: id,
+            checkout,
+        });
+        (this.store).update(cx, |store, cx| store.open_terminal(place, cx));
     });
     let details = branch.as_deref().into_iter().chain(project);
     choice.icon(icon).details(details).goes_to(goes_to)
 }
 
-/// The terminal picker's rows for the terminals living in a tile on a loaded project, which the
-/// navigator doesn't list: each goes to the row whose tiling it's in, and into its tile.
-fn tiled_terminal_choices(store: &Store, entry: &ProjectEntry, several: bool) -> Vec<Choice> {
+/// Another of its rows: `folder`, which holds `projects` of the user's projects, to work across
+/// them.
+fn terminal_folder_choice(folder: PathBuf, projects: usize) -> Choice {
+    let choice = Choice::new(short_path(&folder), move |this, _, cx| {
+        (this.store).update(cx, |store, cx| open_terminal_in_folder(store, folder, cx));
+    });
+    (choice.icon(Icon::Folder)).detail(plural(projects, "project"))
+}
+
+/// Open a terminal in `folder`, and show the terminal overview, as nothing else lists it.
+fn open_terminal_in_folder(store: &mut Store, folder: PathBuf, cx: &mut Context<Store>) {
+    store.set_prefs(|prefs| prefs.hide_terminal_overview = false, cx);
+    store.open_terminal(TerminalPlace::Folder(folder), cx);
+}
+
+/// The folders `projects` are side by side in, and how many each holds, those with the most
+/// first. Not one that's a project itself, whose own worktree a terminal opens on.
+fn folders_holding<'a>(projects: impl IntoIterator<Item = &'a Path>) -> Vec<(PathBuf, usize)> {
+    let projects: Vec<&Path> = projects.into_iter().collect();
+    let mut folders: Vec<(PathBuf, usize)> = Vec::new();
+    for folder in projects.iter().filter_map(|project| project.parent()) {
+        match folders.iter_mut().find(|(listed, _)| listed == folder) {
+            Some((_, held)) => *held += 1,
+            None if projects.contains(&folder) => {}
+            None => folders.push((folder.to_owned(), 1)),
+        }
+    }
+    // Stable, so those with as many keep their projects' order.
+    folders.sort_by_key(|(_, held)| Reverse(*held));
+    folders
+}
+
+/// The terminal picker's rows for the terminals living in a tile on `project`, or in folders
+/// without one, which the navigator doesn't list: each goes to the row whose tiling it's in, and
+/// into its tile.
+fn tiled_terminal_choices(
+    store: &Store,
+    project: Option<&ProjectId>,
+    several: bool,
+) -> Vec<Choice> {
     (store.terminals.all())
-        .filter(|terminal| terminal.tiled && *terminal.project == entry.id)
+        .filter(|terminal| terminal.tiled && terminal.place.project() == project)
         .filter_map(|terminal| {
             let (row, _) = store.terminal_tile(terminal.id)?;
             let id = terminal.id;
             let gone = format!("{} was closed meanwhile", terminal.title);
-            let worktree = (terminal.checkout.linked())
-                .map_or("Main worktree".to_owned(), |name| name.to_string());
-            let project = several.then_some(entry.project.name.as_str());
             let choice = Choice::new(terminal.title.clone(), move |this, window, cx| {
                 if this.store.read(cx).terminals.get(id).is_none() {
                     return snack(&this.store, gone, cx);
@@ -1287,11 +1352,11 @@ fn tiled_terminal_choices(store: &Store, entry: &ProjectEntry, several: bool) ->
                 );
                 this.show_terminal(id, true, window, cx);
             });
-            let details = std::iter::once(worktree.as_str()).chain(project);
+            let details = terminal_details(store, terminal.place, several);
             let choice = choice
                 .icon(Icon::Terminal)
-                .details(details)
-                .status_of(Selection::Terminal(entry.id.clone(), id))
+                .details(details.iter().map(String::as_str))
+                .status_of(Selection::Terminal(project.cloned(), id))
                 .goes_to(row);
             Some(choice)
         })
@@ -1605,13 +1670,19 @@ impl AppView {
         }
     }
 
-    /// Pick the worktree a new terminal opens on, of every loaded project's, on the selection's
-    /// to start with, as the terminal overview's + asks.
-    pub(crate) fn new_terminal_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Pick where a new terminal opens, as the terminal overview's + asks: on a worktree of every
+    /// loaded project's, in a folder holding some of the projects, or in any other. On the
+    /// selection's to start with.
+    pub(crate) fn new_terminal_in(
+        &mut self,
+        _: &NewTerminalIn,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let store = self.store.read(cx);
         let open = open_workspaces(store);
         let several = open.len() > 1;
-        let choices: Vec<Choice> = (open.iter())
+        let mut choices: Vec<Choice> = (open.iter())
             .filter(|(_, workspace)| workspace.editing.is_none())
             .flat_map(|(entry, workspace)| {
                 let linked = (worktrees_listed(store, &entry.id, workspace).into_iter())
@@ -1621,22 +1692,26 @@ impl AppView {
                 })
             })
             .collect();
-        if choices.is_empty() {
-            return snack(&self.store, "No worktrees to open a terminal in", cx);
-        }
+        let folders = folders_holding((store.projects.iter()).map(|p| p.project.path.as_path()));
         let here = (store.selection.as_ref()).and_then(|selection| {
+            if let Some(TerminalPlace::Folder(folder)) = store.terminals.place_of(selection) {
+                let at = folders.iter().position(|(listed, _)| listed == folder)?;
+                return Some(choices.len() + at);
+            }
             let checkout = terminal_checkout(store, selection)?;
-            Some(Selection::Checkout(selection.project().clone(), checkout))
+            let here = Selection::Checkout(selection.project()?.clone(), checkout);
+            (choices.iter()).position(|choice| choice.goes_to.as_ref() == Some(&here))
         });
+        choices.extend((folders.into_iter()).map(|(at, held)| terminal_folder_choice(at, held)));
+        choices.push(
+            Choice::new("Other folder…", |this, _, cx| {
+                this.open_terminal_in_other(cx)
+            })
+            .icon(Icon::Folder),
+        );
         self.open_picker(None, "Open a terminal in", "Open", choices, window, cx);
         if let Some(palette) = &mut self.palette {
-            let at = (palette.found.iter()).position(|found| {
-                let goes_to = palette
-                    .choices
-                    .get(found.ix)
-                    .and_then(|c| c.goes_to.as_ref());
-                goes_to.is_some() && goes_to == here.as_ref()
-            });
+            let at = (palette.found.iter()).position(|found| Some(found.ix) == here);
             if let Some(row) = at {
                 palette.select(row);
             }
@@ -1644,8 +1719,20 @@ impl AppView {
         self.outline_choice(window, cx);
     }
 
-    /// Pick a command, as Settings lists them, for a new terminal to run on the checkout the
-    /// row with the keys is in, the main one when it's in none. Last, the way to change them.
+    /// Open a terminal in a folder picked with the system's picker.
+    fn open_terminal_in_other(&self, cx: &mut Context<Self>) {
+        let store = self.store.clone();
+        let folder = pick_folder("Open terminal", "Open", store.clone(), cx);
+        cx.spawn(async move |_, cx| {
+            if let Some(folder) = folder.await {
+                store.update(cx, |store, cx| open_terminal_in_folder(store, folder, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Pick a command, as Settings lists them, for a new terminal to run where one opened from the
+    /// row with the keys goes. Last, the way to change them.
     pub fn new_terminal_with(
         &mut self,
         _: &NewTerminalWith,
@@ -1674,17 +1761,16 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         let store = self.store.read(cx);
-        let Some(row) = self.row_with_keys(window, cx) else {
+        let row = self.row_with_keys(window, cx);
+        let Some(place) = row.and_then(|row| store.terminal_place(&row)) else {
             return;
         };
-        let project = row.project().clone();
-        let checkout = store.checkout_of(&row).unwrap_or(Checkout::Main);
         let commands = store.prefs.terminal_launchers().into_iter().map(|command| {
-            let (project, checkout, beside) = (project.clone(), checkout.clone(), beside.clone());
+            let (place, beside) = (place.clone(), beside.clone());
             Choice::new(command.clone(), move |this, _, cx| {
                 (this.store).update(cx, |store, cx| match beside {
                     Some((at, axis)) => store.pin_terminal_running(at, axis.into(), command, cx),
-                    None => store.open_terminal_running(project, checkout, command, cx),
+                    None => store.open_terminal_running(place, command, cx),
                 })
             })
             .icon(Icon::Terminal)
@@ -1714,8 +1800,10 @@ impl AppView {
                 let listed = terminal_choices(store, entry, workspace, several);
                 listed
                     .into_iter()
-                    .chain(tiled_terminal_choices(store, entry, several))
+                    .chain(tiled_terminal_choices(store, Some(&entry.id), several))
             })
+            .chain(folder_terminal_choices(store))
+            .chain(tiled_terminal_choices(store, None, several))
             .collect();
         if choices.is_empty() {
             return snack(&self.store, "No terminals open", cx);
@@ -2306,11 +2394,23 @@ fn heading_row(heading: &Heading, divided: bool, theme: &Theme) -> Div {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::{
         Choice, Found, Groups, ListRow, ProjectTab, RowKey, Selection, StatusGroup, alias_score,
-        combobox_place, detail_score, find_in, id_starts, list_rows, rank_selected_project, score,
-        shared_start,
+        combobox_place, detail_score, find_in, folders_holding, id_starts, list_rows,
+        rank_selected_project, score, shared_start,
     };
+
+    #[test]
+    fn a_new_terminal_can_open_in_the_folders_the_projects_are_in() {
+        let projects = ["/work/solo", "/src/api", "/src/web", "/src/api/plugin"];
+        assert_eq!(
+            folders_holding(projects.map(Path::new)),
+            [("/src".into(), 2), ("/work".into(), 1)],
+            "the folder with most leads, and a project another one is in isn't one of them"
+        );
+    }
 
     const ID: &str = "3a79334c0b5e8f1d2a6b7c9e0f1a2b3c4d5e6f70";
 

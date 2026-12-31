@@ -1905,9 +1905,9 @@ impl Detail {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let project = page.project();
         let store = self.store.read(cx);
-        let Some(entry) = store.project(project) else {
+        let shown = (page.project()).and_then(|id| Some((id, store.project(id)?)));
+        let Some((project, entry)) = shown else {
             return div().into_any_element();
         };
         let mark = ProjectIcon::parse(store.project_icon(project)).wear(
@@ -2028,7 +2028,7 @@ impl Detail {
             .gap(dp(8.))
             .child(trigger)
             .child(title_text(entry.project.name.clone()));
-        let tabs = self.project_tabs(page, theme, window, cx);
+        let tabs = self.project_tabs(project, theme, window, cx);
         self.project_page_header(title, meta, project, tabs, theme, cx)
     }
 
@@ -2036,16 +2036,15 @@ impl Detail {
         self.project_tabs_focus.is_focused(window)
     }
 
-    /// The tabs to a project's pages, `page` the one selected; Branches says how many are in
-    /// progress without being applied. They take the keys as the panes do.
+    /// The tabs to `project`'s pages; Branches says how many are in progress without being
+    /// applied. They take the keys as the panes do.
     fn project_tabs(
         &self,
-        page: &Selection,
+        project: &ProjectId,
         theme: &Theme,
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let project = page.project();
         let unapplied = self.unapplied(project).filter(|n| *n > 0);
         let solid = has_keys(&self.project_tabs_focus, window, cx);
         let row = ProjectTab::ALL.map(|to| {

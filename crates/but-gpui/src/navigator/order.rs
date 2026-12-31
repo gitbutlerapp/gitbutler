@@ -183,13 +183,13 @@ impl Navigator {
         if !self.drags(cx) {
             return el;
         }
+        let Some(id) = item.project().cloned() else {
+            return el;
+        };
         let navigator = cx.entity().downgrade();
         let preview = project_preview(self.store.clone(), label);
         let preview = row_preview(self.store.clone(), item.clone(), preview);
-        let drag = ProjectDrag {
-            id: item.project().clone(),
-            reorders,
-        };
+        let drag = ProjectDrag { id, reorders };
         el.on_drag(drag, move |drag, offset, window, cx| {
             let pill = preview(drag, offset, window, cx);
             // A drop anywhere else, or none, puts the cards back as they were.
@@ -351,11 +351,13 @@ impl Navigator {
         if !self.drags(cx) {
             return el;
         }
-        let Some(order) = listed_with(self.store.read(cx), item.project(), name) else {
+        let Some((project, order)) =
+            (item.project()).and_then(|id| Some((id, listed_with(self.store.read(cx), id, name)?)))
+        else {
             return el;
         };
         let payload = Dragged {
-            project: item.project().clone(),
+            project: project.clone(),
             what: Moving::Worktree {
                 name: name.to_owned(),
                 order,
@@ -364,7 +366,7 @@ impl Navigator {
         let navigator = cx.entity().downgrade();
         let preview = drag_preview(self.store.clone(), chip);
         let preview = row_preview(self.store.clone(), item.clone(), preview);
-        let dragged = (item.project().clone(), name.to_owned());
+        let dragged = (project.clone(), name.to_owned());
         el.on_drag(payload, move |payload, offset, window, cx| {
             let pill = preview(payload, offset, window, cx);
             let (navigator, dragged) = (navigator.clone(), dragged.clone());
@@ -441,11 +443,14 @@ impl Navigator {
         if !self.drags(cx) {
             return el;
         }
+        let Some(project) = item.project().cloned() else {
+            return el;
+        };
         let navigator = cx.entity().downgrade();
         let preview = terminal_preview(self.store.clone(), false);
         let preview = row_preview(self.store.clone(), item.clone(), preview);
         let drag = TerminalDrag {
-            project: item.project().clone(),
+            project,
             id,
             left_zone_end: None,
         };
@@ -776,7 +781,7 @@ fn terminal_slot(
     let mut card_rows = rows.get(card)?.iter().peekable();
     while let Some(shown) = card_rows.next() {
         match shown {
-            Row::Item(Selection::Terminal(p, terminal)) if p == project => {
+            Row::Item(Selection::Terminal(p, terminal)) if p.as_ref() == Some(project) => {
                 if *terminal == id {
                     continue;
                 }
@@ -791,7 +796,7 @@ fn terminal_slot(
                     places.push((at, (on.clone(), Slot::End)));
                 }
                 under = match other {
-                    Row::Item(heading) if heading.project() == project => {
+                    Row::Item(heading) if heading.project() == Some(project) => {
                         heads(other, card_rows.peek().copied()).and_then(listed)
                     }
                     _ => None,
@@ -1003,7 +1008,7 @@ mod tests {
     /// folded.
     fn card(name: &str, main: &[u64], linked: &[u64]) -> (ProjectId, Vec<Row>) {
         let p = ProjectId::from(name.to_owned());
-        let terminal = |n: &u64| Row::Item(Selection::Terminal(p.clone(), TerminalId(*n)));
+        let terminal = |n: &u64| Row::Item(Selection::Terminal(Some(p.clone()), TerminalId(*n)));
         let branch = || Row::Item(Selection::Branch(p.clone(), None));
         let mut rows = vec![
             Row::Item(Selection::Project(p.clone())),
@@ -1207,7 +1212,7 @@ mod tests {
         let rows = [
             Row::Item(Selection::Project(a.clone())),
             Row::Item(Selection::Uncommitted(a.clone(), Checkout::Main)),
-            Row::Item(Selection::Terminal(a.clone(), TerminalId(1))),
+            Row::Item(Selection::Terminal(Some(a.clone()), TerminalId(1))),
             Row::Gap,
             Row::Item(Selection::Project(b.clone())),
         ];

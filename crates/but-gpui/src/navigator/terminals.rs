@@ -7,8 +7,10 @@
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::time::Instant;
 
+use but_tty::Status;
 use gpui::{
     AnyElement, App, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable, ListAlignment,
     ListState, MouseButton, MouseDownEvent, Pixels, Role, Subscription, Window, div, list,
@@ -32,14 +34,16 @@ use crate::clock;
 use crate::edits::{Discard, RenameTerminal};
 use crate::overlays::MenuItem;
 use crate::palette::StatusGroup;
-use crate::state::{NavigatorPlace, Part, ProjectId, Side, Store, StoreEvent, TerminalGrouping};
-use crate::terminal::TerminalId;
+use crate::state::{
+    NavigatorPlace, Part, ProjectId, Side, Store, StoreEvent, TerminalGrouping, TerminalPlace,
+};
+use crate::terminal::{NewTerminalIn, TerminalId};
 use crate::theme::Theme;
 use crate::ui::fold::{Folds, Place, Slide, clipped};
 use crate::ui::text_input::TextInput;
 use crate::ui::{
     Button, ButtonStyle, EMPTY_TIDY_HEIGHT, Guide, Icon, button, dp, empty_state_tidy_start, field,
-    fixed, group_label, icon_button, terminal_item, v_flex,
+    fixed, group_label, icon_button, short_path, terminal_item, v_flex,
 };
 
 /// The room around a drawer's empty state in its card, above and below it and at its sides, as
@@ -77,6 +81,8 @@ const ORDER: [StatusGroup; 5] = [
 enum Group {
     Status(StatusGroup),
     Project(ProjectId),
+    /// Those in a folder rather than on a project, beside the projects' groups.
+    Folder(PathBuf),
     /// Those that want the user, whatever their project.
     NeedsYou,
 }
@@ -88,8 +94,28 @@ enum Item {
     Terminal(TerminalId),
 }
 
-/// A terminal as the overview sorts it: its project, what it's at, and since when.
-type Sorted = (TerminalId, ProjectId, StatusGroup, Instant);
+impl Group {
+    /// The one for the project, or the folder, a terminal at `place` is in.
+    fn of(place: &TerminalPlace) -> Group {
+        match place {
+            TerminalPlace::Checkout(on) => Group::Project(on.project.clone()),
+            TerminalPlace::Folder(folder) => Group::Folder(folder.clone()),
+        }
+    }
+
+    fn label(&self, store: &Store) -> String {
+        match self {
+            Group::Status(status) => status.label().to_owned(),
+            Group::Project(project) => project_name(store, project),
+            Group::Folder(folder) => short_path(folder),
+            Group::NeedsYou => "Needs you".to_owned(),
+        }
+    }
+}
+
+/// A terminal as the overview sorts it: the group its project or folder is, what it's at, and
+/// since when.
+type Sorted = (TerminalId, Group, StatusGroup, Instant);
 
 /// Whether a terminal at `status` wants the user: it's stopped for them, or stopped.
 fn needs_you(status: StatusGroup) -> bool {
@@ -99,13 +125,14 @@ fn needs_you(status: StatusGroup) -> bool {
     }
 }
 
-/// The heading a terminal of `project` at `status` goes under `by` what, if any does.
-fn group_of(by: TerminalGrouping, project: &ProjectId, status: StatusGroup) -> Option<Group> {
+/// The heading a terminal in `project`, or its folder, at `status` goes under `by` what, if any
+/// does.
+fn group_of(by: TerminalGrouping, project: &Group, status: StatusGroup) -> Option<Group> {
     match by {
         TerminalGrouping::Status => Some(Group::Status(status)),
-        TerminalGrouping::Project => Some(Group::Project(project.clone())),
+        TerminalGrouping::Project => Some(project.clone()),
         TerminalGrouping::NeedsYouThenProject if needs_you(status) => Some(Group::NeedsYou),
-        TerminalGrouping::NeedsYouThenProject => Some(Group::Project(project.clone())),
+        TerminalGrouping::NeedsYouThenProject => Some(project.clone()),
         TerminalGrouping::Ungrouped => None,
     }
 }
@@ -118,7 +145,7 @@ fn group_of(by: TerminalGrouping, project: &ProjectId, status: StatusGroup) -> O
 fn items_of(
     terminals: impl IntoIterator<Item = Sorted>,
     by: TerminalGrouping,
-    projects: &[ProjectId],
+    projects: &[Group],
     shut: &HashSet<Group>,
 ) -> Vec<Item> {
     let mut terminals: Vec<Sorted> = terminals.into_iter().collect();
@@ -127,7 +154,7 @@ fn items_of(
         let idle_since = (*status == StatusGroup::Idle).then_some(Reverse(*since));
         (ORDER.iter().position(|of| of == status), idle_since)
     });
-    let projects = projects.iter().cloned().map(Group::Project);
+    let projects = projects.iter().cloned();
     let groups: Vec<Group> = match by {
         TerminalGrouping::Status => ORDER.into_iter().map(Group::Status).collect(),
         TerminalGrouping::Project => projects.collect(),
@@ -293,24 +320,28 @@ impl TerminalOverview {
         }
     }
 
-    /// The terminals open, each with its project, what it's at and since when.
+    /// The terminals open, each with its project or folder, what it's at and since when.
     fn sorted(&self, cx: &App) -> Vec<Sorted> {
         (self.store.read(cx).terminals.all())
-            .map(|t| (t.id, t.project.clone(), StatusGroup::of(t.status), t.since))
+            .map(|t| (t.id, Group::of(t.place), StatusGroup::of(t.status), t.since))
             .collect()
     }
 
     /// The rows for the terminals open, under the headings the user picked.
     fn rows(&self, cx: &App) -> Vec<Item> {
         let store = self.store.read(cx);
-        // The projects terminals are open on, by name.
-        let mut projects: Vec<ProjectId> = Vec::new();
+        // The projects terminals are open on, by name, then the folders.
+        let mut projects: Vec<Group> = Vec::new();
         for terminal in store.terminals.all() {
-            if !projects.contains(terminal.project) {
-                projects.push(terminal.project.clone());
+            let group = Group::of(terminal.place);
+            if !projects.contains(&group) {
+                projects.push(group);
             }
         }
-        projects.sort_by_cached_key(|id| project_name(store, id).to_lowercase());
+        projects.sort_by_cached_key(|group| {
+            let folder = matches!(group, Group::Folder(_));
+            (folder, group.label(store).to_lowercase())
+        });
         let by = store.prefs.terminal_grouping;
         items_of(self.sorted(cx), by, &projects, &self.shut())
     }
@@ -363,7 +394,7 @@ impl TerminalOverview {
         let store = self.store.read(cx);
         let place = store.selection.as_ref().and_then(|selection| {
             let checkout = crate::palette::terminal_checkout(store, selection)?;
-            let project = store.project(selection.project())?;
+            let project = store.project(selection.project()?)?;
             let worktree = match checkout {
                 Checkout::Main => "Main worktree".to_owned(),
                 Checkout::Linked(name) => name.to_string(),
@@ -372,7 +403,7 @@ impl TerminalOverview {
         });
         match place {
             Some(place) => format!("New ones open in {place}"),
-            None => "Pick a worktree for a new one".to_owned(),
+            None => "Pick a folder for a new one".to_owned(),
         }
     }
 
@@ -567,6 +598,18 @@ impl TerminalOverview {
         cx.notify();
     }
 
+    /// Unfold the card and the group terminal `id`'s row is folded away in, at once, as a row a
+    /// fold hasn't got to isn't drawn, so its name couldn't take the keys.
+    fn unfold_to(&mut self, id: TerminalId, cx: &App) {
+        self.shut = false;
+        let row = self.sorted(cx).into_iter().find(|(at, ..)| *at == id);
+        let group =
+            row.and_then(|(_, project, status, _)| group_of(self.grouped_by, &project, status));
+        if group.is_some_and(|group| self.folded.remove(&group)) {
+            self.sort_out(true, cx);
+        }
+    }
+
     fn toggle_card(&mut self, cx: &mut Context<Self>) {
         self.shut ^= true;
         self.card.start(!self.shut, cx);
@@ -575,9 +618,9 @@ impl TerminalOverview {
     }
 
     /// What a terminal's row offers when it's right-clicked: what the navigator's offers for
-    /// a terminal, but Move, as one living in a tile can't, and with a way to its row there.
-    /// Each holds the terminal it opened on.
-    fn menu_items(id: TerminalId, cx: &App) -> Vec<MenuItem> {
+    /// a terminal, but Move, as one living in a tile can't, and with a way to its row there if it
+    /// lists it. Each holds the terminal it opened on.
+    fn menu_items(&self, id: TerminalId, cx: &App) -> Vec<MenuItem> {
         let split = move |side: Side| {
             move |app: &mut AppView, window: &mut Window, cx: &mut Context<AppView>| {
                 let Some((_, tile)) = app.store.read(cx).terminal_tile(id) else {
@@ -587,40 +630,44 @@ impl TerminalOverview {
                 app.split_tile(tile, side, window, cx)
             }
         };
-        vec![
-            MenuItem::keyed(
-                "Rename terminal",
-                &RenameTerminal,
-                cx,
+        let on_project = (self.store.read(cx).terminals.selection(id))
+            .is_some_and(|selection| selection.project().is_some());
+        let mut items = vec![MenuItem::keyed(
+            "Rename terminal",
+            &RenameTerminal,
+            cx,
+            move |app, window, cx| {
+                (app.terminals.clone()).update(cx, |this, cx| this.rename(id, window, cx))
+            },
+        )];
+        if on_project {
+            items.push(MenuItem::new(
+                "Show in navigator",
                 move |app, window, cx| {
-                    (app.terminals.clone()).update(cx, |this, cx| this.rename(id, window, cx))
+                    app.show_terminal(id, false, window, cx);
+                    app.focus_navigator(&FocusNavigator, window, cx)
                 },
-            ),
-            MenuItem::new("Show in navigator", move |app, window, cx| {
-                app.show_terminal(id, false, window, cx);
-                app.focus_navigator(&FocusNavigator, window, cx)
-            }),
+            ));
+        }
+        items.extend([
             MenuItem::keyed("Close terminal", &Discard, cx, move |app, window, cx| {
-                let project = (app.store.read(cx).terminals.all())
-                    .find(|t| t.id == id)
-                    .map(|t| t.project.clone());
-                if let Some(project) = project {
-                    app.close_terminal(project, id, window, cx)
-                }
+                app.close_terminal(id, window, cx)
             })
             .danger(),
             MenuItem::keyed("Split right", &SplitRight, cx, split(Side::Right)).separated(),
             MenuItem::keyed("Split below", &SplitBelow, cx, split(Side::Bottom)),
-        ]
+        ]);
+        items
     }
 
     /// Edit the name of terminal `id` in its row. Enter names it what's typed; with nothing
     /// typed, its shell's title shows again. Escape, or a click anywhere else, leaves it as it
     /// was.
-    fn rename(&mut self, id: TerminalId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn rename(&mut self, id: TerminalId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(current) = self.store.read(cx).terminals.title(id).cloned() else {
             return;
         };
+        self.unfold_to(id, cx);
         let input = terminal_name_input(&current, cx);
         let typed = on_terminal_name(
             &input,
@@ -655,14 +702,8 @@ impl TerminalOverview {
 
     /// Close terminal `id`, after asking if Settings says to, as the navigator's rows do.
     fn close(&self, id: TerminalId, window: &mut Window, cx: &mut App) {
-        let Some(project) = (self.store.read(cx).terminals.all())
-            .find(|t| t.id == id)
-            .map(|t| t.project.clone())
-        else {
-            return;
-        };
         (self.app).update_later(window, cx, move |app, window, cx| {
-            app.close_terminal(project, id, window, cx)
+            app.close_terminal(id, window, cx)
         });
     }
 
@@ -882,16 +923,9 @@ impl TerminalOverview {
             ..RowStyle::plain(theme, 0.)
         };
         let open = !self.folded.contains(&group);
-        let (key, label) = match &group {
-            Group::Status(status) => (status.label().to_owned(), status.label().to_owned()),
-            Group::Project(project) => (
-                format!("project-{project}"),
-                project_name(self.store.read(cx), project),
-            ),
-            Group::NeedsYou => ("needs-you".to_owned(), "Needs you".to_owned()),
-        };
+        let label = group.label(self.store.read(cx));
         let row = group_label(
-            ElementId::Name(format!("overview-group-{key}").into()),
+            ElementId::Name(format!("overview-group-{group:?}").into()),
             label.clone(),
             None,
             Some(!open),
@@ -906,9 +940,9 @@ impl TerminalOverview {
     }
 
     /// Row `ix`, terminal `id`'s, as but-ui-react's `TerminalItem`: its name, then where it's
-    /// open, with its project while terminals are open on several and its heading doesn't name
-    /// it, and what it's at. Under a heading it sits a level in, on the guide down from the
-    /// heading's chevron.
+    /// open, unless its heading says it all, with its project while terminals are open on several
+    /// and its heading doesn't name it, and what it's at. Under a heading it sits a level in, on
+    /// the guide down from the heading's chevron.
     fn terminal_row(&self, ix: usize, id: TerminalId, cx: &Context<Self>) -> Option<AnyElement> {
         let theme = Theme::get(cx);
         let store = self.store.read(cx);
@@ -921,24 +955,26 @@ impl TerminalOverview {
             solid: selected && self.keys.on_row_of(&List::Terminals),
             ..RowStyle::plain(theme, 0.)
         };
-        let worktree = match terminal.checkout {
-            Checkout::Main => "Main worktree".to_owned(),
-            Checkout::Linked(name) => name.to_string(),
-        };
-        let mut projects = store.terminals.all().map(|t| t.project);
+        let mut projects = store.terminals.all().map(|t| t.place.project());
         let first = projects.next();
         let several = projects.any(|project| Some(project) != first);
-        let group = group_of(
-            self.grouped_by,
-            terminal.project,
-            StatusGroup::of(terminal.status),
-        );
-        let place = match several && !matches!(group, Some(Group::Project(_))) {
-            true => format!("{} / {worktree}", project_name(store, terminal.project)),
-            false => worktree,
+        let project = Group::of(terminal.place);
+        let status = StatusGroup::of(terminal.status);
+        let group = group_of(self.grouped_by, &project, status);
+        let headed = group.as_ref() == Some(&project);
+        let worktree = terminal.place.checkout().map(|checkout| match checkout {
+            Checkout::Main => "Main worktree".to_owned(),
+            Checkout::Linked(name) => name.to_string(),
+        });
+        let place = match worktree {
+            Some(worktree) if several && !headed => {
+                Some(format!("{} / {worktree}", project.label(store)))
+            }
+            Some(worktree) => Some(worktree),
+            None => (!headed).then(|| project.label(store)),
         };
         let row_id = ElementId::Name(format!("overview-terminal-{}", id.0).into());
-        let row = terminal_item(row_id, terminal.title.clone(), Some(place.into()), theme);
+        let row = terminal_item(row_id, terminal.title.clone(), place.map(Into::into), theme);
         let row = match self.rename_field(id, theme) {
             Some(field) => row.rename(field),
             None => row,
@@ -974,7 +1010,7 @@ impl TerminalOverview {
                     this.on_heading = None;
                     this.show(id, false, window, cx);
                     let items =
-                        move |_: &mut Self, cx: &mut Context<Self>| Self::menu_items(id, cx);
+                        move |this: &mut Self, cx: &mut Context<Self>| this.menu_items(id, cx);
                     (this.app).open_menu(&cx.weak_entity(), event.position, items, cx);
                 }),
             );
@@ -1061,10 +1097,17 @@ impl TerminalOverview {
             .tooltip("New terminal…")
             .on_click(move |_, window, cx| {
                 app.update_later(window, cx, |app, window, cx| {
-                    app.new_terminal_in(window, cx)
+                    app.new_terminal_in(&NewTerminalIn, window, cx)
                 })
             });
-        bar.child(grouping).child(new_terminal).when(!in_tab, |el| {
+        // Folded away, what those in folders are at, as a project's card shows it of its own.
+        let store = self.store.read(cx);
+        let in_folders = (store.terminals.all()).filter(|open| open.place.project().is_none());
+        let status = Status::most_urgent(in_folders.map(|open| open.status))
+            .filter(|_| drawn_folded)
+            .and_then(|status| status_mark(status, !store.hidden(), RowStyle::plain(theme, 0.)));
+        let bar = bar.children(status).child(grouping).child(new_terminal);
+        bar.when(!in_tab, |el| {
             el.on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_card(cx)))
         })
     }
@@ -1108,7 +1151,7 @@ impl Render for TerminalOverview {
                         .icon(Icon::Plus)
                         .on_click(move |_, window, cx| {
                             app.update_later(window, cx, |app, window, cx| {
-                                app.new_terminal_in(window, cx)
+                                app.new_terminal_in(&NewTerminalIn, window, cx)
                             })
                         })
                         .into_any_element();
@@ -1256,15 +1299,15 @@ mod tests {
 
     use super::{Group, Item, items_of};
     use crate::palette::StatusGroup;
-    use crate::state::{ProjectId, TerminalGrouping};
+    use crate::state::TerminalGrouping;
     use crate::terminal::TerminalId;
 
-    fn alpha() -> ProjectId {
-        ProjectId::from("alpha")
+    fn alpha() -> Group {
+        Group::Project("alpha".into())
     }
 
-    fn beta() -> ProjectId {
-        ProjectId::from("beta")
+    fn beta() -> Group {
+        Group::Project("beta".into())
     }
 
     #[test]
@@ -1365,10 +1408,10 @@ mod tests {
                 &HashSet::new()
             ),
             [
-                Item::Heading(Group::Project(beta())),
+                Item::Heading(beta()),
                 Item::Terminal(TerminalId(4)),
                 Item::Terminal(TerminalId(2)),
-                Item::Heading(Group::Project(alpha())),
+                Item::Heading(alpha()),
                 Item::Terminal(TerminalId(3)),
                 Item::Terminal(TerminalId(1)),
             ],
@@ -1398,9 +1441,9 @@ mod tests {
                 Item::Terminal(TerminalId(3)),
                 Item::Terminal(TerminalId(5)),
                 Item::Terminal(TerminalId(2)),
-                Item::Heading(Group::Project(alpha())),
+                Item::Heading(alpha()),
                 Item::Terminal(TerminalId(1)),
-                Item::Heading(Group::Project(beta())),
+                Item::Heading(beta()),
                 Item::Terminal(TerminalId(4)),
             ],
             "blocked, failed and done lead under one heading, the rest under their projects'"
@@ -1424,7 +1467,7 @@ mod tests {
             [
                 Item::Heading(Group::NeedsYou),
                 Item::Terminal(TerminalId(1)),
-                Item::Heading(Group::Project(beta())),
+                Item::Heading(beta()),
                 Item::Terminal(TerminalId(2)),
             ],
             "alpha's only terminal is under Needs you, so alpha has no heading"

@@ -112,7 +112,13 @@ impl Navigator {
             window,
             cx,
         );
-        self.edit_in_row(Selection::Terminal(project, id), input, typed, window, cx)
+        self.edit_in_row(
+            Selection::Terminal(Some(project), id),
+            input,
+            typed,
+            window,
+            cx,
+        )
     }
 
     /// Edit the title of commit `id` in its row, keeping its body. Enter saves what's typed,

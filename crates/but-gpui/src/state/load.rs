@@ -233,10 +233,14 @@ impl Store {
                 !self.prefs.projects_folded || !self.projects.iter().any(|entry| entry.expanded)
             }
         };
-        (self.selection.iter().map(Selection::project).cloned())
-            .chain(self.pinned().iter().map(RowKey::project).cloned())
-            .chain(self.unfolded.iter().filter(|_| drawer_open).cloned())
-            .collect()
+        (self
+            .selection
+            .iter()
+            .filter_map(Selection::project)
+            .cloned())
+        .chain(self.pinned().iter().filter_map(RowKey::project).cloned())
+        .chain(self.unfolded.iter().filter(|_| drawer_open).cloned())
+        .collect()
     }
 
     /// Keep the projects not watched current while they're open, and only then. Those just opened
@@ -506,9 +510,9 @@ impl Store {
         }
         // A selected project that went, as when removed, leaves the first open one selected.
         self.close_terminals_gone(cx);
-        if (self.selection.as_ref()).is_some_and(|s| self.project(s.project()).is_none()) {
-            let first = (self.projects.iter()).find(|entry| entry.expanded);
-            self.select(first.map(|entry| Selection::Project(entry.id.clone())), cx);
+        let project = self.selection.as_ref().and_then(Selection::project);
+        if project.is_some_and(|project| self.project(project).is_none()) {
+            self.select(self.first_project(), cx);
         }
 
         // Only the watched and the open are read. GitButler leaves the others alone until they're
@@ -518,18 +522,20 @@ impl Store {
                 self.open_project(&id, cx);
             }
         }
-        if first_load {
+        // A terminal in a folder can be open before there's a project, and keeps the selection.
+        if first_load && self.selection.is_none() {
             let place = saved::place_to_restore(&restored, |id| {
                 self.project(id).is_some_and(|entry| entry.expanded)
             });
-            let handed = (restored.handed).filter(|selection| {
-                (self.project(selection.project())).is_some_and(|entry| entry.expanded)
+            let handed = (restored.handed).filter(|selection| match selection.project() {
+                Some(project) => self.project(project).is_some_and(|entry| entry.expanded),
+                None => self.still_there(selection),
             });
             let open = restored
                 .selection
                 .and_then(|id| self.project(&id).filter(|entry| entry.expanded))
-                .or_else(|| self.projects.iter().find(|entry| entry.expanded))
-                .map(|entry| Selection::Project(entry.id.clone()));
+                .map(|entry| Selection::Project(entry.id.clone()))
+                .or_else(|| self.first_project());
             match (handed, place) {
                 (Some(selection), _) => self.select(Some(selection), cx),
                 (None, Some(SavedPlace { project, at })) => cx.emit(StoreEvent::LinkOpened {
@@ -545,6 +551,12 @@ impl Store {
             }
         }
         cx.notify();
+    }
+
+    /// The first watched project, to select with nothing else to.
+    pub(super) fn first_project(&self) -> Option<Selection> {
+        let first = self.projects.iter().find(|entry| entry.expanded)?;
+        Some(Selection::Project(first.id.clone()))
     }
 
     pub fn add_project(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -629,7 +641,9 @@ impl Store {
         missing: Option<&'static str>,
         cx: &mut Context<Self>,
     ) {
-        let project = selection.project().clone();
+        let Some(project) = selection.project().cloned() else {
+            return;
+        };
         // Amended or rebased since the link was written, its commit is found by its change id:
         // now if the project's read, or else by its first read, as one an operation made is.
         let made = match (&selection, key) {
@@ -659,7 +673,7 @@ impl Store {
     /// Select `id`'s page as a link naming no place in it does, unless the selection's in it
     /// already.
     pub(crate) fn select_opened(&mut self, id: &ProjectId, cx: &mut Context<Self>) {
-        if (self.selection.as_ref()).is_none_or(|s| s.project() != id) {
+        if (self.selection.as_ref()).is_none_or(|s| s.project() != Some(id)) {
             self.select_by_hand(Selection::Project(id.clone()), cx);
         }
     }
@@ -670,7 +684,9 @@ impl Store {
         if self.workspace(id).is_none() {
             return;
         }
-        let Some((linked, missing)) = self.linked.take_if(|(linked, _)| linked.project() == id)
+        let Some((linked, missing)) = self
+            .linked
+            .take_if(|(linked, _)| linked.project() == Some(id))
         else {
             return;
         };
@@ -755,7 +771,7 @@ impl Store {
         } else if self
             .selection
             .as_ref()
-            .is_some_and(|selection| selection.project() == id)
+            .is_some_and(|selection| selection.project() == Some(id))
         {
             self.select(Some(Selection::Project(id.clone())), cx);
         }
@@ -997,7 +1013,7 @@ impl Store {
         let selected = self
             .selection
             .as_ref()
-            .filter(|s| s.project() == id)
+            .filter(|s| s.project() == Some(id))
             .and_then(|selection| self.checkout_of(selection));
         let status_changes = if reload.refresh_status {
             None
@@ -1101,7 +1117,7 @@ impl Store {
                 // A commit's row is only found once its project is read, so the tiling a
                 // restart handed over for it shows from here.
                 if first_read
-                    && (store.selection.as_ref()).is_some_and(|s| *s.project() == id)
+                    && (store.selection.as_ref()).is_some_and(|s| s.project() == Some(&id))
                     && store.tiling().is_some()
                 {
                     store.show_terminals(cx);
@@ -1201,7 +1217,7 @@ impl Store {
                 entry.read();
             }
             let elsewhere = (self.selection.as_ref()).is_some_and(|s| {
-                s.project() == id
+                s.project() == Some(id)
                     && !matches!(
                         s,
                         Selection::Project(_) | Selection::Uncommitted(_, Checkout::Main)
@@ -1259,7 +1275,7 @@ impl Store {
         // checked out another branch in it, the worktree stays selected rather than the main
         // checkout.
         let home = (self.selection.as_ref())
-            .filter(|s| s.project() == id && rewritten.is_none() && instead.is_none())
+            .filter(|s| s.project() == Some(id) && rewritten.is_none() && instead.is_none())
             .filter(|s| match s {
                 // One being made isn't listed until it's made.
                 Selection::Branch(_, branch) => {
@@ -1274,7 +1290,12 @@ impl Store {
             .map(|worktree| worktree.name.clone())
             .filter(|name| workspace.worktrees.iter().any(|w| w.name == *name));
         // Picks follow rewritten commits the same way, and go when a commit is gone.
-        if !self.picked.is_empty() && self.selection.as_ref().is_some_and(|s| s.project() == id) {
+        if !self.picked.is_empty()
+            && self
+                .selection
+                .as_ref()
+                .is_some_and(|s| s.project() == Some(id))
+        {
             let mut picks = std::mem::take(&mut self.picked);
             let old = self.workspace(id);
             picks.follow(|commit| follow_by_key(old, &workspace, *commit));

@@ -342,7 +342,7 @@ commands! {
         // As the forge's button says it, for how the project merges.
         phrase_at: |app, window, cx| {
             let row = app.row_with_keys(window, cx)?;
-            let method = crate::pr::merge_method(app.store.read(cx), row.project());
+            let method = crate::pr::merge_method(app.store.read(cx), row.project()?);
             Some(crate::pr::Offer::Merge.label(method).to_owned())
         },
     },
@@ -381,6 +381,9 @@ commands! {
         aliases: &["Open terminal with", "Run in new terminal", "New agent terminal"],
         // Short in a menu.
         phrase: |_, _| Some("New terminal with…".to_owned()),
+    },
+    crate::terminal::NewTerminalIn => "New terminal in folder" {
+        aliases: &["Open terminal in", "New terminal in worktree", "New terminal in project"],
     },
     crate::app::SplitRight => "Split right" { aliases: &["Split vertically", "Pin to the right"] },
     crate::app::SplitBelow => "Split below" {
@@ -506,7 +509,7 @@ fn workspace_and_branch<'a>(
 }
 
 fn workspace_with_keys<'a>(app: &AppView, window: &Window, cx: &'a App) -> Option<&'a Workspace> {
-    (app.store.read(cx)).workspace(app.row_with_keys(window, cx)?.project())
+    (app.store.read(cx)).workspace(app.row_with_keys(window, cx)?.project()?)
 }
 
 fn push_phrase(app: &AppView, window: &Window, cx: &App) -> Option<String> {

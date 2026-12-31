@@ -85,8 +85,13 @@ impl Detail {
         let store = self.store.read(cx);
         // Each crumb but the last links to what it names.
         let mut crumbs: Vec<Crumb> = Vec::new();
+        if let Some(row @ Selection::Terminal(None, id)) = selection
+            && let Some(title) = store.terminals.title(*id)
+        {
+            crumbs.extend([(store.place(row), None), (title.clone(), None)]);
+        }
         if let Some(selection) = selection
-            && let Some(entry) = store.project(selection.project())
+            && let Some(entry) = selection.project().and_then(|id| store.project(id))
         {
             crumbs.push((
                 entry.project.name.clone().into(),
@@ -96,7 +101,7 @@ impl Detail {
             // The worktree a branch, stack, commit or the changes are in, named as its navigator
             // heading is. The main one has none while it's alone.
             let heading = |item: &Selection| -> Option<Crumb> {
-                let project = item.project().clone();
+                let project = item.project()?.clone();
                 match store.worktree_for(item) {
                     Some(worktree) => Some((
                         worktree.name.to_string().into(),
@@ -129,14 +134,14 @@ impl Detail {
                         }
                     }
                 },
-                Selection::Terminal(project, id) => {
+                Selection::Terminal(_, id) => {
                     let checkout = (store.terminals.checkout_of(selection))
-                        .filter(|checkout| checkout.is_linked() || store.main_headed(project));
+                        .filter(|checkout| checkout.is_linked() || store.main_headed(&entry.id));
                     if let Some(checkout) = checkout {
                         let name = checkout
                             .linked()
                             .map_or("Main worktree".into(), |name| name.to_string().into());
-                        let worktree = Selection::Checkout(project.clone(), checkout.clone());
+                        let worktree = Selection::Checkout(entry.id.clone(), checkout.clone());
                         crumbs.push((name, Some(worktree.into())));
                     }
                     if let Some(title) = store.terminals.title(*id) {

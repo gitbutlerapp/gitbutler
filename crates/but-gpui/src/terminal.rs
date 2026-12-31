@@ -42,6 +42,7 @@ actions!(
     [
         NewTerminal,
         NewTerminalWith,
+        NewTerminalIn,
         CopyFromTerminal,
         PasteIntoTerminal
     ]

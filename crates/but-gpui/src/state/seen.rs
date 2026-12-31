@@ -181,7 +181,7 @@ impl Store {
     /// turn read, or unread when they all are already; a branch or a project has its unread
     /// commits, and its remotes', turn read. None with nothing to mark.
     pub fn read_marks_of(&self, selection: &Selection) -> Option<(Vec<CommitId>, bool)> {
-        let project = selection.project();
+        let project = selection.project()?;
         let workspace = self.workspace(project)?;
         let (ids, toggles): (HashSet<CommitId>, bool) = match selection {
             Selection::Commit(_, id) => (
@@ -215,8 +215,10 @@ impl Store {
 
     /// Mark `selection` read, or unread, as [`Self::read_marks_of`] says.
     pub fn toggle_read(&mut self, selection: &Selection, cx: &mut Context<Self>) {
-        if let Some((ids, read)) = self.read_marks_of(selection) {
-            self.mark_read(selection.project(), ids, read, cx);
+        if let Some((ids, read)) = self.read_marks_of(selection)
+            && let Some(project) = selection.project()
+        {
+            self.mark_read(project, ids, read, cx);
         }
     }
 

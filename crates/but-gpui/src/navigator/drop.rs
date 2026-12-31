@@ -436,7 +436,7 @@ fn changes_at(rows: &[Row], ix: usize, project: &ProjectId) -> Option<Checkout> 
     let row = rows.get(ix)?;
     match row {
         Row::Item(Selection::Uncommitted(p, checkout)) if p == project => Some(checkout.clone()),
-        Row::Item(item) if item.project() == project => heads(row, rows.get(ix + 1)),
+        Row::Item(item) if item.project() == Some(project) => heads(row, rows.get(ix + 1)),
         _ => None,
     }
 }

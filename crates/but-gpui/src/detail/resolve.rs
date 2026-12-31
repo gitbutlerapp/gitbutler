@@ -1026,7 +1026,7 @@ impl AppView {
         let store = self.store.read(cx);
         let selection = (self.row_with_keys(window, cx)).filter(|s| !store.in_linked(s))?;
         let selection = &selection;
-        let workspace = store.workspace(selection.project())?;
+        let workspace = store.workspace(selection.project()?)?;
         let conflicted =
             |id: CommitId| workspace.find_commit(id).is_some_and(|(_, c)| c.conflicted);
         let commit = match selection {
@@ -1043,7 +1043,7 @@ impl AppView {
         let id = oldest_first(workspace, commit)
             .into_iter()
             .find(|id| conflicted(*id))?;
-        Some((selection.project().clone(), id))
+        Some((selection.project()?.clone(), id))
     }
 
     /// Show `project`'s conflicted commit `commit`, its first conflict up for the keyboard.

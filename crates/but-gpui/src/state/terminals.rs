@@ -5,6 +5,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Entity, SharedString, Subscription, Task};
@@ -28,11 +29,34 @@ pub struct ProjectCheckout {
     pub checkout: Checkout,
 }
 
+/// Where a terminal is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalPlace {
+    Checkout(ProjectCheckout),
+    /// A folder rather than a project's worktree, so in no project's card.
+    Folder(PathBuf),
+}
+
+impl TerminalPlace {
+    pub fn project(&self) -> Option<&ProjectId> {
+        match self {
+            TerminalPlace::Checkout(on) => Some(&on.project),
+            TerminalPlace::Folder(_) => None,
+        }
+    }
+
+    pub fn checkout(&self) -> Option<&Checkout> {
+        match self {
+            TerminalPlace::Checkout(on) => Some(&on.checkout),
+            TerminalPlace::Folder(_) => None,
+        }
+    }
+}
+
 /// A terminal as [`Terminals::all`] lists it.
 pub struct ListedTerminal<'a> {
     pub id: TerminalId,
-    pub project: &'a ProjectId,
-    pub checkout: &'a Checkout,
+    pub place: &'a TerminalPlace,
     pub title: &'a SharedString,
     pub status: &'a Status,
     /// When `status` last changed, or it opened.
@@ -55,13 +79,13 @@ pub struct TerminalCounts {
 }
 
 impl TerminalCounts {
-    fn of<'a>(terminals: impl IntoIterator<Item = (&'a ProjectId, &'a Status)>) -> Self {
+    fn of<'a>(terminals: impl IntoIterator<Item = (Option<&'a ProjectId>, &'a Status)>) -> Self {
         use crate::palette::StatusGroup;
         let mut counts = TerminalCounts::default();
         let mut projects = HashSet::new();
         for (project, status) in terminals {
             counts.open += 1;
-            projects.insert(project);
+            projects.extend(project);
             *match StatusGroup::of(status) {
                 StatusGroup::Blocked => &mut counts.blocked,
                 StatusGroup::Failed => &mut counts.failed,
@@ -101,6 +125,10 @@ pub struct Handed {
     /// Missing from what a build from before command names hands over.
     #[serde(default)]
     command: Option<String>,
+    /// The folder it's in, in place of `project` and `checkout`. Missing from what a build from
+    /// before terminals had folders of their own hands over.
+    #[serde(default)]
+    folder: Option<PathBuf>,
 }
 
 /// How the rows laid their tiles out, and the row selected, for the next build to show the same.
@@ -114,8 +142,7 @@ pub struct HandedTilings {
 
 struct Open {
     id: TerminalId,
-    project: ProjectId,
-    checkout: Checkout,
+    place: TerminalPlace,
     terminal: Entity<Terminal>,
     /// What the shell titled it, kept while the user's name shows in its place.
     title: SharedString,
@@ -169,8 +196,8 @@ impl Terminals {
         checkout: Option<&'a Checkout>,
     ) -> impl Iterator<Item = &'a Status> + 'a {
         (self.open.iter())
-            .filter(move |open| open.project == *project)
-            .filter(move |open| checkout.is_none_or(|checkout| open.checkout == *checkout))
+            .filter(move |open| open.place.project() == Some(project))
+            .filter(move |open| checkout.is_none() || open.place.checkout() == checkout)
             .map(|open| &open.status)
     }
 
@@ -182,7 +209,8 @@ impl Terminals {
         checkout: &'a Checkout,
     ) -> impl Iterator<Item = (TerminalId, &'a Entity<Terminal>)> + 'a {
         (self.open.iter())
-            .filter(move |open| open.project == *project && open.checkout == *checkout)
+            .filter(move |open| open.place.project() == Some(project))
+            .filter(move |open| open.place.checkout() == Some(checkout))
             .filter(|open| !open.tiled)
             .map(|open| (open.id, &open.terminal))
     }
@@ -194,7 +222,7 @@ impl Terminals {
         project: &'a ProjectId,
     ) -> impl Iterator<Item = (TerminalId, &'a Entity<Terminal>, &'a SharedString, bool)> + 'a {
         (self.open.iter())
-            .filter(move |open| open.project == *project)
+            .filter(move |open| open.place.project() == Some(project))
             .map(|open| {
                 (
                     open.id,
@@ -205,13 +233,12 @@ impl Terminals {
             })
     }
 
-    /// Every one open, on every project, in the order they opened, with where it's open, what
-    /// it's called and what it's at, tiled or not.
+    /// Every one open, on every project and in folders of their own, in the order they opened,
+    /// with where it's open, what it's called and what it's at, tiled or not.
     pub fn all(&self) -> impl Iterator<Item = ListedTerminal<'_>> {
         (self.open.iter()).map(|open| ListedTerminal {
             id: open.id,
-            project: &open.project,
-            checkout: &open.checkout,
+            place: &open.place,
             title: open.named.as_ref().unwrap_or(&open.title),
             status: &open.status,
             since: open.since,
@@ -223,7 +250,7 @@ impl Terminals {
     pub fn listed(&self) -> impl Iterator<Item = Selection> {
         (self.open.iter())
             .filter(|open| !open.tiled)
-            .map(|open| Selection::Terminal(open.project.clone(), open.id))
+            .map(Open::selection)
     }
 
     /// Whether terminal `id` lives in a tile alone.
@@ -231,27 +258,48 @@ impl Terminals {
         self.open.iter().any(|open| open.id == id && open.tiled)
     }
 
-    /// The checkout `selection` is a terminal on, if it is one.
-    pub fn checkout_of(&self, selection: &Selection) -> Option<&Checkout> {
+    /// Terminal `id`'s row.
+    pub fn selection(&self, id: TerminalId) -> Option<Selection> {
+        (self.open.iter())
+            .find(|open| open.id == id)
+            .map(Open::selection)
+    }
+
+    /// Where `selection` is open, if it's a terminal.
+    pub fn place_of(&self, selection: &Selection) -> Option<&TerminalPlace> {
         let Selection::Terminal(_, id) = selection else {
             return None;
         };
         (self.open.iter())
             .find(|open| open.id == *id)
-            .map(|open| &open.checkout)
+            .map(|open| &open.place)
+    }
+
+    /// The checkout `selection` is a terminal on, if it is one.
+    pub fn checkout_of(&self, selection: &Selection) -> Option<&Checkout> {
+        self.place_of(selection)?.checkout()
+    }
+}
+
+impl Open {
+    /// Its row.
+    fn selection(&self) -> Selection {
+        Selection::Terminal(self.place.project().cloned(), self.id)
     }
 }
 
 impl Store {
     pub fn terminal_counts(&self) -> TerminalCounts {
-        TerminalCounts::of((self.terminals.open.iter()).map(|open| (&open.project, &open.status)))
+        TerminalCounts::of(
+            (self.terminals.open.iter()).map(|open| (open.place.project(), &open.status)),
+        )
     }
 
     /// Where terminal `id` shows: its own row, in the home tile, or the row whose tiling it
     /// lives in a tile of, in that tile.
     pub fn terminal_tile(&self, id: TerminalId) -> Option<(Selection, Tile)> {
         let open = self.terminals.open.iter().find(|open| open.id == id)?;
-        let own = Selection::Terminal(open.project.clone(), id);
+        let own = open.selection();
         if !open.tiled {
             return Some((own, Tile::Home));
         }
@@ -288,55 +336,65 @@ impl Store {
         Some(Cow::Owned(shell_quoted(words)))
     }
 
-    /// Open a terminal on `project`'s `checkout` and select it, once its shell has started.
-    pub fn open_terminal(
-        &mut self,
-        project: ProjectId,
-        checkout: Checkout,
-        cx: &mut Context<Self>,
-    ) {
-        let run = self.prefs.terminal_run().map(str::to_owned);
-        self.open_terminal_then(project, checkout, run, Then::Select, cx);
+    /// Where a terminal opened from `selection` goes: beside a terminal, where that one is, else
+    /// on the checkout it's in, the main one when it's in none.
+    pub fn terminal_place(&self, selection: &Selection) -> Option<TerminalPlace> {
+        if let Some(place) = self.terminals.place_of(selection) {
+            return Some(place.clone());
+        }
+        Some(TerminalPlace::Checkout(ProjectCheckout {
+            project: selection.project()?.clone(),
+            checkout: self.checkout_of(selection).unwrap_or(Checkout::Main),
+        }))
     }
 
-    /// Open a terminal on `project`'s `checkout` that runs `command` through the login shell.
+    /// Open a terminal at `place` and select it, once its shell has started.
+    pub fn open_terminal(&mut self, place: TerminalPlace, cx: &mut Context<Self>) {
+        let run = self.prefs.terminal_run().map(str::to_owned);
+        self.open_terminal_then(place, run, Then::Select, cx);
+    }
+
+    /// Open a terminal at `place` that runs `command` through the login shell.
     pub fn open_terminal_running(
         &mut self,
-        project: ProjectId,
-        checkout: Checkout,
+        place: TerminalPlace,
         command: String,
         cx: &mut Context<Self>,
     ) {
-        self.open_terminal_then(project, checkout, Some(command), Then::Select, cx);
+        self.open_terminal_then(place, Some(command), Then::Select, cx);
     }
 
-    /// Open a terminal on `project`'s `checkout` in a tile of its own, running `run`, as
-    /// `but _ui open` does: listed in the navigator, and leaving the keys and the selection where
-    /// they are. `opened` is told its tile once its shell has started. Whether there was a
-    /// checkout to open it on.
+    /// Open a terminal at `place` in a tile of its own, running `run`, as `but _ui open` does:
+    /// listed in the navigator, and leaving the keys and the selection where they are. `opened`
+    /// is told its tile once its shell has started. Whether there was a checkout to open it on.
     pub fn open_terminal_quietly(
         &mut self,
-        project: ProjectId,
-        checkout: Checkout,
+        place: TerminalPlace,
         run: Option<String>,
         opened: futures::channel::oneshot::Sender<Opened>,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.open_terminal_then(project, checkout, run, Then::Quietly(opened), cx)
+        self.open_terminal_then(place, run, Then::Quietly(opened), cx)
     }
 
-    /// Open a terminal on `project`'s `checkout`, running `run` in place of the shell's prompt,
-    /// and once its shell has started do with it as `then` says. Whether there was a checkout to
-    /// open it on.
+    /// The folder a terminal at `place` starts in, while its checkout has one.
+    fn terminal_folder(&self, place: &TerminalPlace) -> Option<PathBuf> {
+        match place {
+            TerminalPlace::Checkout(on) => self.checkout_path(&on.project, &on.checkout),
+            TerminalPlace::Folder(folder) => Some(folder.clone()),
+        }
+    }
+
+    /// Open a terminal at `place`, running `run` in place of the shell's prompt, and once its
+    /// shell has started do with it as `then` says. Whether there was a checkout to open it on.
     pub(super) fn open_terminal_then(
         &mut self,
-        project: ProjectId,
-        checkout: Checkout,
+        place: TerminalPlace,
         run: Option<String>,
         then: Then,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(cwd) = self.checkout_path(&project, &checkout) else {
+        let Some(cwd) = self.terminal_folder(&place) else {
             return false;
         };
         // An agent started here reaches this app, whatever channel its `but` was built for.
@@ -365,9 +423,9 @@ impl Store {
                             via,
                             asked.elapsed(),
                             None,
-                            store.workspace(&project),
+                            place.project().and_then(|project| store.workspace(project)),
                         );
-                        store.add_terminal(project, checkout, terminal, then, cx);
+                        store.add_terminal(place, terminal, then, cx);
                     }
                     Err(err) => store.failed("Couldn't open a terminal", &err, cx),
                 }
@@ -380,15 +438,15 @@ impl Store {
 
     fn add_terminal(
         &mut self,
-        project: ProjectId,
-        checkout: Checkout,
+        place: TerminalPlace,
         terminal: Entity<Terminal>,
         then: Then,
         cx: &mut Context<Self>,
     ) {
         let id = TerminalId(self.terminals.opened + 1);
-        self.insert_terminal(id, project.clone(), checkout, terminal, None, cx);
-        let row = RowKey::Row(Selection::Terminal(project.clone(), id));
+        let selection = Selection::Terminal(place.project().cloned(), id);
+        self.insert_terminal(id, place, terminal, None, cx);
+        let row = RowKey::Row(selection.clone());
         // With the tile it was to go beside gone, it opens as a terminal of its own does.
         match then {
             Then::Select => {}
@@ -420,7 +478,7 @@ impl Store {
                 return;
             }
         }
-        self.select(Some(Selection::Terminal(project, id)), cx);
+        self.select(Some(selection), cx);
         // A folded card it opens in unfolds, so it's still listed there once the selection leaves.
         self.unfold_to_selection(cx);
         // A selection that stays put leaves the new one out of sight.
@@ -441,8 +499,7 @@ impl Store {
     fn insert_terminal(
         &mut self,
         id: TerminalId,
-        project: ProjectId,
-        checkout: Checkout,
+        place: TerminalPlace,
         terminal: Entity<Terminal>,
         named: Option<SharedString>,
         cx: &mut Context<Self>,
@@ -454,11 +511,10 @@ impl Store {
             TerminalEvent::Exited => store.close_terminal(id, cx),
         });
         let (title, status) = (terminal.read(cx).title(), terminal.read(cx).status());
-        let title = self.tidy_terminal_title(&project, &checkout, title);
+        let title = self.tidy_terminal_title(&place, title);
         self.terminals.open.push(Open {
             id,
-            project,
-            checkout,
+            place,
             terminal,
             title,
             named,
@@ -481,11 +537,11 @@ impl Store {
         let mut rehomed = Vec::new();
         for open in self.terminals.open.iter_mut() {
             if let Some((on, _)) = lists.iter().find(|(_, list)| list.contains(&open.id)) {
-                if open.project != on.project {
-                    rehomed.push((open.id, open.project.clone(), on.project.clone()));
+                let from = open.selection();
+                open.place = TerminalPlace::Checkout(on.clone());
+                if open.selection() != from {
+                    rehomed.push((from, open.selection()));
                 }
-                open.project = on.project.clone();
-                open.checkout = on.checkout.clone();
             }
         }
         let order: Vec<TerminalId> = lists.iter().flat_map(|(_, list)| list).copied().collect();
@@ -502,31 +558,22 @@ impl Store {
                 false => rest.next(),
             })
             .collect();
-        for (id, from, to) in rehomed {
-            self.rehome_terminal(id, from, to, cx);
+        for (from, to) in rehomed {
+            self.rehome_terminal(from, to, cx);
         }
         cx.notify();
     }
 
-    /// Have terminal `id`'s row, moved from project `from` to `to`, keep its selection and
+    /// Have a terminal's row `from`, moved to another project as `to`, keep its selection and
     /// tiles.
-    fn rehome_terminal(
-        &mut self,
-        id: TerminalId,
-        from: ProjectId,
-        to: ProjectId,
-        cx: &mut Context<Self>,
-    ) {
-        let (from, to) = (Selection::Terminal(from, id), Selection::Terminal(to, id));
+    fn rehome_terminal(&mut self, from: Selection, to: Selection, cx: &mut Context<Self>) {
         self.rekey_row(&RowKey::Row(from.clone()), &RowKey::Row(to.clone()));
         self.tiling_changed(cx);
         if self.selection.as_ref() == Some(&from) {
             self.select(Some(to), cx);
         }
         // The project it left has no row of it to go back to.
-        if self.left_on.get(from.project()) == Some(&from) {
-            self.left_on.remove(from.project());
-        }
+        self.left_on.retain(|_, left| *left != from);
         self.left_in.retain(|_, left| *left != from);
     }
 
@@ -544,13 +591,10 @@ impl Store {
     }
 
     fn retitle_terminal(&mut self, id: TerminalId, title: SharedString, cx: &mut Context<Self>) {
-        let Some((project, checkout)) = (self.terminals.open.iter())
-            .find(|open| open.id == id)
-            .map(|open| (open.project.clone(), open.checkout.clone()))
-        else {
+        let Some(open) = self.terminals.open.iter().find(|open| open.id == id) else {
             return;
         };
-        let title = self.tidy_terminal_title(&project, &checkout, title);
+        let title = self.tidy_terminal_title(&open.place, title);
         if let Some(open) = self.terminals.open.iter_mut().find(|open| open.id == id)
             && open.title != title
         {
@@ -569,15 +613,9 @@ impl Store {
         }
     }
 
-    /// `title` as the rows show a terminal on `project`'s `checkout`.
-    fn tidy_terminal_title(
-        &self,
-        project: &ProjectId,
-        checkout: &Checkout,
-        title: SharedString,
-    ) -> SharedString {
-        let path = self.checkout_path(project, checkout);
-        crate::terminal::tidy_title(title, path.as_deref())
+    /// `title` as the rows show a terminal at `place`.
+    fn tidy_terminal_title(&self, place: &TerminalPlace, title: SharedString) -> SharedString {
+        crate::terminal::tidy_title(title, self.terminal_folder(place).as_deref())
     }
 
     fn restatus_terminal(&mut self, id: TerminalId, status: Status, cx: &mut Context<Self>) {
@@ -605,13 +643,18 @@ impl Store {
                 let detached = (detached)
                     .inspect_err(|err| tracing::error!("couldn't hand a terminal over: {err:#}"))
                     .ok()?;
+                let (project, checkout) = (open.place.project(), open.place.checkout());
                 let handed = Handed {
-                    project: open.project.to_string(),
-                    checkout: open.checkout.clone(),
+                    project: project.map(ToString::to_string).unwrap_or_default(),
+                    checkout: checkout.cloned().unwrap_or_default(),
                     id: open.id.0,
                     named: open.named.as_ref().map(ToString::to_string),
                     tiled: open.tiled,
                     command,
+                    folder: match &open.place {
+                        TerminalPlace::Checkout(_) => None,
+                        TerminalPlace::Folder(folder) => Some(folder.clone()),
+                    },
                 };
                 Some((handed, detached))
             })
@@ -629,12 +672,20 @@ impl Store {
                 named,
                 tiled,
                 command,
+                folder,
             } = handed;
+            let place = match folder {
+                Some(folder) => TerminalPlace::Folder(folder),
+                None => TerminalPlace::Checkout(ProjectCheckout {
+                    project: project.into(),
+                    checkout,
+                }),
+            };
             let store = cx.weak_entity();
             match Terminal::adopt(detached, command.map(Into::into), store, cx) {
                 Ok(terminal) => {
                     let (id, named) = (TerminalId(id), named.map(Into::into));
-                    self.insert_terminal(id, project.into(), checkout, terminal, named, cx);
+                    self.insert_terminal(id, place, terminal, named, cx);
                     self.set_tiled(id, tiled);
                 }
                 Err(err) => tracing::error!("couldn't adopt a terminal: {err:#}"),
@@ -744,9 +795,9 @@ impl Store {
 
     /// Close terminals `ids`, hanging up their shells. While one's selected, a terminal pinned
     /// beside it takes its place: see [`Self::hand_home_on`]. With none, another terminal on its
-    /// worktree is selected, as the TUI goes on after removing something: the next one, else
-    /// the one above. With none, the worktree's first branch, the row below them, else the
-    /// worktree.
+    /// worktree or in its folder is selected, as the TUI goes on after removing something: the
+    /// next one, else the one above. With none, the worktree's first branch, the row below them,
+    /// else the worktree, or from a folder, the last row selected in a project.
     fn close_terminals(&mut self, ids: &[TerminalId], cx: &mut Context<Self>) {
         let selected = match &self.selection {
             Some(Selection::Terminal(_, selected)) if ids.contains(selected) => Some(*selected),
@@ -754,11 +805,11 @@ impl Store {
         };
         let open = selected.and_then(|id| self.terminals.open.iter().find(|open| open.id == id));
         let place = open.map(|open| {
-            let (project, checkout) = (open.project.clone(), open.checkout.clone());
-            let listed: Vec<TerminalId> = (self.terminals.on(&project, &checkout))
-                .map(|(id, _)| id)
+            let listed: Vec<TerminalId> = (self.terminals.open.iter())
+                .filter(|other| other.place == open.place && !other.tiled)
+                .map(|other| other.id)
                 .collect();
-            (project, checkout, listed)
+            (open.place.clone(), listed)
         });
         let closed: HashMap<TerminalId, Entity<Terminal>> = (self.terminals.open.iter())
             .filter(|open| ids.contains(&open.id))
@@ -782,21 +833,27 @@ impl Store {
                 tile,
                 terminal,
             });
-        } else if let (Some(selected), Some((project, checkout, listed))) = (selected, place) {
+        } else if let (Some(selected), Some((place, listed))) = (selected, place) {
             let at = listed
                 .iter()
                 .position(|id| *id == selected)
                 .unwrap_or_default();
             let staying = |id: &&TerminalId| !ids.contains(id);
-            let terminal = |id: &TerminalId| Selection::Terminal(project.clone(), *id);
+            let terminal = |id: &TerminalId| Selection::Terminal(place.project().cloned(), *id);
             let below = listed.iter().skip(at + 1).find(staying).map(terminal);
             let above = listed.iter().take(at).rev().find(staying).map(terminal);
-            let branch = (self.workspace(&project))
-                .and_then(|ws| ws.branches_in(&checkout).next())
-                .map(|branch| Selection::Branch(project.clone(), branch.ref_name.clone()));
-            let instead = (below.or(above).or(branch))
-                .unwrap_or_else(|| Selection::Checkout(project.clone(), checkout));
-            self.select(Some(instead), cx);
+            let instead = below.or(above).or_else(|| match &place {
+                TerminalPlace::Checkout(ProjectCheckout { project, checkout }) => {
+                    let branch = (self.workspace(project))
+                        .and_then(|ws| ws.branches_in(checkout).next())
+                        .map(|branch| Selection::Branch(project.clone(), branch.ref_name.clone()));
+                    branch.or_else(|| Some(Selection::Checkout(project.clone(), checkout.clone())))
+                }
+                TerminalPlace::Folder(_) => {
+                    (self.last_in_project().cloned()).or_else(|| self.first_project())
+                }
+            });
+            self.select(instead, cx);
         }
         // Their tiles' numbers go with them, as nothing above may have renumbered: a terminal
         // out of sight with nothing beside it changes neither the selection nor a tiling.
@@ -848,13 +905,16 @@ impl Store {
     pub(super) fn close_terminals_gone(&mut self, cx: &mut Context<Self>) {
         let gone: Vec<TerminalId> = (self.terminals.open.iter())
             .filter(|open| {
-                let Some(entry) = self.project(&open.project) else {
+                let TerminalPlace::Checkout(on) = &open.place else {
+                    return false;
+                };
+                let Some(entry) = self.project(&on.project) else {
                     return true;
                 };
-                match (&open.checkout, &entry.workspace) {
+                match (&on.checkout, &entry.workspace) {
                     (Checkout::Linked(name), Some(workspace)) => {
                         workspace.find_worktree(name.as_ref()).is_none()
-                            || self.hides_worktree(&open.project, name.as_ref())
+                            || self.hides_worktree(&on.project, name.as_ref())
                     }
                     _ => false,
                 }
@@ -928,12 +988,12 @@ mod tests {
         let blocked = Status::Blocked("needs a password".into());
         let failed = Status::Failed(String::new());
         let open = [
-            (&alpha, &blocked),
-            (&alpha, &Status::Working),
-            (&beta, &Status::Working),
-            (&beta, &Status::Idle),
-            (&alpha, &Status::Done),
-            (&beta, &failed),
+            (Some(&alpha), &blocked),
+            (Some(&alpha), &Status::Working),
+            (Some(&beta), &Status::Working),
+            (Some(&beta), &Status::Idle),
+            (Some(&alpha), &Status::Done),
+            (None, &failed),
         ];
         assert_eq!(
             TerminalCounts::of(open),
@@ -946,7 +1006,7 @@ mod tests {
                 working: 2,
                 projects: 2,
             },
-            "a status's reason doesn't matter, and two projects hold all six"
+            "a status's reason doesn't matter, and one in a folder is on no project"
         );
         assert_eq!(
             TerminalCounts::of([]),
@@ -963,11 +1023,12 @@ mod tests {
             named: named.map(Into::into),
             tiled: false,
             command: None,
+            folder: None,
         }
     }
 
     fn terminal(id: u64) -> RowKey {
-        RowKey::Row(Selection::Terminal("project".into(), TerminalId(id)))
+        RowKey::Row(Selection::Terminal(Some("project".into()), TerminalId(id)))
     }
 
     fn commit() -> RowKey {
@@ -1064,6 +1125,20 @@ mod tests {
             adopted.command.as_deref(),
             Some("codex"),
             "it stays titled by its program until the program titles it"
+        );
+    }
+
+    #[test]
+    fn a_build_from_before_folders_hands_over_terminals_on_their_worktrees() {
+        let mut json = serde_json::to_value(handed(None)).unwrap();
+        json.as_object_mut().unwrap().remove("folder");
+        let adopted: Handed = serde_json::from_value(json).unwrap();
+        assert_eq!(adopted.folder, None, "each is on the worktree it was");
+        let row = serde_json::from_str(r#"{"Terminal":["project",1]}"#);
+        assert_eq!(
+            row.ok().map(RowKey::Row),
+            Some(terminal(1)),
+            "and the row selected is still its"
         );
     }
 

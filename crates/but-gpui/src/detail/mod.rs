@@ -1406,7 +1406,7 @@ impl Detail {
     /// fields and editors it was left with, and how far its pull request was scrolled.
     fn enter_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A pinned tile's detail hands back what it read for the list it left.
-        if let Some(project) = self.shows.as_ref().map(|shows| shows.project().clone()) {
+        if let Some(project) = self.selected_project() {
             match &mut self.page {
                 page::PageState::Branches { list, .. } => {
                     if let Some(list) = list.take() {
@@ -1565,8 +1565,7 @@ impl Detail {
         if self.pinned.is_some() {
             self.reword_left(&mut page, cx);
             // What's read goes with this detail, so it's kept with the page.
-            let project = self.shows.as_ref().map(|shows| shows.project().clone());
-            match (&mut page, project) {
+            match (&mut page, self.selected_project()) {
                 (page::PageState::Branches { list, .. }, Some(project)) => {
                     *list = self.branches.remove(&project);
                 }
@@ -1585,7 +1584,7 @@ impl Detail {
     }
 
     fn selected_project(&self) -> Option<ProjectId> {
-        self.selection().map(|s| s.project().clone())
+        self.selection()?.project().cloned()
     }
 
     /// The pull request of what a page has picked: the branch opened on the Branches page, or
@@ -1681,7 +1680,7 @@ impl Detail {
             }
         };
         Some(DiffKey {
-            project: selection.project().clone(),
+            project: selection.project()?.clone(),
             source,
         })
     }
