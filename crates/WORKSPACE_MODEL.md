@@ -138,7 +138,7 @@ The selected cutoff can exist without a projected target reference. The projecti
 
 The projection gives each active linked worktree a lane of its own, beside the workspace stacks.
 
-A commit belongs to one lane: a workspace stack's, or that of the first linked worktree to reach it. Worktrees are taken in name order, but one stacked on a branch another worktree has checked out comes after that worktree, so each branch keeps its own commits and the lane on top rests on it.
+A commit belongs to one lane: a workspace stack's, or that of the first linked worktree to reach it. Worktrees are taken in name order, but one stacked on a branch another worktree has checked out comes after that worktree, so each branch keeps its own commits and the lane on top rests on it. When two worktrees are on the same commit, and the reflogs show that `but worktree new` started one of them on a commit made on the other's branch and that it never had a commit of its own, it comes after the other. This never puts the local target branch first.
 
 `but-graph` reads a linked worktree's branch stack order back when it forks the worktree's checked-out branch out of the lanes: the branches the order puts at one commit become a chain of empty segments resting on that commit, and the worktree's first-parent path into the commit runs through them. They never own commits. The order only claims what the editor would give the worktree: branches on the worktree's own first-parent path that no checkout has checked out and that the entrypoint's metadata doesn't stack. A stale order thus can't take a branch from another lane, and the workspace stacks stay as they are.
 

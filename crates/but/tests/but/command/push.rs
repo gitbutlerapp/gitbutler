@@ -50,6 +50,107 @@ fn pushing_a_worktree_branch_pushes_what_it_rests_on_first() {
 "#]]);
 }
 
+/// Until `aa-second` gets a commit, both branches are on the same one, and `aa-second` sorts first.
+#[test]
+fn pushing_a_worktree_branch_leaves_out_an_empty_one_started_on_it() {
+    let env = repo_with_unpushed_branch();
+    env.but("worktree new zz-first").assert().success();
+    env.file("first.txt", "first\n");
+    env.but("commit -m first -b zz-first").assert().success();
+    env.but("worktree new aa-second -A zz-first")
+        .assert()
+        .success();
+    // Both branches move along.
+    env.file("more.txt", "more\n");
+    env.but("amend -t zz-first").assert().success();
+
+    env.but("push zz-first")
+        .assert()
+        .success()
+        .stdout_eq(str![[r#"
+
+✓ Push completed successfully
+
+  zz-first -> origin/zz-first ((new branch) -> 30a5962)
+
+"#]]);
+}
+
+#[test]
+fn pushing_a_worktree_branch_leaves_out_the_one_below_that_caught_up_with_it() {
+    let env = repo_with_unpushed_branch();
+    let first = add_worktree_with_commit(&env, "zz-first", "main");
+    env.but("worktree new aa-second -A zz-first")
+        .assert()
+        .success();
+    env.file("second.txt", "second\n");
+    env.but("commit -m second -b aa-second").assert().success();
+    env.invoke_git(&format!("-C {} merge --ff-only aa-second", first.display()));
+
+    env.but("push aa-second")
+        .assert()
+        .success()
+        .stdout_eq(str![[r#"
+
+✓ Push completed successfully
+
+  aa-second -> origin/aa-second ((new branch) -> afea0e9)
+
+"#]]);
+}
+
+#[test]
+fn pushing_a_worktree_branch_leaves_out_another_started_on_the_same_commit() {
+    let env = repo_with_unpushed_branch();
+    env.invoke_bash(
+        "git push -q origin $(git commit-tree -p main -m shared main^{tree}):refs/heads/feature && git fetch -q origin",
+    );
+    env.but("worktree new fix -A origin/feature")
+        .assert()
+        .success();
+    env.but("reword fix -m zz-fix").assert().success();
+    env.file("fix.txt", "fix\n");
+    env.but("commit -m fix -b zz-fix").assert().success();
+    let fix = env.invoke_git("rev-parse zz-fix");
+    env.but(format!("uncommit {fix}")).assert().success();
+    env.but("worktree new feature -A origin/feature")
+        .assert()
+        .success();
+
+    env.but("push feature")
+        .assert()
+        .success()
+        .stdout_eq(str![[r#"
+
+✓ Push completed successfully
+
+
+"#]]);
+}
+
+#[test]
+fn pushing_an_empty_worktree_branch_leaves_out_the_target_it_was_started_on() {
+    let env = repo_with_unpushed_branch();
+    let main = env.app_data_dir().join("main-worktree");
+    env.invoke_git(&format!("worktree add {} main", main.display()));
+    env.invoke_git(&format!(
+        "-C {} commit --allow-empty -m local",
+        main.display()
+    ));
+    env.but("worktree new aa-second -A main").assert().success();
+
+    env.but("push aa-second")
+        .assert()
+        .success()
+        .stdout_eq(str![[r#"
+
+✓ Push completed successfully
+
+  aa-second -> origin/aa-second ((new branch) -> af148ae)
+
+"#]]);
+}
+
 #[test]
 fn push_accepts_force_but_not_force_with_lease() {
     let env = repo_with_unpushed_branch();
