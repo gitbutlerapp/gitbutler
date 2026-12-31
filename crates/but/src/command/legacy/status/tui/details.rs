@@ -22,6 +22,8 @@ use ratatui::{
     widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState},
 };
 use syntect::{easy::HighlightLines, highlighting, parsing::SyntaxSet};
+use unicode_segmentation::UnicodeSegmentation as _;
+use unicode_width::UnicodeWidthStr as _;
 
 use crate::{
     ChangeSourceId, CliId,
@@ -53,7 +55,8 @@ use crate::{
     utils::{
         DebugAsType,
         diff_rendering::{
-            self, CodeLineKind, DetailsLine, DiffLineWriter, IdGen, SectionId, load_syntax_set,
+            self, CODE_GUTTER_SPANS, CodeLineKind, CodeLineNumbers, DetailsCodeLine, DetailsLine,
+            DiffLineWriter, IdGen, SectionId, expand_tabs_for_display, load_syntax_set,
         },
         string_interning::Strings,
     },
@@ -77,6 +80,7 @@ pub enum DetailsMessage {
     Discard,
     DropToBeDiscarded,
     Mark,
+    ToggleWrap,
 }
 
 #[derive(Debug)]
@@ -100,6 +104,8 @@ pub struct Details {
     worker: Worker,
     to_be_discarded: Vec<SectionId>,
     clipboard: Clipboard,
+    /// Wrap code lines that are wider than the pane instead of cutting them off.
+    wrap_code_lines: bool,
 }
 
 #[derive(Debug, Default)]
@@ -148,6 +154,7 @@ impl Details {
             worker: Worker::new(),
             to_be_discarded: Default::default(),
             clipboard,
+            wrap_code_lines: true,
         }
     }
 
@@ -651,10 +658,18 @@ impl Details {
         let syntax_theme = self.syntax_theme.get().unwrap();
         let mut highlight_lines = None;
 
-        let mut layout_cache = self.layout_cache.borrow_mut();
-        layout_cache.update(area.width, &self.lines);
-
         let viewport_height = area.height as usize;
+        let mut layout_cache = self.layout_cache.borrow_mut();
+        let anchor_row = self.anchor_row(viewport_height, &layout_cache);
+        let anchor = layout_cache.line_at_display_row(anchor_row);
+        layout_cache.update(area.width, self.wrap_code_lines, &self.lines);
+        if let Some((line_index, offset)) = anchor {
+            let offset = offset.min(layout_cache.heights[line_index].saturating_sub(1));
+            let row = layout_cache.display_row_for_line(line_index) + offset;
+            self.scroll
+                .set_top((self.scroll.top() + row).saturating_sub(anchor_row));
+        }
+
         let total_display_lines = layout_cache.total_display_lines();
         let show_scrollbar = total_display_lines > viewport_height;
         let max_scroll_top = total_display_lines.saturating_sub(viewport_height);
@@ -878,6 +893,9 @@ impl Details {
                 };
                 self.handle_mark(messages, marks, backstack)?;
             }
+            DetailsMessage::ToggleWrap => {
+                self.wrap_code_lines = !self.wrap_code_lines;
+            }
         }
 
         Ok(())
@@ -1005,42 +1023,60 @@ impl Details {
                 }
             }
             DetailsLine::Code(line) => {
-                if skip_display_lines == 0 {
+                if highlight_lines.is_none() {
+                    let syntax = line.syntax(syntax_set);
+                    *highlight_lines = Some(HighlightLines::new(syntax, syntax_theme));
+                }
+
+                line.ensure_highlighted(
+                    Some((syntax_set, highlight_lines.as_mut().unwrap())),
+                    self.theme,
+                    &mut self.strings.lock(),
+                );
+
+                let syntax_highlighted_line = line.syntax_highlighted_line.borrow();
+                let syntax_highlighted_line = syntax_highlighted_line
+                    .as_ref()
+                    .expect("line should have been highlighted by now");
+
+                let available = if self.wrap_code_lines {
+                    code_wrap_width(width, line.line_numbers)
+                } else {
+                    usize::MAX
+                };
+                let (gutter, code) = syntax_highlighted_line.spans.split_at(CODE_GUTTER_SPANS);
+                let continuation_gutter = line
+                    .line_numbers
+                    .continuation_spans(&mut self.strings.lock(), self.theme);
+                let to_be_discarded = self.section_is_to_be_discarded(line.id);
+                for (row_index, code) in wrap_code_spans(code, available)
+                    .into_iter()
+                    .enumerate()
+                    .skip(skip_display_lines)
+                {
                     let Some(line_area) = areas.next() else {
                         return RenderedLine::viewport_filled();
                     };
 
-                    if highlight_lines.is_none() {
-                        let syntax = line.syntax(syntax_set);
-                        *highlight_lines = Some(HighlightLines::new(syntax, syntax_theme));
-                    }
-
-                    let id = line.id;
-                    let mut strings = self.strings.lock();
-
-                    line.ensure_highlighted(
-                        Some((syntax_set, highlight_lines.as_mut().unwrap())),
-                        self.theme,
-                        &mut strings,
-                    );
-
-                    let syntax_highlighted_line = line.syntax_highlighted_line.borrow();
-                    let syntax_highlighted_line = syntax_highlighted_line
-                        .as_ref()
-                        .expect("line should have been highlighted by now");
-
-                    if self.section_is_to_be_discarded(id) {
-                        let crossed_out_line = syntax_highlighted_line
-                            .spans
-                            .iter()
-                            .cloned()
-                            .map(|span| span.crossed_out())
-                            .collect::<Line<'_>>()
-                            .style(syntax_highlighted_line.style);
-                        frame.render_widget(crossed_out_line, line_area);
+                    let gutter = if row_index == 0 {
+                        gutter
                     } else {
-                        frame.render_widget(syntax_highlighted_line, line_area);
-                    }
+                        &continuation_gutter
+                    };
+                    let row = gutter
+                        .iter()
+                        .cloned()
+                        .chain(code)
+                        .map(|span| {
+                            if to_be_discarded {
+                                span.crossed_out()
+                            } else {
+                                span
+                            }
+                        })
+                        .collect::<Line<'_>>()
+                        .style(syntax_highlighted_line.style);
+                    frame.render_widget(row, line_area);
 
                     if line
                         .cli_id
@@ -1142,6 +1178,19 @@ impl Details {
     fn clear_pending_first_section_selection(&self) {
         self.pending_section_selection
             .set(PendingSectionSelection::None);
+    }
+
+    /// The row that stays where it is on screen when lines wrap differently: the start of the
+    /// selected section, or the top row if that isn't visible.
+    fn anchor_row(&self, viewport_height: usize, layout_cache: &LayoutCache) -> usize {
+        let top = self.scroll.top();
+        self.selected_section
+            .get()
+            .index()
+            .and_then(|index| self.sections.get(index))
+            .and_then(|section| layout_cache.prefix_sum.get(section.first_line).copied())
+            .filter(|row| (top..top + viewport_height).contains(row))
+            .unwrap_or(top)
     }
 
     fn update_selected_section_for_visible_range(
@@ -1888,16 +1937,20 @@ enum PendingSectionSelection {
 #[derive(Debug, Default)]
 struct LayoutCache {
     width: u16,
+    wrap_code_lines: bool,
     line_count: usize,
     heights: Vec<usize>,
     prefix_sum: Vec<usize>,
 }
 
 impl LayoutCache {
-    fn update(&mut self, width: u16, lines: &[DetailsLine]) {
+    fn update(&mut self, width: u16, wrap_code_lines: bool, lines: &[DetailsLine]) {
         count_allocations("update_cache", || {
-            if self.width != width || self.line_count > lines.len() {
-                self.rebuild(width, lines);
+            if self.width != width
+                || self.wrap_code_lines != wrap_code_lines
+                || self.line_count > lines.len()
+            {
+                self.rebuild(width, wrap_code_lines, lines);
                 return;
             }
 
@@ -1910,7 +1963,7 @@ impl LayoutCache {
             }
 
             for line in &lines[self.line_count..] {
-                let height = display_height(line, width);
+                let height = display_height(line, width, wrap_code_lines);
                 self.heights.push(height);
                 let next = self.prefix_sum.last().copied().unwrap_or_default() + height;
                 self.prefix_sum.push(next);
@@ -1919,12 +1972,13 @@ impl LayoutCache {
         });
     }
 
-    fn rebuild(&mut self, width: u16, lines: &[DetailsLine]) {
+    fn rebuild(&mut self, width: u16, wrap_code_lines: bool, lines: &[DetailsLine]) {
         self.width = width;
+        self.wrap_code_lines = wrap_code_lines;
         self.line_count = 0;
         self.heights.clear();
         self.prefix_sum.clear();
-        self.update(width, lines);
+        self.update(width, wrap_code_lines, lines);
     }
 
     fn total_display_lines(&self) -> usize {
@@ -1993,9 +2047,16 @@ fn section_display_range(section: &Section, layout_cache: &LayoutCache) -> (usiz
     )
 }
 
-fn display_height(line: &DetailsLine, width: u16) -> usize {
+fn display_height(line: &DetailsLine, width: u16, wrap_code_lines: bool) -> usize {
     match line {
-        DetailsLine::Text { .. } | DetailsLine::Code(_) | DetailsLine::SectionSeparator => 1,
+        DetailsLine::Text { .. } | DetailsLine::SectionSeparator => 1,
+        DetailsLine::Code(line) => {
+            if wrap_code_lines {
+                code_line_display_height(line, width)
+            } else {
+                1
+            }
+        }
         DetailsLine::TextToWrap { text, .. } => wrapped_text_lines(text, width).count(),
         DetailsLine::HunkHeader { .. } => {
             // 2 for the top and bottom boxes, 1 for the path itself, and 1 for the bottom padding:
@@ -2017,6 +2078,94 @@ fn wrapped_text_lines(text: &str, width: u16) -> impl Iterator<Item = std::borro
             Position::Last => (!line.is_empty()).then_some(line),
         })
         .map(|line| if line.is_empty() { " ".into() } else { line })
+}
+
+/// Width of the line-number gutter in front of every code line, like `12 ┊ 13 │ +`.
+fn code_gutter_width(line_numbers: CodeLineNumbers) -> usize {
+    // Both numbers, the ` ┊ ` and ` │ ` separators, and the `+`/`-`/` ` marker.
+    (line_numbers.old_width + line_numbers.new_width) as usize + 7
+}
+
+/// How many columns the code of a wrapped code line gets on each row.
+///
+/// The last column is left free because the scrollbar is drawn over it.
+fn code_wrap_width(width: u16, line_numbers: CodeLineNumbers) -> usize {
+    usize::from(width)
+        .saturating_sub(1)
+        .saturating_sub(code_gutter_width(line_numbers))
+        .max(1)
+}
+
+/// Returns the byte indices where each row of wrapped code starts, so that no row is wider than
+/// `available` columns. Rows break after the last whitespace that fits, and only break in the middle
+/// of a word when the word alone is wider than a row.
+///
+/// Both the layout cache and the renderer go through this so that a line takes up exactly as
+/// many rows as it is counted with.
+fn code_row_starts(code: &str, available: usize) -> Vec<usize> {
+    let mut starts = vec![0];
+    let mut row_width = 0;
+    // Where the row would continue if it was broken after the last whitespace in it, and the
+    // width of what comes after that whitespace so far.
+    let mut after_whitespace: Option<(usize, usize)> = None;
+    // Like the terminal, measure whole graphemes: `⚠️` is two chars that are wider together.
+    for (index, grapheme) in code.grapheme_indices(true) {
+        let width = grapheme.width();
+        while row_width > 0 && row_width + width > available {
+            match after_whitespace.take() {
+                Some((start, width_after)) => {
+                    starts.push(start);
+                    row_width = width_after;
+                }
+                None => {
+                    starts.push(index);
+                    row_width = 0;
+                }
+            }
+        }
+        row_width += width;
+        if let Some((_, width_after)) = &mut after_whitespace {
+            *width_after += width;
+        }
+        if grapheme.chars().all(char::is_whitespace) {
+            after_whitespace = Some((index + grapheme.len(), 0));
+        }
+    }
+    starts
+}
+
+fn code_line_display_height(line: &DetailsCodeLine, width: u16) -> usize {
+    let available = code_wrap_width(width, line.line_numbers);
+    line.with_line_from_diff(|code| {
+        let code = expand_tabs_for_display(Span::raw(code), &mut 0);
+        code_row_starts(&code.content, available).len()
+    })
+}
+
+/// Splits the code spans of a highlighted line into rows that fit `available` columns.
+fn wrap_code_spans<'a>(spans: &'a [Span<'_>], available: usize) -> Vec<Vec<Span<'a>>> {
+    let code = spans.iter().map(|span| &*span.content).collect::<String>();
+    let mut next_starts = code_row_starts(&code, available)
+        .into_iter()
+        .skip(1)
+        .peekable();
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut index = 0;
+    for span in spans {
+        let mut content = &*span.content;
+        while let Some(start) = next_starts.next_if(|start| *start < index + content.len()) {
+            let (head, tail) = content.split_at(start - index);
+            row.push(Span::styled(head, span.style));
+            rows.push(std::mem::take(&mut row));
+            content = tail;
+            index = start;
+        }
+        row.push(Span::styled(content, span.style));
+        index += content.len();
+    }
+    rows.push(row);
+    rows
 }
 
 struct RenderedLine {
@@ -2262,5 +2411,36 @@ mod tests {
             matches!(selected.get(), SelectedSection::None),
             "no section is selected when the latest one does not match"
         );
+    }
+
+    mod code_row_starts {
+        use super::super::code_row_starts;
+
+        #[test]
+        fn breaks_after_the_last_whitespace_that_fits() {
+            assert_eq!(
+                code_row_starts("the end of it is cut", 12),
+                [0, 11],
+                "`it` moves to the next row whole instead of being split after `i`",
+            );
+        }
+
+        #[test]
+        fn breaks_inside_a_word_that_is_wider_than_a_row() {
+            assert_eq!(
+                code_row_starts("abcdefghij", 4),
+                [0, 4, 8],
+                "without whitespace there is nowhere else to break",
+            );
+        }
+
+        #[test]
+        fn wide_characters_never_straddle_rows() {
+            assert_eq!(
+                code_row_starts(" ああ⚠️⚠️", 3),
+                [0, 1, 4, 7, 13],
+                "two columns wide, also when it takes two chars to make one that wide",
+            );
+        }
     }
 }

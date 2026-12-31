@@ -111,6 +111,7 @@ minus = { git = "https://github.com/arijit79/minus", rev = "57f1848f831d153a10d6
     "static_output",
     "search",
 ] }
+unicode-segmentation.workspace = true
 unicode-width = "0.2"
 ratatui = { workspace = true, features = [
     "unstable-rendered-line-info",

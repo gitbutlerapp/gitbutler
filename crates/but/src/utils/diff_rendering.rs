@@ -328,7 +328,10 @@ fn syntax_highlight(
     }
 }
 
-fn expand_tabs_for_display(mut span: Span<'static>, visual_column: &mut usize) -> Span<'static> {
+/// Number of spans [`CodeLineNumbers::spans`] puts in front of the code of a line.
+pub const CODE_GUTTER_SPANS: usize = 6;
+
+pub fn expand_tabs_for_display<'a>(mut span: Span<'a>, visual_column: &mut usize) -> Span<'a> {
     const TAB_WIDTH: usize = 4;
 
     if !span.content.contains('\t') {
@@ -419,7 +422,11 @@ impl CodeLineNumbers {
         }
     }
 
-    pub fn spans(self, strings: &mut SharedStrings, theme: &'static Theme) -> [Span<'static>; 6] {
+    pub fn spans(
+        self,
+        strings: &mut SharedStrings,
+        theme: &'static Theme,
+    ) -> [Span<'static>; CODE_GUTTER_SPANS] {
         match self.kind {
             CodeLineKind::Addition { new_line } => [
                 Span::raw(strings.get_spaces(self.old_width as _)),
@@ -446,6 +453,20 @@ impl CodeLineNumbers {
                 Span::styled(" │  ", theme.border),
             ],
         }
+    }
+
+    /// The gutter of the rows that a wrapped line continues on, without the numbers and the marker.
+    pub fn continuation_spans(
+        self,
+        strings: &mut SharedStrings,
+        theme: &'static Theme,
+    ) -> [Span<'static>; 4] {
+        [
+            Span::raw(strings.get_spaces(self.old_width as _)),
+            Span::styled(" ┊ ", theme.border),
+            Span::raw(strings.get_spaces(self.new_width as _)),
+            Span::styled(" │  ", theme.border),
+        ]
     }
 }
 
