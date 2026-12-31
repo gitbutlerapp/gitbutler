@@ -91,6 +91,7 @@ jobs:
               - 'e2e/**'
             # quality.but.dev doesn't build on Windows, so the Windows jobs run for these too.
             gpui:
+              - 'crates/but-filemonitor/**'
               - 'crates/but-gpui/**'
               - 'crates/but-ui-gpui/**'
               - 'crates/but-tty/**'
@@ -411,6 +412,8 @@ jobs:
         uses: $/.github/actions/setup-zig
       - name: "cargo test -p but-gpui -p but-tty"
         run: cargo test -p but-gpui -p but-tty
+      - name: "cargo test -p but-filemonitor --test signals"
+        run: cargo test -p but-filemonitor --test signals
 
   build-tauri-windows:
     needs: changes
