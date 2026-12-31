@@ -5175,6 +5175,26 @@ Hint: run `but help` for all commands
     );
 }
 
+/// A branch in a worktree's lane can't be unstacked, but its commits can.
+#[test]
+fn unstack_a_branch_in_a_worktree_is_refused() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+    env.setup_metadata(&["A", "B"]);
+    env.but("status").assert().success();
+    crate::command::util::add_worktree_with_commit(&env, "wt-inside", "A");
+    env.but("move B --above wt-inside").assert().success();
+
+    env.but("move B --unstack")
+        .assert()
+        .failure()
+        .stdout_eq(snapbox::str![])
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot unstack 'B' because it is in worktree 'wt-inside'. If it has commits, unstack those instead
+
+"#]]);
+    env.but("move lrm --unstack").assert().success();
+}
+
 #[test]
 fn moving_one_of_two_stacks_onto_a_worktrees_branch_checks_out_the_other() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
