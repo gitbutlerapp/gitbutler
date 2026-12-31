@@ -7,7 +7,7 @@ use but_tty::Status;
 use gpui::{Context, Entity};
 
 use super::{Pane, ProjectId, ProjectTab, Selection, Store, StoreEvent};
-use crate::backend::Checkout;
+use crate::backend::{Checkout, FullName};
 use crate::terminal::{Terminal, TerminalId};
 
 /// A navigator row, by what stays the same while agents rewrite it: a commit by its change ID,
@@ -2127,6 +2127,23 @@ impl Store {
         }
         self.tiling_changed(cx);
         cx.notify();
+    }
+
+    /// Have `project`'s branch `from`, and the stack that goes by it, keep their tiles, and the
+    /// tiles showing them, as it's renamed `to`.
+    pub fn retile_branch(
+        &mut self,
+        project: &ProjectId,
+        from: Option<&FullName>,
+        to: &FullName,
+        cx: &mut Context<Self>,
+    ) {
+        for row in [Selection::Branch, Selection::Stack] {
+            let was = RowKey::Row(row(project.clone(), from.cloned()));
+            let now = RowKey::Row(row(project.clone(), Some(to.clone())));
+            self.rekey_row(&was, &now);
+        }
+        self.tiling_changed(cx);
     }
 
     /// Have row `from`'s tiling, its tiles showing it and the keys it had go by `to`.

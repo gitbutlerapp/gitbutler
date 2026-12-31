@@ -1341,16 +1341,21 @@ impl Navigator {
         true
     }
 
-    /// Start cherry-picking the selected commit, with those picked with it, or the commit a
+    /// Start cherry-picking `row`'s commit, with those picked with it, or the commit a
     /// branch's remote has that it lists, as the TUI's p does: the keys step through where
     /// copies of them can go until Return puts them there or Escape lets go. While commits are
     /// being moved or squashed, cherry-pick them instead.
-    pub(crate) fn start_cherry_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn start_cherry_pick(
+        &mut self,
+        row: Option<Selection>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let store = self.store.read(cx);
         if let Some(moving) = store.moving.clone() {
             return self.switch(moving, Op::CherryPick, cx);
         }
-        let (project, what) = match store.selection.clone() {
+        let (project, what) = match row {
             Some(Selection::Commit(project, id)) => {
                 let ids = store.with_picks(&project, id);
                 (project, Moving::Commits(ids))

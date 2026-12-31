@@ -1645,7 +1645,7 @@ impl AppView {
     }
 
     /// Pick a command, as Settings lists them, for a new terminal to run on the checkout the
-    /// selection is in, the main one when it's in none. Last, the way to change them.
+    /// row with the keys is in, the main one when it's in none. Last, the way to change them.
     pub fn new_terminal_with(
         &mut self,
         _: &NewTerminalWith,
@@ -1674,11 +1674,11 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         let store = self.store.read(cx);
-        let Some(selection) = store.selection.as_ref() else {
+        let Some(row) = self.row_with_keys(window, cx) else {
             return;
         };
-        let project = selection.project().clone();
-        let checkout = store.checkout_of(selection).unwrap_or(Checkout::Main);
+        let project = row.project().clone();
+        let checkout = store.checkout_of(&row).unwrap_or(Checkout::Main);
         let commands = store.prefs.terminal_launchers().into_iter().map(|command| {
             let (project, checkout, beside) = (project.clone(), checkout.clone(), beside.clone());
             Choice::new(command.clone(), move |this, _, cx| {

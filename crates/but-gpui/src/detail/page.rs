@@ -749,8 +749,7 @@ impl KeptPages {
         self.pages.insert(key, page);
     }
 
-    /// A branch renamed is the same row: its page and its stack's go on under the new name. A
-    /// tile pinned to it stays under the name its tiling has it by.
+    /// A branch renamed is the same row: its page and its stack's go on under the new name.
     pub(super) fn follow_rename(
         &mut self,
         project: &ProjectId,

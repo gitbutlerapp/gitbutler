@@ -223,8 +223,8 @@ impl Detail {
     }
 
     /// The selected branch and its pull request, while the tab shows it open or a draft: what
-    /// the merge box is for, as the pull request actions are. Not on a pinned page, whose
-    /// pull request isn't the selected one the actions go to.
+    /// the merge box is for, as the pull request actions are. Not on a pinned page, as
+    /// they go to the branch with the keys, which a click on a button leaves where they were.
     fn merge_box_review<'a>(&'a self, cx: &'a App) -> Option<(ProjectId, FullName, &'a Review)> {
         let store = self.store.read(cx);
         let selection = self.selection()?;

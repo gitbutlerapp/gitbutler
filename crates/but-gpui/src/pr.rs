@@ -402,17 +402,23 @@ impl Render for ReviewView {
 }
 
 impl AppView {
-    /// Register the pull request actions on the window where they apply to the selected
-    /// branch, or the selected commit's branch: what the navigator's menu offers for it.
-    pub fn pr_actions(&self, el: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// Register the pull request actions on the window where they apply to the branch with the
+    /// keys, or such a commit's branch: what the navigator's menu offers for it.
+    pub fn pr_actions(
+        &self,
+        el: Stateful<Div>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let store = self.store.read(cx);
-        if let Some(Selection::Stack(project, bottom)) = &store.selection {
+        let row = self.row_with_keys(window, cx);
+        if let Some(Selection::Stack(project, bottom)) = &row {
             return el.when(
                 stack_merge(store, project, bottom.as_ref()).is_some(),
                 |el| el.on_action(cx.listener(Self::merge_stack)),
             );
         }
-        let Some((selection, branch)) = (store.selection.as_ref())
+        let Some((selection, branch)) = (row.as_ref())
             .filter(|s| on_forge(store, s))
             .and_then(|s| Some((s, store.branch_for(s)?)))
             .filter(|(_, b)| b.ref_name.is_some())
@@ -449,11 +455,15 @@ impl AppView {
         }
     }
 
-    /// The selected branch, or the branch of the selected commit, with its pull request if
-    /// it has one.
-    fn review_target(&self, cx: &App) -> Option<(ProjectId, FullName, Option<Review>)> {
+    /// The branch with the keys, or the branch of such a commit, with its pull request if it
+    /// has one.
+    fn review_target(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<(ProjectId, FullName, Option<Review>)> {
         let store = self.store.read(cx);
-        let selection = store.selection.clone()?;
+        let selection = self.row_with_keys(window, cx)?;
         let branch = store.branch_for(&selection)?;
         let review = branch.review.clone().map(|review| Review {
             state: store.review_state(selection.project(), &review),
@@ -472,7 +482,7 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((project, branch, None)) = self.review_target(cx) else {
+        let Some((project, branch, None)) = self.review_target(window, cx) else {
             return;
         };
         // The form closes as it's submitted, so another would open a second pull request.
@@ -494,7 +504,7 @@ impl AppView {
     pub fn merge_pull_request(
         &mut self,
         _: &MergePullRequest,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some((
@@ -505,7 +515,7 @@ impl AppView {
                 state: ReviewState::Open,
                 ..
             }),
-        )) = self.review_target(cx)
+        )) = self.review_target(window, cx)
         else {
             return;
         };
@@ -559,11 +569,11 @@ impl AppView {
         });
     }
 
-    /// Merge every pull request of the selected stack at once, the way its project last picked,
-    /// after asking: it takes several, and can't be undone.
+    /// Merge every pull request of the stack with the keys at once, the way its project last
+    /// picked, after asking: it takes several, and can't be undone.
     fn merge_stack(&mut self, _: &MergeStack, window: &mut Window, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
-        let Some(at @ Selection::Stack(project, bottom)) = &store.selection else {
+        let Some(at @ Selection::Stack(project, bottom)) = &self.row_with_keys(window, cx) else {
             return;
         };
         let (at, project, bottom) = (at.clone(), project.clone(), bottom.clone());
@@ -624,23 +634,23 @@ impl AppView {
     pub fn enable_auto_merge(
         &mut self,
         _: &EnableAutoMerge,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_auto_merge(true, cx);
+        self.set_auto_merge(true, window, cx);
     }
 
     pub fn disable_auto_merge(
         &mut self,
         _: &DisableAutoMerge,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_auto_merge(false, cx);
+        self.set_auto_merge(false, window, cx);
     }
 
     /// Turn the pull request's auto-merge on or off. It's shown at once as it'll be.
-    fn set_auto_merge(&mut self, on: bool, cx: &mut Context<Self>) {
+    fn set_auto_merge(&mut self, on: bool, window: &Window, cx: &mut Context<Self>) {
         let Some((
             project,
             branch,
@@ -649,7 +659,7 @@ impl AppView {
                 state: ReviewState::Open,
                 ..
             }),
-        )) = self.review_target(cx)
+        )) = self.review_target(window, cx)
         else {
             return;
         };
@@ -661,22 +671,28 @@ impl AppView {
         });
     }
 
-    pub fn convert_to_draft(&mut self, _: &ConvertToDraft, _: &mut Window, cx: &mut Context<Self>) {
-        self.set_draft(true, cx);
+    pub fn convert_to_draft(
+        &mut self,
+        _: &ConvertToDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_draft(true, window, cx);
     }
 
     pub fn mark_ready_for_review(
         &mut self,
         _: &MarkReadyForReview,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_draft(false, cx);
+        self.set_draft(false, window, cx);
     }
 
     /// Make the pull request a draft, or ready for review. It's shown at once as it'll be.
-    fn set_draft(&mut self, draft: bool, cx: &mut Context<Self>) {
-        let Some((project, _, Some(Review { number, state, .. }))) = self.review_target(cx) else {
+    fn set_draft(&mut self, draft: bool, window: &Window, cx: &mut Context<Self>) {
+        let Some((project, _, Some(Review { number, state, .. }))) = self.review_target(window, cx)
+        else {
             return;
         };
         let (from, label, done) = match draft {

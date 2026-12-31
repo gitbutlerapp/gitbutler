@@ -1354,6 +1354,7 @@ impl Store {
             self.select(Some(Selection::Stack(id.clone(), Some(to.clone()))), cx);
         }
         for (from, to) in renamed {
+            self.retile_branch(id, from.as_ref(), &to, cx);
             cx.emit(StoreEvent::Renamed(id.clone(), from, to));
         }
         // Not on every load, as an agent writing reloads often, and quitting saves anyway.

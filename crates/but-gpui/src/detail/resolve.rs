@@ -27,7 +27,7 @@ use crate::ui::{ButtonStyle, Icon, Tooltip, button, commit_title, dp, h_flex, ic
 actions!(
     conflict,
     [
-        /// Go to the oldest conflicted commit of the selected branch or commit's stack.
+        /// Go to the oldest conflicted commit of the stack of the branch or commit with the keys.
         ResolveConflicts,
         KeepNewBase,
         KeepCommit,
@@ -989,28 +989,29 @@ pub(super) fn banner_action(id: &'static str, label: &'static str) -> crate::ui:
 }
 
 impl AppView {
-    /// Register [`ResolveConflicts`] while the selected branch or commit's stack has a
-    /// conflicted commit.
+    /// Register [`ResolveConflicts`] while the stack of the branch or commit with the keys has
+    /// a conflicted commit.
     pub fn resolve_actions(
         &self,
         el: gpui::Stateful<gpui::Div>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let conflicted = self.conflict_to_resolve(cx).is_some();
+        let conflicted = self.conflict_to_resolve(window, cx).is_some();
         el.when(conflicted, |el| {
             el.on_action(cx.listener(|this, _: &ResolveConflicts, window, cx| {
-                if let Some((project, id)) = this.conflict_to_resolve(cx) {
+                if let Some((project, id)) = this.conflict_to_resolve(window, cx) {
                     this.resolve_commit(project, id, window, cx);
                 }
             }))
         })
     }
 
-    /// The selected commit when it's conflicted, else the oldest conflicted commit of the
-    /// selected branch or commit's stack.
-    fn conflict_to_resolve(&self, cx: &App) -> Option<(ProjectId, CommitId)> {
+    /// The commit with the keys when it's conflicted, else the oldest conflicted commit of the
+    /// stack of the branch or commit with them.
+    fn conflict_to_resolve(&self, window: &Window, cx: &App) -> Option<(ProjectId, CommitId)> {
         let store = self.store.read(cx);
-        let selection = self.selection(cx).filter(|s| !store.in_linked(s))?;
+        let selection = (self.row_with_keys(window, cx)).filter(|s| !store.in_linked(s))?;
         let selection = &selection;
         let workspace = store.workspace(selection.project())?;
         let conflicted =

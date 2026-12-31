@@ -1256,8 +1256,8 @@ impl Detail {
                 let (target, at) = (target.clone(), event.position());
                 let (page, focus) = (page.clone(), focus.clone());
                 app.update_later(window, cx, move |app, window, cx| {
-                    // What opens and copies acts on the row with the keys, so they come here
-                    // from another row's.
+                    // Its commands act on the row with the keys, so they come here from another
+                    // row's.
                     if app.row_with_keys(window, cx) != page {
                         window.focus(&focus, cx);
                     }
@@ -1381,7 +1381,8 @@ impl Detail {
         };
         let name = store.name_of(project, branch);
         let meta = branch_meta(ws, branch, theme);
-        // Not on a pinned page, as creating one goes to the selected branch.
+        // Not on a pinned page, as creating one goes to the branch with the keys, which a click
+        // on a button leaves where they were.
         let offer = crate::pr::create_offer(store, &target).filter(|_| self.pinned.is_none());
         // In the corner beside the ⋯, the same size, as every button a header has.
         let create = offer.map(|offer| {
@@ -1422,9 +1423,9 @@ impl Detail {
         let (project, ref_name) = (project.clone(), ref_name.cloned());
         editable_title("branch-title", name.to_owned(), tip, key, theme)
             .on_click(cx.listener(move |this, _, window, cx| {
-                let (project, ref_name) = (project.clone(), ref_name.clone());
+                let (page, project, ref_name) = (cx.entity(), project.clone(), ref_name.clone());
                 (this.app).update_later(window, cx, move |app, window, cx| {
-                    app.rename_branch_in_header(project, ref_name, window, cx)
+                    app.rename_branch_in_header(page, project, ref_name, window, cx)
                 });
             }))
             .into_any_element()
