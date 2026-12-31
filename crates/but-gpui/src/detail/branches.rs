@@ -2184,7 +2184,7 @@ impl Detail {
 fn branch_commit_items(cx: &App) -> Vec<MenuItem> {
     vec![
         MenuItem::command(&CherryPick, cx),
-        MenuItem::command(&CopyCommitId, cx),
+        MenuItem::command(&CopyCommitId, cx).separated(),
     ]
 }
 

@@ -373,7 +373,7 @@ impl Navigator {
                 let marks = read_marks(store, project, commit, cx);
                 let mut items = vec![
                     command(&CherryPick),
-                    command(&CopyCommitId).keys(&CopySelection, cx),
+                    command(&CopyCommitId).keys(&CopySelection, cx).separated(),
                 ];
                 items.extend(marks);
                 items
