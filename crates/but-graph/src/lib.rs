@@ -254,8 +254,9 @@ pub struct Graph {
     /// The linked-worktree `HEAD`s discovered when this graph was built, each walked as an extra
     /// head and projected as a lane of its own.
     ///
-    /// They're in the order they were discovered, but for a worktree stacked on the branch another
-    /// has checked out, which comes after that one so the branch keeps its commits.
+    /// They're in the order they were discovered, but a worktree stacked on the branch another has
+    /// checked out, or started on it and still on the same commit, comes after that one, so the branch
+    /// keeps its commits.
     ///
     /// This is a snapshot: callers previewing worktree changes may replace it before building the
     /// graph again. The branch each one has checked out forks off onto its commit instead of naming

@@ -48,7 +48,10 @@ const UNKNOWN_PARENT_NODE_INDEX: NodeIndex = usize::MAX;
 
 /// Order `tips` so that a worktree comes after the one whose checked-out branch it's stacked on along
 /// the first parent, and as they were otherwise. The first lane to reach a commit owns it, so
-/// each branch then has its own commits, whatever the names of the worktrees.
+/// each branch then has its own commits, whatever the names of the worktrees. Of the branches on the
+/// same commit, the first keeps it, unless it was [started on](was_started_on) another. The
+/// `target_ref` never takes a commit this way, as pushing the branch started on it would then push the
+/// target too.
 ///
 /// A detached `HEAD` isn't moved ahead of the worktrees on top of it, as it would take commits
 /// from their branches.
@@ -56,15 +59,24 @@ fn order_stacked_worktrees(
     repo: &gix::Repository,
     tips: &mut Vec<crate::init::WorktreeTip>,
     walked: &HashMap<gix::ObjectId, Flags>,
+    target_ref: &FullNameRef,
     target_commit_id: Option<gix::ObjectId>,
 ) -> Result<()> {
     if tips.len() < 2 {
         return Ok(());
     }
+    let is_in_range = |id: &gix::ObjectId| walked.contains_key(id) && Some(*id) != target_commit_id;
     let mut branch_tips = HashMap::<gix::ObjectId, usize>::new();
     for (position, tip) in tips.iter().enumerate() {
-        if tip.ref_name.is_some() {
-            branch_tips.entry(tip.id).or_insert(position);
+        let Some(name) = tip.ref_name.as_ref().filter(|_| is_in_range(&tip.id)) else {
+            continue;
+        };
+        let first = branch_tips.entry(tip.id).or_insert(position);
+        if *first != position
+            && name.as_ref() != target_ref
+            && was_started_on(repo, &tips[*first], tip)
+        {
+            *first = position;
         }
     }
 
@@ -79,8 +91,6 @@ fn order_stacked_worktrees(
     let mut nearest_by_commit = HashMap::<gix::ObjectId, Option<usize>>::new();
     let mut below = Vec::with_capacity(tips.len());
     for (position, tip) in tips.iter().enumerate() {
-        let is_in_range =
-            |id: &gix::ObjectId| walked.contains_key(id) && Some(*id) != target_commit_id;
         if !is_in_range(&tip.id) {
             below.push(None);
             continue;
@@ -115,6 +125,37 @@ fn order_stacked_worktrees(
         tips.extend(stacked.into_iter().rev());
     }
     Ok(())
+}
+
+/// Whether `but worktree new` created the branch of `tip` and each commit it was ever on was made on
+/// the one of `other` first, going by their reflogs. None of the commits are its own then.
+fn was_started_on(
+    repo: &gix::Repository,
+    tip: &crate::init::WorktreeTip,
+    other: &crate::init::WorktreeTip,
+) -> bool {
+    let log = |tip: &crate::init::WorktreeTip| -> Option<Vec<gix::refs::log::Line>> {
+        let branch = repo.try_find_reference(tip.ref_name.as_ref()?).ok()??;
+        let mut log = branch.log_iter();
+        let lines = log.all().ok()??;
+        lines.map(|line| Some(line.ok()?.to_owned())).collect()
+    };
+    let (Some(log), Some(other)) = (log(tip), log(other)) else {
+        return false;
+    };
+    // Creating a branch has no previous commit, nor does renaming it with `but`. Git says how else a
+    // branch got to a commit, like by a reset, and `but` leaves the message empty.
+    let made_on_other = |line: &gix::refs::log::Line| {
+        let made = other.iter().find(|other| other.new_oid == line.new_oid);
+        made.is_some_and(|made| {
+            !made.previous_oid.is_null()
+                && (made.message.is_empty() || made.message.starts_with(b"commit"))
+                && made.signature.time.seconds <= line.signature.time.seconds
+        })
+    };
+    log.first()
+        .is_some_and(|line| line.message == "branch: Created for linked worktree")
+        && log.iter().all(made_on_other)
 }
 
 #[expect(clippy::too_many_arguments)]
@@ -353,7 +394,13 @@ pub(crate) fn graph(
     )?;
     let flags_by_commit: HashMap<gix::ObjectId, Flags> = commits.iter().copied().collect();
     let flags_of = |id| flags_by_commit.get(&id).copied().unwrap_or_default();
-    order_stacked_worktrees(repo, worktree_tips, &flags_by_commit, target_commit_id)?;
+    order_stacked_worktrees(
+        repo,
+        worktree_tips,
+        &flags_by_commit,
+        target_ref,
+        target_commit_id,
+    )?;
 
     if let Some(workspace_ref_target_oid) = ref_to_oid.get(workspace_ref_name) {
         let effective_workspace_parent_ids = match workspace_commit.as_ref() {
