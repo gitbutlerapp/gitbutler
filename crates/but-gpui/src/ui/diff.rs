@@ -1019,7 +1019,14 @@ pub(super) fn line_text(
         );
     }
     if let Some(range) = &selected {
-        paint(range, theme.highlight(Highlight::Words));
+        // The words changed on a conflict's incoming side are that blue already.
+        let incoming = theme.highlight(Highlight::Incoming);
+        for at in grounds.iter_mut().take(range.end).skip(range.start) {
+            *at = Some(theme.highlight(match *at == Some(incoming) {
+                true => Highlight::WordsIncoming,
+                false => Highlight::Words,
+            }));
+        }
     }
     let mut runs = Vec::new();
     let mut start = 0;
