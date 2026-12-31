@@ -459,6 +459,7 @@ pub struct Sideways {
 
 /// What the pointer does to a line's text, given the byte offset in the line it's at:
 /// pressing starts a selection there, dragging across extends it.
+#[derive(Clone)]
 pub struct LineSelect {
     pub down: OnLineDown,
     pub drag: OnLineDrag,
@@ -1018,7 +1019,14 @@ pub(super) fn line_text(
         );
     }
     if let Some(range) = &selected {
-        paint(range, theme.highlight(Highlight::Words));
+        // The words changed on a conflict's incoming side are that blue already.
+        let incoming = theme.highlight(Highlight::Incoming);
+        for at in grounds.iter_mut().take(range.end).skip(range.start) {
+            *at = Some(theme.highlight(match *at == Some(incoming) {
+                true => Highlight::WordsIncoming,
+                false => Highlight::Words,
+            }));
+        }
     }
     let mut runs = Vec::new();
     let mut start = 0;
@@ -1241,13 +1249,16 @@ pub fn excerpt_as(lines: &[DiffLine], wrap: bool, split: bool, theme: &Theme) ->
 }
 
 /// Where in `text`, `line`'s, the pointer is, once the text has been laid out.
-fn pointed_at(text: &StyledText, line: &DiffLine) -> impl Fn(Point<Pixels>) -> usize + use<> {
+pub(super) fn pointed_at(
+    text: &StyledText,
+    line: &DiffLine,
+) -> impl Fn(Point<Pixels>) -> usize + use<> {
     let (layout, chars) = (text.layout().clone(), line.text.clone());
     move |position| text_index(&layout, &chars, position)
 }
 
 /// `el`, a line or its side, with the pointer selecting its text, where `at` says it is in it.
-fn selectable<E: InteractiveElement + ParentElement>(
+pub(super) fn selectable<E: InteractiveElement + ParentElement>(
     el: E,
     LineSelect { down, drag, follow }: LineSelect,
     at: impl Fn(Point<Pixels>) -> usize + 'static,

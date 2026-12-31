@@ -269,6 +269,8 @@ pub enum Highlight {
     Picked,
     /// The words that changed on a commit's side of a conflict.
     Incoming,
+    /// [`Self::Words`] among [`Self::Incoming`] ones, which are the same blue.
+    WordsIncoming,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1071,6 +1073,11 @@ impl Theme {
             Highlight::SelectedUnfocused | Highlight::Picked => self.primary_wash,
             Highlight::Words | Highlight::SayingDraft | Highlight::Incoming => {
                 self.info_wash_strong
+            }
+            // Two layers of it.
+            Highlight::WordsIncoming => {
+                let one = self.info_wash_strong;
+                one.alpha(one.a * (2. - one.a))
             }
             Highlight::Draft => self.info_wash,
             Highlight::Found | Highlight::Saying => self.warning_wash_strong,

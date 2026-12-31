@@ -19,7 +19,7 @@ use crate::state::{Overlay, ProjectId, Rereads, Selection, snack};
 use crate::theme::{Hue, Theme};
 use crate::transfer::{Move, Op};
 use crate::ui::Text;
-use crate::ui::conflict::{self, Actions, Kept, Name, Part, Pick};
+use crate::ui::conflict::{self, Actions, Kept, Name, Part, Pick, Selecting};
 use crate::ui::diff::{DiffRow, Layout, OnToggle};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{ButtonStyle, Icon, Tooltip, button, commit_title, dp, h_flex, icon_at, plural};
@@ -319,6 +319,8 @@ impl Detail {
         self.resolving
             .keeping
             .insert(id.clone(), Keeping::Pick(pick));
+        // What was kept before was drawn in the same row, so a selection in it would stay.
+        self.text_selection = None;
         self.rebuild_rows(cx);
         let next = self.next_undecided(Some(&id)).or(Some(id));
         self.focus_conflict(next, cx);
@@ -378,6 +380,7 @@ impl Detail {
         self.resolving.suggesting.remove(&id);
         self.resolving.current = Some(id.clone());
         self.resolving.editing = Some((id, input, listen));
+        self.text_selection = None;
         self.rebuild_rows(cx);
     }
 
@@ -496,6 +499,7 @@ impl Detail {
         self.resolving
             .suggesting
             .insert(id, (String::new(), writing));
+        self.text_selection = None;
         self.rebuild_rows(cx);
     }
 
@@ -666,26 +670,11 @@ impl Detail {
         true
     }
 
-    /// One of the rows of `found`, a conflict of the file at `path`, acting on it through
-    /// `entity`.
-    #[expect(clippy::too_many_arguments)]
-    pub(super) fn conflict_row(
-        &self,
-        path: &str,
-        found: &Conflict,
-        part: Part,
-        layout: &Layout,
-        last: bool,
-        entity: WeakEntity<Detail>,
-        window: &Window,
-        cx: &App,
-    ) -> AnyElement {
-        let theme = Theme::get(cx);
+    /// What's kept of `found`, a conflict of the file at `path`, or being written to keep.
+    pub(super) fn kept(&self, path: &str, found: &Conflict) -> Option<Kept<'_>> {
         let r = &self.resolving;
         let id = key(path, found);
-        let number = (self.conflicts().position(|(_, p, c)| is(&id, p, c))).map_or(1, |at| at + 1);
-        let total = self.conflicts().count();
-        let kept = match (
+        match (
             r.editing.as_ref(),
             r.suggesting.get(&id),
             r.keeping.get(&id),
@@ -703,7 +692,30 @@ impl Detail {
                 writing: false,
             }),
             _ => None,
-        };
+        }
+    }
+
+    /// One of the rows of `found`, a conflict of the file at `path`, acting on it through
+    /// `entity`.
+    #[expect(clippy::too_many_arguments)]
+    pub(super) fn conflict_row(
+        &self,
+        path: &str,
+        found: &Conflict,
+        part: Part,
+        layout: &Layout,
+        last: bool,
+        selecting: Selecting,
+        entity: WeakEntity<Detail>,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let theme = Theme::get(cx);
+        let r = &self.resolving;
+        let id = key(path, found);
+        let number = (self.conflicts().position(|(_, p, c)| is(&id, p, c))).map_or(1, |at| at + 1);
+        let total = self.conflicts().count();
+        let kept = self.kept(path, found);
         let names = self.side_names(found, cx);
         let act = |f: fn(&mut Detail, Key, &mut Window, &mut Context<Detail>)| -> OnToggle {
             let (entity, id) = (entity.clone(), id.clone());
@@ -742,6 +754,7 @@ impl Detail {
             ancestor: r.ancestors.contains(&id),
             last,
             layout,
+            selecting,
             actions: Actions {
                 pick,
                 edit: act(|this, id, window, cx| this.edit(id, window, cx)),
