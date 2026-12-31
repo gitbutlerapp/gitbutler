@@ -1447,6 +1447,58 @@ Hint: to apply these changes, stack the branches they depend on, with C on top, 
 }
 
 #[test]
+fn commit_building_on_its_own_branch_and_another_suggests_stacking_on_the_other() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    let edit = |line: &str| {
+        let file = std::fs::read_to_string(env.projects_root().join("file")).unwrap();
+        env.file("file", file.replace(line, &format!("changed {line}")));
+    };
+    env.but("branch new above-a --above A").assert().success();
+    edit("54\n");
+    env.but("commit -b B -m 'Change 54'").assert().success();
+    edit("56\n");
+    env.but("commit -b above-a -m 'Change 56'")
+        .assert()
+        .success();
+
+    // One hunk, with a line that B changed and one next to the line above-a changed.
+    edit("54\n");
+    edit("55\n");
+    env.but("commit -b above-a -m change")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    lines 15–16 depends on B (nvm)
+    lines 15–16 depends on above-a (zzy)
+
+Hint: to apply these changes, stack above-a on top of B and try again with its full name — commits already on the branch move with it:
+  but move above-a --above B
+
+"#]]);
+
+    env.but("amend file -t above-a")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot amend: 1 change could not be applied:
+  file
+    lines 15–16 depends on B (nvm)
+    lines 15–16 depends on above-a (zzy)
+
+Hint: to apply these changes, stack above-a on top of B and try again with zzy — commits already on the branch move with it:
+  but move above-a --above B
+
+"#]]);
+
+    env.but("move above-a --above B").assert().success();
+    env.but("commit -b above-a -m change").assert().success();
+    snapbox::assert_data_eq!(env.invoke_git("status --porcelain"), snapbox::str![]);
+}
+
+#[test]
 fn commit_building_on_several_stacks_suggests_moves_out_of_the_way_of_a_worktree() {
     let env = change_building_on_two_stacks();
     env.but("worktree new lane --above A").assert().success();

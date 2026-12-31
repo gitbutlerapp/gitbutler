@@ -168,7 +168,7 @@ pub fn explain_after_rollback(
             Target::NewBranch { .. } => None,
         };
 
-        let changes = explain_rejections(
+        let mut changes = explain_rejections(
             &repo,
             &ws,
             &rejected.0,
@@ -176,6 +176,15 @@ pub fn explain_after_rollback(
         );
         // Writing to a String cannot fail.
         let _ = write_changes(&mut message, &repo, &changes);
+        // Stacking doesn't move the target branch's own commits, so the hint only has to cover the
+        // other branches.
+        for dependency in changes
+            .iter_mut()
+            .filter(|_| target_branch.is_some())
+            .flat_map(|change| &mut change.dependencies)
+        {
+            (dependency.commits).retain(|commit| commit.branch != target_branch);
+        }
         match dependency_branch(&ws, &changes) {
             Some(dependency) => Vec::from_iter(stack_on_hint(&target, target_branch, dependency)),
             // Dependencies are read from the main checkout, too rough for this in a linked one.
