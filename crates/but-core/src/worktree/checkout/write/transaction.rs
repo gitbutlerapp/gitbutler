@@ -156,21 +156,22 @@ fn converted_by_drivers(
 }
 
 /// Move the `clearances` aside, copy the staged files into place and write the plain files in
-/// place, last, so that the directories symlinks lead to exist when gix creates them. On failure,
-/// undo every step and return the error, leaving the worktree as it was, except for what changed
-/// meanwhile.
-pub(super) fn commit(
+/// place, last, so that the directories symlinks lead to exist when gix creates them. Then `record`
+/// them. If any of it fails, undo every step and return the error, leaving the worktree as it was,
+/// except for what changed meanwhile.
+pub(super) fn commit<T>(
     repo: &gix::Repository,
     staged: Staged,
     clearances: &[Clearance],
-) -> anyhow::Result<Placed> {
+    record: impl FnOnce(Placed) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
     let workdir = repo.workdir().expect("checked by the caller");
     protect::still_as_checked(workdir, clearances)?;
     let mut journal = Journal::new(workdir);
-    match apply(&mut journal, repo, workdir, &staged, clearances) {
-        Ok(placed) => {
+    match apply(&mut journal, repo, workdir, &staged, clearances).and_then(record) {
+        Ok(recorded) => {
             journal.complete(staged);
-            Ok(placed)
+            Ok(recorded)
         }
         Err(err) => Err(journal.undo(staged, err)),
     }
@@ -1055,6 +1056,7 @@ mod tests {
             &repo,
             staged,
             &[super::Clearance::unobserved("p/e", super::Reason::Deleted)],
+            Ok,
         );
         std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o755))?;
 
@@ -1076,6 +1078,7 @@ mod tests {
             &repo,
             staged,
             &[super::Clearance::unobserved("e", super::Reason::Deleted)],
+            Ok,
         )?;
 
         assert_eq!(
@@ -1124,7 +1127,7 @@ mod tests {
         std::fs::write(staged.new_files().join("assets/data.bin"), "data\n")?;
         staged.files.push("assets/data.bin".into());
 
-        super::commit(&repo, staged, &[])?;
+        super::commit(&repo, staged, &[], Ok)?;
 
         assert!(
             std::fs::metadata(tmp.path().join("link"))?.is_dir(),
@@ -1137,7 +1140,7 @@ mod tests {
     fn writing_in_place_records_what_the_index_may_trust() -> anyhow::Result<()> {
         let (tmp, repo, staged) = plain_writes(&[("d/a", "new\n")])?;
 
-        let placed = super::commit(&repo, staged, &[])?;
+        let placed = super::commit(&repo, staged, &[], Ok)?;
 
         assert_eq!(std::fs::read_to_string(tmp.path().join("d/a"))?, "new\n");
         assert!(matches!(placed.stat("d/a".into()), Stat::Known(_)));
@@ -1149,7 +1152,8 @@ mod tests {
         let (tmp, repo, staged) = plain_writes(&[("a", "new\n")])?;
         std::fs::write(tmp.path().join("a"), "mine\n")?;
 
-        let err = super::commit(&repo, staged, &[]).expect_err("something appeared where `a` goes");
+        let err =
+            super::commit(&repo, staged, &[], Ok).expect_err("something appeared where `a` goes");
 
         assert!(
             err.to_string()
@@ -1167,7 +1171,7 @@ mod tests {
         let outside = tempfile::tempdir()?;
         std::os::unix::fs::symlink(outside.path(), tmp.path().join("d"))?;
 
-        super::commit(&repo, staged, &[]).expect_err("`d` appeared as a symlink");
+        super::commit(&repo, staged, &[], Ok).expect_err("`d` appeared as a symlink");
 
         assert!(
             !outside.path().join("a").exists(),
@@ -1181,7 +1185,7 @@ mod tests {
         let (tmp, repo, staged) = plain_writes(&[("b", "new\n"), ("d/e/a", "new\n")])?;
         std::fs::write(tmp.path().join("b"), "mine\n")?;
 
-        super::commit(&repo, staged, &[]).expect_err("something appeared where `b` goes");
+        super::commit(&repo, staged, &[], Ok).expect_err("something appeared where `b` goes");
 
         assert!(
             !tmp.path().join("d").exists(),
