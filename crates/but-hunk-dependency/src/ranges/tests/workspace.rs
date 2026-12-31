@@ -95,6 +95,81 @@ fn workspace_simple() -> anyhow::Result<()> {
 }
 
 #[test]
+fn stacks_are_combined_in_the_order_of_the_workspace_lines() -> anyhow::Result<()> {
+    let path = BString::from("file.txt");
+    let stack = |commit_id, hunks: &[&str]| -> anyhow::Result<InputStack> {
+        Ok(InputStack {
+            target: HunkLockTarget::Stack(StackId::generate()),
+            commits_from_base_to_tip: vec![InputCommit {
+                commit_id: id_from_hex_char(commit_id),
+                files: vec![InputFile {
+                    path: path.clone(),
+                    change_type: TreeStatusKind::Modification,
+                    hunks: hunks
+                        .iter()
+                        .map(|hunk| input_hunk_from_unified_diff(hunk))
+                        .collect::<anyhow::Result<_>>()?,
+                }],
+            }],
+        })
+    };
+    // Alone, the first stack's change of line 3 is at line 8, and the second stack's insertion at
+    // line 6. Together, the change comes first.
+    let ranges = WorkspaceRanges::try_from_stacks(vec![
+        stack(
+            'a',
+            &[
+                "@@ -1,0 +1,5 @@\n+1\n+2\n+3\n+4\n+5\n",
+                "@@ -3,1 +8,1 @@\n-3\n+c\n",
+            ],
+        )?,
+        stack('b', &["@@ -6,0 +6,3 @@\n+1\n+2\n+3\n"])?,
+    ])?;
+
+    let commits_at = |line| -> Vec<gix::ObjectId> {
+        (ranges.intersection(&path, line, 1).into_iter().flatten())
+            .map(|range| range.commit_id)
+            .collect()
+    };
+    assert_eq!(commits_at(8), [id_from_hex_char('a')]);
+    assert_eq!(commits_at(12), [id_from_hex_char('b')]);
+    Ok(())
+}
+
+#[test]
+fn lines_added_above_a_line_that_another_stack_changed_come_first() -> anyhow::Result<()> {
+    let path = BString::from("file.txt");
+    let stack = |commit_id, hunk: InputDiffHunk| InputStack {
+        target: HunkLockTarget::Stack(StackId::generate()),
+        commits_from_base_to_tip: vec![InputCommit {
+            commit_id: id_from_hex_char(commit_id),
+            files: vec![InputFile {
+                path: path.clone(),
+                change_type: TreeStatusKind::Modification,
+                hunks: vec![hunk],
+            }],
+        }],
+    };
+    let hunk = |old_lines, new_lines| InputDiffHunk {
+        old_start: 4,
+        old_lines,
+        new_start: 4,
+        new_lines,
+    };
+    let ranges =
+        WorkspaceRanges::try_from_stacks(vec![stack('a', hunk(2, 1)), stack('b', hunk(0, 3))])?;
+
+    let ranges = (ranges.ranges_by_path_map()[&path].iter())
+        .map(|range| (range.commit_id, range.start, range.lines))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ranges,
+        [(id_from_hex_char('b'), 4, 3), (id_from_hex_char('a'), 7, 1)]
+    );
+    Ok(())
+}
+
+#[test]
 fn overlapping_commits_in_a_stack() -> anyhow::Result<()> {
     let path = BString::from("/test.txt");
 

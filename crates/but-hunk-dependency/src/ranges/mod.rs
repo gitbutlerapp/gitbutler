@@ -170,48 +170,32 @@ fn combine_path_ranges(path: &BString, stacks: &[StackRanges]) -> Vec<HunkRange>
     // Next hunk to consider for each branch containing path.
     let mut hunk_indexes: Vec<usize> = vec![0; filtered_paths.len()];
 
-    loop {
-        let start_lines = filtered_paths
-            .iter()
-            .enumerate()
-            .map(|(i, path_dep)| path_dep.hunk_ranges.get(hunk_indexes[i]))
-            .map(|hunk| hunk.map(|hunk_dep| hunk_dep.start))
-            .collect_vec();
-
-        // Find the index of the dependency path with the lowest start line.
-        let next_index = start_lines
-            .iter()
-            .enumerate() // We want to filter out None values, but keep their index.
-            .filter(|(_, start_line)| start_line.is_some())
-            .min_by_key(|&(index, &start_line)| {
-                start_line.unwrap() + start_lines[index].unwrap_or(0)
-            })
-            .map(|(index, _)| index);
-
-        if next_index.is_none() {
-            break; // No more items to process.
-        }
-
-        let next_index = next_index.unwrap();
-        let hunk_index = hunk_indexes[next_index];
-
-        let path_dep = &filtered_paths[next_index];
-        let hunk_dep = &path_dep.hunk_ranges[hunk_index];
-
-        result.push(HunkRange {
-            start: hunk_dep
-                .start
-                .saturating_add_signed(line_shifts[next_index]),
-            ..*hunk_dep
-        });
-
+    // Hunks are positioned as if only their own stack was applied, so compare where they end up
+    // with the lines that the other stacks added or removed above them.
+    while let Some((next_index, hunk)) = filtered_paths
+        .iter()
+        .enumerate()
+        .filter_map(|(i, path_dep)| {
+            let hunk = path_dep.hunk_ranges.get(hunk_indexes[i])?;
+            let start = hunk.start.saturating_add_signed(line_shifts[i]);
+            Some((i, HunkRange { start, ..*hunk }))
+        })
+        // Lines added above a line come before what another stack makes of that line.
+        .min_by_key(|(_, hunk)| {
+            (
+                hunk.start,
+                i64::from(hunk.lines) - i64::from(hunk.line_shift),
+            )
+        })
+    {
         hunk_indexes[next_index] += 1;
 
         for (i, shift) in line_shifts.iter_mut().enumerate() {
             if i != next_index {
-                *shift += hunk_dep.line_shift;
+                *shift += hunk.line_shift;
             }
         }
+        result.push(hunk);
     }
     result
 }
