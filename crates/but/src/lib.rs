@@ -1076,6 +1076,8 @@ async fn dispatch_subcommand(
     // If `Some`, and if result is `Ok`, this is passed to
     // `run_status_after_if_requested()`.
     let mut status_after_data: Option<bool> = None;
+    // If `Some`, the command was refused, which is returned once the status is out.
+    let mut rejection = None;
     let mut command_outcome = None;
     let ws: Option<WorkspaceState> = match cmd {
         Subcommands::Init(..) | Subcommands::Clone(..) => unreachable!("handled above"),
@@ -1633,7 +1635,8 @@ async fn dispatch_subcommand(
                 allow_merged,
                 &InvokedFrom::discover(&args.current_dir)?,
             )?;
-            out.print_cli_output(outcome)?;
+            // Unlike other refused commands, it can have absorbed the rest, so the status follows.
+            rejection = out.print_cli_output(outcome).err();
             None
         }
         Subcommands::Discard(discard_args) => {
@@ -1971,6 +1974,9 @@ async fn dispatch_subcommand(
             out,
             &args.current_dir,
         );
+    }
+    if let Some(err) = rejection {
+        return Err(err);
     }
 
     if let Some(outcome) = command_outcome {
