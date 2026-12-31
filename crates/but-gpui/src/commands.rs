@@ -59,7 +59,7 @@ pub(crate) trait Command: Action {
 
     /// Whether ⌘K and the menus offer it where its handler is registered: not where it could
     /// only say why it can't run, as Push with nothing to push, whose key still says so.
-    fn listed(&self, _app: &AppView, _cx: &App) -> bool {
+    fn listed(&self, _app: &AppView, _window: &Window, _cx: &App) -> bool {
         true
     }
 
@@ -71,10 +71,9 @@ pub(crate) trait Command: Action {
 }
 
 /// Gives each action its title, `risky` after the ones that throw work away, and between braces
-/// the functions of the app that word it for a menu (`phrase`, or `phrase_at` where that
-/// depends on what has the keys) and say whether it's offered
-/// (`listed`), and the other names it's found by (`aliases`), and lists them as [`COMMANDS`], in
-/// that order.
+/// the functions of the app that word it for a menu (`phrase`) and say whether it's offered
+/// (`listed`), or `phrase_at` and `listed_at` where that depends on what has the keys, and the
+/// other names it's found by (`aliases`), and lists them as [`COMMANDS`], in that order.
 macro_rules! commands {
     ($(
         $action:path => $title:tt $($risky:ident)? $({ $($option:ident: $method:expr),* $(,)? })?
@@ -113,9 +112,15 @@ macro_rules! commands {
         }
     };
     (@option listed $method:expr) => {
-        fn listed(&self, app: &AppView, cx: &App) -> bool {
+        fn listed(&self, app: &AppView, _window: &Window, cx: &App) -> bool {
             let listed: fn(&AppView, &App) -> bool = $method;
             listed(app, cx)
+        }
+    };
+    (@option listed_at $method:expr) => {
+        fn listed(&self, app: &AppView, window: &Window, cx: &App) -> bool {
+            let listed: fn(&AppView, &Window, &App) -> bool = $method;
+            listed(app, window, cx)
         }
     };
     (@option aliases $aliases:expr) => {
@@ -169,8 +174,10 @@ commands! {
     Push => "Push" risky { phrase: push_phrase, listed: pushable },
     OpenPullRequest => "Open pull request" {
         aliases: &["Open top pull request"],
-        listed: has_pull_request,
-        phrase: |app, cx| on_stack(app, cx).then(|| "Open top pull request".to_owned()),
+        listed_at: has_pull_request,
+        phrase_at: |app, window, cx| {
+            on_stack(app, window, cx).then(|| "Open top pull request".to_owned())
+        },
     },
     Fetch => "Fetch",
     Pull => "Pull",
@@ -531,12 +538,12 @@ fn briefs_off(app: &AppView, cx: &App) -> bool {
 }
 
 /// A stack's pull request is its top branch's, which a menu says.
-fn on_stack(app: &AppView, cx: &App) -> bool {
-    matches!(app.store.read(cx).selection, Some(Selection::Stack(..)))
+fn on_stack(app: &AppView, window: &Window, cx: &App) -> bool {
+    matches!(app.row_with_keys(window, cx), Some(Selection::Stack(..)))
 }
 
-fn has_pull_request(app: &AppView, cx: &App) -> bool {
-    app.pull_request_url(cx).is_some()
+fn has_pull_request(app: &AppView, window: &Window, cx: &App) -> bool {
+    app.pull_request_url(window, cx).is_some()
 }
 
 /// Not where it would only say why not, as with nothing committed yet.

@@ -1381,7 +1381,7 @@ impl AppView {
                 ty != type_of(&Discard)
                     && available.contains(&ty)
                     && !in_menu.contains(&ty)
-                    && command.listed(self, cx)
+                    && command.listed(self, window, cx)
             })
             .collect();
         // Recently run commands first, as in Zed.
@@ -1520,9 +1520,8 @@ impl AppView {
     /// What the commands of [`Self::selection_menu`] act on, and where.
     fn selected_heading(&self, window: &Window, cx: &gpui::App) -> Option<Heading> {
         let store = self.store.read(cx);
-        // Of the page with the keys, a pinned one's rather than the selected row's.
         let detail = (self.detail_with_keys(window, cx)).map(|detail| detail.read(cx));
-        let row = (detail.and_then(|detail| detail.selection())).or(store.selection.clone())?;
+        let row = self.row_with_keys(window, cx)?;
         let name = detail
             .and_then(|detail| detail.selected_name(window, cx))
             .or_else(|| match &row {

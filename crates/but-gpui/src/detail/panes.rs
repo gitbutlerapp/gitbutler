@@ -1250,10 +1250,17 @@ impl Detail {
         let outermost = matches!(target, Selection::Project(_))
             || !matches!(self.selection(), Some(Selection::Project(_)));
         let app = self.app.clone();
+        let (page, focus) = (self.selection(), self.focus.clone());
         let menu = icon_button("page-menu", Icon::Kebab).on_click(
             move |event: &ClickEvent, window, cx| {
                 let (target, at) = (target.clone(), event.position());
-                app.update_later(window, cx, move |app, _, cx| {
+                let (page, focus) = (page.clone(), focus.clone());
+                app.update_later(window, cx, move |app, window, cx| {
+                    // What opens and copies acts on the row with the keys, so they come here
+                    // from another row's.
+                    if app.row_with_keys(window, cx) != page {
+                        window.focus(&focus, cx);
+                    }
                     let items = app.navigator.read(cx).menu_items(&target, cx);
                     app.open_menu(at, items, cx)
                 });

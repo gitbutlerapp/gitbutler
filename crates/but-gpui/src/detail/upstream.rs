@@ -898,7 +898,10 @@ impl Detail {
         let menu = merge.map(|merge| {
             let project = project.clone();
             icon_button("target-menu", Icon::Kebab).on_click(cx.listener(
-                move |this, event: &gpui::ClickEvent, _, cx| {
+                move |this, event: &gpui::ClickEvent, window, cx| {
+                    if !this.is_focused(window, cx) {
+                        window.focus(&this.focus, cx);
+                    }
                     this.target_commit_menu(&project, merge, merged, event.position(), cx)
                 },
             ))

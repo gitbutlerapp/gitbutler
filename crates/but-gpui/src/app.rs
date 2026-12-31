@@ -2217,35 +2217,38 @@ impl AppView {
             .update(cx, |store, cx| store.select(Some(from), cx));
     }
 
-    /// The pull request of the selected branch, of a stack's top branch, or of what a page has
-    /// picked: the branch opened on the Branches page, or the target's merge.
-    pub(crate) fn pull_request_url(&self, cx: &App) -> Option<String> {
+    /// The pull request of the branch the keys are on, of a stack's top branch, or of what a
+    /// page has picked: the branch opened on the Branches page, or the target's merge.
+    pub(crate) fn pull_request_url(&self, window: &Window, cx: &App) -> Option<String> {
         let store = self.store.read(cx);
-        let selection = store.selection.as_ref()?;
-        if let Selection::Stack(project, bottom) = selection {
+        let row = self.row_with_keys(window, cx)?;
+        if let Selection::Stack(project, bottom) = &row {
             let stack = store.workspace(project)?.lane(bottom.as_ref())?;
             return stack.branches.first()?.review.as_ref()?.url.clone();
         }
-        match store.branch_for(selection) {
+        match store.branch_for(&row) {
             Some(branch) => branch.review.as_ref()?.url.clone(),
-            None => self.detail.read(cx).page_pull_request(),
+            None => (self.detail_with_keys(window, cx).unwrap_or(&self.detail))
+                .read(cx)
+                .page_pull_request(),
         }
     }
 
-    /// Register a copy of each thing the selection has to copy, as its menu offers them:
-    /// its pull request's link, a commit's ID, a branch's name, a checkout's path, and why a
-    /// project can't be read. The pages' own picks are the detail's.
+    /// Register a copy of each thing the row the keys are on has to copy, as its menu offers
+    /// them: its pull request's link, a commit's ID, a branch's name, a checkout's path, and why
+    /// a project can't be read. The pages' own picks are the detail's.
     pub(crate) fn copy_actions(
         &self,
         el: gpui::Stateful<gpui::Div>,
+        window: &Window,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let store = self.store.read(cx);
-        let el = el.when_some(self.pull_request_url(cx), |el, url| {
+        let el = el.when_some(self.pull_request_url(window, cx), |el, url| {
             clipboard::copy_on::<CopyPullRequestLink>(el, &self.store, url)
         });
         let path = |path: &std::path::Path| path.display().to_string();
-        match store.selection.as_ref() {
+        match &self.row_with_keys(window, cx) {
             Some(Selection::Commit(_, id) | Selection::Upstream(_, _, id)) => {
                 clipboard::copy_on::<CopyCommitId>(el, &self.store, id.0.to_string())
             }
@@ -2288,7 +2291,7 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let url = self.pull_request_url(cx);
+        let url = self.pull_request_url(window, cx);
         let create = crate::pr::CreatePullRequest;
         match url {
             Some(url) => cx.open_url(&url),
@@ -2308,8 +2311,9 @@ impl AppView {
         let file = (detail.read(cx).is_focused(window, cx))
             .then(|| detail.update(cx, |detail, cx| detail.copy(window, cx)))
             .flatten();
-        let selected = file.is_none();
-        let text = file.or_else(|| match self.selection(cx)? {
+        let row = self.row_with_keys(window, cx);
+        let selected = file.is_none() && row == self.selection(cx);
+        let text = file.or_else(|| match row? {
             Selection::Commit(project, id) => {
                 let (_, commit) = self.store.read(cx).find_commit(&project, id)?;
                 Some(commit.reference())
@@ -3497,11 +3501,21 @@ impl AppView {
         (self.tile_focus(tile, cx)).is_some_and(|focus| focus.contains_focused(window, cx))
     }
 
-    /// The detail that has the keys, the home tile's or a pinned one's, if one does.
+    /// The detail that has the keys, or that the open menu took them from, the home tile's or a
+    /// pinned one's, if one does.
     pub(crate) fn detail_with_keys(&self, window: &Window, cx: &App) -> Option<&Entity<Detail>> {
+        let keys = self.keys_lent(window.focused(cx)?);
         (std::iter::once(&self.detail))
             .chain(self.pages.values().map(|page| &page.detail))
-            .find(|detail| detail.read(cx).is_focused(window, cx))
+            .find(|detail| detail.focus_handle(cx).contains(&keys, window))
+    }
+
+    /// The row of the page with the keys, a pinned one's rather than the selected row, else the
+    /// selected row.
+    pub(crate) fn row_with_keys(&self, window: &Window, cx: &App) -> Option<Selection> {
+        (self.detail_with_keys(window, cx))
+            .and_then(|detail| detail.read(cx).selection())
+            .or_else(|| self.selection(cx))
     }
 
     /// The tile of the selected row's tiling that has the keys, if one does.
@@ -5864,8 +5878,8 @@ impl Render for AppView {
             })
             // Here rather than around the navigator, so the details pane's buttons reach them.
             .map(|el| self.pr_actions(el, cx))
-            .map(|el| self.copy_actions(el, cx))
-            .map(|el| self.navigator_actions(el, cx))
+            .map(|el| self.copy_actions(el, window, cx))
+            .map(|el| self.navigator_actions(el, window, cx))
             .map(|el| self.discard_actions(el, window, cx))
             .map(|el| self.project_list_actions(el, cx))
             .map(|el| self.resolve_actions(el, cx))

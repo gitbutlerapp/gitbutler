@@ -40,12 +40,18 @@ actions!(
 );
 
 impl AppView {
-    /// Register what the selected row of the navigator offers beyond the edits: watching a
-    /// project, a checkout's folder, archiving a worktree, and from anywhere in a project, its
-    /// archived worktrees and its repository on the forge.
-    pub(crate) fn navigator_actions(&self, el: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
+    /// Register what the row the keys are on offers beyond the edits: watching a project, a
+    /// checkout's folder, archiving a worktree, and from anywhere in a project, its archived
+    /// worktrees and its repository on the forge.
+    pub(crate) fn navigator_actions(
+        &self,
+        el: Stateful<Div>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let store = self.store.read(cx);
-        let selected = (store.selection.as_ref()).map(|selection| selection.project().clone());
+        let row = self.row_with_keys(window, cx);
+        let selected = row.as_ref().map(|row| row.project().clone());
         let unarchivable = selected.clone().filter(|project| {
             (store.workspace(project)).is_some_and(|ws| !ws.archived_worktrees.is_empty())
         });
@@ -62,7 +68,7 @@ impl AppView {
                     this.open_repository(&project, cx)
                 }))
             });
-        match store.selection.clone() {
+        match row {
             Some(Selection::Project(project)) => {
                 let expanded = store.project(&project).is_some_and(|p| p.expanded);
                 let path = store.path(&project);
