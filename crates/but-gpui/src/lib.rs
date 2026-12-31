@@ -416,6 +416,7 @@ pub fn run(embedded: Option<Embedded>) {
                     WindowBounds::Windowed(Bounds::centered(None, default_size, cx)),
                 ),
             };
+            let view_store = store.clone();
             open_window(
                 window_options(
                     "GitButler".into(),
@@ -423,7 +424,7 @@ pub fn run(embedded: Option<Embedded>) {
                     display_id,
                     size(fixed(LEAST_WINDOW_WIDTH), fixed(LEAST_WINDOW_HEIGHT)),
                 ),
-                |window, cx| cx.new(|cx| AppView::new(store, window, cx)),
+                |window, cx| cx.new(|cx| AppView::new(view_store, window, cx)),
                 move |window, cx| {
                     let window = match window {
                         Ok(window) => window,
@@ -459,5 +460,8 @@ pub fn run(embedded: Option<Embedded>) {
                 },
                 cx,
             );
+            // After the window, so that what's listed is handled once it's open: where the last run
+            // left off reaches it as an event.
+            store.update(cx, |store, cx| store.load_projects(cx));
         });
 }
