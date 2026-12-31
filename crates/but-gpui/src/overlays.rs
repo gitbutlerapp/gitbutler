@@ -521,10 +521,7 @@ impl AppView {
         if let Some(menu) = menu {
             return menu;
         }
-        // The row of the page with the keys, a pinned one's rather than the selected row's.
-        let row = (detail.and_then(|detail| detail.read(cx).selection()))
-            .or_else(|| self.store.read(cx).selection.clone());
-        let Some(row) = row else {
+        let Some(row) = self.row_with_keys(window, cx) else {
             return (Vec::new(), None);
         };
         let navigator = self.navigator.read(cx);
@@ -579,7 +576,7 @@ impl AppView {
     ) -> Option<(String, &'static [&'static str])> {
         match discards {
             Discards::Row(row) => (self.row_discard(row, cx))
-                .filter(|_| Discard.listed(self, cx))
+                .filter(|_| Discard.listed(self, window, cx))
                 .map(|discard| (discard.phrase, discard.aliases)),
             Discards::Here => {
                 let detail = self.detail_with_keys(window, cx)?.read(cx);
@@ -590,7 +587,7 @@ impl AppView {
 
     /// Whether ⌘K and the menus offer `command` where the keys are.
     pub(crate) fn offers(&self, command: &dyn Command, window: &Window, cx: &App) -> bool {
-        window.is_action_available(command, cx) && command.listed(self, cx)
+        window.is_action_available(command, cx) && command.listed(self, window, cx)
     }
 
     #[expect(clippy::too_many_arguments)]

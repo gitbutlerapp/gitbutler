@@ -23,7 +23,7 @@ use super::panes::{
 use super::pull_request::{TABS_HEIGHT, tabs_id};
 use super::slots::{SlotGesture, SlotPick, ends_drag, slot_gestures};
 use super::{Detail, PageFold};
-use crate::app::{CopyCommitId, OpenPullRequest};
+use crate::app::{CopyCommitId, CopyPullRequestLink, OpenPullRequest};
 use crate::backend::upstream::{self, ACTIVITY_DAYS, Overview, PathQuery, Person, TargetCommit};
 use crate::backend::{self, Checkout, CommitId, DiffSource, Forge};
 use crate::clipboard;
@@ -898,7 +898,10 @@ impl Detail {
         let menu = merge.map(|merge| {
             let project = project.clone();
             icon_button("target-menu", Icon::Kebab).on_click(cx.listener(
-                move |this, event: &gpui::ClickEvent, _, cx| {
+                move |this, event: &gpui::ClickEvent, window, cx| {
+                    if !this.is_focused(window, cx) {
+                        window.focus(&this.focus, cx);
+                    }
                     this.target_commit_menu(&project, merge, merged, event.position(), cx)
                 },
             ))
@@ -1763,6 +1766,7 @@ impl Detail {
             MenuItem::command(&CherryPick, cx),
             MenuItem::command(&Revert, cx),
             MenuItem::command(&OpenPullRequest, cx),
+            MenuItem::command(&CopyPullRequestLink, cx),
             MenuItem::command(&CopyCommitId, cx).separated(),
         ]);
         items
