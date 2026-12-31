@@ -25,8 +25,22 @@ use super::{Options, Outcome, UncommittedChangesInTheWay, write};
 /// To keep it simpler, we don't do rename tracking, so deletions and additions are always treated separately.
 /// If this changes, then the source sid of a rename could also cause conflicts, maybe? It's a bit unclear what it would mean
 /// in practice, but I guess that we bring deleted files back instead of conflicting.
-#[instrument(skip(repo), err(Debug))]
 pub fn safe_checkout_from_head(
+    new_head_id: gix::ObjectId,
+    repo: &gix::Repository,
+    options: Options,
+) -> anyhow::Result<Outcome> {
+    safe_checkout_from_head_and(new_head_id, repo, options, || Ok(()))
+}
+
+/// Like [`safe_checkout_from_head()`], and `prepare` what goes with the checkout, like locking the
+/// references to move, once its files are in place. If that fails, the worktree and the index are
+/// left as they were.
+///
+/// The checkout can still fail after `prepare`, so don't change anything there that has to match
+/// the worktree. Do that once this returns.
+#[instrument(skip(repo, prepare), err(Debug))]
+pub fn safe_checkout_from_head_and(
     new_head_id: gix::ObjectId,
     repo: &gix::Repository,
     Options {
@@ -35,6 +49,7 @@ pub fn safe_checkout_from_head(
         allow_conflicted_commit_checkout,
         allow_uncommitted_changes_to_conflict_with_new_head,
     }: Options,
+    prepare: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<Outcome> {
     let new_object = new_head_id.attach(repo).object()?;
     if !allow_conflicted_commit_checkout
@@ -58,10 +73,15 @@ pub fn safe_checkout_from_head(
                 [old_tree, new_tree],
                 index,
                 allow_uncommitted_changes_to_conflict_with_new_head,
+                prepare,
             )?;
         } else if carried {
-            index.write()?;
+            index.write(prepare)?;
+        } else {
+            prepare()?;
         }
+    } else {
+        prepare()?;
     }
 
     let mut head_update = None;
@@ -150,6 +170,7 @@ fn write_merged_worktree(
     [old_tree, new_tree]: [gix::ObjectId; 2],
     index: write::LockedIndex,
     allow_conflicts: bool,
+    prepare: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<bool> {
     // Reopen to ensure that there is no "object memory" (i.e. all object
     // writes actually happen on disk).
@@ -212,6 +233,6 @@ fn write_merged_worktree(
         .then(|| outcome.index(unresolved, None))
         .transpose()?;
     let trees = write::Trees::new(&repo, old_tree, new_tree, [wd_tree_id, checkout_target_id])?;
-    write::write_to_worktree(&repo, trees, conflicts.as_ref(), index)?;
+    write::write_to_worktree(&repo, trees, conflicts.as_ref(), index, prepare)?;
     Ok(conflict_occurred)
 }

@@ -31,6 +31,7 @@ pub(super) fn write_to_worktree(
     trees: Trees,
     conflicts: Conflicts<'_>,
     mut index: LockedIndex,
+    prepare: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let plan = Plan::new(&index.entries, &trees, conflicts);
     plan.refuse_paths_differing_only_in_case(
@@ -41,7 +42,7 @@ pub(super) fn write_to_worktree(
     let clearances = protect::worktree(repo, &trees.baseline, &plan)?;
     transaction::commit(repo, staged, &clearances, |placed| {
         plan.edit(&mut index.entries, &placed);
-        index.write()
+        index.write(prepare)
     })
 }
 
@@ -71,11 +72,13 @@ impl LockedIndex {
         })
     }
 
-    /// Write `entries` to `.git/index` and release the lock. If that fails, `self` or the error
-    /// still holds it, so the caller can undo what it did before another process gets the lock.
-    pub fn write(&mut self) -> anyhow::Result<()> {
+    /// Write `entries` to `.git/index` and release the lock, with `prepare` as the last thing before
+    /// they replace what is there. If any of it fails, `self` or the error still holds the lock, so
+    /// the caller can undo what it did before another process gets it.
+    pub fn write(&mut self, prepare: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
         let lock = self.lock.as_mut().context("BUG: index written twice")?;
         self.entries.write_to(lock, Default::default())?;
+        prepare()?;
         self.lock.take().expect("used above").commit()?;
         Ok(())
     }
@@ -152,7 +155,13 @@ mod tests {
         std::os::unix::fs::symlink("../outside", repo.workdir().unwrap().join("dir"))?;
 
         let trees = Trees::new(&repo, baseline, target, [baseline, target])?;
-        super::write_to_worktree(&repo, trees, None, super::LockedIndex::acquire(&repo)?)?;
+        super::write_to_worktree(
+            &repo,
+            trees,
+            None,
+            super::LockedIndex::acquire(&repo)?,
+            || Ok(()),
+        )?;
 
         assert!(
             outside.join("f").is_file(),
