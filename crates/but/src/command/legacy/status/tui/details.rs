@@ -657,10 +657,18 @@ impl Details {
         let syntax_theme = self.syntax_theme.get().unwrap();
         let mut highlight_lines = None;
 
-        let mut layout_cache = self.layout_cache.borrow_mut();
-        layout_cache.update(area.width, self.wrap_code_lines, &self.lines);
-
         let viewport_height = area.height as usize;
+        let mut layout_cache = self.layout_cache.borrow_mut();
+        let anchor_row = self.anchor_row(viewport_height, &layout_cache);
+        let anchor = layout_cache.line_at_display_row(anchor_row);
+        layout_cache.update(area.width, self.wrap_code_lines, &self.lines);
+        if let Some((line_index, offset)) = anchor {
+            let offset = offset.min(layout_cache.heights[line_index].saturating_sub(1));
+            let row = layout_cache.display_row_for_line(line_index) + offset;
+            self.scroll
+                .set_top((self.scroll.top() + row).saturating_sub(anchor_row));
+        }
+
         let total_display_lines = layout_cache.total_display_lines();
         let show_scrollbar = total_display_lines > viewport_height;
         let max_scroll_top = total_display_lines.saturating_sub(viewport_height);
@@ -1200,6 +1208,19 @@ impl Details {
     fn clear_pending_first_section_selection(&self) {
         self.pending_section_selection
             .set(PendingSectionSelection::None);
+    }
+
+    /// The row that stays where it is on screen when lines wrap differently: the start of the
+    /// selected section, or the top row if that isn't visible.
+    fn anchor_row(&self, viewport_height: usize, layout_cache: &LayoutCache) -> usize {
+        let top = self.scroll.top();
+        self.selected_section
+            .get()
+            .index()
+            .and_then(|index| self.sections.get(index))
+            .and_then(|section| layout_cache.prefix_sum.get(section.first_line).copied())
+            .filter(|row| (top..top + viewport_height).contains(row))
+            .unwrap_or(top)
     }
 
     fn update_selected_section_for_visible_range(

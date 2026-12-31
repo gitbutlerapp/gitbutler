@@ -592,6 +592,62 @@ fn details_view_wraps_long_lines_and_z_toggles_it() {
 }
 
 #[test]
+fn toggling_wrap_keeps_the_selected_hunk_in_place() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+
+    for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
+        env.file(name, format!("{name} {}\n", "word ".repeat(100)));
+    }
+
+    let mut tui = test_status_tui_with_options(
+        env,
+        TestTuiOptions {
+            width: 60,
+            height: 20,
+            ..Default::default()
+        },
+    );
+
+    tui.input((KeyModifiers::SHIFT, 'D'));
+    tui.input("jj").assert_rendered_term_svg_eq(file![
+        "snapshots/toggling_wrap_keeps_the_selected_hunk_in_place_001.svg"
+    ]);
+    tui.input('z').assert_rendered_term_svg_eq(file![
+        "snapshots/toggling_wrap_keeps_the_selected_hunk_in_place_002.svg"
+    ]);
+}
+
+#[test]
+fn resizing_inside_a_wrapped_line_does_not_jump_to_its_start() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+
+    let paragraph = (1..=200)
+        .map(|word| format!("word-{word:03} "))
+        .collect::<String>();
+    env.file("paragraph.md", format!("{paragraph}\n"));
+
+    let mut tui = test_status_tui_with_options(
+        env,
+        TestTuiOptions {
+            width: 100,
+            height: 12,
+            ..Default::default()
+        },
+    );
+
+    tui.input("dl");
+    tui.input([binds::NEXT_HUNK; 30])
+        .assert_rendered_term_svg_eq(file![
+            "snapshots/resizing_inside_a_wrapped_line_does_not_jump_to_its_start_001.svg"
+        ]);
+    tui.input('+').assert_rendered_term_svg_eq(file![
+        "snapshots/resizing_inside_a_wrapped_line_does_not_jump_to_its_start_002.svg"
+    ]);
+}
+
+#[test]
 fn details_cursor_stays_visible_after_resizing() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
     env.setup_metadata(&["A"]);

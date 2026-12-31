@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="236" viewBox="0 0 820 236">
+  <rect x="0" y="0" width="820" height="236" fill="#000000" />
+  <rect x="10" y="10" width="400" height="18" fill="#313244" />
+  <rect x="418" y="10" width="392" height="18" fill="#004100" />
+  <rect x="418" y="28" width="392" height="18" fill="#004100" />
+  <rect x="418" y="46" width="392" height="18" fill="#004100" />
+  <rect x="418" y="64" width="392" height="18" fill="#004100" />
+  <rect x="418" y="82" width="392" height="18" fill="#004100" />
+  <rect x="418" y="100" width="392" height="18" fill="#004100" />
+  <rect x="418" y="118" width="392" height="18" fill="#004100" />
+  <rect x="418" y="136" width="392" height="18" fill="#004100" />
+  <rect x="418" y="154" width="392" height="18" fill="#004100" />
+  <rect x="418" y="172" width="392" height="18" fill="#004100" />
+  <rect x="418" y="190" width="392" height="18" fill="#004100" />
+  <rect x="10" y="208" width="88" height="18" fill="#FFA500" />
+  <g font-family="Menlo, Monaco, 'Courier New', monospace" font-size="14" xml:space="preserve">
+    <text x="10 18" y="24" style="fill:#CCCCCC;">╭┄</text>
+    <text x="34" y="24" style="fill:#0000AA;font-weight:bold;">@</text>
+    <text x="50" y="24" style="fill:#CCCCCC;">[</text>
+    <text x="58 66 74 82 90 98 106 114 122 130 138" y="24" style="fill:#00AAAA;">uncommitted</text>
+    <text x="146" y="24" style="fill:#CCCCCC;">]</text>
+    <text x="410" y="24" style="fill:#FFA500;">▌</text>
+    <text x="434" y="24" style="fill:#555555;">┊</text>
+    <text x="466" y="24" style="fill:#555555;">│</text>
+    <text x="490 498 506 514 522 530 538 546" y="24" style="fill:#CDD6F4;">word-089</text>
+    <text x="562 570 578 586 594 602 610 618" y="24" style="fill:#CDD6F4;">word-090</text>
+    <text x="634 642 650 658 666 674 682 690" y="24" style="fill:#CDD6F4;">word-091</text>
+    <text x="706 714 722 730 738 746 754 762" y="24" style="fill:#CDD6F4;">word-092</text>
+    <text x="10" y="42" style="fill:#CCCCCC;">┊</text>
+    <text x="42 50" y="42" style="fill:#0000AA;font-weight:bold;">pv</text>
+    <text x="66" y="42" style="fill:#00AA00;">A</text>
+    <text x="82 90 98 106 114 122 130 138 146 154 162 170" y="42" style="fill:#CCCCCC;">paragraph.md</text>
+    <text x="410" y="42" style="fill:#FFA500;">▌</text>
+    <text x="434" y="42" style="fill:#555555;">┊</text>
+    <text x="466" y="42" style="fill:#555555;">│</text>
+    <text x="490 498 506 514 522 530 538 546" y="42" style="fill:#CDD6F4;">word-093</text>
+    <text x="562 570 578 586 594 602 610 618" y="42" style="fill:#CDD6F4;">word-094</text>
+    <text x="634 642 650 658 666 674 682 690" y="42" style="fill:#CDD6F4;">word-095</text>
+    <text x="706 714 722 730 738 746 754 762" y="42" style="fill:#CDD6F4;">word-096</text>
+    <text x="10" y="60" style="fill:#CCCCCC;">┊</text>
+    <text x="410" y="60" style="fill:#FFA500;">▌</text>
+    <text x="434" y="60" style="fill:#555555;">┊</text>
+    <text x="466" y="60" style="fill:#555555;">│</text>
+    <text x="490 498 506 514 522 530 538 546" y="60" style="fill:#CDD6F4;">word-097</text>
+    <text x="562 570 578 586 594 602 610 618" y="60" style="fill:#CDD6F4;">word-098</text>
+    <text x="634 642 650 658 666 674 682 690" y="60" style="fill:#CDD6F4;">word-099</text>
+    <text x="706 714 722 730 738 746 754 762" y="60" style="fill:#CDD6F4;">word-100</text>
+    <text x="10 18 26" y="78" style="fill:#CCCCCC;">┊╭┄</text>
+    <text x="42 50" y="78" style="fill:#0000AA;font-weight:bold;">g0</text>
+    <text x="66" y="78" style="fill:#CCCCCC;">[</text>
+    <text x="74" y="78" style="fill:#00AA00;">A</text>
+    <text x="82" y="78" style="fill:#CCCCCC;">]</text>
+    <text x="410" y="78" style="fill:#FFA500;">▌</text>
+    <text x="434" y="78" style="fill:#555555;">┊</text>
+    <text x="466" y="78" style="fill:#555555;">│</text>
+    <text x="490 498 506 514 522 530 538 546" y="78" style="fill:#CDD6F4;">word-101</text>
+    <text x="562 570 578 586 594 602 610 618" y="78" style="fill:#CDD6F4;">word-102</text>
+    <text x="634 642 650 658 666 674 682 690" y="78" style="fill:#CDD6F4;">word-103</text>
+    <text x="706 714 722 730 738 746 754 762" y="78" style="fill:#CDD6F4;">word-104</text>
+    <text x="10 18" y="96" style="fill:#CCCCCC;">┊●</text>
+    <text x="50" y="96" style="fill:#AA00AA;">t</text>
+    <text x="58 66" y="96" style="fill:#CCCCCC;opacity:0.75;">pm</text>
+    <text x="82 90 98" y="96" style="fill:#CCCCCC;">add</text>
+    <text x="114" y="96" style="fill:#CCCCCC;">A</text>
+    <text x="410" y="96" style="fill:#FFA500;">▌</text>
+    <text x="434" y="96" style="fill:#555555;">┊</text>
+    <text x="466" y="96" style="fill:#555555;">│</text>
+    <text x="490 498 506 514 522 530 538 546" y="96" style="fill:#CDD6F4;">word-105</text>
+    <text x="562 570 578 586 594 602 610 618" y="96" style="fill:#CDD6F4;">word-106</text>
+    <text x="634 642 650 658 666 674 682 690" y="96" style="fill:#CDD6F4;">word-107</text>
+    <text x="706 714 722 730 738 746 754 762" y="96" style="fill:#CDD6F4;">word-108</text>
+    <text x="10 18" y="114" style="fill:#CCCCCC;">├╯</text>
+    <text x="410" y="114" style="fill:#FFA500;">▌</text>
+    <text x="434" y="114" style="fill:#555555;">┊</text>
+    <text x="466" y="114" style="fill:#555555;">│</text>
+    <text x="490 498 506 514 522 530 538 546" y="114" style="fill:#CDD6F4;">word-109</text>
+    <text x="562 570 578 586 594 602 610 618" y="114" style="fill:#CDD6F4;">word-110</text>
+    <text x="634 642 650 658 666 674 682 690" y="114" style="fill:#CDD6F4;">word-111</text>
+    <text x="706 714 722 730 738 746 754 762" y="114" style="fill:#CDD6F4;">word-112</text>
+    <text x="10" y="132" style="fill:#CCCCCC;">┊</text>
+    <text x="410" y="132" style="fill:#FFA500;">▌</text>
+    <text x="434" y="132" style="fill:#555555;">┊</text>
+    <text x="466" y="132" style="fill:#555555;">│</text>
+    <text x="490 498 506 514 522 530 538 546" y="132" style="fill:#CDD6F4;">word-113</text>
+    <text x="562 570 578 586 594 602 610 618" y="132" style="fill:#CDD6F4;">word-114</text>
+    <text x="634 642 650 658 666 674 682 690" y="132" style="fill:#CDD6F4;">word-115</text>
+    <text x="706 714 722 730 738 746 754 762" y="132" style="fill:#CDD6F4;">word-116</text>
+    <text x="802" y="132" style="fill:#555555;">█</text>
+    <text x="10" y="150" style="fill:#CCCCCC;">┴</text>
+    <text x="26 34 42 50 58 66 74" y="150" style="fill:#CCCCCC;opacity:0.75;">0dc3733</text>
+    <text x="90 98 106 114 122 130 138" y="150" style="fill:#CCCCCC;">(common</text>
+    <text x="154 162 170 178 186" y="150" style="fill:#CCCCCC;">base,</text>
+    <text x="202 210 218 226 234" y="150" style="fill:#CCCCCC;">main,</text>
+    <text x="250 258 266 274 282 290 298 306 314 322 330 338" y="150" style="fill:#CCCCCC;">origin/main)</text>
+    <text x="354 362 370 378 386 394 402" y="150" style="fill:#CCCCCC;opacity:0.75;">2000-01</text>
+    <text x="410" y="150" style="fill:#FFA500;">▌</text>
+    <text x="434" y="150" style="fill:#555555;">┊</text>
+    <text x="466" y="150" style="fill:#555555;">│</text>
+    <text x="490 498 506 514 522 530 538 546" y="150" style="fill:#CDD6F4;">word-117</text>
+    <text x="562 570 578 586 594 602 610 618" y="150" style="fill:#CDD6F4;">word-118</text>
+    <text x="634 642 650 658 666 674 682 690" y="150" style="fill:#CDD6F4;">word-119</text>
+    <text x="706 714 722 730 738 746 754 762" y="150" style="fill:#CDD6F4;">word-120</text>
+    <text x="802" y="150" style="fill:#555555;">█</text>
+    <text x="410" y="168" style="fill:#FFA500;">▌</text>
+    <text x="434" y="168" style="fill:#555555;">┊</text>
+    <text x="466" y="168" style="fill:#555555;">│</text>
+    <text x="490 498 506 514 522 530 538 546" y="168" style="fill:#CDD6F4;">word-121</text>
+    <text x="562 570 578 586 594 602 610 618" y="168" style="fill:#CDD6F4;">word-122</text>
+    <text x="634 642 650 658 666 674 682 690" y="168" style="fill:#CDD6F4;">word-123</text>
+    <text x="706 714 722 730 738 746 754 762" y="168" style="fill:#CDD6F4;">word-124</text>
+    <text x="410" y="186" style="fill:#FFA500;">▌</text>
+    <text x="434" y="186" style="fill:#555555;">┊</text>
+    <text x="466" y="186" style="fill:#555555;">│</text>
+    <text x="490 498 506 514 522 530 538 546" y="186" style="fill:#CDD6F4;">word-125</text>
+    <text x="562 570 578 586 594 602 610 618" y="186" style="fill:#CDD6F4;">word-126</text>
+    <text x="634 642 650 658 666 674 682 690" y="186" style="fill:#CDD6F4;">word-127</text>
+    <text x="706 714 722 730 738 746 754 762" y="186" style="fill:#CDD6F4;">word-128</text>
+    <text x="410" y="204" style="fill:#FFA500;">▌</text>
+    <text x="434" y="204" style="fill:#555555;">┊</text>
+    <text x="466" y="204" style="fill:#555555;">│</text>
+    <text x="490 498 506 514 522 530 538 546" y="204" style="fill:#CDD6F4;">word-129</text>
+    <text x="562 570 578 586 594 602 610 618" y="204" style="fill:#CDD6F4;">word-130</text>
+    <text x="634 642 650 658 666 674 682 690" y="204" style="fill:#CDD6F4;">word-131</text>
+    <text x="706 714 722 730 738 746 754 762" y="204" style="fill:#CDD6F4;">word-132</text>
+    <text x="26 34 42 50 58 66 74" y="222" style="fill:#000000;">details</text>
+    <text x="106 114 122" y="222" style="fill:#0000AA;">↓/j</text>
+    <text x="138 146 154 162" y="222" style="fill:#CCCCCC;opacity:0.75;">next</text>
+    <text x="178 186 194 202" y="222" style="fill:#CCCCCC;opacity:0.75;">hunk</text>
+    <text x="218" y="222" style="fill:#CCCCCC;opacity:0.75;">•</text>
+    <text x="234 242 250" y="222" style="fill:#0000AA;">↑/k</text>
+    <text x="266 274 282 290" y="222" style="fill:#CCCCCC;opacity:0.75;">prev</text>
+    <text x="306 314 322 330" y="222" style="fill:#CCCCCC;opacity:0.75;">hunk</text>
+    <text x="346" y="222" style="fill:#CCCCCC;opacity:0.75;">•</text>
+    <text x="362 370 378 386 394 402 410 418 426" y="222" style="fill:#0000AA;">shift+↑/k</text>
+    <text x="442 450 458 466 474 482" y="222" style="fill:#CCCCCC;opacity:0.75;">scroll</text>
+    <text x="498 506" y="222" style="fill:#CCCCCC;opacity:0.75;">up</text>
+    <text x="522" y="222" style="fill:#CCCCCC;opacity:0.75;">•</text>
+    <text x="538" y="222" style="fill:#0000AA;">?</text>
+    <text x="554 562 570 578" y="222" style="fill:#CCCCCC;opacity:0.75;">help</text>
+    <text x="594" y="222" style="fill:#CCCCCC;opacity:0.75;">•</text>
+    <text x="610" y="222" style="fill:#0000AA;">q</text>
+    <text x="626 634 642 650" y="222" style="fill:#CCCCCC;opacity:0.75;">quit</text>
+  </g>
+</svg>
