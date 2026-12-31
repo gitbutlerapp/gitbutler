@@ -3034,6 +3034,33 @@ fn status_does_not_clean_filtered_files_written_by_checkout() -> anyhow::Result<
     Ok(())
 }
 
+#[test]
+#[cfg(unix)]
+fn checkout_puts_the_files_back_if_it_cannot_write_the_index() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("single-unsigned");
+    commit_in_worktree(&repo, &[("a.f", "one\n"), ("gone", "one\n")])?;
+    let new_head = commit_files(&repo, "change", &[("a.f", Some("two\n")), ("gone", None)])?;
+    std::fs::write(
+        repo.git_dir().join("info/attributes"),
+        "*.f filter=unlock\n",
+    )?;
+    // Something else takes the lock away while filters run, so the index can't be moved into place.
+    git(&repo)
+        .args([
+            "config",
+            "filter.unlock.smudge",
+            r#"sh -c 'rm -f "$GIT_DIR/index.lock"; cat'"#,
+        ])
+        .run();
+    let before = repo_state(&repo)?;
+
+    safe_checkout_from_head(new_head, &repo, Default::default())
+        .expect_err("the index lock is gone");
+
+    assert_eq!(repo_state(&repo)?, before);
+    Ok(())
+}
+
 /// Write `files` as `(path, content)` into the worktree of `repo` and commit them with Git.
 fn commit_in_worktree(repo: &gix::Repository, files: &[(&str, &str)]) -> anyhow::Result<()> {
     let workdir = repo.workdir().expect("non-bare");
