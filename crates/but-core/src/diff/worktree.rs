@@ -1,4 +1,8 @@
-use std::{borrow::Borrow, collections::BTreeMap, path::PathBuf};
+use std::{
+    borrow::Borrow,
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context as _, bail};
 use bstr::{BStr, BString, ByteSlice, ByteVec};
@@ -168,6 +172,7 @@ fn changes_from_status(
                     &mut filter,
                     &index,
                     &mut path_check,
+                    &mut ignored_changes,
                 )?);
                 continue;
             }
@@ -660,16 +665,27 @@ fn changes_from_status(
     })
 }
 
+/// Whether `path` is in a directory without permission to search it, like the data of a container.
+///
+/// While it's locked, nothing there can be compared, committed or deleted.
+pub fn is_inaccessible(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_err_and(|err| err.kind() == std::io::ErrorKind::PermissionDenied)
+}
+
 /// Return the change of the file that `gix` failed to check with `err`, or `None` if it has none.
 ///
 /// This happens if the file can't be read, or if its filter can't run. Git and our `filter` take the
 /// file as it is in the latter case, unless the filter is required.
+///
+/// What can't be accessed is recorded in `ignored_changes`.
 fn change_of_unchecked_file(
     err: gix::Error,
     repo: &gix::Repository,
     filter: &mut gix::filter::Pipeline<'_>,
     index: &gix::index::State,
     path_check: &mut gix::status::plumbing::SymlinkCheck,
+    ignored_changes: &mut Vec<IgnoredWorktreeChange>,
 ) -> anyhow::Result<Option<TreeChange>> {
     let Some(EntryError {
         path,
@@ -686,9 +702,13 @@ fn change_of_unchecked_file(
     let unclassified = Operation::ClassifyEntry {
         relative_path: Some(rela_path.as_bstr()),
     };
-    if *operation == unreadable_dir.as_str() {
-        // Git skips it as well.
-        tracing::warn!(?err, "skipping untracked files");
+    if *operation == unreadable_dir.as_str() || is_inaccessible(path) {
+        // Git skips it as well, but still lists the names of untracked files if it can.
+        tracing::warn!(?err, "skipping what can't be accessed");
+        ignored_changes.push(IgnoredWorktreeChange {
+            path: rela_path.clone(),
+            status: IgnoredWorktreeTreeChangeStatus::Inaccessible,
+        });
         return Ok(None);
     } else if *operation == unclassified.as_str() {
         // It's untracked, and unclear if it's ignored.

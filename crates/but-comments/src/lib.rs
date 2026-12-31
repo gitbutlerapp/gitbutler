@@ -245,8 +245,8 @@ pub fn list_comments(
                 outcomes.push(Outcome::Archive { id: row.id });
                 continue;
             }
-            // Binary or too large: we cannot know whether the anchor survived, so the comment
-            // is hidden rather than destroyed — it comes back if the file becomes diffable.
+            // Binary, too large or inaccessible: we cannot know whether the anchor survived, so the
+            // comment is hidden rather than destroyed — it comes back if the file becomes diffable.
             FileAnchor::Unanchorable => continue,
         };
         let located = lines.locate(
@@ -349,7 +349,8 @@ enum FileAnchor {
     Lines(FileDiffLines),
     /// The file has no diff in this scope: anchors in it are genuinely gone.
     Gone,
-    /// The file's diff is binary or too large, so anchor survival cannot be judged.
+    /// The file's diff is binary or too large, or there is no permission to access the file, so
+    /// anchor survival cannot be judged.
     Unanchorable,
 }
 
@@ -399,7 +400,11 @@ impl<'a> ScopeDiffs<'a> {
         };
         let file_key = (scope_key, path.to_owned());
         if !self.files.contains_key(&file_key) {
-            let anchor = file_diff_lines(self.repo, changes, path, self.context_lines)?;
+            let file = scope.is_none().then(|| self.repo.workdir_path(path));
+            let anchor = match file.flatten() {
+                Some(file) if but_core::diff::is_inaccessible(&file) => FileAnchor::Unanchorable,
+                _ => file_diff_lines(self.repo, changes, path, self.context_lines)?,
+            };
             self.files.insert(file_key.clone(), anchor);
         }
         Ok(Some(&self.files[&file_key]))

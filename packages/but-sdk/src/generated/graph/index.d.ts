@@ -1605,7 +1605,7 @@ export type IgnoredWorktreeChange = {
 };
 
 /** The status we can't handle, which always originated in the worktree. */
-export type IgnoredWorktreeTreeChangeStatus = "Conflict" | "TreeIndex" | "TreeIndexWorktreeChangeIneffective";
+export type IgnoredWorktreeTreeChangeStatus = "Conflict" | "TreeIndex" | "TreeIndexWorktreeChangeIneffective" | "Inaccessible";
 
 /** JSON transport type for the initial branch integration proposal. */
 export type InitialBranchIntegration = {

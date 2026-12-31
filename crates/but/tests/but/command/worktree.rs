@@ -2236,21 +2236,38 @@ fn recycle_creates_a_worktree_at_the_target_when_none_is_clean_and_behind() {
         "main^",
         "2000-01-05 00:00:00 +0000",
     );
+    add_worktree_at(
+        &env,
+        "locked",
+        "-b locked",
+        "main^",
+        "2000-01-06 00:00:00 +0000",
+    );
     let at = |name: &str| env.app_data_dir().join("worktrees").join(name);
     env.invoke_git(&format!(
         "-C {} commit -q --allow-empty -m own",
         at("ahead").display()
     ));
     std::fs::write(at("dirty").join("M"), "changed\n").unwrap();
+    let locked_dir = at("locked").join("data");
+    std::fs::create_dir(&locked_dir).unwrap();
+    std::fs::write(locked_dir.join("file"), "new\n").unwrap();
+    #[cfg(unix)]
+    let set_mode = |mode| {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&locked_dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    #[cfg(unix)]
+    set_mode(0o000);
 
-    // `ahead` has a commit the target doesn't, `dirty` an uncommitted change, and `detached`
-    // no branch, so a new worktree is made at the target's tip instead, leaving them archived.
-    env.but("worktree --json recycle")
-        .assert()
-        .success()
-        .stderr_eq(snapbox::str![])
-        .stdout_eq(
-            snapbox::str![[r#"
+    // `ahead` has a commit the target doesn't, `dirty` an uncommitted change, `locked` files that
+    // can't be checked, and `detached` no branch, so a new worktree is made at the target's tip
+    // instead, leaving them archived.
+    let recycled = env.but("worktree --json recycle").assert();
+    #[cfg(unix)]
+    set_mode(0o755);
+    recycled.success().stderr_eq(snapbox::str![]).stdout_eq(
+        snapbox::str![[r#"
 {
   "kind": "created",
   "name": "a-branch-1",
@@ -2259,8 +2276,8 @@ fn recycle_creates_a_worktree_at_the_target_when_none_is_clean_and_behind() {
   "base": "02a88ad5808acc639cf9c3e7c00272b2d2887c6d"
 }
 "#]]
-            .is_json(),
-        );
+        .is_json(),
+    );
     env.but("worktree list")
         .assert()
         .success()
@@ -2270,9 +2287,10 @@ Active worktrees
 br a-branch-1 - [..]/home/.gitbutler-worktrees/[..]/a-branch-1
 
 Archived worktrees
+locked - [..]/worktrees/locked
 detached (detached) - [..]/worktrees/detached
 dirty - [..]/worktrees/dirty
-ahead - [..]/worktrees/ahead
+and 1 more... Use `--archived` to list all.
 
 "#]]);
 }

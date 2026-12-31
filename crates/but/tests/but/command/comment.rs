@@ -229,6 +229,43 @@ No comments
 "#]]);
 }
 
+/// Without access to a file, it's unknown if its lines are still there.
+#[test]
+#[cfg(unix)]
+fn comments_on_inaccessible_files_survive() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+    // Status still sees what's staged.
+    env.file("data/note", "line one\n");
+    env.invoke_git("add data/note");
+    env.file("data/note", "line one\nline two\n");
+    env.but("_comment add data/note:2 -m 'still wanted'")
+        .assert()
+        .success();
+    let set_mode = |mode| {
+        let dir = env.projects_root().join("data");
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+
+    set_mode(0o000);
+    let locked = env.but("_comment list").assert();
+    set_mode(0o755);
+    locked.success();
+
+    env.but("_comment list")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+[[..]] data/note:2 (uncommitted)
+  still wanted
+  | +line one
+  | +line two
+
+"#]]);
+}
+
 /// Bad anchors and unknown ids are rejected as bad input.
 #[test]
 fn rejects_bad_input() {
