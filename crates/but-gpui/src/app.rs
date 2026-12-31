@@ -3538,6 +3538,20 @@ impl AppView {
             .or_else(|| self.selection(cx))
     }
 
+    /// Give the keys to `focus`, where `row` shows, unless that row has them: what's pressed there
+    /// runs commands, which act on the row with the keys.
+    pub(crate) fn keys_to_row(
+        &self,
+        row: &Option<Selection>,
+        focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.row_with_keys(window, cx) != *row {
+            window.focus(focus, cx);
+        }
+    }
+
     /// The tile of the selected row's tiling that has the keys, if one does.
     fn tile_with_keys(&self, window: &Window, cx: &App) -> Option<Tile> {
         let tiling = self.store.read(cx).tiling()?;

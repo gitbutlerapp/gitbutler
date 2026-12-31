@@ -223,8 +223,8 @@ impl Detail {
     }
 
     /// The selected branch and its pull request, while the tab shows it open or a draft: what
-    /// the merge box is for, as the pull request actions are. Not on a pinned page, as
-    /// they go to the branch with the keys, which a click on a button leaves where they were.
+    /// the merge box is for, as the pull request actions are. Not on a pinned page, whose ⋯
+    /// offers them.
     fn merge_box_review<'a>(&'a self, cx: &'a App) -> Option<(ProjectId, FullName, &'a Review)> {
         let store = self.store.read(cx);
         let selection = self.selection()?;
@@ -380,8 +380,8 @@ impl Detail {
             let ready = button("ready-for-review", "Ready for review")
                 .small()
                 .busy(waiting)
-                .dispatch(&MarkReadyForReview)
-                .tooltip("Take it out of draft on the forge");
+                .tooltip_for("Take it out of draft on the forge", &MarkReadyForReview)
+                .on_click(self.run_here(&MarkReadyForReview));
             return crate::pr::has_drafts(store, project)
                 .then(|| side_section("Merge", Some(ready.into_any_element()), theme));
         }
@@ -408,8 +408,8 @@ impl Detail {
             .small()
             .style(ButtonStyle::Pop)
             .disabled_because(merge_why)
-            .dispatch(Offer::Merge.action())
-            .tooltip("Merge it now on the forge");
+            .tooltip_for("Merge it now on the forge", Offer::Merge.action())
+            .on_click(self.run_here(Offer::Merge.action()));
         let merge_button = match method {
             Some(method) => {
                 let project = project.clone();
@@ -425,7 +425,7 @@ impl Detail {
             .flex_wrap()
             .justify_end()
             .gap(dp(8.))
-            .child(auto_merge_switch(on, auto_why))
+            .child(auto_merge_switch(self, on, auto_why))
             .child(merge_button);
         Some(side_section(
             "Merge",
@@ -1077,7 +1077,7 @@ fn headline(merge: &Mergeability) -> SharedString {
 
 /// Auto-merge as an outlined switch button: on while it merges by itself, pressable unless
 /// `why_not` says otherwise.
-fn auto_merge_switch(on: bool, why_not: Option<SharedString>) -> SwitchButton {
+fn auto_merge_switch(detail: &Detail, on: bool, why_not: Option<SharedString>) -> SwitchButton {
     let offer = match on {
         true => Offer::DisableAutoMerge,
         false => Offer::EnableAutoMerge,
@@ -1090,7 +1090,7 @@ fn auto_merge_switch(on: bool, why_not: Option<SharedString>) -> SwitchButton {
         .style(SwitchButtonStyle::Outline)
         .tooltip_for(tip, offer.action())
         .disabled_because(why_not)
-        .on_click(move |_, window, cx| window.dispatch_action(offer.action().boxed_clone(), cx))
+        .on_click(detail.run_here(offer.action()))
 }
 
 /// Who opened it, and when it last changed when that's later, as a line under the title.

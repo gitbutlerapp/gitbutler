@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Focusable as _,
+    Action, AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Focusable as _,
     ListAlignment, ListOffset, ListState, MouseDownEvent, Pixels, Role, SharedString, Stateful,
     WeakEntity, Window, div, list, prelude::*,
 };
@@ -13,7 +13,7 @@ use gpui::{
 use super::upstream::noon;
 use super::{Detail, Messages, machine};
 use crate::app::{
-    AppHandle, Collapse, Expand, SelectNext, SelectPrevious, StartCommit, ToggleFold,
+    AppHandle, AppView, Collapse, Expand, SelectNext, SelectPrevious, StartCommit, ToggleFold,
 };
 use crate::backend::upstream::{self, ACTIVITY_DAYS};
 use crate::backend::{
@@ -27,6 +27,7 @@ use crate::layout_menu::{
 };
 use crate::navigator::{SelectFirst, SelectLast, upstream_label};
 use crate::overlays::MenuItem;
+use crate::pr::CreatePullRequest;
 use crate::state::{Part, ProjectId, ProjectTab, Section, Selection, Side, Tile};
 use crate::theme::{Theme, tokens};
 use crate::ui::Text;
@@ -423,7 +424,7 @@ impl Detail {
                     &crate::app::Fetch,
                 )
                 .busy(busy.then_some("Fetching"))
-                .dispatch(&crate::app::Fetch),
+                .on_click(self.run_here(&crate::app::Fetch)),
         )
     }
 
@@ -533,7 +534,7 @@ impl Detail {
                 .icon(Icon::Commit)
                 .style(ButtonStyle::Pop)
                 .tooltip_for("Write the message, and pick where it goes", &StartCommit)
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(StartCommit), cx));
+                .on_click(self.run_here(&StartCommit));
             commit_box_folded("commit-to", target, open, theme).into_any_element()
         } else {
             self.render_composer(project, files, theme, cx)
@@ -1256,11 +1257,7 @@ impl Detail {
                 let (target, at) = (target.clone(), event.position());
                 let (page, focus) = (page.clone(), focus.clone());
                 app.update_later(window, cx, move |app, window, cx| {
-                    // Its commands act on the row with the keys, so they come here from another
-                    // row's.
-                    if app.row_with_keys(window, cx) != page {
-                        window.focus(&focus, cx);
-                    }
+                    app.keys_to_row(&page, &focus, window, cx);
                     let items = app.navigator.read(cx).menu_items(&target, cx);
                     app.open_menu(at, items, cx)
                 });
@@ -1275,6 +1272,24 @@ impl Detail {
             .children(controls)
             .child(menu)
             .children(close)
+    }
+
+    /// A click that runs `action` on this page's row, as its ⋯ does.
+    pub(super) fn run_here(
+        &self,
+        action: &dyn Action,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let (app, action) = (self.app.clone(), action.boxed_clone());
+        let (page, focus) = (self.selection(), self.focus.clone());
+        move |_, window, cx| {
+            let (page, focus, action) = (page.clone(), focus.clone(), action.boxed_clone());
+            app.update_later(window, cx, move |app, window, cx| {
+                app.keys_to_row(&page, &focus, window, cx);
+                AppView::once_drawn(window, cx, move |_, window, cx| {
+                    window.dispatch_action(action, cx)
+                });
+            });
+        }
     }
 
     /// The controls of the tile this page is in, and a pinned page's ×.
@@ -1381,15 +1396,14 @@ impl Detail {
         };
         let name = store.name_of(project, branch);
         let meta = branch_meta(ws, branch, theme);
-        // Not on a pinned page, as creating one goes to the branch with the keys, which a click
-        // on a button leaves where they were.
+        // Not on a pinned page, whose ⋯ offers it.
         let offer = crate::pr::create_offer(store, &target).filter(|_| self.pinned.is_none());
         // In the corner beside the ⋯, the same size, as every button a header has.
         let create = offer.map(|offer| {
             button("header-create-pr", "Create pull request")
                 .style(ButtonStyle::Pop)
-                .tooltip("Push and open a pull request")
-                .dispatch(&crate::pr::CreatePullRequest)
+                .tooltip_for("Push and open a pull request", &CreatePullRequest)
+                .on_click(self.run_here(&CreatePullRequest))
                 .disabled_because(offer.err())
                 .into_any_element()
         });
