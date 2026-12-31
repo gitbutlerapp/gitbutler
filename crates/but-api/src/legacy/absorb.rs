@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::Context as _;
 use bstr::ByteSlice;
 use but_api_macros::but_api;
-use but_core::{ref_metadata::StackId, sync::RepoExclusive};
+use but_core::{
+    DiffSpec, ref_metadata::StackId, sync::RepoExclusive, tree::create_tree::RejectionReason,
+};
 use but_ctx::Context;
 use but_hunk_assignment::{
     AbsorbCandidate, AbsorptionReason, AbsorptionTarget, CommitAbsorption, GroupedChanges,
@@ -39,6 +41,8 @@ use but_core::DryRun;
 /// snapshot and rewriting commits.
 ///
 /// Before applying the plan, this records an `Absorb` oplog snapshot.
+///
+/// Returns the total amount of rejected diff specs.
 #[but_api]
 #[instrument(err(Debug))]
 pub fn absorb(ctx: &mut Context, absorption_plan: Vec<CommitAbsorption>) -> anyhow::Result<usize> {
@@ -50,26 +54,33 @@ pub fn absorb(ctx: &mut Context, absorption_plan: Vec<CommitAbsorption>) -> anyh
         )
         .ok(); // Ignore errors for snapshot creation
 
-    absorb_with_perm(ctx, absorption_plan, guard.write_permission())
+    let outcome = absorb_with_perm(ctx, absorption_plan, guard.write_permission())?;
+    Ok(outcome.rejected.len())
+}
+
+/// What came of an absorption plan.
+pub struct AbsorbOutcome {
+    /// The part of the plan that went in.
+    pub absorbed: Vec<CommitAbsorption>,
+    /// The changes that didn't.
+    pub rejected: Vec<(RejectionReason, DiffSpec)>,
 }
 
 /// Absorb the changes described by `absorption_plan` using the exclusive repository
 /// access granted by `perm`.
-///
-/// Returns the total amount of rejected diff specs.
 pub fn absorb_with_perm(
     ctx: &mut Context,
     absorption_plan: Vec<CommitAbsorption>,
     perm: &mut RepoExclusive,
-) -> anyhow::Result<usize> {
+) -> anyhow::Result<AbsorbOutcome> {
     let context_lines = ctx.settings.context_lines;
     let mut meta = ctx.meta()?;
     let (repo, mut ws, mut db) = ctx.workspace_mut_and_db_mut_with_perm(perm)?;
     let mut editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
 
-    let mut total_rejected = 0;
+    let (mut absorbed, mut rejected) = (Vec::new(), Vec::new());
     let mut consumed = Consumed::default();
-    for absorption in absorption_plan {
+    for mut absorption in absorption_plan {
         let diff_specs = convert_hunks_to_diff_specs(&absorption.hunks)?;
         let outcome = amend_in_editor(
             &mut editor,
@@ -82,13 +93,19 @@ pub fn absorb_with_perm(
         if !outcome.rejected_specs.is_empty() {
             tracing::warn!(?outcome.rejected_specs, "Failed to commit at least one hunk");
         }
-        total_rejected += outcome.rejected_specs.len();
+        absorption
+            .hunks
+            .retain(|hunk| (outcome.consumed.specs.iter()).any(|spec| spec.path == hunk.path));
+        if !absorption.hunks.is_empty() {
+            absorbed.push(absorption);
+        }
+        rejected.extend(outcome.rejected_specs);
         consumed.specs.extend(outcome.consumed.specs);
     }
 
     cancel_consumed_changes(&mut editor, &ChangeSource::Head, consumed, context_lines)?;
     editor.rebase()?.materialize(Default::default())?;
-    Ok(total_rejected)
+    Ok(AbsorbOutcome { absorbed, rejected })
 }
 
 /// Build an absorption plan for `target` using the behavior documented by

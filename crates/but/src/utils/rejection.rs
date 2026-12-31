@@ -15,7 +15,7 @@ use bstr::ByteSlice;
 use but_core::{
     DiffSpec, DryRun, HunkHeader, RepositoryExt as _,
     diff::worktree_changes_no_renames,
-    sync::RepoExclusive,
+    sync::{RepoExclusive, RepoShared},
     tree::{create_tree, create_tree::RejectionReason},
 };
 use but_ctx::Context;
@@ -198,6 +198,26 @@ pub fn explain_after_rollback(
         let _ = write_hint(&mut message, hint, &pushed);
     }
     explained(message.trim_end().to_string())
+}
+
+/// Say what each of `rejected` depends on, for an absorb that went ahead without them. What it
+/// absorbed is no longer uncommitted, so the dependencies are only those of the rest.
+pub(crate) fn explain_not_absorbed(
+    ctx: &Context,
+    perm: &RepoShared,
+    rejected: &RejectedChanges,
+) -> String {
+    let mut message = format!("Cannot absorb: {rejected}");
+    match ctx.workspace_and_db_with_perm(perm) {
+        Ok((repo, ws, _db)) => {
+            message.push_str(":\n");
+            let changes = explain_rejections(&repo, &ws, &rejected.0, None);
+            // Writing to a String cannot fail.
+            let _ = write_changes(&mut message, &repo, &changes);
+        }
+        Err(err) => tracing::warn!(?err, "Failed to load workspace to explain rejections"),
+    }
+    message
 }
 
 /// How to get the changes applied, with the commands to run before trying again.

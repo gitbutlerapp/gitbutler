@@ -903,3 +903,129 @@ Hint: Run `but worktree list` to see the worktrees GitButler manages
 
 "#]]);
 }
+
+/// A rewrite of `file` that builds on both A and B, which no single commit can take.
+fn change_no_commit_can_take() -> Sandbox {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    env.file("file", "rewritten\n");
+    env
+}
+
+#[test]
+fn absorbing_nothing_fails() {
+    let env = change_no_commit_can_take();
+
+    env.but("absorb")
+        .assert()
+        .failure()
+        .stdout_eq(str![])
+        .stderr_eq(str![[r#"
+Error: Cannot absorb: 1 change could not be applied:
+  file
+    line 1 depends on A (psr)
+    line 1 depends on B (tlv)
+    line 1 depends on B (ynm)
+
+Hint: run `but amend <file> -t <commit>` to try another commit from `but status`
+
+"#]]);
+    env.but("absorb --json")
+        .allow_json()
+        .assert()
+        .failure()
+        .stdout_eq(str![[r#"
+{
+  "ok": false,
+  "rejected": 1,
+  "plan": {
+    "total_files": 1,
+    "commits": [
+      {
+        "commit_id": "add59d26b2ffd7468fcb44c2db48111dd8f481e5",
+        "commit_summary": "A: 10 lines on top",
+        "reason": "hunk_dependency",
+        "reason_description": "files locked to commit due to hunk range overlap",
+        "files": [
+          {
+            "path": "file",
+            "hunks": [
+              "@1,41 +1,1"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+
+"#]])
+        .stderr_eq(str![]);
+}
+
+#[test]
+fn absorbing_only_some_changes_fails_and_names_the_rest() {
+    let env = change_no_commit_can_take();
+    env.file("new.txt", "new\n");
+
+    env.but("absorb --status-after")
+        .assert()
+        .failure()
+        .stdout_eq(str![[r#"
+
+╭┄ @ [uncommitted]
+┊   qs M file
+┊
+┊╭┄ g0 [A]
+┊● psr author 2000-01-01 00:00:00 +0000 (sha d854a4c)
+┊│     A: 10 lines on top 
+┊│     psr:q M file
+┊│     psr:s A new.txt
+├╯
+┊
+┊╭┄ h0 [B]
+┊● ynm author 2000-01-01 00:00:00 +0000 (sha a748762)
+┊│     B: another 10 lines at the bottom 
+┊│     ynm:q M file
+┊● tlv author 2000-01-01 00:00:00 +0000 (sha 62e05ba)
+┊│     B: 10 lines at the bottom 
+┊│     tlv:q M file
+├╯
+┊
+┊╭┄ i0 [C]
+┊● zmt author 2000-01-01 00:00:00 +0000 (sha 930563a)
+┊│     C: add another 10 lines to new file 
+┊│     zmt:t M new-file
+┊● xkt author 2000-01-01 00:00:00 +0000 (sha 68a2fc3)
+┊│     C: add 10 lines to new file 
+┊│     xkt:t M new-file
+┊● sxz author 2000-01-01 00:00:00 +0000 (sha 984fd1c)
+┊│     C: new file with 10 lines 
+┊│     sxz:t A new-file
+├╯
+┊
+┴ 8f0d338 (common base, main, origin/main) 2000-01-02 base
+
+Hint: run `but diff` to see uncommitted changes and `but commit -b <branch> -m "message" <id>` to commit them
+
+"#]])
+        .stderr_eq(str![[r#"
+Found 1 changed file to absorb:
+
+Absorbed to commit: psr A: 10 lines on top
+  (files locked to commit due to hunk range overlap)
+    new.txt +1,1
+
+
+Hint: you can run `but undo` to undo these changes
+
+Error: Cannot absorb: 1 change could not be applied:
+  file
+    line 1 depends on A (psr)
+    line 1 depends on B (tlv)
+    line 1 depends on B (ynm)
+
+Hint: run `but amend <file> -t <commit>` to try another commit from `but status`
+
+"#]]);
+}

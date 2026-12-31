@@ -21,6 +21,7 @@ use crate::{
         CliOutput, CliOutputHuman, IntermediateChannel, WriteWithUtils,
         change_source::{ChangeSourceId, InvokedFrom},
         merged_upstream::MergedUpstream,
+        rejection::{self, RejectedChanges},
     },
 };
 
@@ -160,14 +161,19 @@ pub(crate) fn handle(
     let _snapshot = ctx
         .create_snapshot(SnapshotDetails::new(operation), guard.write_permission())
         .ok(); // Ignore errors for snapshot creation
-    let total_rejected =
+    let outcome =
         but_api::legacy::absorb::absorb_with_perm(ctx, absorption_plan, guard.write_permission())?;
 
+    let rejected = RejectedChanges(outcome.rejected);
+    let total_rejected = rejected.0.len();
     Ok(AbsorbOutcome {
         skipped,
         result: AbsorbResult::Absorbed {
             plan,
+            absorbed: AbsorptionPlan::new(&outcome.absorbed, &id_map),
             total_rejected,
+            refusal: (total_rejected > 0)
+                .then(|| rejection::explain_not_absorbed(ctx, guard.read_permission(), &rejected)),
         },
     })
 }
@@ -290,12 +296,26 @@ enum AbsorbResult {
     },
     Absorbed {
         plan: AbsorptionPlan,
+        /// The part of `plan` that went through.
+        absorbed: AbsorptionPlan,
         /// The number of files that could not be absorbed.
         total_rejected: usize,
+        /// Why they could not be, if there are any.
+        refusal: Option<String>,
     },
 }
 
 impl CliOutputHuman for AbsorbOutcome {
+    fn is_rejection(&self) -> bool {
+        matches!(
+            self.result,
+            AbsorbResult::Absorbed {
+                refusal: Some(_),
+                ..
+            }
+        )
+    }
+
     fn on_human(
         self,
         out: &mut dyn WriteWithUtils,
@@ -333,25 +353,31 @@ impl CliOutputHuman for AbsorbOutcome {
                 writeln!(out, "{message}")?;
             }
             AbsorbResult::Absorbed {
-                plan,
-                total_rejected,
+                absorbed, refusal, ..
             } => {
-                plan.write_human(out, t)?;
-                writeln!(out)?;
-                if total_rejected > 0 {
+                let anything_absorbed = !absorbed.json.commits.is_empty();
+                if anything_absorbed || refusal.is_none() {
+                    absorbed.write_human(out, t)?;
+                    writeln!(out)?;
+                }
+                if anything_absorbed {
                     writeln!(
                         out,
-                        "{}: Failed to absorb {} file{}",
-                        t.attention.paint("Warning"),
-                        total_rejected,
-                        if total_rejected == 1 { "" } else { "s" }
+                        "{}: you can run `but undo` to undo these changes",
+                        t.info.paint("Hint")
+                    )?;
+                    if refusal.is_some() {
+                        writeln!(out)?;
+                    }
+                }
+                if let Some(refusal) = refusal {
+                    writeln!(out, "{}: {refusal}", t.error.paint("Error"))?;
+                    writeln!(
+                        out,
+                        "{}: run `but amend <file> -t <commit>` to try another commit from `but status`",
+                        t.info.paint("Hint")
                     )?;
                 }
-                writeln!(
-                    out,
-                    "{}: you can run `but undo` to undo these changes",
-                    t.info.paint("Hint")
-                )?;
             }
         }
         Ok(())
@@ -402,6 +428,7 @@ impl CliOutput for AbsorbOutcome {
             AbsorbResult::Absorbed {
                 plan,
                 total_rejected,
+                ..
             } => AbsorbJson::Absorbed {
                 ok: total_rejected == 0,
                 rejected: total_rejected,
