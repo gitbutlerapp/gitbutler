@@ -3531,6 +3531,36 @@ fn pull_leaves_out_history_that_an_unrelated_one_replaced_upstream() {
 }
 
 #[test]
+fn pull_works_after_a_rewrite_that_pruned_the_old_history() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    env.but("commit --empty -b feature -m second")
+        .assert()
+        .success();
+    // As `git filter-repo` and a force push do.
+    env.invoke_bash(
+        r#"git update-ref refs/heads/main "$(git commit-tree -m rewritten main^{tree})"
+        git update-ref refs/heads/gitbutler/target main
+        git reset -q --hard "$(git commit-tree -m second -p main main^{tree})"
+        git push -q -f origin main
+        git for-each-ref --format='delete %(refname)' refs/gitbutler | git update-ref --stdin
+        git reflog expire --expire=now --all && git gc -q --prune=now
+        ! git cat-file -e "$(git config gitbutler.project.targetCommitId)""#,
+    );
+    env.but("status").assert().success();
+
+    env.invoke_bash(
+        r#"cd "$(git remote get-url origin)"
+        git update-ref refs/heads/main "$(git commit-tree -m theirs -p main main^{tree})""#,
+    );
+    env.but("pull").assert().success();
+    assert_eq!(
+        env.invoke_git("log --format=%s"),
+        "second\ntheirs\nrewritten"
+    );
+}
+
+#[test]
 fn pull_leaves_a_branch_with_a_history_of_its_own_alone() {
     let env = clone_of_empty_repo_with_commit();
     env.invoke_bash("git switch -q --orphan gh-pages && git commit -q --allow-empty -m pages");

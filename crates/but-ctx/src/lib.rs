@@ -453,6 +453,9 @@ impl Context {
         if changed {
             repo.reload()?;
         }
+        if let Err(err) = ProjectMeta::replace_missing_target_commit(&repo) {
+            tracing::warn!("could not replace a missing target commit: {err:#}");
+        }
         self.repo.assign(repo);
         Ok(self)
     }

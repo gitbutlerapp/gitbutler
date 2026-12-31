@@ -611,6 +611,25 @@ impl ProjectMeta {
         Ok(())
     }
 
+    /// If the stored target commit is gone, store what [`Self::resolve_target_commit`] picks without
+    /// one. `git filter-repo` leaves it like that, as it rewrites every branch and prunes the old
+    /// commits.
+    pub fn replace_missing_target_commit(repo: &gix::Repository) -> anyhow::Result<()> {
+        let mut meta = Self::resolve(repo)?;
+        let Some(id) = meta.target_commit_id.take() else {
+            return Ok(());
+        };
+        if repo.has_object(id)? {
+            return Ok(());
+        }
+        let tip = meta.resolve_target_commit(repo)?;
+        git_config::edit_repo_config(repo, gix::config::Source::Local, |config| {
+            git_config::set_config_value(config, PROJECT_TARGET_COMMIT_ID, tip.to_string())
+        })?;
+        tracing::warn!("replaced the missing target commit {id} with {tip}");
+        Ok(())
+    }
+
     /// Replace a legacy remote target that no local branch tracks with the local branch named as
     /// it, like main for origin/main. An older GitButler stored such targets for a main pushed
     /// without `-u`, for a repository without a local main, and as gb-local/main for one without a
