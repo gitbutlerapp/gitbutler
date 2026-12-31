@@ -1,6 +1,7 @@
 use std::fmt::Display;
 
 use but_core::{RepositoryExt, UnifiedPatch, ref_metadata::StackId, unified_diff::DiffHunk};
+use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
 
 fn hunk_dependencies_for_changes(
@@ -54,13 +55,16 @@ impl HunkDependencies {
                 continue;
             };
             for hunk in hunks {
-                if let Some(intersections) = ranges.intersection(&change.path, &hunk) {
+                if let Some(intersections) =
+                    ranges.intersection(&change.path, hunk.old_start, hunk.old_lines)
+                {
                     let locks: Vec<_> = intersections
                         .into_iter()
                         .map(|dependency| HunkLock {
                             commit_id: dependency.commit_id,
                             target: dependency.target,
                         })
+                        .unique()
                         .collect();
                     diffs.push((change.path.to_string(), hunk, locks));
                 }

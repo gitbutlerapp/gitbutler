@@ -139,8 +139,6 @@ pub mod ui;
 
 pub mod rejection;
 
-mod utils;
-
 #[instrument(skip_all, err(Debug))]
 pub fn new_stacks_to_input_stacks(
     repo: &gix::Repository,

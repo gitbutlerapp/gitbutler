@@ -387,13 +387,6 @@ WorkspaceDigest {
             "file",
             [
                 StableHunkRange {
-                    change_type: Addition,
-                    commit_id: Sha1(9375fb38f57a4c4b1b27da267cf2ccc1b54dbfab),
-                    start: 1,
-                    lines: 1,
-                    line_shift: 0,
-                },
-                StableHunkRange {
                     change_type: Modification,
                     commit_id: Sha1(c85aaba55013536a1d44d8972d0b9fe9e484eb6f),
                     start: 1,
@@ -403,8 +396,8 @@ WorkspaceDigest {
                 StableHunkRange {
                     change_type: Addition,
                     commit_id: Sha1(9375fb38f57a4c4b1b27da267cf2ccc1b54dbfab),
-                    start: 4,
-                    lines: 5,
+                    start: 3,
+                    lines: 6,
                     line_shift: 5,
                 },
                 StableHunkRange {
@@ -473,13 +466,6 @@ WorkspaceDigest {
             "file",
             [
                 StableHunkRange {
-                    change_type: Addition,
-                    commit_id: Sha1(9375fb38f57a4c4b1b27da267cf2ccc1b54dbfab),
-                    start: 1,
-                    lines: 1,
-                    line_shift: 0,
-                },
-                StableHunkRange {
                     change_type: Modification,
                     commit_id: Sha1(c85aaba55013536a1d44d8972d0b9fe9e484eb6f),
                     start: 1,
@@ -489,8 +475,8 @@ WorkspaceDigest {
                 StableHunkRange {
                     change_type: Addition,
                     commit_id: Sha1(9375fb38f57a4c4b1b27da267cf2ccc1b54dbfab),
-                    start: 4,
-                    lines: 5,
+                    start: 3,
+                    lines: 6,
                     line_shift: 5,
                 },
                 StableHunkRange {
@@ -552,13 +538,6 @@ WorkspaceDigest {
                     "),
                     commit_intersections: [
                         StableHunkRange {
-                            change_type: Addition,
-                            commit_id: Sha1(9375fb38f57a4c4b1b27da267cf2ccc1b54dbfab),
-                            start: 1,
-                            lines: 1,
-                            line_shift: 0,
-                        },
-                        StableHunkRange {
                             change_type: Modification,
                             commit_id: Sha1(c85aaba55013536a1d44d8972d0b9fe9e484eb6f),
                             start: 1,
@@ -568,8 +547,8 @@ WorkspaceDigest {
                         StableHunkRange {
                             change_type: Addition,
                             commit_id: Sha1(9375fb38f57a4c4b1b27da267cf2ccc1b54dbfab),
-                            start: 4,
-                            lines: 5,
+                            start: 3,
+                            lines: 6,
                             line_shift: 5,
                         },
                     ],
@@ -626,13 +605,6 @@ WorkspaceDigest {
             [
                 StableHunkRange {
                     change_type: Modification,
-                    commit_id: Sha1(9dd99b79687c4b67024d0855c08a6ad55bfa6632),
-                    start: 1,
-                    lines: 1,
-                    line_shift: 0,
-                },
-                StableHunkRange {
-                    change_type: Modification,
                     commit_id: Sha1(9c7ad9af048c7b9ad1e84b0c17641347b84db1d1),
                     start: 1,
                     lines: 1,
@@ -641,8 +613,8 @@ WorkspaceDigest {
                 StableHunkRange {
                     change_type: Modification,
                     commit_id: Sha1(9dd99b79687c4b67024d0855c08a6ad55bfa6632),
-                    start: 3,
-                    lines: 1,
+                    start: 2,
+                    lines: 2,
                     line_shift: 1,
                 },
                 StableHunkRange {
@@ -650,6 +622,13 @@ WorkspaceDigest {
                     commit_id: Sha1(9c7ad9af048c7b9ad1e84b0c17641347b84db1d1),
                     start: 4,
                     lines: 0,
+                    line_shift: 0,
+                },
+                StableHunkRange {
+                    change_type: Modification,
+                    commit_id: Sha1(9dd99b79687c4b67024d0855c08a6ad55bfa6632),
+                    start: 4,
+                    lines: 1,
                     line_shift: 1,
                 },
                 StableHunkRange {
@@ -684,13 +663,20 @@ WorkspaceDigest {
                     change_type: Modification,
                     commit_id: Sha1(9dd99b79687c4b67024d0855c08a6ad55bfa6632),
                     start: 9,
-                    lines: 2,
-                    line_shift: 2,
+                    lines: 1,
+                    line_shift: 1,
                 },
                 StableHunkRange {
                     change_type: Modification,
                     commit_id: Sha1(9c7ad9af048c7b9ad1e84b0c17641347b84db1d1),
                     start: 10,
+                    lines: 1,
+                    line_shift: 1,
+                },
+                StableHunkRange {
+                    change_type: Modification,
+                    commit_id: Sha1(9dd99b79687c4b67024d0855c08a6ad55bfa6632),
+                    start: 11,
                     lines: 1,
                     line_shift: 1,
                 },
@@ -730,7 +716,21 @@ WorkspaceWithoutRanges {
                         StableHunkRange {
                             change_type: Modification,
                             commit_id: Sha1(9dd99b79687c4b67024d0855c08a6ad55bfa6632),
-                            start: 3,
+                            start: 2,
+                            lines: 2,
+                            line_shift: 1,
+                        },
+                        StableHunkRange {
+                            change_type: Modification,
+                            commit_id: Sha1(9c7ad9af048c7b9ad1e84b0c17641347b84db1d1),
+                            start: 4,
+                            lines: 0,
+                            line_shift: 0,
+                        },
+                        StableHunkRange {
+                            change_type: Modification,
+                            commit_id: Sha1(9dd99b79687c4b67024d0855c08a6ad55bfa6632),
+                            start: 4,
                             lines: 1,
                             line_shift: 1,
                         },
@@ -745,6 +745,13 @@ WorkspaceWithoutRanges {
                     commit_intersections: [
                         StableHunkRange {
                             change_type: Modification,
+                            commit_id: Sha1(9dd99b79687c4b67024d0855c08a6ad55bfa6632),
+                            start: 6,
+                            lines: 1,
+                            line_shift: 1,
+                        },
+                        StableHunkRange {
+                            change_type: Modification,
                             commit_id: Sha1(9c7ad9af048c7b9ad1e84b0c17641347b84db1d1),
                             start: 7,
                             lines: 1,
@@ -754,6 +761,13 @@ WorkspaceWithoutRanges {
                             change_type: Modification,
                             commit_id: Sha1(500b70982f4576f707583412a28a6797211d180a),
                             start: 8,
+                            lines: 1,
+                            line_shift: 1,
+                        },
+                        StableHunkRange {
+                            change_type: Modification,
+                            commit_id: Sha1(9dd99b79687c4b67024d0855c08a6ad55bfa6632),
+                            start: 9,
                             lines: 1,
                             line_shift: 1,
                         },
@@ -770,13 +784,20 @@ WorkspaceWithoutRanges {
                             change_type: Modification,
                             commit_id: Sha1(9dd99b79687c4b67024d0855c08a6ad55bfa6632),
                             start: 9,
-                            lines: 2,
-                            line_shift: 2,
+                            lines: 1,
+                            line_shift: 1,
                         },
                         StableHunkRange {
                             change_type: Modification,
                             commit_id: Sha1(9c7ad9af048c7b9ad1e84b0c17641347b84db1d1),
                             start: 10,
+                            lines: 1,
+                            line_shift: 1,
+                        },
+                        StableHunkRange {
+                            change_type: Modification,
+                            commit_id: Sha1(9dd99b79687c4b67024d0855c08a6ad55bfa6632),
+                            start: 11,
                             lines: 1,
                             line_shift: 1,
                         },

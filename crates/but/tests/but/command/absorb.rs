@@ -1029,3 +1029,36 @@ Hint: run `but amend <file> -t <commit>` to try another commit from `but status`
 
 "#]]);
 }
+
+/// Without an unchanged line between them, an edit of a line and an insertion right above it
+/// conflict, so the edit has to go into the commit with the insertion.
+#[test]
+fn an_edit_right_below_a_later_insertion_goes_into_the_later_commit() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    let file = std::fs::read_to_string(env.projects_root().join("file")).unwrap();
+    let add_below_55 = |lines: &str| {
+        env.file("file", file.replace("55\n", &format!("55\n{lines}")));
+    };
+    add_below_55("port = 80\n");
+    env.but("commit -b B -m 'Add the port'").assert().success();
+    add_below_55("host = localhost\nport = 80\n");
+    env.but("commit -b B -m 'Add the host'").assert().success();
+    add_below_55("host = localhost\nport = 8080\n");
+
+    env.but("absorb")
+        .assert()
+        .success()
+        .stdout_eq(str![[r#"
+Found 1 changed file to absorb:
+
+Absorbed to commit: xpq Add the host
+  (files locked to commit due to hunk range overlap)
+    file @15,7 +15,7
+
+
+Hint: you can run `but undo` to undo these changes
+
+"#]])
+        .stderr_eq(str![]);
+}

@@ -26,8 +26,7 @@ pub struct RejectedChange {
     /// Empty when the rejection was not caused by a dependency, or when the
     /// dependency could not be pinpointed to a specific hunk.
     pub dependencies: Vec<HunkDependency>,
-    /// When a dependency rejection cannot be pinpointed to a hunk (adjacent
-    /// insertions, for example, do not intersect as ranges), the branches
+    /// When a dependency rejection cannot be pinpointed to a hunk, the branches
     /// whose workspace commits also touch this path — the likely dependency.
     pub suspected_branches: Vec<gix::refs::FullName>,
 }

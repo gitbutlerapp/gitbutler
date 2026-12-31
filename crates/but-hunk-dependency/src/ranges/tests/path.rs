@@ -68,7 +68,7 @@ fn stack_simple_update() -> anyhow::Result<()> {
 #[test]
 fn stack_delete_file() -> anyhow::Result<()> {
     let diff_1 = input_hunk_from_unified_diff(
-        "@@ -0,0 +1,7 @@
+        "@@ -1,0 +1,7 @@
 +a
 +a
 +a
@@ -91,7 +91,7 @@ a
 ",
     )?;
     let diff_3 = input_hunk_from_unified_diff(
-        "@@ -1,7 +0,0 @@
+        "@@ -1,7 +1,0 @@
 -a
 -a
 -a
@@ -168,7 +168,7 @@ a
             change_type: TreeStatusKind::Deletion,
             target,
             commit_id: commit_c_id,
-            start: 0,
+            start: 1,
             lines: 0,
             line_shift: 0
         }]
@@ -187,7 +187,7 @@ a
 #[test]
 fn stack_delete_and_recreate_file() -> anyhow::Result<()> {
     let diff_1 = input_hunk_from_unified_diff(
-        "@@ -0,0 +1,7 @@
+        "@@ -1,0 +1,7 @@
 +a
 +a
 +a
@@ -210,7 +210,7 @@ a
 ",
     )?;
     let diff_3 = input_hunk_from_unified_diff(
-        "@@ -1,7 +0,0 @@
+        "@@ -1,7 +1,0 @@
 -a
 -a
 -a
@@ -221,7 +221,7 @@ a
 ",
     )?;
     let diff_4 = input_hunk_from_unified_diff(
-        "@@ -0,0 +1,5 @@
+        "@@ -1,0 +1,5 @@
 +c
 +c
 +c
@@ -302,7 +302,7 @@ fn uncommitted_file_deletion() -> anyhow::Result<()> {
 #[test]
 fn stack_overwrite_file() -> anyhow::Result<()> {
     let diff_1 = input_hunk_from_unified_diff(
-        "@@ -0,0 +1,7 @@
+        "@@ -1,0 +1,7 @@
 +1
 +2
 +3
@@ -449,10 +449,10 @@ fn stack_complex() -> anyhow::Result<()> {
         vec![diff_2],
     )?;
 
-    let intersection = intersect(stack_ranges, 4, 1);
+    let intersection = intersect(stack_ranges, 3, 1);
     assert_eq!(intersection.len(), 1);
 
-    let intersection = intersect(stack_ranges, 5, 1);
+    let intersection = intersect(stack_ranges, 6, 1);
     assert_eq!(intersection.len(), 1);
 
     let intersection = intersect(stack_ranges, 4, 2);
@@ -823,10 +823,11 @@ a
     assert_eq!(result[0].commit_id, commit5_id);
 
     let result = intersect(stack_ranges, 4, 1);
-    assert_eq!(result.len(), 1);
-    assert_eq!(result[0].commit_id, commit4_id);
+    assert_eq!(result.len(), 2);
+    assert_eq!(result[0].commit_id, commit5_id);
+    assert_eq!(result[1].commit_id, commit4_id);
 
-    let result = intersect(stack_ranges, 5, 1);
+    let result = intersect(stack_ranges, 6, 1);
     assert_eq!(result.len(), 0);
 
     Ok(())
@@ -839,7 +840,7 @@ fn stack_multiple_overwrites() -> anyhow::Result<()> {
 
     let commit1_id = id_from_hex_char('a');
     let diff_1 = input_hunk_from_unified_diff(
-        "@@ -0,0 +1,7 @@
+        "@@ -1,0 +1,7 @@
 +a
 +a
 +a
@@ -907,21 +908,18 @@ a
         vec![diff4],
     )?;
 
-    let result = intersect(stack_ranges, 1, 1);
-    assert_eq!(result.len(), 1);
-    assert_eq!(result[0].commit_id, commit1_id);
-
+    // Each line with the ones next to it.
     let result = intersect(stack_ranges, 2, 1);
-    assert_eq!(result.len(), 1);
-    assert_eq!(result[0].commit_id, commit2_id);
+    assert_eq!(result.len(), 3);
+    assert_eq!(result[1].commit_id, commit2_id);
 
     let result = intersect(stack_ranges, 4, 1);
-    assert_eq!(result.len(), 1);
-    assert_eq!(result[0].commit_id, commit3_id);
+    assert_eq!(result.len(), 3);
+    assert_eq!(result[1].commit_id, commit3_id);
 
     let result = intersect(stack_ranges, 6, 1);
-    assert_eq!(result.len(), 1);
-    assert_eq!(result[0].commit_id, commit4_id);
+    assert_eq!(result.len(), 3);
+    assert_eq!(result[1].commit_id, commit4_id);
 
     Ok(())
 }
@@ -1026,11 +1024,11 @@ a
     )?;
 
     assert_eq!(intersect(stack_ranges, 4, 3)[0].commit_id, commit2_id);
-    assert_eq!(intersect(stack_ranges, 15, 1).len(), 0);
-    assert_eq!(intersect(stack_ranges, 16, 1)[0].commit_id, commit1_id);
-    assert_eq!(intersect(stack_ranges, 17, 1)[0].commit_id, commit3_id);
-    assert_eq!(intersect(stack_ranges, 18, 1)[0].commit_id, commit1_id);
-    assert_eq!(intersect(stack_ranges, 19, 1).len(), 0);
+    assert_eq!(intersect(stack_ranges, 14, 1).len(), 0);
+    assert_eq!(intersect(stack_ranges, 15, 1)[0].commit_id, commit1_id);
+    assert_eq!(intersect(stack_ranges, 17, 1)[1].commit_id, commit3_id);
+    assert_eq!(intersect(stack_ranges, 19, 1)[0].commit_id, commit1_id);
+    assert_eq!(intersect(stack_ranges, 20, 1).len(), 0);
 
     Ok(())
 }
@@ -1042,7 +1040,7 @@ fn create_file_update_and_trim() -> anyhow::Result<()> {
 
     let commit1_id = id_from_hex_char('a');
     let diff_1 = input_hunk_from_unified_diff(
-        "@@ -0,0 +1,9 @@
+        "@@ -1,0 +1,9 @@
 +a
 +b
 +c
@@ -1184,7 +1182,7 @@ fn adding_line_splits_range() -> anyhow::Result<()> {
 
     let commit2_id = id_from_hex_char('b');
     let diff_2 = input_hunk_from_unified_diff(
-        "@@ -2,0 +3,1 @@
+        "@@ -3,0 +3,1 @@
 +b
 ",
     )?;
@@ -1263,7 +1261,7 @@ fn adding_line_before_shifts_range() -> anyhow::Result<()> {
 
     let commit2_id = id_from_hex_char('b');
     let diff_2 = input_hunk_from_unified_diff(
-        "@@ -1,0 +2,1 @@
+        "@@ -2,0 +2,1 @@
 +b
 ",
     )?;
@@ -1334,7 +1332,7 @@ fn adding_line_after_shifts_range() -> anyhow::Result<()> {
 
     let commit2_id = id_from_hex_char('b');
     let diff_2 = input_hunk_from_unified_diff(
-        "@@ -3,0 +4,1 @@
+        "@@ -4,0 +4,1 @@
 +b
 ",
     )?;
@@ -1406,7 +1404,7 @@ fn removing_line_updates_range() -> anyhow::Result<()> {
 
     let commit2_id = id_from_hex_char('b');
     let diff_2 = input_hunk_from_unified_diff(
-        "@@ -3,1 +2,0 @@
+        "@@ -3,1 +3,0 @@
 -b
 ",
     )?;
@@ -1432,7 +1430,7 @@ fn removing_line_updates_range() -> anyhow::Result<()> {
                 change_type: TreeStatusKind::Modification,
                 target,
                 commit_id: commit2_id,
-                start: 2,
+                start: 3,
                 lines: 0,
                 line_shift: 0
             },
@@ -1558,7 +1556,7 @@ fn removing_line_after_is_ignored() -> anyhow::Result<()> {
 
     let commit2_id = id_from_hex_char('b');
     let diff_2 = input_hunk_from_unified_diff(
-        "@@ -5,1 +4,0 @@
+        "@@ -5,1 +5,0 @@
 -end
 ",
     )?;
@@ -1584,7 +1582,7 @@ fn removing_line_after_is_ignored() -> anyhow::Result<()> {
                 change_type: TreeStatusKind::Modification,
                 target,
                 commit_id: commit2_id,
-                start: 4,
+                start: 5,
                 lines: 0,
                 line_shift: -1
             },
@@ -1601,7 +1599,7 @@ fn shift_is_correct_after_multiple_changes() -> anyhow::Result<()> {
 
     let commit1_id = id_from_hex_char('a');
     let diff_1 = input_hunk_from_unified_diff(
-        "@@ -0,0 +1,10 @@
+        "@@ -1,0 +1,10 @@
 +1
 +2
 +3
@@ -1640,7 +1638,7 @@ fn shift_is_correct_after_multiple_changes() -> anyhow::Result<()> {
     )?;
 
     let diff_3 = input_hunk_from_unified_diff(
-        "@@ -5,1 +7,0 @@
+        "@@ -5,1 +8,0 @@
 -5
 ",
     )?;
@@ -1699,7 +1697,7 @@ fn shift_is_correct_after_multiple_changes() -> anyhow::Result<()> {
                 change_type: TreeStatusKind::Modification,
                 target,
                 commit_id: commit2_id,
-                start: 7,
+                start: 8,
                 lines: 0,
                 line_shift: 0,
             },
@@ -1745,6 +1743,6 @@ pub fn intersect(ranges: &PathRanges, start: u32, lines: u32) -> Vec<&HunkRange>
     ranges
         .hunk_ranges
         .iter()
-        .filter(|hunk| hunk.intersects(start, lines).unwrap_or(false))
+        .filter(|hunk| hunk.touches(start, lines))
         .collect()
 }

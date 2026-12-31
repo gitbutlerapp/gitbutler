@@ -1,7 +1,7 @@
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Result, bail};
 use but_core::TreeStatusKind;
 
-use crate::{ui::HunkLockTarget, utils::PaniclessSubtraction};
+use crate::ui::HunkLockTarget;
 
 /// A struct for tracking what stack and commit a hunk belongs to as its line numbers shift with
 /// new changes come in from other commits and/or stacks.
@@ -11,9 +11,9 @@ pub struct HunkRange {
     pub target: HunkLockTarget,
     pub commit_id: gix::ObjectId,
     /// The first line (1-based) at which this hunk is present. If `lines == 0`,
-    /// represents the space immediately after the given line, like in unified
-    /// diff format (0 is the start of the file, 1 is immediately after line 1
-    /// and before line 2, and so on).
+    /// represents the space immediately before the given line, like in a
+    /// [`DiffHunk`](but_core::unified_diff::DiffHunk) and unlike in Git's own
+    /// diffs, which have the line it comes after.
     pub start: u32,
     pub lines: u32,
     /// How many lines up or down this hunk moved when tracking it through the commits.
@@ -24,14 +24,14 @@ pub struct HunkRange {
 /// starts at the start of the file, 1 if it starts immediately below the first
 /// line, and so on. Likewise for `bottom`.
 fn get_top_bottom(start: u32, lines: u32) -> Result<(i32, i32)> {
-    let top = if lines == 0 { start } else { start - 1 };
-    Ok((i32::try_from(top)?, i32::try_from(top + lines)?))
+    let top = i32::try_from(start)? - 1;
+    Ok((top, top + i32::try_from(lines)?))
 }
 
 /// Inverse of [get_top_bottom()].
 fn set_top_bottom(hunk_range: &mut HunkRange, top: i32, bottom: i32) -> Result<()> {
     hunk_range.lines = u32::try_from(bottom - top)?;
-    hunk_range.start = u32::try_from(if hunk_range.lines == 0 { top } else { top + 1 })?;
+    hunk_range.start = u32::try_from(top + 1)?;
     Ok(())
 }
 
@@ -126,106 +126,10 @@ impl HunkRange {
         })
     }
 
-    pub(crate) fn intersects(&self, start: u32, lines: u32) -> Result<bool> {
-        if self.change_type == TreeStatusKind::Deletion {
-            return Ok(true);
-        }
-
-        if start == 0 && lines == 0 {
-            // Special case when adding lines at the top of the file.
-            return Ok(false);
-        }
-
-        if lines == 0 {
-            // Special case when only adding lines.
-            return Ok(self.start <= start && self.start + self.lines > start);
-        }
-
-        let last_line = (self.start + self.lines)
-            .sub_or_err(1)
-            .context("While calculating the last line")?;
-
-        let incoming_last_line = (start + lines)
-            .sub_or_err(1)
-            .context("While calculating the last line of the incoming hunk")?;
-
-        if self.lines == 0 {
-            // Special case when point is inside a range, happens
-            // when a change contains only deletions.
-            if self.line_shift < 0 {
-                let lines_removed = 0 - self.line_shift;
-                let this_start = i32::try_from(self.start)?;
-                let last_line = (this_start + lines_removed) - 1;
-                let incoming_start = i32::try_from(start)?;
-
-                return Ok(self.start <= incoming_last_line && last_line >= incoming_start);
-            }
-
-            return Ok(self.start >= start && self.start < start + lines);
-        }
-
-        Ok(self.start <= incoming_last_line && last_line >= start)
-    }
-
-    /// Like [`intersects`], but also returns `true` when the two ranges are *adjacent* —
-    /// i.e. one ends on the line immediately before the other starts.
+    /// Whether the hunk with these old lines overlaps this range or borders it.
     ///
-    /// This is used when querying which commits a worktree hunk should be locked to, because
-    /// a reorder or restructuring can create an LCS insertion point right at the boundary
-    /// between two hunks, which would produce a cherry-pick conflict even though the line
-    /// ranges do not technically overlap.
-    pub(crate) fn intersects_or_adjacent(&self, start: u32, lines: u32) -> Result<bool> {
-        if lines == 0 {
-            // Incoming hunk is a pure insertion at position `start`. Check whether
-            // the tracked range is at or adjacent to that position.
-            if self.change_type == TreeStatusKind::Deletion {
-                return Ok(true);
-            }
-            if self.lines == 0 {
-                // Both are points — adjacent if within 1 position of each other.
-                return Ok(
-                    self.start <= start.saturating_add(1) && self.start.saturating_add(1) >= start
-                );
-            }
-            let last_line = (self.start + self.lines).sub_or_err(1)?;
-            return Ok(
-                self.start <= start.saturating_add(1) && last_line.saturating_add(1) >= start
-            );
-        }
-
-        if self.change_type == TreeStatusKind::Deletion {
-            return Ok(true);
-        }
-
-        if self.lines == 0 {
-            // The tracked range is a deletion point (lines == 0). Apply the adjacency
-            // margin to the effective range, otherwise a deletion at position N would
-            // not be considered adjacent to a worktree hunk ending at N-1.
-            let incoming_last_line = (start + lines).sub_or_err(1)?;
-            if self.line_shift < 0 {
-                // Deletion spans multiple lines: effective range from self.start
-                // to self.start + |line_shift| - 1.
-                let lines_removed = 0 - self.line_shift;
-                let this_start = i32::try_from(self.start)?;
-                let last_line = (this_start + lines_removed) - 1;
-                let incoming_start = i32::try_from(start)?;
-                let incoming_last_line = i32::try_from(incoming_last_line)?;
-                return Ok(this_start <= incoming_last_line + 1 && last_line + 1 >= incoming_start);
-            }
-            // Single deletion point: adjacent if within 1 line of the incoming range.
-            return Ok(self.start <= incoming_last_line.saturating_add(1)
-                && self.start.saturating_add(1) >= start);
-        }
-
-        let last_line = (self.start + self.lines)
-            .sub_or_err(1)
-            .context("While calculating the last line")?;
-        let incoming_last_line = (start + lines)
-            .sub_or_err(1)
-            .context("While calculating the last line of the incoming hunk")?;
-
-        // Allow a 1-line gap so that adjacent hunks are treated as intersecting.
-        Ok(self.start <= incoming_last_line.saturating_add(1)
-            && last_line.saturating_add(1) >= start)
+    /// Without an unchanged line in between, merging one without the other conflicts.
+    pub(crate) fn touches(&self, start: u32, lines: u32) -> bool {
+        self.start <= start + lines && start <= self.start + self.lines
     }
 }
