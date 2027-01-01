@@ -1612,3 +1612,57 @@ fn an_index_that_cannot_be_replaced_leaves_references_as_they_were() -> Result<(
     assert_eq!(git_status(&repo)?, "");
     Ok(())
 }
+
+#[test]
+fn a_head_that_cannot_move_leaves_everything_as_it_was() -> Result<()> {
+    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("four-commits")?;
+    let head = repo.head_id()?.detach();
+    // The reflog is written after everything was prepared, and fails as its place is taken.
+    but_testsupport::invoke_bash(
+        "echo staged >staged && git add staged
+        rm .git/logs/refs/heads/main && mkdir -p .git/logs/refs/heads/main/taken
+        touch .git/logs/refs/heads/main/taken/file",
+        &repo,
+    );
+    let index = std::fs::read(repo.index_path())?;
+
+    drop_head_commit(&repo, &mut meta, &mut db).expect_err("the reflog can't be written");
+
+    assert_eq!(repo.head_id()?, head);
+    assert_eq!(std::fs::read(repo.index_path())?, index);
+    assert_eq!(git_status(&repo)?, "A  staged\n");
+    Ok(())
+}
+
+#[test]
+fn a_branch_that_cannot_be_deleted_after_head_moved_keeps_the_checkout() -> Result<()> {
+    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("four-commits")?;
+    let other = gix::refs::FullName::try_from("refs/heads/other")?;
+    // Branches are deleted after the others moved, and that fails as its reflog is a directory.
+    but_testsupport::invoke_bash(
+        "git branch other main~1
+        rm .git/logs/refs/heads/other && mkdir -p .git/logs/refs/heads/other/taken",
+        &repo,
+    );
+    let parent = repo.rev_parse_single("main~1")?.detach();
+
+    let mut ws = but_testsupport::graph_from_head(
+        &repo,
+        &*meta,
+        Default::default(),
+        &mut db,
+        standard_options(),
+    )?
+    .validated()?
+    .into_workspace()?;
+    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+    let head = editor.select_commit(repo.head_id()?.detach())?;
+    editor.replace_with_none(head)?;
+    let other = editor.select_reference(other.as_ref())?;
+    editor.replace_with_none(other)?;
+    (editor.rebase()?.materialize(Default::default())).expect_err("the reflog can't be deleted");
+
+    assert_eq!(repo.head_id()?, parent, "it moved before the failure");
+    assert_eq!(git_status(&repo)?, "", "the files still match it");
+    Ok(())
+}

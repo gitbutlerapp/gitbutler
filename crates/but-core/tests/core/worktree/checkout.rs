@@ -3077,6 +3077,33 @@ fn checkout_puts_the_files_back_if_it_cannot_write_the_index() -> anyhow::Result
     Ok(())
 }
 
+#[test]
+fn the_index_stays_locked_until_what_goes_with_a_checkout_is_done() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("single-unsigned");
+    commit_in_worktree(&repo, &[("a", "one\n"), ("b", "one\n")])?;
+    let workdir = repo.workdir().expect("non-bare");
+    std::fs::write(workdir.join("b"), "staged\n")?;
+    git(&repo).args(["add", "b"]).run();
+    let new_head = commit_files(&repo, "change a", &[("a", Some("two\n"))])?;
+
+    but_core::worktree::safe_checkout_from_head_and(new_head, &repo, Default::default(), || {
+        std::fs::write(workdir.join("other"), "other\n")?;
+        let out = git(&repo).args(["add", "other"]).output()?;
+        assert!(
+            !out.status.success(),
+            "putting the index back would drop what was staged meanwhile"
+        );
+        anyhow::bail!("can't finish")
+    })
+    .expect_err("finishing fails");
+
+    assert_eq!(std::fs::read_to_string(workdir.join("a"))?, "one\n");
+    assert_eq!(git_status(&repo)?, "M  b\n?? other\n");
+    git(&repo).args(["add", "other"]).run();
+    assert_eq!(git_status(&repo)?, "M  b\nA  other\n", "the lock is gone");
+    Ok(())
+}
+
 /// Write `files` as `(path, content)` into the worktree of `repo` and commit them with Git.
 fn commit_in_worktree(repo: &gix::Repository, files: &[(&str, &str)]) -> anyhow::Result<()> {
     let workdir = repo.workdir().expect("non-bare");

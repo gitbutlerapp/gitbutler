@@ -25,13 +25,14 @@ use plan::Plan;
 /// they are. If `conflicts` is set, its unresolved conflicts are recorded as index stages.
 /// Paths the worktree already has as `trees.new_head` has them aren't written, but their index
 /// entries follow `trees.new_head` unless the user staged something there.
-/// `index` is what the index records before the checkout, and is written as the last step.
+/// `index` is what the index records before the checkout. It is written after the files, and then
+/// `finish` runs.
 pub(super) fn write_to_worktree(
     repo: &gix::Repository,
     trees: Trees,
     conflicts: Conflicts<'_>,
     mut index: LockedIndex,
-    prepare: impl FnOnce() -> anyhow::Result<()>,
+    finish: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let plan = Plan::new(&index.entries, &trees, conflicts);
     plan.refuse_paths_differing_only_in_case(
@@ -42,14 +43,13 @@ pub(super) fn write_to_worktree(
     let clearances = protect::worktree(repo, &trees.baseline, &plan)?;
     transaction::commit(repo, staged, &clearances, |placed| {
         plan.edit(&mut index.entries, &placed);
-        index.write(prepare)
+        index.write(finish)
     })
 }
 
-/// `.git/index`, locked for the whole checkout, and the entries the checkout works with.
+/// `.git/index`, locked until this is dropped, and the entries the checkout works with.
 pub(super) struct LockedIndex {
-    /// Taken by [`Self::write()`] to move it into place.
-    lock: Option<gix::lock::File>,
+    lock: gix::lock::File,
     /// What `.git/index` records, or what it will record once written.
     pub entries: gix::index::File,
 }
@@ -67,21 +67,59 @@ impl LockedIndex {
         )
         .context("Repository index is locked by another process")?;
         Ok(LockedIndex {
-            lock: Some(lock),
+            lock,
             entries: repo.index_or_empty()?.into_owned_or_cloned(),
         })
     }
 
-    /// Write `entries` to `.git/index` and release the lock, with `prepare` as the last thing before
-    /// they replace what is there. If any of it fails, `self` or the error still holds the lock, so
-    /// the caller can undo what it did before another process gets it.
-    pub fn write(&mut self, prepare: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
-        let lock = self.lock.as_mut().context("BUG: index written twice")?;
-        self.entries.write_to(lock, Default::default())?;
-        prepare()?;
-        self.lock.take().expect("used above").commit()?;
-        Ok(())
+    /// Replace `.git/index` with `entries`, then run `finish`. If that fails, `.git/index` is put
+    /// back. It stays locked either way, so the caller can undo what it did before another process
+    /// gets it.
+    pub fn write(&mut self, finish: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
+        self.entries.write_to(&mut self.lock, Default::default())?;
+        let path = self.lock.resource_path();
+        // Moving the lock file itself into place would release the lock.
+        let new = link_next_to(self.lock.lock_path()).context("Could not prepare the new index")?;
+        let old = path
+            .try_exists()?
+            .then(|| link_next_to(&path).context("Could not keep the index to put it back"))
+            .transpose()?;
+        replace_file(new, &path).context("Could not replace the index")?;
+        finish().map_err(|err| {
+            let put_back = match old {
+                Some(old) => replace_file(old, &path),
+                None => std::fs::remove_file(&path),
+            };
+            match put_back {
+                Ok(()) => err,
+                Err(failed) => err.context(format!("Could not put the index back: {failed}")),
+            }
+        })
     }
+}
+
+/// Give the file at `path` another name in the same directory, or copy it if links aren't supported.
+fn link_next_to(path: &std::path::Path) -> std::io::Result<tempfile::TempPath> {
+    let directory = path.parent().unwrap_or(path);
+    let linked = tempfile::Builder::new().make_in(directory, |name| {
+        std::fs::hard_link(path, name).or_else(|_| std::fs::copy(path, name).map(drop))
+    })?;
+    Ok(linked.into_temp_path())
+}
+
+/// Move `from` to `to`. Windows refuses that while another program has `to` open, so try for a
+/// moment, like `gix` does when it commits a lock file.
+fn replace_file(mut from: tempfile::TempPath, to: &std::path::Path) -> std::io::Result<()> {
+    let mut retries = if cfg!(windows) { 9 } else { 0 };
+    while let Err(err) = from.persist(to) {
+        if retries == 0 {
+            return Err(err.error);
+        }
+        retries -= 1;
+        from = err.path;
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    Ok(())
 }
 
 /// The final index of the merge that produced the target; only its unmerged stages are applied.

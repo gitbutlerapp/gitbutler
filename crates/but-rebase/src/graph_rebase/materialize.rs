@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use anyhow::{Context, Result, bail};
 use but_core::{
     ObjectStorageExt as _, RefMetadata, ensure_files_available,
@@ -9,8 +7,6 @@ use but_core::{
 };
 use gix::{
     bstr::{BString, ByteSlice as _},
-    config::tree::Core,
-    lock::acquire::Fail,
     refs::{
         Category, Target,
         transaction::{Change, PreviousValue, RefEdit},
@@ -133,28 +129,6 @@ fn in_order_of_directory_conflicts(edits: Vec<RefEdit>) -> (Vec<RefEdit>, Vec<Re
     } else {
         (directory_conflicts, others)
     }
-}
-
-/// Lock the references in `edits` and check that each is as expected, which is what usually fails
-/// about editing them. They only change once the result is committed, and dropping it unlocks them.
-fn prepare_reference_edits(
-    repo: &gix::Repository,
-    edits: Vec<RefEdit>,
-) -> Result<gix::refs::file::Transaction<'_, '_>> {
-    let config = repo.config_snapshot();
-    let [reference, packed_refs] = [
-        (&Core::FILES_REF_LOCK_TIMEOUT, 100),
-        (&Core::PACKED_REFS_TIMEOUT, 1000),
-    ]
-    .map(|(key, git_default_ms)| {
-        let configured = key.try_into_lock_timeout(Ok(config.integer(key)));
-        let default = Fail::AfterDurationWithBackoff(Duration::from_millis(git_default_ms));
-        configured.ok().flatten().unwrap_or(default)
-    });
-    Ok(repo
-        .refs
-        .transaction()
-        .prepare(edits, reference, packed_refs)?)
 }
 
 fn linked_worktree_id(repo: &gix::Repository) -> Result<Option<BString>> {
@@ -461,8 +435,6 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
         }
 
         let (mut first_edits, then_edits) = in_order_of_directory_conflicts(ref_edits);
-        let committer = repo.committer().transpose()?;
-        let mut prepared = None;
         let mut conflicted_checkouts = Vec::new();
         if !materialize_options.without_checkout {
             let linked_repos = open_linked_checkout_repos(&repo, specs)?;
@@ -513,7 +485,9 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
             }
 
             if let Some(head) = &head {
-                // A reference in `first_edits` that is locked or not as expected undoes the checkout.
+                let head_tree = || repo.head_tree_id().ok().map(gix::Id::detach);
+                let mut edited = Ok(());
+                // A reference in `first_edits` that can't be edited undoes the checkout.
                 let outcome = safe_checkout_from_head_and(
                     head.target,
                     &repo,
@@ -527,21 +501,26 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
                         ),
                     },
                     || {
-                        let edits = std::mem::take(&mut first_edits);
-                        prepared = Some(prepare_reference_edits(&repo, edits)?);
+                        let previous_tree = head_tree();
+                        let result = repo.edit_references(std::mem::take(&mut first_edits));
+                        if head_tree() == previous_tree {
+                            result?;
+                        } else {
+                            // Even if a later reference failed, the files have to match `HEAD`.
+                            edited = result.map(drop);
+                        }
                         Ok(())
                     },
                 )?;
+                edited?;
                 if outcome.conflict_occurred {
                     conflicted_checkouts.push(ConflictedCheckout::Head);
                 }
             }
         }
 
-        match prepared.map(|edits| edits.commit(committer)) {
-            Some(committed) => committed?,
-            None => repo.edit_references(first_edits)?,
-        };
+        // None of the first are left if they were made with the checkout.
+        repo.edit_references(first_edits)?;
         repo.edit_references(then_edits)?;
         if let Err(err) = repo.delete_local_branches(deleted_branches) {
             tracing::warn!(?err, "deleted branches kept their local configuration");
