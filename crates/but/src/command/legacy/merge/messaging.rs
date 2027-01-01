@@ -178,7 +178,7 @@ fn print_undo_caveat(
 }
 
 /// Confirm a direct target update. For a whole-stack land, `lower` describes everything else that
-/// will be published — named segments and commits on unnamed segments alike — so the user confirms
+/// will be published — named segments and other commits alike — so the user confirms
 /// the full set. The PR-attached warning is always printed; `--yes` only skips the interactive
 /// prompt, never the warning.
 pub(super) fn confirm_direct_target_update(
@@ -198,11 +198,8 @@ pub(super) fn confirm_direct_target_update(
             lower.segments.join(", "),
         ));
     }
-    if lower.unnamed_commits > 0 {
-        extras.push(format!(
-            "{} commit(s) on unnamed segments below it",
-            lower.unnamed_commits,
-        ));
+    if let Some(commits) = &lower.other_commits {
+        extras.push(commits.clone());
     }
     let subject = if extras.is_empty() {
         branch_name.to_string()
@@ -258,14 +255,13 @@ pub(super) fn confirm_direct_target_update(
     Ok(())
 }
 
-/// The open pull-request numbers attached to `branch_name` or any of `lower_segments`. Landing
-/// deletes each landed branch's remote copy, which closes the attached reviews on the forge, so
-/// all are surfaced.
+/// The open pull-request numbers attached to `branch_name` or any of `lower_segments` in the same
+/// lane. Landing deletes the remote copy of each of them, which closes the attached reviews on the
+/// forge, so all are surfaced. Branches that a worktree was started from keep their remote copies.
 ///
-/// Only applied workspace segments can land, so this reads the forge review associations that
-/// `head_info` projects onto the workspace segments instead of computing the repository-wide
-/// branch listing. Only open reviews are surfaced: a segment's number can also be settled
-/// display identity (a landed review), which landing cannot close.
+/// This reads the forge review associations that `head_info` projects onto the segments instead of
+/// computing the repository-wide branch listing. Only open reviews are surfaced: a segment's number
+/// can also be settled display identity (a landed review), which landing cannot close.
 pub(super) fn attached_pr_numbers(
     ctx: &Context,
     branch_name: &str,
@@ -273,13 +269,13 @@ pub(super) fn attached_pr_numbers(
 ) -> anyhow::Result<Vec<(String, usize)>> {
     let info = but_api::legacy::workspace::head_info(ctx)?;
     let open_reviews = but_api::legacy::forge::open_review_numbers(ctx)?;
-    // A segment shared between stacks is listed once per stack; dedup so the warning doesn't
-    // repeat it.
-    let mut seen = std::collections::HashSet::new();
-    Ok(info
-        .stacks
+    let branch = gix::refs::Category::LocalBranch.to_full_name(branch_name)?;
+    let Some(&(lane, index)) = info.lane_chain(branch.as_ref()).first() else {
+        return Ok(Vec::new());
+    };
+    Ok(lane
+        .segments_from(index)
         .iter()
-        .flat_map(|stack| &stack.segments)
         .filter_map(|segment| {
             let ref_name = &segment.ref_info.as_ref()?.ref_name;
             if ref_name.category() != Some(gix::refs::Category::LocalBranch) {
@@ -296,6 +292,5 @@ pub(super) fn attached_pr_numbers(
             }
             Some((name.to_string(), pr))
         })
-        .filter(|(name, _)| seen.insert(name.clone()))
         .collect())
 }
