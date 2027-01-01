@@ -146,6 +146,13 @@ fn pull_fast_forwards_local_target_while_work_remains() {
     );
 }
 
+#[test]
+fn pull_goes_ahead_with_a_repository_without_a_commit() {
+    let env = target_branch_pull_scenario(false);
+    env.invoke_git("init without-commit");
+    assert_pull_fast_forwards_local_target(env);
+}
+
 fn local_target_only_pull_scenario() -> Sandbox {
     let env = target_branch_pull_scenario(false);
     let old_target = rev_parse(&env, "main");

@@ -614,7 +614,9 @@ fn reason_summary(reason: RejectionReason) -> &'static str {
         RejectionReason::WorktreeFileMissingForObjectConversion => "the file isn't on disk",
         RejectionReason::FileToLargeOrBinary => "the file is too large or binary",
         RejectionReason::PathNotFoundInBaseTree => "the change was not found in the base tree",
-        RejectionReason::UnsupportedDirectoryEntry => "unsupported directory entry",
+        RejectionReason::UnsupportedDirectoryEntry => {
+            "it's a folder without a commit to record, like an empty repository"
+        }
         RejectionReason::UnsupportedTreeEntry => "unsupported file type",
         RejectionReason::MissingDiffSpecAssociation => {
             "the selected hunks no longer match the worktree"

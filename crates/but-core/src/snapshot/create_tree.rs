@@ -51,7 +51,7 @@ impl Outcome {
 pub(super) mod function {
     use std::collections::BTreeSet;
 
-    use anyhow::{Context as _, bail};
+    use anyhow::Context as _;
     use bstr::{BString, ByteSlice};
     use gix::{diff::index::Change, object::tree::EntryKind};
     use tracing::instrument;
@@ -131,22 +131,13 @@ pub(super) mod function {
             .into()
         }));
 
+        // What can't be in a tree, like a repository without a commit, is rejected and left out.
         let (new_tree, base_tree) = tree::apply_worktree_changes(
             head_tree_id.into(),
             repo,
             &mut changes_to_apply,
             0, /* context lines don't matter */
         )?;
-
-        let rejected = changes_to_apply
-            .into_iter()
-            .filter_map(Result::err)
-            .collect::<Vec<_>>();
-        if !rejected.is_empty() {
-            bail!(
-                "It should be impossible to fail to apply changes that are in the tree that was provided as HEAD^{{tree}} - {rejected:?}"
-            )
-        }
 
         let mut edit = repo.empty_tree().edit()?;
 

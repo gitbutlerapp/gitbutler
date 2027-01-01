@@ -1,6 +1,6 @@
 use bstr::ByteSlice;
 use but_core::{DiffSpec, tree::create_tree::RejectionReason};
-use but_testsupport::{CommandExt, git, hunk_header, writable_scenario};
+use but_testsupport::{CommandExt, git, hunk_header, visualize_tree, writable_scenario};
 use gix::object::tree::EntryKind;
 
 #[test]
@@ -232,6 +232,60 @@ fn a_rename_that_is_left_out_keeps_the_original_file() -> anyhow::Result<()> {
         rename,
         RejectionReason::WorktreeFileMissingForObjectConversion,
     )
+}
+
+#[test]
+fn a_folder_replaces_a_tracked_file_but_not_a_submodule() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("unborn-empty");
+    let blob = repo.write_blob("content\n")?.detach();
+    let mut base = repo.empty_tree().edit()?;
+    base.upsert("file", EntryKind::Blob, blob)?;
+    base.upsert("link", EntryKind::Link, blob)?;
+    base.upsert("staged-submodule", EntryKind::Blob, blob)?;
+    base.upsert("submodule", EntryKind::Commit, blob)?;
+    let base = base.write()?.detach();
+
+    let work_dir = repo.workdir().expect("non-bare repo");
+    for dir in ["file", "link", "staged-submodule", "submodule"] {
+        std::fs::create_dir(work_dir.join(dir))?;
+    }
+    std::fs::write(work_dir.join("file/inner"), "content\n")?;
+    git(&repo).args(["init", "without-commit"]).run();
+    let staged = format!("160000,{blob},staged-submodule");
+    git(&repo)
+        .args(["update-index", "--add", "--cacheinfo", &staged])
+        .run();
+
+    let paths = [
+        "file",
+        "file/inner",
+        "link",
+        "staged-submodule",
+        "submodule",
+        "without-commit",
+    ];
+    let mut changes = paths.map(|path| Ok(spec(None, path)));
+    let (tree, _) = but_core::tree::apply_worktree_changes(base, &repo, &mut changes, 0)?;
+
+    let rejected: Vec<_> = changes.into_iter().filter_map(Result::err).collect();
+    assert_eq!(
+        rejected,
+        ["staged-submodule", "submodule", "without-commit"]
+            .map(|path| (RejectionReason::UnsupportedDirectoryEntry, spec(None, path))),
+        "a submodule that isn't checked out is an empty folder, which doesn't delete it"
+    );
+    snapbox::assert_data_eq!(
+        visualize_tree(tree).to_string(),
+        snapbox::str![[r#"
+ebb1823
+├── file:b526c7b 
+│   └── inner:100644:d95f3ad "content/n"
+├── staged-submodule:100644:d95f3ad "content/n"
+└── submodule:160000:d95f3ad "content/n"
+
+"#]]
+    );
+    Ok(())
 }
 
 #[test]
