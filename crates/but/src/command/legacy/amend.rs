@@ -39,12 +39,13 @@ pub fn amend(
         args.allow_merged,
     );
 
+    let run_hooks = !args.no_hooks.no_hooks;
     let (repo, ws, _) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
     let operation = resolve(args, &ws, &repo, &id_map, &head_info, &merged, invoked_from)?;
     drop(repo);
     drop(ws);
 
-    squash::run(ctx, guard.write_permission(), operation)
+    squash::run(ctx, guard.write_permission(), operation, run_hooks)
 }
 
 fn resolve(
@@ -60,6 +61,7 @@ fn resolve(
         target,
         sources,
         allow_merged: _,
+        no_hooks: _,
         json: _,
     } = args;
 

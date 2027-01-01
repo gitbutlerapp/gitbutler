@@ -130,6 +130,11 @@ impl<'a> DiffSpecBuilder<'a> {
         self.push_hunks_of_uncommitted_files(|_| true)
     }
 
+    /// Look for the worktree changes again when they're needed next, as files may have changed.
+    pub fn forget_worktree_changes(&mut self) {
+        self.worktree_changes = None;
+    }
+
     /// Pushes every hunk that the uncommitted files whose path is `included` have now.
     pub fn push_hunks_of_uncommitted_files(
         &mut self,

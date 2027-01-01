@@ -4,7 +4,10 @@ use anyhow::Context as _;
 use bstr::ByteSlice;
 use but_api_macros::but_api;
 use but_core::{
-    DiffSpec, ref_metadata::StackId, sync::RepoExclusive, tree::create_tree::RejectionReason,
+    DiffSpec, SingleHunk,
+    ref_metadata::StackId,
+    sync::{RepoExclusive, RepoShared},
+    tree::create_tree::RejectionReason,
 };
 use but_ctx::Context;
 use but_hunk_assignment::{
@@ -117,11 +120,11 @@ pub fn absorption_plan(
     target: AbsorptionTarget,
 ) -> anyhow::Result<Vec<CommitAbsorption>> {
     let mut guard = ctx.exclusive_worktree_access();
-    absorption_plan_with_perm(ctx, target, guard.write_permission())
+    absorption_plan_with_perm(ctx, target, |_| true, guard.write_permission())
 }
 
-/// Build an absorption plan for `target` while reusing the exclusive repository access
-/// in `perm`.
+/// Build an absorption plan for the hunks of `target` that are `included`, while reusing the
+/// exclusive repository access in `perm`.
 ///
 /// Depending on `target`, this reads assigned worktree changes, stack state, and hunk
 /// dependencies under the same locked view, then groups the selected hunks by destination
@@ -131,18 +134,44 @@ pub fn absorption_plan(
 pub fn absorption_plan_with_perm(
     ctx: &mut Context,
     target: AbsorptionTarget,
+    included: impl Fn(&SingleHunk) -> bool,
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<Vec<CommitAbsorption>> {
-    let (candidates, dependencies) = match target {
+    let (mut candidates, dependencies) = candidates(ctx, target, perm.read_permission())?;
+    // Grouping can add a commit for a candidate, so leave out the others first.
+    candidates.retain(|candidate| included(&candidate.hunk));
+    let changes_by_commit =
+        group_changes_by_target_commit(ctx, &candidates, dependencies.as_ref(), perm)?;
+
+    let commit_absorptions = prepare_commit_absorptions(ctx, changes_by_commit)?;
+
+    Ok(commit_absorptions)
+}
+
+/// The hunks that `target` names, to absorb all of them or as many as possible.
+pub fn hunks_to_absorb(
+    ctx: &Context,
+    target: AbsorptionTarget,
+    perm: &RepoShared,
+) -> anyhow::Result<Vec<SingleHunk>> {
+    let (candidates, _) = candidates(ctx, target, perm)?;
+    Ok((candidates.into_iter())
+        .map(|candidate| candidate.hunk)
+        .collect())
+}
+
+/// The hunks that `target` names, and what the hunks in the worktree depend on.
+fn candidates(
+    ctx: &Context,
+    target: AbsorptionTarget,
+    perm: &RepoShared,
+) -> anyhow::Result<(Vec<AbsorbCandidate>, Option<HunkDependencies>)> {
+    Ok(match target {
         AbsorptionTarget::Branch { branch_name } => {
             // TODO: Ideally, there's a simpler way of getting the worktree changes without passing the context to it.
             // At this time, the context is passed pretty deep into the function.
-            let worktree_changes = crate::diff::changes_in_worktree_with_perm(
-                ctx,
-                ChangesSource::Head,
-                true,
-                perm.read_permission(),
-            )?;
+            let worktree_changes =
+                crate::diff::changes_in_worktree_with_perm(ctx, ChangesSource::Head, true, perm)?;
             let all_assignments = worktree_changes.assignments;
             let dependencies = worktree_changes.dependencies;
 
@@ -179,12 +208,8 @@ pub fn absorption_plan_with_perm(
             changes,
             assigned_stack_id,
         } => {
-            let worktree_changes = crate::diff::changes_in_worktree_with_perm(
-                ctx,
-                ChangesSource::Head,
-                true,
-                perm.read_permission(),
-            )?;
+            let worktree_changes =
+                crate::diff::changes_in_worktree_with_perm(ctx, ChangesSource::Head, true, perm)?;
             let all_assignments = worktree_changes.assignments;
             let dependencies = worktree_changes.dependencies;
 
@@ -207,7 +232,7 @@ pub fn absorption_plan_with_perm(
         }
         AbsorptionTarget::Hunks { hunks } => {
             // Compute hunk dependencies only for this target since changes_in_worktree isn't called
-            let (repo, ws, _db) = ctx.workspace_and_db_with_perm(perm.read_permission())?;
+            let (repo, ws, _db) = ctx.workspace_and_db_with_perm(perm)?;
             let dependencies =
                 hunk_dependencies_for_workspace_changes_by_worktree_dir(&repo, &ws, None).ok();
             drop((repo, ws, _db));
@@ -216,12 +241,8 @@ pub fn absorption_plan_with_perm(
         AbsorptionTarget::All => {
             // TODO: Ideally, there's a simpler way of getting the worktree changes without passing the context to it.
             // At this time, the context is passed pretty deep into the function.
-            let worktree_changes = crate::diff::changes_in_worktree_with_perm(
-                ctx,
-                ChangesSource::Head,
-                true,
-                perm.read_permission(),
-            )?;
+            let worktree_changes =
+                crate::diff::changes_in_worktree_with_perm(ctx, ChangesSource::Head, true, perm)?;
             (
                 worktree_changes
                     .assignments
@@ -231,14 +252,7 @@ pub fn absorption_plan_with_perm(
                 worktree_changes.dependencies,
             )
         }
-    };
-
-    let changes_by_commit =
-        group_changes_by_target_commit(ctx, &candidates, dependencies.as_ref(), perm)?;
-
-    let commit_absorptions = prepare_commit_absorptions(ctx, changes_by_commit)?;
-
-    Ok(commit_absorptions)
+    })
 }
 
 /// Group changes by their target commit based on dependencies and assignments

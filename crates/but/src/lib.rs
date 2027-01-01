@@ -1621,6 +1621,7 @@ async fn dispatch_subcommand(
             source,
             dry_run,
             allow_merged,
+            no_hooks,
             json: _,
         } => {
             let status_after = args.status_after;
@@ -1633,6 +1634,7 @@ async fn dispatch_subcommand(
                 source.as_deref(),
                 dry_run,
                 allow_merged,
+                !no_hooks.no_hooks,
                 &InvokedFrom::discover(&args.current_dir)?,
             )?;
             // Unlike other refused commands, it can have absorbed the rest, so the status follows.

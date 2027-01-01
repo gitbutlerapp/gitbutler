@@ -2,7 +2,7 @@
 
 #![deny(missing_docs)]
 
-use crate::args::atoms::{AllowMergedArg, CliIdArg, MessageFileArg};
+use crate::args::atoms::{AllowMergedArg, CliIdArg, MessageFileArg, NoHooksArg};
 
 /// Squash commits, branches, or changes.
 ///
@@ -88,6 +88,10 @@ pub struct Platform {
     #[clap(flatten)]
     #[allow(missing_docs)]
     pub allow_merged: AllowMergedArg,
+
+    #[clap(flatten)]
+    #[allow(missing_docs)]
+    pub no_hooks: NoHooksArg,
 
     #[clap(flatten)]
     #[allow(missing_docs)]

@@ -1,8 +1,11 @@
+use std::time::Duration;
+
 use crate::{
     id::{CommitId, CommitIdRef},
     theme::{self, Paint, Theme},
 };
 use bstr::{BStr, ByteSlice as _};
+use but_core::{DiffSpec, SingleHunk};
 use but_ctx::Context;
 use but_hunk_assignment::{
     AbsorptionTarget, CommitAbsorption, JsonAbsorbOutput, JsonCommitAbsorption, JsonFileAbsorption,
@@ -15,11 +18,13 @@ use itertools::Itertools;
 
 use crate::{
     CliId, CliResult, IdMap, bad_input,
+    command::legacy::commit,
     error::BadInput,
     id::parser::parse_sources,
     utils::{
         CliOutput, CliOutputHuman, IntermediateChannel, WriteWithUtils,
         change_source::{ChangeSourceId, InvokedFrom},
+        diff_specs::DiffSpecBuilder,
         merged_upstream::MergedUpstream,
         rejection::{self, RejectedChanges},
     },
@@ -29,6 +34,13 @@ fn worktree_changes_cannot_be_absorbed(name: &BStr) -> BadInput {
     bad_input(format!(
         "Cannot absorb uncommitted changes in worktree {name} yet"
     ))
+}
+
+/// Whether `change` selects `hunk`, or its file as a whole.
+fn selects(change: &DiffSpec, hunk: &SingleHunk) -> bool {
+    change.path == hunk.path
+        && (change.hunk_headers.is_empty()
+            || (hunk.hunk_header).is_some_and(|header| change.hunk_headers.contains(&header)))
 }
 
 /// Amends changes into the appropriate commits where they belong.
@@ -50,6 +62,7 @@ pub(crate) fn handle(
     source: Option<&str>,
     dry_run: bool,
     allow_merged: crate::args::atoms::AllowMergedArg,
+    run_hooks: bool,
     invoked_from: &InvokedFrom,
 ) -> CliResult<AbsorbOutcome> {
     let mut guard = ctx.exclusive_worktree_access();
@@ -84,7 +97,7 @@ pub(crate) fn handle(
         })
         .transpose()?;
 
-    let target = if let Some(source) = source {
+    let mut target = if let Some(source) = source {
         match source {
             CliId::UncommittedHunkOrFile(uncommitted) => {
                 if let ChangeSourceId::Worktree(name) = uncommitted.source() {
@@ -111,10 +124,42 @@ pub(crate) fn handle(
         Default::default()
     };
 
+    let run_hooks = run_hooks && !dry_run;
+    let mut checked = None;
+    if run_hooks && gitbutler_repo::hooks::has_pre_commit(ctx)? {
+        let hunks =
+            but_api::legacy::absorb::hunks_to_absorb(ctx, target.clone(), guard.read_permission())?;
+        if !hunks.is_empty() {
+            let repo = ctx.repo.get()?;
+            let mut builder = DiffSpecBuilder::new(&repo, ctx.settings.context_lines);
+            builder.push_hunks_with_changes(hunks, &[]);
+            let changes =
+                commit::specs_after_pre_commit_hook(Some(ctx), builder, &mut Duration::default())?;
+            if let AbsorptionTarget::Hunks { hunks } = &mut target {
+                // As they are now, because their lines tell which commit they belong to. The plan
+                // leaves out those that weren't selected.
+                *hunks = but_api::legacy::absorb::hunks_to_absorb(
+                    ctx,
+                    AbsorptionTarget::All,
+                    guard.read_permission(),
+                )?;
+            }
+            checked = Some(changes);
+        }
+    }
+
     // TODO: Ideally, there's a simpler way of getting the worktree changes without passing the context to it.
     // At this time, the context is passed pretty deep into the function.
-    let absorption_plan =
-        but_api::legacy::absorb::absorption_plan_with_perm(ctx, target, guard.write_permission())?;
+    let absorption_plan = but_api::legacy::absorb::absorption_plan_with_perm(
+        ctx,
+        target,
+        // Files that the hook made, or someone else while it ran, aren't what it checked.
+        |hunk| {
+            (checked.as_ref())
+                .is_none_or(|checked| checked.iter().any(|change| selects(change, hunk)))
+        },
+        guard.write_permission(),
+    )?;
 
     // Absorbing into a landed commit entangles the new change with an entire
     // already-merged commit, which conflicts on the next `but pull`. Drop such
@@ -166,6 +211,9 @@ pub(crate) fn handle(
             .ok();
     }
     let outcome = outcome?;
+    let post_commit_hook_failure = (run_hooks && !outcome.absorbed.is_empty())
+        .then(|| commit::post_commit_hook(ctx, &mut Duration::default()))
+        .flatten();
 
     let rejected = RejectedChanges(outcome.rejected);
     let total_rejected = rejected.0.len();
@@ -177,6 +225,7 @@ pub(crate) fn handle(
             total_rejected,
             refusal: (total_rejected > 0)
                 .then(|| rejection::explain_not_absorbed(ctx, guard.read_permission(), &rejected)),
+            post_commit_hook_failure,
         },
     })
 }
@@ -305,6 +354,8 @@ enum AbsorbResult {
         total_rejected: usize,
         /// Why they could not be, if there are any.
         refusal: Option<String>,
+        /// What the `post-commit` hook printed when it failed.
+        post_commit_hook_failure: Option<String>,
     },
 }
 
@@ -356,7 +407,10 @@ impl CliOutputHuman for AbsorbOutcome {
                 writeln!(out, "{message}")?;
             }
             AbsorbResult::Absorbed {
-                absorbed, refusal, ..
+                absorbed,
+                refusal,
+                post_commit_hook_failure,
+                ..
             } => {
                 let anything_absorbed = !absorbed.json.commits.is_empty();
                 if anything_absorbed || refusal.is_none() {
@@ -381,6 +435,11 @@ impl CliOutputHuman for AbsorbOutcome {
                         t.info.paint("Hint")
                     )?;
                 }
+                commit::write_post_commit_hook_failure(
+                    out,
+                    t,
+                    post_commit_hook_failure.as_deref(),
+                )?;
             }
         }
         Ok(())

@@ -116,8 +116,8 @@ pub struct Platform {
 
     /// Skip the pre-commit, commit-msg and post-commit hooks.
     ///
-    /// Without this flag the hooks run for changes from the main worktree, but not for changes
-    /// from a linked worktree. A hook's output shows only when it fails.
+    /// Without this flag the hooks run in the worktree that the changes are from. A hook's output
+    /// shows only when it fails.
     #[clap(short = 'n', long = "no-hooks", visible_alias = "no-verify")]
     pub no_hooks: bool,
 

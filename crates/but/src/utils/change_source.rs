@@ -383,6 +383,14 @@ impl ChangeSourceRepo {
         }
     }
 
+    /// A context to run Git hooks in this checkout of the project that `ctx` is for. It's
+    /// independent of `ctx`, so that hooks can run while a transaction borrows that.
+    pub fn hooks_context(&self, ctx: &Context) -> anyhow::Result<Context> {
+        let main = ctx.repo.get()?;
+        let checkout = self.repo(&main);
+        Ok(gitbutler_repo::hooks::context_in_checkout(ctx, checkout))
+    }
+
     /// Whether this is the main worktree of the project.
     pub fn is_head(&self) -> bool {
         self.0.is_none()

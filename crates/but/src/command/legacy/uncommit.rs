@@ -37,7 +37,7 @@ pub fn uncommit(
     drop(repo);
     drop(ws);
 
-    squash::run(ctx, guard.write_permission(), op)
+    squash::run(ctx, guard.write_permission(), op, false)
 }
 
 fn resolve(

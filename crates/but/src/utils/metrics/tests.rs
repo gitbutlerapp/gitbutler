@@ -112,6 +112,7 @@ fn metrics_use_invoked_command_names() {
             target: Some(CliIdArg("c1".into())),
             sources: vec![CliIdArg("a1".into())],
             allow_merged: Default::default(),
+            no_hooks: Default::default(),
             json: Default::default(),
         }),
         "amend",

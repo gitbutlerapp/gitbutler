@@ -20,6 +20,7 @@ fn parses_sources_followed_by_long_target() {
         target,
         sources,
         allow_merged: _,
+        no_hooks: _,
         json: _,
     } = parse_amend(&["amend", "a1", "b2", "c3", "--target", "d4"]);
 
@@ -39,6 +40,7 @@ fn parses_sources_followed_by_short_target() {
         target,
         sources,
         allow_merged: _,
+        no_hooks: _,
         json: _,
     } = parse_amend(&["amend", "a1", "b2", "-t", "d4"]);
 
@@ -58,6 +60,7 @@ fn allows_omitted_sources() {
         target,
         sources,
         allow_merged: _,
+        no_hooks: _,
         json: _,
     } = parse_amend(&["amend", "--target", "d4"]);
 

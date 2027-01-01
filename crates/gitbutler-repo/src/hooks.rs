@@ -8,7 +8,7 @@ use anyhow::{Context as _, Result};
 use bstr::ByteSlice;
 use but_ctx::Context;
 use but_oxidize::ObjectIdExt;
-use git2_hooks::{self, HookResult as H, HookRunResponse};
+use git2_hooks::{self, HookResult as H, HookRunResponse, HooksError};
 use serde::Serialize;
 
 use crate::managed_hooks::get_hooks_dir;
@@ -42,22 +42,39 @@ pub enum MessageHookResult {
     Failure(ErrorData),
 }
 
-fn husky_search_paths(ctx: &Context) -> Option<&'static [&'static str]> {
-    if ctx.legacy_project.husky_hooks_enabled {
-        Some(&["../.husky"])
-    } else {
-        None
+/// `ctx` with the checkout that `repo` has, which can be a linked worktree, to run its hooks there.
+pub fn context_in_checkout(ctx: &Context, repo: &gix::Repository) -> Context {
+    let mut ctx = ctx.to_sync();
+    ctx.gitdir = repo.git_dir().to_owned();
+    ctx.repo = Some(repo.clone().into_sync());
+    ctx.into_thread_local()
+}
+
+/// Call `run` with the repository and where to look for hooks after the `hooks` folder of its Git
+/// directory.
+fn with_search_paths<T>(
+    ctx: &Context,
+    run: impl FnOnce(&git2::Repository, Option<&[&str]>) -> Result<T, HooksError>,
+) -> Result<T> {
+    #[expect(deprecated, reason = "libgit2 hook adapter boundary")]
+    let repo = &*ctx.git2_repo.get()?;
+    let mut paths = Vec::new();
+    if repo.is_worktree() {
+        // Its Git directory is inside of the one that has the hooks.
+        paths.push("../../hooks");
     }
+    let husky = repo.workdir().map(|dir| dir.join(".husky"));
+    if ctx.legacy_project.husky_hooks_enabled {
+        paths.extend(husky.as_deref().and_then(Path::to_str));
+    }
+    Ok(run(repo, Some(&paths))?)
 }
 
 pub fn commit_msg(ctx: &Context, mut message: String) -> Result<MessageHookResult> {
     let original_message = message.clone();
-    #[expect(deprecated, reason = "libgit2 hook adapter boundary")]
-    match git2_hooks::hooks_commit_msg(
-        &*ctx.git2_repo.get()?,
-        husky_search_paths(ctx),
-        &mut message,
-    )? {
+    match with_search_paths(ctx, |repo, paths| {
+        git2_hooks::hooks_commit_msg(repo, paths, &mut message)
+    })? {
         H::NoHookFound => Ok(MessageHookResult::NotConfigured),
         H::Run(HookRunResponse {
             stdout,
@@ -80,12 +97,9 @@ pub fn commit_msg(ctx: &Context, mut message: String) -> Result<MessageHookResul
 
 /// Whether a `pre-commit` hook exists, so callers can skip building the tree it would check.
 pub fn has_pre_commit(ctx: &Context) -> Result<bool> {
-    #[expect(deprecated, reason = "libgit2 hook adapter boundary")]
-    Ok(git2_hooks::hook_available(
-        &*ctx.git2_repo.get()?,
-        husky_search_paths(ctx),
-        git2_hooks::HOOK_PRE_COMMIT,
-    )?)
+    with_search_paths(ctx, |repo, paths| {
+        git2_hooks::hook_available(repo, paths, git2_hooks::HOOK_PRE_COMMIT)
+    })
 }
 
 pub fn pre_commit_with_tree(ctx: &Context, tree_id: gix::ObjectId) -> Result<HookResult> {
@@ -159,7 +173,7 @@ pub fn pre_commit_with_tree(ctx: &Context, tree_id: gix::ObjectId) -> Result<Hoo
         }
 
         Ok(
-            match git2_hooks::hooks_pre_commit(repo, husky_search_paths(ctx))? {
+            match with_search_paths(ctx, git2_hooks::hooks_pre_commit)? {
                 H::NoHookFound => HookResult::NotConfigured,
                 H::Run(HookRunResponse {
                     stdout,
@@ -218,8 +232,7 @@ fn restore_index(
 }
 
 pub fn post_commit(ctx: &Context) -> Result<HookResult> {
-    #[expect(deprecated, reason = "libgit2 hook adapter boundary")]
-    match git2_hooks::hooks_post_commit(&*ctx.git2_repo.get()?, husky_search_paths(ctx))? {
+    match with_search_paths(ctx, git2_hooks::hooks_post_commit)? {
         H::NoHookFound => Ok(HookResult::NotConfigured),
         H::Run(HookRunResponse {
             stdout,

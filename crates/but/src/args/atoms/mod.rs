@@ -54,3 +54,14 @@ pub struct AllowMergedArg {
     #[clap(long)]
     pub allow_merged: bool,
 }
+
+/// Escape hatch for the commit hooks, shared by the commands that amend.
+#[derive(Debug, Clone, Copy, Default, clap::Args)]
+pub struct NoHooksArg {
+    /// Skip the pre-commit and post-commit hooks.
+    ///
+    /// Without this flag they run when uncommitted changes are amended, in the worktree that the
+    /// changes are from. A hook's output shows only when it fails.
+    #[clap(long, visible_alias = "no-verify")]
+    pub no_hooks: bool,
+}
