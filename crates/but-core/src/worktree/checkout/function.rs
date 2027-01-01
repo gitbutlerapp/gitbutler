@@ -30,17 +30,13 @@ pub fn safe_checkout_from_head(
     repo: &gix::Repository,
     options: Options,
 ) -> anyhow::Result<Outcome> {
-    safe_checkout_from_head_and(new_head_id, repo, options, || Ok(|| Ok(())))
+    safe_checkout_from_head_and(new_head_id, repo, options, || Ok(()))
 }
 
-/// Like [`safe_checkout_from_head()`], with a change that has to go together with the checkout, like
-/// moving references. `prepare` it, for instance by locking them, once the files are in place, and
-/// return what makes the change, which runs once the index is as well.
-///
-/// If either fails, the worktree and the index are left as they were. The checkout can still fail
-/// after `prepare`, so that must not change anything yet.
-#[instrument(skip(repo, prepare), err(Debug))]
-pub fn safe_checkout_from_head_and<Commit: FnOnce() -> anyhow::Result<()>>(
+/// Like [`safe_checkout_from_head()`], and `finish` what goes with the checkout, like moving
+/// references, once the files and the index are in place. If that fails, they are put back.
+#[instrument(skip(repo, finish), err(Debug))]
+pub fn safe_checkout_from_head_and(
     new_head_id: gix::ObjectId,
     repo: &gix::Repository,
     Options {
@@ -49,7 +45,7 @@ pub fn safe_checkout_from_head_and<Commit: FnOnce() -> anyhow::Result<()>>(
         allow_conflicted_commit_checkout,
         allow_uncommitted_changes_to_conflict_with_new_head,
     }: Options,
-    prepare: impl FnOnce() -> anyhow::Result<Commit>,
+    finish: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<Outcome> {
     let new_object = new_head_id.attach(repo).object()?;
     if !allow_conflicted_commit_checkout
@@ -73,15 +69,15 @@ pub fn safe_checkout_from_head_and<Commit: FnOnce() -> anyhow::Result<()>>(
                 [old_tree, new_tree],
                 index,
                 allow_uncommitted_changes_to_conflict_with_new_head,
-                prepare,
+                finish,
             )?;
         } else if carried {
-            index.write(prepare)?;
+            index.write(finish)?;
         } else {
-            prepare()?()?;
+            finish()?;
         }
     } else {
-        prepare()?()?;
+        finish()?;
     }
 
     let mut head_update = None;
@@ -165,12 +161,12 @@ fn lock_index(
 
 /// Merge the worktree into the change from `old_tree` to `new_tree`, and write the result to the
 /// worktree and `index`. Return `true` if conflicts were written, which `allow_conflicts` permits.
-fn write_merged_worktree<Commit: FnOnce() -> anyhow::Result<()>>(
+fn write_merged_worktree(
     repo: &gix::Repository,
     [old_tree, new_tree]: [gix::ObjectId; 2],
     index: write::LockedIndex,
     allow_conflicts: bool,
-    prepare: impl FnOnce() -> anyhow::Result<Commit>,
+    finish: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<bool> {
     // Reopen to ensure that there is no "object memory" (i.e. all object
     // writes actually happen on disk).
@@ -242,6 +238,6 @@ fn write_merged_worktree<Commit: FnOnce() -> anyhow::Result<()>>(
         .then(|| outcome.index(unresolved, None))
         .transpose()?;
     let trees = write::Trees::new(&repo, old_tree, new_tree, [wd_tree_id, checkout_target_id])?;
-    write::write_to_worktree(&repo, trees, conflicts.as_ref(), index, prepare)?;
+    write::write_to_worktree(&repo, trees, conflicts.as_ref(), index, finish)?;
     Ok(conflict_occurred)
 }

@@ -25,13 +25,14 @@ use plan::Plan;
 /// they are. If `conflicts` is set, its unresolved conflicts are recorded as index stages.
 /// Paths the worktree already has as `trees.new_head` has them aren't written, but their index
 /// entries follow `trees.new_head` unless the user staged something there.
-/// `index` is what the index records before the checkout, and is written as the last step.
-pub(super) fn write_to_worktree<Commit: FnOnce() -> anyhow::Result<()>>(
+/// `index` is what the index records before the checkout. It is written after the files, and then
+/// `finish` runs.
+pub(super) fn write_to_worktree(
     repo: &gix::Repository,
     trees: Trees,
     conflicts: Conflicts<'_>,
     mut index: LockedIndex,
-    prepare: impl FnOnce() -> anyhow::Result<Commit>,
+    finish: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let plan = Plan::new(&index.entries, &trees, conflicts);
     plan.refuse_paths_differing_only_in_case(
@@ -42,14 +43,13 @@ pub(super) fn write_to_worktree<Commit: FnOnce() -> anyhow::Result<()>>(
     let clearances = protect::worktree(repo, &trees.baseline, &plan)?;
     transaction::commit(repo, staged, &clearances, |placed| {
         plan.edit(&mut index.entries, &placed);
-        index.write(prepare)
+        index.write(finish)
     })
 }
 
-/// `.git/index`, locked for the whole checkout, and the entries the checkout works with.
+/// `.git/index`, locked until this is dropped, and the entries the checkout works with.
 pub(super) struct LockedIndex {
-    /// Dropped by [`Self::write()`] once everything is in place.
-    lock: Option<gix::lock::File>,
+    lock: gix::lock::File,
     /// What `.git/index` records, or what it will record once written.
     pub entries: gix::index::File,
 }
@@ -67,48 +67,34 @@ impl LockedIndex {
         )
         .context("Repository index is locked by another process")?;
         Ok(LockedIndex {
-            lock: Some(lock),
+            lock,
             entries: repo.index_or_empty()?.into_owned_or_cloned(),
         })
     }
 
-    /// Write `entries` to `.git/index` and release the lock. `prepare` is the last thing before they
-    /// replace what is there, and what it returns runs after that. If that fails, `.git/index` is put
-    /// back.
-    ///
-    /// If any of it fails, `self` still holds the lock, so the caller can undo what it did before
-    /// another process gets it.
-    pub fn write<Commit: FnOnce() -> anyhow::Result<()>>(
-        &mut self,
-        prepare: impl FnOnce() -> anyhow::Result<Commit>,
-    ) -> anyhow::Result<()> {
-        let lock = self.lock.as_mut().context("BUG: index written twice")?;
-        self.entries.write_to(&mut *lock, Default::default())?;
-        let path = lock.resource_path();
+    /// Replace `.git/index` with `entries`, then run `finish`. If that fails, `.git/index` is put
+    /// back. It stays locked either way, so the caller can undo what it did before another process
+    /// gets it.
+    pub fn write(&mut self, finish: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
+        self.entries.write_to(&mut self.lock, Default::default())?;
+        let path = self.lock.resource_path();
         // Moving the lock file itself into place would release the lock.
-        let new = link_next_to(lock.lock_path()).context("Could not prepare the new index")?;
+        let new = link_next_to(self.lock.lock_path()).context("Could not prepare the new index")?;
         let old = path
             .try_exists()?
             .then(|| link_next_to(&path).context("Could not keep the index to put it back"))
             .transpose()?;
-        let commit = prepare()?;
         new.persist(&path)?;
-        if let Err(err) = commit() {
-            return Err(match old.map(|old| old.persist(&path)) {
-                Some(Ok(())) => err,
-                Some(Err(failed)) => {
-                    let message = format!("Could not put the index back: {}", failed.error);
-                    let old = failed.path.keep()?;
-                    err.context(format!("{message}. It is kept at '{}'", old.display()))
-                }
-                None => match std::fs::remove_file(&path) {
-                    Ok(()) => err,
-                    Err(failed) => err.context(format!("Could not remove the new index: {failed}")),
-                },
-            });
-        }
-        self.lock = None;
-        Ok(())
+        finish().map_err(|err| {
+            let put_back = match old {
+                Some(old) => old.persist(&path).map_err(|err| err.error),
+                None => std::fs::remove_file(&path),
+            };
+            match put_back {
+                Ok(()) => err,
+                Err(failed) => err.context(format!("Could not put the index back: {failed}")),
+            }
+        })
     }
 }
 
@@ -197,7 +183,7 @@ mod tests {
             trees,
             None,
             super::LockedIndex::acquire(&repo)?,
-            || Ok(|| Ok(())),
+            || Ok(()),
         )?;
 
         assert!(
