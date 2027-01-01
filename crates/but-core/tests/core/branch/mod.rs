@@ -1,6 +1,7 @@
 mod canned_refname;
 mod find_unique_refname;
 mod normalize_short_name;
+mod only_follows_target;
 mod refuse_colliding_refname;
 
 mod safe_delete {

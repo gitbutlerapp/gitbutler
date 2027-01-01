@@ -1174,6 +1174,9 @@ pub fn branch_rename_with_perm(
             bail_precondition!("A branch named '{}' already exists", new_ref.shorten());
         }
     }
+    let logs = ctx.repo.get()?.common_dir().join("logs");
+    let new_log = logs.join(new_ref.to_path()?);
+    let reflog = std::fs::read(logs.join(ref_name.to_path()?)).unwrap_or_default();
     let workspace = but_transaction::with_transaction_options(
         ctx,
         perm,
@@ -1191,6 +1194,8 @@ pub fn branch_rename_with_perm(
         },
         |mut tx| tx.rename_reference(ref_name.as_ref(), new_ref.as_ref()),
     )?;
+    // Like Git, keep the reflog. It also tells whether the branch ever had commits of its own.
+    _ = std::fs::write(new_log, reflog);
     Ok(BranchRenameResult { workspace, new_ref })
 }
 

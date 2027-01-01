@@ -263,6 +263,9 @@ pub struct Graph {
     /// a segment of the lanes reaching it, unless this repository has it checked out or the graph is
     /// seen from it.
     pub worktree_tips: Vec<init::WorktreeTip>,
+    /// Branches that metadata stacks nowhere and that only follow the target, on commits other than
+    /// the target commit. They are in [`Commit::refs`], but not part of a lane reaching the commit.
+    pub resting_on_target: std::collections::BTreeSet<gix::refs::FullName>,
     pub project_meta: but_core::ref_metadata::ProjectMeta,
     /// Configured target upstream, derived during traversal even if its ref or segment is absent.
     /// Refreshed when traversal is redone; projection must not infer it from segment links.

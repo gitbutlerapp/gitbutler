@@ -8,6 +8,8 @@ bitflags::bitflags! {
     pub struct Flags: u8 {
         /// A tip of the target reaches the commit.
         const IN_TARGET = 1 << 0;
+        /// The tip of the target's upstream reaches it.
+        const IN_TARGET_UPSTREAM = 1 << 2;
         /// The managed workspace commit reaches it.
         const IN_WORKSPACE = 1 << 1;
     }

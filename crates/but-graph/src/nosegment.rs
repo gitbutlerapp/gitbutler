@@ -3,7 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::{Context as _, Result};
-use but_core::{RefMetadata, WORKSPACE_REF_NAME, is_workspace_ref_name};
+use but_core::{
+    RefMetadata, WORKSPACE_REF_NAME,
+    branch::{only_follows_target, tips_since},
+    is_workspace_ref_name,
+};
 use gix::refs::{FullName, FullNameRef};
 use nonempty::NonEmpty;
 use petgraph::visit::EdgeRef as _;
@@ -40,6 +44,8 @@ pub(crate) struct WorkspaceGraph {
     /// The local and remote-tracking branches that no stack claims, which belong to whichever
     /// lineage reaches them.
     unclaimed_branches: BTreeSet<FullName>,
+    /// See [`crate::Graph::resting_on_target`].
+    resting_on_target: BTreeSet<FullName>,
     /// The managed workspace commit the workspace reference points at, if any.
     workspace_commit: Option<gix::ObjectId>,
 }
@@ -143,8 +149,8 @@ fn was_started_on(
     let (Some(log), Some(other)) = (log(tip), log(other)) else {
         return false;
     };
-    // Creating a branch has no previous commit, nor does renaming it with `but`. Git says how else a
-    // branch got to a commit, like by a reset, and `but` leaves the message empty.
+    // Creating a branch has no previous commit. Git says how else a branch got to a commit, like by
+    // a reset, and `but` leaves the message empty.
     let made_on_other = |line: &gix::refs::log::Line| {
         let made = other.iter().find(|other| other.new_oid == line.new_oid);
         made.is_some_and(|made| {
@@ -288,7 +294,7 @@ pub(crate) fn graph(
         branches: NonEmpty<FullName>,
         tip: gix::ObjectId,
     }
-    let (mut workspace_stacks, other_stacks, unstacked_workspace_branches) = {
+    let (mut workspace_stacks, other_stacks, mut unstacked_workspace_branches) = {
         let live_stack = |branches: Vec<FullName>| {
             let branches = NonEmpty::collect(
                 branches
@@ -380,10 +386,12 @@ pub(crate) fn graph(
         heads,
         &local_tip_to_remote_tips,
         target_commit_id,
-        std::iter::once(target_ref)
-            .chain(target_upstream_ref)
-            .filter_map(|name| ref_to_oid.get(name))
-            .map(|&id| (id, Flags::IN_TARGET))
+        std::iter::once((target_ref, Flags::IN_TARGET))
+            .chain(
+                target_upstream_ref
+                    .map(|name| (name, Flags::IN_TARGET | Flags::IN_TARGET_UPSTREAM)),
+            )
+            .filter_map(|(name, flags)| Some((*ref_to_oid.get(name)?, flags)))
             .chain(
                 workspace_commit
                     .as_ref()
@@ -426,7 +434,9 @@ pub(crate) fn graph(
                 && kept_stacks.iter().any(|other| other.tip == stack.tip)
                 && Some(stack.tip) != target_commit_id
                 && !flags_of(stack.tip).contains(Flags::IN_TARGET);
-            if !(is_stack_underneath_another || rests_on_another_stack) {
+            if is_stack_underneath_another || rests_on_another_stack {
+                unstacked_workspace_branches.extend(stack.branches);
+            } else {
                 kept_stacks.push(stack);
             }
         }
@@ -598,6 +608,12 @@ pub(crate) fn graph(
 
     let mut nodes = Vec::<Node>::new();
     let mut unclaimed_branches = BTreeSet::new();
+    let mut resting_on_target = BTreeSet::new();
+    let target_tips = std::cell::LazyCell::new(|| {
+        target_upstream_ref
+            .and_then(|name| tips_since(repo, name).ok())
+            .unwrap_or_default()
+    });
 
     for (commit_id, commit_flags) in commits {
         let commit = repo.find_commit(commit_id)?;
@@ -620,12 +636,32 @@ pub(crate) fn graph(
             // Like a traversal, only a linked worktree the graph is walked from makes its branch a
             // lane of its own.
             let is_checked_out_elsewhere = forked_branches.contains(&full_name);
+            // A branch without commits of its own also rests on any other commit of the target,
+            // unless metadata stacks it or a checkout makes it a lane of its own.
+            if let Some(target_upstream) = target_upstream_ref
+                && commit_flags.contains(Flags::IN_TARGET_UPSTREAM)
+                && target_commit_id != Some(commit_id)
+                && full_name.as_ref() != target_ref
+                && Some(full_name.as_ref()) != head_ref
+                && !is_checked_out_elsewhere
+                && find_stack(full_name.as_ref()).is_none()
+                && !unstacked_workspace_branches.contains(&full_name)
+                && only_follows_target(
+                    repo,
+                    full_name.as_ref(),
+                    commit_id,
+                    target_upstream,
+                    &target_tips,
+                )?
+            {
+                resting_on_target.insert(full_name.clone());
+            }
+            let rests_on_target = rests_on_target || resting_on_target.contains(&full_name);
             // A tag, or a local branch that no stack claims, belongs to whichever
             // lineage reaches it, like a branch of a stack without metadata, and so
             // does a remote-tracking branch without a local branch to lead through.
             // That's unless another worktree has the branch checked out, making
-            // it its own lane, or it merely rests on the target commit next to
-            // the target branch.
+            // it its own lane, or it merely rests on the target.
             let is_remote_only_branch = category == Some(gix::refs::Category::RemoteBranch)
                 && but_core::extract_remote_name_and_short_name(full_name.as_ref(), remote_names)
                     .map(|(_remote, short_name)| {
@@ -993,6 +1029,7 @@ pub(crate) fn graph(
     Ok(WorkspaceGraph {
         nodes,
         unclaimed_branches,
+        resting_on_target,
         workspace_commit: workspace_commit.map(|commit| commit.id),
     })
 }
@@ -1342,8 +1379,8 @@ impl WorkspaceGraph {
                     .insert(predecessor_segment_info.commit_flags);
                 continue;
             }
-            // A branch that merely rests on the target commit, with nothing
-            // reaching it, is recorded on that commit like the branches of the
+            // A branch that merely rests on the target, with nothing
+            // reaching it, is recorded on its commit like the branches of the
             // segment containing it, instead of being a lane of its own, unless
             // the graph is seen from it.
             if let Some((full_name, commit_id)) = reference
@@ -1355,7 +1392,8 @@ impl WorkspaceGraph {
                     .as_ref()
                     .is_none_or(|target_ref| target_ref.as_local_full_name_ref() != full_name)
                 && !worktree_by_branch.contains_key(full_name)
-                && project_meta.target_commit_id == Some(commit_id)
+                && (project_meta.target_commit_id == Some(commit_id)
+                    || self.resting_on_target.contains(full_name))
             {
                 forward_awaiting_refs(
                     &mut refs_awaiting_commit,
@@ -1902,6 +1940,7 @@ impl WorkspaceGraph {
             hard_limit_hit: false,
             options: Default::default(),
             worktree_tips: Vec::new(),
+            resting_on_target: self.resting_on_target.clone(),
             project_meta,
             target_upstream_ref,
             symbolic_remote_names: Vec::new(),

@@ -687,14 +687,12 @@ async fn handle_pull(
 
         match integration_result {
             Ok(outcome) => {
-                let target_branch = ctx.project_meta()?.target_ref;
                 let post_statuses = upstream::classify(
+                    &*ctx.repo.get()?,
+                    &ctx.project_meta()?,
                     &current_head_info,
                     update,
                     &outcome.workspace_state,
-                    target_branch
-                        .as_ref()
-                        .map(|name| name.as_local_full_name_ref()),
                 );
                 let mut successful_rebases: Vec<String> = Vec::new();
                 let mut conflicted_rebases: Vec<String> = Vec::new();

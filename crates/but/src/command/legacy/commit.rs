@@ -905,6 +905,7 @@ fn route_commit_above_or_below(
         .hint(
             "Target must be an applied branch or commit. Run `but status` for applicable targets.",
         )
+        .map_err(|err| target.hint_to_apply(err, repo, ws))
         .or_else(|err| {
             let position = match side {
                 Side::Above => "above",

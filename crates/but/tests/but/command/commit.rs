@@ -1,6 +1,9 @@
-use super::util::{
-    add_dirty_detached_worktree, add_dirty_worktree, find_branch, status_json,
-    status_json_with_files,
+use super::{
+    push::{clone_of_empty_repo_with_commit, push_theirs},
+    util::{
+        add_dirty_detached_worktree, add_dirty_worktree, find_branch, status_json,
+        status_json_with_files,
+    },
 };
 use crate::utils::{CommandExt as _, Sandbox};
 
@@ -2677,7 +2680,7 @@ fn above_branch_not_in_workspace_returns_bad_input() {
         .stderr_eq(snapbox::str![[r#"
 Error: Could not find target: 'B'
 
-Hint: Target must be an applied branch or commit. Run `but status` for applicable targets.
+Hint: 'B' is not applied. Run `but apply B` first.
 
 "#]]);
 }
@@ -3793,6 +3796,47 @@ fn default_target_creates_new_branch_when_all_branches_merged_upstream() {
         .success()
         .stdout_eq(snapbox::str![[r#"
 Created commit zmn on new branch 'a-branch-1'
+
+"#]]);
+}
+
+/// Git started it on what was last fetched, so nothing of it could have landed.
+#[test]
+fn a_branch_started_on_a_newer_target_takes_commits() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    push_theirs(&env);
+    env.invoke_git("fetch -q");
+    env.invoke_git("switch -q -c mine origin/main");
+    env.file("file.txt", "Some text");
+
+    env.but("status")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+╭┄ @ [uncommitted]
+┊   uv A file.txt
+┊
+┊╭┄ mi [mine] [HEAD]
+┊●   [..] theirs (no changes)
+├╯
+┊
+┊● [..] (upstream: origin/main) 1 new commit
+├╯ [..] (common base, main) 2000-01-02 first
+
+Hint: origin/main moved ahead; run `but pull` to update the workspace
+Hint: run `but diff` to see uncommitted changes and `but commit -b <branch> -m "message" <id>` to commit them
+
+"#]]);
+    assert_eq!(
+        status_json(&env)["stacks"][0]["branches"][0]["branchStatus"],
+        "completelyUnpushed"
+    );
+    env.but("commit --no-message")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+Created commit [..] on branch 'mine'
 
 "#]]);
 }

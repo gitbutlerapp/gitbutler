@@ -1,5 +1,5 @@
 use but_api::workspace::{UpdateScope, WorkspaceIntegrateUpstreamOutcome};
-use but_core::{DryRun, sync::RepoExclusive};
+use but_core::{DryRun, branch::follows_target, ref_metadata::ProjectMeta, sync::RepoExclusive};
 use but_ctx::Context;
 use but_workspace::{
     RefInfo,
@@ -67,14 +67,12 @@ pub(crate) fn dry_run_integration_with_perm(
         DryRun::Yes,
         perm,
     )?;
-    let target_branch = ctx.project_meta()?.target_ref;
     let statuses = classify(
+        &*ctx.repo.get()?,
+        &ctx.project_meta()?,
         &current_head_info,
         update,
         &preview.workspace_state,
-        target_branch
-            .as_ref()
-            .map(|name| name.as_local_full_name_ref()),
     );
     Ok(IntegrationPreview {
         current: current_head_info,
@@ -113,11 +111,14 @@ fn rebased_lanes<'a>(head_info: &'a RefInfo, update: &[PullUpdate]) -> Vec<Lane<
 }
 
 pub(crate) fn classify(
+    repo: &gix::Repository,
+    project_meta: &ProjectMeta,
     current: &RefInfo,
     update: &[PullUpdate],
     preview: &but_api::WorkspaceState,
-    target_branch: Option<&gix::refs::FullNameRef>,
 ) -> Vec<BranchStatusInfo> {
+    let target_branch =
+        (project_meta.target_ref.as_ref()).map(|name| name.as_local_full_name_ref());
     let preview_conflicts = preview.conflicts_by_segment();
 
     rebased_lanes(current, update)
@@ -130,7 +131,12 @@ pub(crate) fn classify(
             }
             _ => true,
         })
-        .map(|(identity, segment)| classify_segment(identity, segment, &preview_conflicts))
+        .map(|(identity, segment)| {
+            // One that only follows the target isn't removed either: it's with the target now.
+            let stays =
+                (segment.ref_name()).is_some_and(|name| follows_target(repo, project_meta, name));
+            classify_segment(identity, segment, &preview_conflicts, stays)
+        })
         .collect()
 }
 
@@ -152,13 +158,14 @@ fn classify_segment(
     identity: Option<SegmentIdentity>,
     segment: &Segment,
     preview_conflicts: &std::collections::HashMap<SegmentIdentity, bool>,
+    stays: bool,
 ) -> BranchStatusInfo {
     let has_conflicts = identity
         .as_ref()
         .and_then(|identity| preview_conflicts.get(identity));
     let status = match (&identity, has_conflicts) {
-        (Some(SegmentIdentity::Branch(_)), None) => BranchStatus::Integrated,
-        (Some(SegmentIdentity::DetachedWorktree(_)) | None, None) => BranchStatus::Clear,
+        (Some(SegmentIdentity::Branch(_)), None) if !stays => BranchStatus::Integrated,
+        (_, None) => BranchStatus::Clear,
         (_, Some(_)) if segment.commits.is_empty() => BranchStatus::Empty,
         (_, Some(true)) => BranchStatus::Conflicted,
         (_, Some(false)) => BranchStatus::Clear,

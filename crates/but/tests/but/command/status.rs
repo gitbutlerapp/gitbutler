@@ -2700,7 +2700,7 @@ fn worktrees_on_the_target_tip_stand_on_their_own() {
 ├╯
 ┊
 ┊╭┄ wt:@ [uncommitted] {wt-one} (no changes)
-┊├┄ wt [wt-one] (merged upstream)
+┊├┄ wt [wt-one]
 ┊●   xpk upstream (no changes)
 ├╯
 ┊

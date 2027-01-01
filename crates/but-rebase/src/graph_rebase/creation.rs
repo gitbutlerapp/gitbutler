@@ -188,11 +188,14 @@ impl<'ws, 'meta, M: RefMetadata> Editor<'ws, 'meta, M> {
             }
 
             for commit in &segment.commits {
-                // References that merely rest on the target commit point at it from the side.
+                // References that merely rest on a commit of the target point at it from the side.
                 let mut resting_on_target = vec![];
                 for ref_info in &commit.refs {
                     let refname = ref_info.ref_name.clone();
+                    let follows_target = workspace.graph.resting_on_target.contains(&refname);
+                    // One that follows the target doesn't move with the lane that reaches it.
                     let reference_mutable = segment_mutable
+                        && (!follows_target || options.extra_mutable_refs.contains(&refname))
                         && refname.category() == Some(gix::refs::Category::LocalBranch);
                     if reference_mutable {
                         references.push(refname.clone());
@@ -202,7 +205,7 @@ impl<'ws, 'meta, M: RefMetadata> Editor<'ws, 'meta, M> {
                         mutable: reference_mutable,
                     });
                     reference_to_ix.insert(refname, ix);
-                    if target_commit_id == Some(commit.id) {
+                    if target_commit_id == Some(commit.id) || follows_target {
                         resting_on_target.push(ix);
                         continue;
                     }

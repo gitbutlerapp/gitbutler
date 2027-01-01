@@ -1918,7 +1918,7 @@ Hint: run `but help` for all commands
         .stderr_eq(snapbox::str![[r#"
 Error: Could not find anchor: 'B'
 
-Hint: Run `but status` for applicable targets.
+Hint: 'B' is not applied. Run `but apply B` first.
 
 "#]]);
 
@@ -1928,7 +1928,7 @@ Hint: Run `but status` for applicable targets.
         .stderr_eq(snapbox::str![[r#"
 Error: Could not find anchor: 'B'
 
-Hint: Run `but status` for applicable targets.
+Hint: 'B' is not applied. Run `but apply B` first.
 
 "#]]);
 

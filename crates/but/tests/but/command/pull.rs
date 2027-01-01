@@ -2,7 +2,10 @@ use snapbox::str;
 
 use crate::{
     command::{
-        push::{clone_of_empty_repo_with_commit, put_unrelated_main_on_remote},
+        push::{
+            clone_of_empty_repo_with_commit, push_theirs, put_unrelated_main_on_remote,
+            shell_quote_path,
+        },
         util::add_worktree_with_commit,
     },
     utils::{CommandExt, Sandbox},
@@ -3575,6 +3578,166 @@ fn pull_leaves_a_branch_with_a_history_of_its_own_alone() {
 
     env.but("pull").assert().success();
     assert_eq!(env.invoke_git("log --format=%s"), "pages");
+}
+
+/// Git starts a branch on what was last fetched, which is newer than where `but pull` stopped.
+#[test]
+fn pull_keeps_branches_started_on_a_newer_target() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    push_theirs(&env);
+    env.invoke_git("fetch -q");
+    // A branch that landed by a fast-forward is on a commit that the target was at, too.
+    add_worktree_with_commit(&env, "landed", "origin/main");
+    env.invoke_git("push -q origin landed:main");
+    let idle = shell_quote_path(&env.app_data_dir().join("idle"));
+    env.invoke_git(&format!("worktree add -q -b idle {idle} origin/main"));
+    env.invoke_git("switch -q -c checked-out main");
+    env.invoke_git("rebase -q origin/main");
+    push_theirs(&env);
+
+    env.but("pull").assert().success();
+
+    assert_eq!(
+        env.invoke_git("for-each-ref refs/heads --format=%(refname:short) --points-at origin/main"),
+        "a-branch-1\nchecked-out\nidle\nmain",
+        "the landed branch made way for a new one, and the others moved along"
+    );
+    assert_eq!(env.invoke_git("branch --show-current"), "checked-out");
+    assert_eq!(
+        env.invoke_git(&format!("-C {idle} branch --show-current")),
+        "idle"
+    );
+}
+
+#[test]
+fn pull_moves_a_checked_out_branch_started_on_a_newer_target() {
+    for get_target in ["pull", "fetch"] {
+        let env = clone_of_empty_repo_with_commit();
+        env.but("push").assert().success();
+        push_theirs(&env);
+        env.invoke_git(&format!("{get_target} -q"));
+        env.invoke_git("switch -q -c idle origin/main");
+
+        for _ in 0..2 {
+            push_theirs(&env);
+            env.but("pull").assert().success();
+
+            assert_eq!(
+                env.invoke_git("branch --points-at origin/main --format=%(HEAD)%(refname:short)"),
+                "*idle\n main",
+                "after git {get_target}"
+            );
+        }
+    }
+}
+
+#[test]
+fn pull_keeps_the_checked_out_branch_next_to_one_started_on_a_newer_target() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    push_theirs(&env);
+    env.invoke_git("pull -q");
+    env.invoke_git("branch idle main");
+    add_worktree_with_commit(&env, "work", "main");
+    env.but("branch new checked-out").assert().success();
+    push_theirs(&env);
+    env.invoke_git("fetch -q origin main:main");
+
+    env.but("pull").assert().success();
+
+    assert_eq!(
+        env.invoke_git("branch --points-at origin/main --format=%(HEAD)%(refname:short)"),
+        "*checked-out\n main"
+    );
+}
+
+#[test]
+fn pull_succeeds_with_a_branch_started_on_the_checked_out_landed_one() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    env.invoke_git("switch -q -c landed");
+    env.invoke_git("commit -q --allow-empty -m mine");
+    env.invoke_git("push -q origin landed:main");
+    env.invoke_git("fetch -q origin main:main");
+    env.invoke_git("branch idle main");
+    add_worktree_with_commit(&env, "work", "main");
+    push_theirs(&env);
+    env.invoke_git("fetch -q origin main:main");
+
+    env.but("pull").assert().success();
+
+    assert_eq!(env.invoke_git("branch --show-current"), "landed");
+    assert_eq!(env.invoke_git("log --format=%s origin/main..work"), "add W");
+    assert_eq!(env.invoke_git("log --format=%s work..origin/main"), "");
+}
+
+/// `other` and the target both lead through `idle`, which must stay in the workspace.
+#[test]
+fn pull_keeps_a_lane_started_on_a_newer_target() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    push_theirs(&env);
+    env.invoke_git("fetch -q");
+    env.invoke_git("switch -q -c other origin/main");
+    env.invoke_git("commit -q --allow-empty -m other");
+    env.invoke_git("switch -q -c idle origin/main");
+    env.but("apply other").assert().success();
+    push_theirs(&env);
+
+    env.but("pull").assert().success().stdout_eq(str![[r#"
+
+Found 1 upstream commits on origin/main
+   [..] theirs
+
+Updating 2 active branches...
+
+Rebase successful
+
+Summary
+────────
+  other - rebased
+  idle - rebased
+
+To undo this operation:
+  Run `but undo`
+
+"#]]);
+
+    env.but("status").assert().success().stdout_eq(str![[r#"
+╭┄ @ [uncommitted] (no changes)
+┊
+┊╭┄ ot [other] [HEAD]
+┊●   [..] other (no changes)
+┊│
+┊├┄ id [idle] (no commits)
+├╯
+┊
+┴ [..] (common base, main, origin/main) 2000-01-02 theirs
+
+Hint: run `but help` for all commands
+
+"#]]);
+}
+
+/// It started on commits that are new to us, which together with it change only what the first did.
+#[test]
+fn pull_keeps_a_revert_started_on_a_newer_target() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    env.invoke_bash(
+        "git switch -q --detach
+         for file in one two; do echo $file > $file && git add $file && git commit -q -m $file; done
+         git push -q origin HEAD:main
+         git switch -q -c undo-two && git revert HEAD",
+    );
+
+    env.but("pull").assert().success();
+
+    assert_eq!(
+        env.invoke_git("log --format=%s undo-two"),
+        "Revert \"two\"\ntwo\none\nfirst"
+    );
 }
 
 #[test]

@@ -91,7 +91,7 @@ fn resolve(
             ))
         }
         (None, Some(target_below)) => {
-            let target = resolve_above_below_target(&repo, id_map, target_below)?;
+            let target = resolve_above_below_target(&repo, &ws, id_map, target_below)?;
 
             match &target {
                 NewStackedBranchTarget::Commit(commit) => {
@@ -110,7 +110,7 @@ fn resolve(
             }))
         }
         (Some(target_above), None) => {
-            let target = resolve_above_below_target(&repo, id_map, target_above)?;
+            let target = resolve_above_below_target(&repo, &ws, id_map, target_above)?;
             Ok(NewOperation::NewStackedBranch(NewStackedBranchOperation {
                 name,
                 target,
@@ -126,6 +126,7 @@ fn resolve(
 
 fn resolve_above_below_target(
     repo: &gix::Repository,
+    ws: &but_graph::Workspace,
     id_map: &IdMap,
     target: CliIdArg,
 ) -> CliResult<NewStackedBranchTarget> {
@@ -135,7 +136,8 @@ fn resolve_above_below_target(
             id_map,
             Purpose::Target,
             Some(Priority::BranchAndCommit),
-        )?
+        )
+        .map_err(|err| target.hint_to_apply(err, repo, ws))?
         .into_branch_or_commit()?;
 
     Ok(match target {

@@ -1387,7 +1387,10 @@ fn branch_unpushed_count(branch: &crate::legacy::workspace::HeadInfoBranch) -> u
     // even if we don't find any LocalOnly commits (e.g., for new branches).
     match branch.push_status {
         but_workspace::ui::PushStatus::CompletelyUnpushed => {
-            branch.commits.len().max(local_only_count)
+            // A branch started on a newer target also has the target's commits.
+            (branch.commits.iter())
+                .filter(|c| !matches!(c.state, but_workspace::ui::CommitState::Integrated))
+                .count()
         }
         but_workspace::ui::PushStatus::UnpushedCommits
         | but_workspace::ui::PushStatus::UnpushedCommitsRequiringForce => {

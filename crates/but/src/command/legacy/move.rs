@@ -790,7 +790,8 @@ fn create_move_above_or_below_op(
         }
     } else {
         match unresolved_target
-            .resolve_in_workspace(repo, id_map, Purpose::Anchor, None)?
+            .resolve_in_workspace(repo, id_map, Purpose::Anchor, None)
+            .map_err(|err| unresolved_target.hint_to_apply(err, repo, ws))?
             .into_branch_or_commit()?
         {
             BranchOrCommit::Commit(commit) => {
