@@ -1,4 +1,4 @@
-use std::{borrow::Cow, collections::HashMap, path::Path};
+use std::{borrow::Cow, collections::HashMap, path::Path, time::Duration};
 
 use anyhow::Context as _;
 use bstr::ByteSlice as _;
@@ -38,7 +38,7 @@ use crate::{
         squash::Platform,
     },
     bad_input,
-    command::legacy::reword2::CommitMessageSource,
+    command::legacy::{commit, reword2::CommitMessageSource},
     id::{CommitId, CommitIdRef, CommittedFileId, CommittedHunk, UncommittedHunkOrFile},
     theme::{self, Theme},
     utils::{
@@ -63,6 +63,8 @@ pub enum SquashOutcome {
     Hunks {
         target: CommitId,
         new_commit: CommitId,
+        /// What the `post-commit` hook printed when it failed.
+        post_commit_hook_failure: Option<String>,
     },
     UncommitCommit {
         sources: Vec<CommitId>,
@@ -80,7 +82,7 @@ impl CliOutputHuman for SquashOutcome {
         self,
         out: &mut dyn WriteWithUtils,
         _agent: bool,
-        _theme: &Theme,
+        theme: &Theme,
     ) -> anyhow::Result<()> {
         match self {
             SquashOutcome::Commits {
@@ -116,8 +118,14 @@ impl CliOutputHuman for SquashOutcome {
             SquashOutcome::Hunks {
                 target,
                 new_commit: _,
+                post_commit_hook_failure,
             } => {
                 writeln!(out, "Amended {}", theme::Commit(target),)?;
+                commit::write_post_commit_hook_failure(
+                    out,
+                    theme,
+                    post_commit_hook_failure.as_deref(),
+                )?;
             }
             SquashOutcome::UncommitCommit { sources } => {
                 let commits = sources.into_iter().map(theme::Commit).join(", ");
@@ -184,6 +192,7 @@ pub fn squash(
         args.allow_merged,
     );
 
+    let run_hooks = !args.no_hooks.no_hooks;
     let (repo, ws, _) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
     let resolved_args = resolve_args(
         &repo,
@@ -201,7 +210,7 @@ pub fn squash(
     drop(repo);
     drop(ws);
 
-    run(ctx, guard.write_permission(), squash_op)
+    run(ctx, guard.write_permission(), squash_op, run_hooks)
 }
 
 fn resolve_args(
@@ -223,6 +232,7 @@ fn resolve_args(
         use_source_message,
         // Consumed by the caller when building the `MergedUpstream` guard.
         allow_merged: _,
+        no_hooks: _,
         json: _,
     } = args;
 
@@ -1458,14 +1468,21 @@ impl<'a> ClassifiedSquashables<'a> {
     }
 }
 
+/// With `run_hooks`, amending uncommitted changes runs the pre-commit hook, which can refuse, and
+/// the post-commit hook. The commit-msg hook doesn't run, as the message stays what it was.
 pub fn run(
     ctx: &mut Context,
     perm: &mut RepoExclusive,
     squash_op: SquashOperation,
+    run_hooks: bool,
 ) -> CliResult<(SquashOutcome, Option<WorkspaceState>)> {
     // Owned for the whole operation: the `ChangeSource` handed to the transaction
     // below borrows from it. Opened before any workspace handle is taken.
     let source_repo = ChangeSourceRepo::open(ctx, &squash_op.change_source())?;
+    // The transaction below borrows `ctx`, so the hooks get a context of their own. They run in the
+    // main worktree, so they can't check changes from a linked one.
+    let hooks_ctx = (run_hooks && source_repo.is_head()).then(|| ctx.to_sync().into_thread_local());
+    let mut hook_time = Duration::ZERO;
     let executable_op = match squash_op {
         SquashOperation::Commits(SquashCommitsOperation {
             mut sources,
@@ -1520,7 +1537,8 @@ pub fn run(
                 builder.push_changes_from_uncommitted(source)?;
             }
             builder.reconcile_worktree_diff_specs()?;
-            let changes = builder.into_diff_specs();
+            let changes =
+                commit::specs_after_pre_commit_hook(hooks_ctx.as_ref(), builder, &mut hook_time)?;
 
             ExecutableSquashOperation::TransactionCompatible(
                 TransactionCompatibleOperation::UncommittedHunks(
@@ -1541,8 +1559,14 @@ pub fn run(
             let repo = ctx.repo.get()?;
             let mut builder =
                 DiffSpecBuilder::for_change_source(&source_repo, &repo, context_lines);
-            builder.push_changes_from_uncommitted_area()?;
-            let changes = builder.into_diff_specs();
+            if run_hooks {
+                // Each file is amended as the hook leaves it, whatever its hunks are now.
+                builder.push_whole_uncommitted_files()?;
+            } else {
+                builder.push_changes_from_uncommitted_area()?;
+            }
+            let changes =
+                commit::specs_after_pre_commit_hook(hooks_ctx.as_ref(), builder, &mut hook_time)?;
 
             ExecutableSquashOperation::TransactionCompatible(
                 TransactionCompatibleOperation::UncommittedHunks(
@@ -1701,10 +1725,19 @@ pub fn run(
                 },
                 TransactionCompatibleOperation::UncommittedHunks(
                     AmendUncommittedDiffSpecsOperation { target, .. },
-                )
-                | TransactionCompatibleOperation::MoveCommittedFiles(
+                ) => SquashOutcome::Hunks {
+                    target,
+                    new_commit,
+                    post_commit_hook_failure: hooks_ctx
+                        .and_then(|ctx| commit::post_commit_hook(&ctx, &mut hook_time)),
+                },
+                TransactionCompatibleOperation::MoveCommittedFiles(
                     MoveCommittedFilesOperation { target, .. },
-                ) => SquashOutcome::Hunks { target, new_commit },
+                ) => SquashOutcome::Hunks {
+                    target,
+                    new_commit,
+                    post_commit_hook_failure: None,
+                },
             };
             Ok((outcome, Some(ws)))
         }

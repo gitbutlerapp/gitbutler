@@ -181,6 +181,7 @@ Squash commits, branches, or changes
 - `-u, --use-target-message` Use the message of the target. The message of the source(s) will be discarded. This cannot be used when TARGET is the uncommitted area (@).
 - `--use-source-message` Use the message of the source(s). The message of the target will be discarded. Cannot be used if <SOURCES> are not committed, if TARGET is the uncommitted area (@), or if moving committed changes between commits.
 - `-t, --target <TARGET>` The target to squash into. If TARGET is a commit the sources will be added to the commit. If TARGET is a branch the sources will be added to that branch's newest commit (its tip). If TARGET is the uncommitted area (@) the sources will be uncommitted. A commit owned by a worktree uncommits into that worktree's area instead, named by its ID (<id>:@).
+- `--no-hooks` Skip the pre-commit and post-commit hooks. Without this flag they run when uncommitted changes from the main worktree are amended, but not for changes from a linked worktree. A hook's output shows only when it fails.
 
 ### but move <SOURCES>...
 Move commits and changes around
@@ -203,6 +204,7 @@ Split a commit in two
 Amend uncommitted changes into the commits they belong to
 - `[SOURCE]` An uncommitted file or hunk to absorb; if omitted, everything uncommitted in the checkout but runs in is absorbed. A linked worktree's changes cannot be absorbed yet
 - `--dry-run` Show the absorption plan without making any changes
+- `--no-hooks` Skip the pre-commit and post-commit hooks. Without this flag they run when uncommitted changes from the main worktree are amended, but not for changes from a linked worktree. A hook's output shows only when it fails.
 
 ### but reword <TARGET>
 Edit the commit message of the specified commit
@@ -219,6 +221,7 @@ Move commits, branches, or committed changes back into the uncommitted area
 Amend uncommitted changes into a commit or branch
 - `[SOURCES]...` One or more uncommitted files or hunks to amend. If omitted, all uncommitted changes of the checkout but runs in are amended: @, or a linked worktree's.
 - `-t, --target <COMMIT_OR_BRANCH>` The commit to amend into; a branch means its newest commit. If omitted, the changes go to the newest commit of the branch checked out where they are. With gitbutler/workspace checked out that takes exactly one applied branch, and --target is required otherwise.
+- `--no-hooks` Skip the pre-commit and post-commit hooks. Without this flag they run when uncommitted changes from the main worktree are amended, but not for changes from a linked worktree. A hook's output shows only when it fails.
 
 ## Operation History
 

@@ -646,7 +646,7 @@ impl App {
             .transpose()?;
 
         let (outcome, _ws) =
-            squash::run(ctx, guard.write_permission(), squash_op).into_internal_error()?;
+            squash::run(ctx, guard.write_permission(), squash_op, false).into_internal_error()?;
 
         let what_to_select = match outcome {
             SquashOutcome::Branch { new_commit, .. }

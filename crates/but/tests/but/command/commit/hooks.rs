@@ -181,38 +181,182 @@ fn env_with_three_hunks(pre_commit: &str) -> Sandbox {
 
 #[test]
 fn takes_only_the_selected_hunk_when_a_pre_commit_hook_moves_it() {
-    // The line below 10 is a hunk of its own, so that the selected one is no longer the second.
-    let env =
-        env_with_three_hunks(r#"awk '{ print } /one|twenty|thirty|^10$/ { print "below " $0 }'"#);
-    let before = env.invoke_git("rev-parse A");
+    for command in [
+        "commit -m 'spell out twenty' file.txt:#1",
+        "amend -t A file.txt:#1",
+        "absorb file.txt:#1",
+    ] {
+        // The line below 10 is a hunk of its own, so that the selected one is no longer the second.
+        let env = env_with_three_hunks(
+            r#"awk '{ print } /one|twenty|thirty|^10$/ { print "below " $0 }'"#,
+        );
+        let before = env.invoke_git("rev-parse A");
 
-    env.but("commit -m 'spell out twenty' file.txt:#1")
-        .assert()
-        .success();
+        env.but(command).assert().success();
 
-    let diff = |args: &str| {
-        let diff = env.invoke_git(&format!("diff --unified=0 {args} -- file.txt"));
-        let changed = diff.lines().skip(4).filter(|line| !line.starts_with("@@"));
-        changed.map(str::to_owned).collect::<Vec<_>>().join(" ")
-    };
-    assert_eq!(diff(&format!("{before} A")), "-20 +twenty +below twenty");
-    assert_eq!(
-        diff("A"),
-        "-1 +one +below one +below 10 -30 +thirty +below thirty",
-        "the rest stays uncommitted"
-    );
+        let diff = |args: &str| {
+            let diff = env.invoke_git(&format!("diff --unified=0 {args} -- file.txt"));
+            let changed = diff.lines().skip(4).filter(|line| !line.starts_with("@@"));
+            changed.map(str::to_owned).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(
+            diff(&format!("{before} A")),
+            "-20 +twenty +below twenty",
+            "`but {command}`"
+        );
+        assert_eq!(
+            diff("A"),
+            "-1 +one +below one +below 10 -30 +thirty +below thirty",
+            "`but {command}` leaves the rest uncommitted"
+        );
+    }
 }
 
 #[test]
 fn refuses_selected_hunks_when_a_pre_commit_hook_joins_one_with_another() {
-    let env = env_with_three_hunks("sed 's/^2[1-9]$/&;/'");
-    let tip = env.invoke_git("rev-parse A");
+    for command in [
+        "commit -m 'spell out one and twenty' file.txt:#0 file.txt:#1",
+        "amend -t A file.txt:#0 file.txt:#1",
+        "absorb file.txt:#1",
+    ] {
+        let env = env_with_three_hunks("sed 's/^2[1-9]$/&;/'");
+        let tip = env.invoke_git("rev-parse A");
 
-    env.but("commit -m 'spell out one and twenty' file.txt:#0 file.txt:#1").assert().failure().stderr_eq(str![[r#"
+        env.but(command).assert().failure().stderr_eq(str![[r#"
 Error: The pre-commit hook changed 'file.txt', and the selected hunks are now gone or part of larger ones
 
 Hint: Run `but diff` for its current hunks, then select from those
 
 "#]]);
-    assert_eq!(env.invoke_git("rev-parse A"), tip);
+        assert_eq!(env.invoke_git("rev-parse A"), tip, "`but {command}`");
+    }
+}
+
+/// The commands that put an uncommitted `file.txt` into the commit on `A`.
+const AMENDS: [&str; 4] = [
+    "amend -t A file.txt",
+    "squash file.txt -t A",
+    "absorb",
+    "absorb file.txt",
+];
+
+/// A commit on `A` that adds `file.txt`, which then changes.
+fn env_with_change_to_amend() -> Sandbox {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+    env.file("file.txt", "one\n");
+    env.but("commit -m 'add file.txt'").assert().success();
+    env.file("file.txt", "one\ntwo\n");
+    env
+}
+
+#[test]
+fn amending_runs_hooks_but_not_commit_msg_as_the_message_stays() {
+    for amend in AMENDS {
+        let env = env_with_change_to_amend();
+        install_logging_hooks(&env);
+
+        let output = env.but(amend).assert().success().get_output().clone();
+
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.ends_with("Warning: post-commit hook failed:\ncould not notify\n"),
+            "`but {amend}` shows why post-commit failed: {stdout}"
+        );
+        assert_eq!(
+            hook_log(&env),
+            "pre-commit\nfile.txt\npost-commit\n",
+            "`but {amend}`"
+        );
+        assert_eq!(
+            env.invoke_git("log -1 --format=%B refs/heads/A"),
+            "add file.txt"
+        );
+    }
+}
+
+#[test]
+fn failing_pre_commit_hook_refuses_to_amend_unless_hooks_are_skipped() {
+    for amend in AMENDS {
+        let env = env_with_change_to_amend();
+        install_hook(&env, "pre-commit", "echo 'lint failed' >&2\nexit 1");
+        let tip = env.invoke_git("rev-parse refs/heads/A");
+
+        env.but(amend)
+            .assert()
+            .failure()
+            .stdout_eq(str![])
+            .stderr_eq(str![[r#"
+Error: pre-commit hook failed:
+lint failed
+
+Hint: Fix what the hook reports, then retry, or skip the hook with `--no-hooks`
+
+"#]]);
+        assert_eq!(
+            env.invoke_git("rev-parse refs/heads/A"),
+            tip,
+            "`but {amend}` changes nothing when the hook fails"
+        );
+
+        env.but(format!("{amend} --no-hooks")).assert().success();
+        assert_eq!(env.invoke_git("show refs/heads/A:file.txt"), "one\ntwo");
+    }
+}
+
+#[test]
+fn amends_files_as_a_formatting_pre_commit_hook_left_them() {
+    for amend in AMENDS {
+        let env = env_with_change_to_amend();
+        env.but("branch new empty").assert().success();
+        // The hook's rewrite moves the hunk that was selected before it ran.
+        install_hook(
+            &env,
+            "pre-commit",
+            "{ echo formatted; cat file.txt; } > new && mv new file.txt\necho new > generated.txt",
+        );
+
+        env.but(amend).assert().success();
+
+        assert_eq!(
+            env.invoke_git("show refs/heads/A:file.txt"),
+            "formatted\none\ntwo",
+            "`but {amend}`"
+        );
+        assert_eq!(
+            env.invoke_git("status --porcelain"),
+            "?? generated.txt",
+            "`but {amend}` leaves out a file that the hook made"
+        );
+        assert_eq!(
+            env.invoke_git("rev-parse empty"),
+            env.invoke_git("rev-parse origin/main"),
+            "`but {amend}` makes no commit for that file either"
+        );
+    }
+}
+
+#[test]
+fn absorbs_a_deleted_file_into_the_commit_it_is_from_when_there_is_a_pre_commit_hook() {
+    let env = env_with_change_to_amend();
+    env.but("commit -m 'change file.txt'").assert().success();
+    env.file("other.txt", "other\n");
+    env.but("commit -m 'add other.txt'").assert().success();
+    env.remove_file("file.txt");
+    install_hook(&env, "pre-commit", "exit 0");
+
+    env.but("absorb file.txt").assert().success();
+
+    assert_eq!(
+        env.invoke_git("log --format=%s --diff-filter=D refs/heads/A -- file.txt"),
+        "change file.txt"
+    );
+}
+
+#[test]
+fn absorb_dry_run_runs_no_hooks() {
+    let env = env_with_change_to_amend();
+    install_hook(&env, "pre-commit", "exit 1");
+
+    env.but("absorb --dry-run").assert().success();
 }

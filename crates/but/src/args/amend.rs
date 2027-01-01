@@ -2,7 +2,7 @@
 
 #![deny(missing_docs)]
 
-use crate::args::atoms::{AllowMergedArg, CliIdArg};
+use crate::args::atoms::{AllowMergedArg, CliIdArg, NoHooksArg};
 
 /// Amend uncommitted changes into a commit or branch.
 ///
@@ -33,6 +33,10 @@ pub struct Platform {
     #[clap(flatten)]
     #[allow(missing_docs)]
     pub allow_merged: AllowMergedArg,
+
+    #[clap(flatten)]
+    #[allow(missing_docs)]
+    pub no_hooks: NoHooksArg,
 
     #[clap(flatten)]
     #[allow(missing_docs)]

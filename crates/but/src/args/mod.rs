@@ -575,6 +575,8 @@ pub enum Subcommands {
         #[clap(flatten)]
         allow_merged: atoms::AllowMergedArg,
         #[clap(flatten)]
+        no_hooks: atoms::NoHooksArg,
+        #[clap(flatten)]
         json: atoms::JsonArg,
     },
 
