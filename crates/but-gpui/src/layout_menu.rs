@@ -21,12 +21,21 @@ pub(crate) enum Layout {
 }
 
 impl Layout {
-    /// The layout's glyph, on the control while the window is in it and on its row of the menu.
+    /// What the window looks like in it, on its row of the menu.
     fn glyph(self) -> Icon {
         match self {
             Layout::Both => Icon::SidebarPreviewPane,
-            Layout::Navigator => Icon::Sidebar,
+            Layout::Navigator => Icon::SidebarOnly,
             Layout::Detail => Icon::PreviewPane,
+            Layout::Top => Icon::SidebarTop,
+        }
+    }
+
+    /// The control's glyph: the sidebar's line, cut short while it's hidden.
+    fn toggle_glyph(self) -> Icon {
+        match self {
+            Layout::Both | Layout::Navigator => Icon::Sidebar,
+            Layout::Detail => Icon::SidebarHidden,
             Layout::Top => Icon::SidebarTop,
         }
     }
@@ -80,7 +89,7 @@ pub(crate) fn layout_control(
     };
     // Where resting on it brings the navigator out, that says what it does, and the navigator
     // covers it: a tooltip would stay over the navigator.
-    let toggle = icon_button("layout-toggle", current.glyph())
+    let toggle = icon_button("layout-toggle", current.toggle_glyph())
         .disabled_because((current == Layout::Top).then_some("The sidebar is across the top"))
         .dispatch(&ToggleNavigator);
     let toggle = match hover.is_some() {

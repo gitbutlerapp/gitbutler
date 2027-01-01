@@ -15,7 +15,7 @@ doctest = false
 [dependencies]
 but-core.workspace = true
 but-db.workspace = true
-
+but-project-handle.workspace = true
 
 anyhow.workspace = true
 bstr.workspace = true

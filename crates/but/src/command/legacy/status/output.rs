@@ -43,6 +43,15 @@ impl StatusOutput<'_> {
         )
     }
 
+    /// The connector on which a worktree's lane ends and joins the lane it rests on.
+    pub fn lane_join(&mut self, connector: Vec<Span<'static>>) -> anyhow::Result<()> {
+        self.push_line(
+            Some(connector),
+            StatusOutputContent::Plain(<_>::default()),
+            StatusOutputLineData::LaneJoin,
+        )
+    }
+
     pub fn between_stacks(&mut self, connector: Vec<Span<'static>>) -> anyhow::Result<()> {
         self.push_line(
             Some(connector),
@@ -371,6 +380,7 @@ impl StatusOutputLine {
             StatusOutputLineData::UpdateNotice
             | StatusOutputLineData::BetweenStacks
             | StatusOutputLineData::Connector
+            | StatusOutputLineData::LaneJoin
             | StatusOutputLineData::Warning
             | StatusOutputLineData::Hint
             | StatusOutputLineData::NoAssignmentsUnstaged
@@ -385,6 +395,8 @@ impl StatusOutputLine {
 pub enum StatusOutputLineData {
     UpdateNotice,
     Connector,
+    /// Ends a worktree's lane, also when the heading of the worktree it rests on follows.
+    LaneJoin,
     BetweenStacks,
     StagedChanges {
         cli_id: Arc<CliId>,
@@ -435,6 +447,7 @@ impl StatusOutputLineData {
             | StatusOutputLineData::File { cli_id } => Some(cli_id),
             StatusOutputLineData::UpdateNotice
             | StatusOutputLineData::Connector
+            | StatusOutputLineData::LaneJoin
             | StatusOutputLineData::BetweenStacks
             | StatusOutputLineData::CommitMessage
             | StatusOutputLineData::EmptyCommitMessage

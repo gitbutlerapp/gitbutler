@@ -23,7 +23,7 @@
     <text x="10" y="60" style="fill:#CCCCCC;">┊</text>
     <text x="154" y="60" style="fill:#555555;">│</text>
     <text x="162 170 178 186 194" y="60" style="fill:#FFFFFF;font-weight:bold;">touch</text>
-    <text x="234 242 250 258 266" y="60" style="fill:#00AAAA;font-weight:bold;text-decoration:underline;">touch</text>
+    <text x="298 306 314 322 330" y="60" style="fill:#00AAAA;font-weight:bold;text-decoration:underline;">touch</text>
     <text x="666" y="60" style="fill:#555555;">│</text>
     <text x="10 18 26" y="78" style="fill:#CCCCCC;">┊╭┄</text>
     <text x="42 50" y="78" style="fill:#0000AA;font-weight:bold;">g0</text>

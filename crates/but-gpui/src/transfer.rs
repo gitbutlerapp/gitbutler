@@ -819,7 +819,7 @@ impl Move {
 
     pub fn squashes_into(&self, item: &Selection) -> bool {
         matches!(&self.at, Stop::Into(target)
-            if *item.project() == self.project && Target::of(item).as_ref() == Some(target))
+            if item.project() == Some(&self.project) && Target::of(item).as_ref() == Some(target))
     }
 
     /// Whether it's a checkout's uncommitted changes being squashed, which amends the commit
@@ -852,17 +852,22 @@ impl Move {
 
     /// What Return does where it's at, as the TUI says it while squashing.
     pub fn verb(&self, store: &Store) -> &'static str {
+        // Once there's a message, Return commits; till then it goes to writing one.
+        match self.op == Op::Commit && self.describe(store).is_empty() {
+            true => "write the message",
+            false => self.landing_verb(store),
+        }
+    }
+
+    /// What landing it where it's at does.
+    pub fn landing_verb(&self, store: &Store) -> &'static str {
         match (self.op, self.squashed(store)) {
             (Op::Move, _) => "move here",
             (Op::CherryPick, _) => "cherry-pick here",
-            // Once there's a message, Return commits; till then it goes to writing one.
-            (Op::Commit, _) => match (self.describe(store).is_empty(), self.commit_fit(store)) {
-                (true, _) => "write the message",
-                (false, Some(fit)) if fit.restack.is_some() => "restack and commit",
-                (false, Some(fit)) if fit.conflicts == backend::Conflicts::Keep => {
-                    "commit with conflicts"
-                }
-                (false, _) => "commit",
+            (Op::Commit, _) => match self.commit_fit(store) {
+                Some(fit) if fit.restack.is_some() => "restack and commit",
+                Some(fit) if fit.conflicts == backend::Conflicts::Keep => "commit with conflicts",
+                _ => "commit",
             },
             (Op::Squash(_), Some(Transfer::Amend { fit: Some(fit), .. }))
                 if fit.restack.is_some() =>
@@ -1043,12 +1048,12 @@ impl Transfer {
         {
             return None;
         }
-        let workspace = store.workspace(target.project())?;
+        let project = target.project()?;
+        let workspace = store.workspace(project)?;
         // A branch moves into any lane, the workspace's or a linked worktree's, and under a
         // worktree's other branches from its heading. Not out of a worktree's lane when it's
         // the only branch there, which would leave the worktree detached, nor across lanes
         // with one branch checked out on its own, which the engine refuses.
-        let project = target.project();
         if let Moving::Branch(branch) = what {
             let side = |s: &Selection| store.worktree_for(s).map(|wt| wt.name.clone());
             let from = side(&Selection::Branch(project.clone(), Some(branch.clone())));

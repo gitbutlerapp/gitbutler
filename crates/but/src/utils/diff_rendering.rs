@@ -9,7 +9,10 @@ use std::{
 use anyhow::bail;
 use bstr::{BStr, BString, ByteSlice as _};
 use but_core::{
-    TreeStatusKind, UnifiedPatch, diff::LineStats, ui::TreeChange, unified_diff::DiffHunk,
+    TreeStatusKind, UnifiedPatch,
+    diff::LineStats,
+    ui::{TreeChange, TreeStatus},
+    unified_diff::DiffHunk,
 };
 use but_ctx::Context;
 use gix::{ObjectId, actor::Signature};
@@ -21,6 +24,7 @@ use ratatui::{
 };
 use syntect::{
     easy::HighlightLines,
+    highlighting,
     parsing::{SyntaxReference, SyntaxSet},
 };
 use unicode_width::UnicodeWidthStr as _;
@@ -28,8 +32,8 @@ use unicode_width::UnicodeWidthStr as _;
 use crate::{
     CliId, IdMap,
     id::{
-        CommitId, CommitWithId, CommittedFileId, CommittedHunk, IdAndHunk, TreeChangeWithId,
-        UncommittedHunk, UncommittedHunkOrFile, identify_hunks,
+        CommitId, CommitWithId, CommittedFileId, CommittedHunk, TreeChangeWithId,
+        UncommittedHunkOrFile, identify_hunks,
     },
     theme::Theme,
     utils::{
@@ -158,8 +162,7 @@ pub trait DiffLineWriter {
 pub struct WithSyntaxHighlighting<'a, T> {
     inner: T,
     strings: Strings,
-    syntax_set: &'a SyntaxSet,
-    syntax_theme: &'a syntect::highlighting::Theme,
+    syntax: Option<&'a (SyntaxSet, highlighting::Theme)>,
     highlight_lines: Option<HighlightLines<'a>>,
     theme: &'static Theme,
 }
@@ -168,14 +171,12 @@ impl<'a, T> WithSyntaxHighlighting<'a, T> {
     pub fn new(
         inner: T,
         strings: Strings,
-        syntax_set: &'a SyntaxSet,
-        syntax_theme: &'a syntect::highlighting::Theme,
+        syntax: Option<&'a (SyntaxSet, highlighting::Theme)>,
     ) -> Self {
         Self {
             inner,
             strings,
-            syntax_set,
-            syntax_theme,
+            syntax,
             highlight_lines: None,
             theme: crate::theme::get(),
         }
@@ -189,21 +190,16 @@ where
     fn write(&mut self, line: DetailsLine) -> anyhow::Result<()> {
         match line {
             DetailsLine::Code(code_line) => {
-                if self.highlight_lines.is_none() {
-                    let syntax = code_line.syntax(self.syntax_set);
-                    self.highlight_lines = Some(HighlightLines::new(syntax, self.syntax_theme));
-                }
-
-                let highlight_lines = self.highlight_lines.as_mut().unwrap();
+                let highlighter = self.syntax.map(|(syntax_set, syntax_theme)| {
+                    let highlight_lines = self.highlight_lines.get_or_insert_with(|| {
+                        HighlightLines::new(code_line.syntax(syntax_set), syntax_theme)
+                    });
+                    (syntax_set, highlight_lines)
+                });
 
                 let mut strings = self.strings.lock();
 
-                code_line.ensure_highlighted(
-                    self.syntax_set,
-                    highlight_lines,
-                    self.theme,
-                    &mut strings,
-                );
+                code_line.ensure_highlighted(highlighter, self.theme, &mut strings);
 
                 self.inner.write(DetailsLine::Code(code_line))?;
             }
@@ -263,8 +259,7 @@ pub struct DetailsCodeLine {
 impl DetailsCodeLine {
     pub fn ensure_highlighted(
         &self,
-        syntax_set: &SyntaxSet,
-        highlight_lines: &mut HighlightLines<'_>,
+        highlighter: Option<(&SyntaxSet, &mut HighlightLines<'_>)>,
         theme: &'static Theme,
         strings: &mut SharedStrings,
     ) {
@@ -275,11 +270,11 @@ impl DetailsCodeLine {
         self.with_line_from_diff(|line| {
             let bg = self.line_numbers.kind.bg(theme);
             let line_numbers = self.line_numbers.spans(strings, theme);
-            let mut line = Line::from_iter(line_numbers.into_iter().chain(syntax_highlight(
-                line,
-                highlight_lines,
-                syntax_set,
-            )));
+            let mut line = Line::from_iter(
+                line_numbers
+                    .into_iter()
+                    .chain(syntax_highlight(line, highlighter)),
+            );
             if let Some(bg) = bg {
                 line = line.bg(bg);
             }
@@ -312,12 +307,13 @@ impl DetailsCodeLine {
 
 fn syntax_highlight(
     code: &str,
-    highlight_lines: &mut HighlightLines<'_>,
-    syntax_set: &SyntaxSet,
+    highlighter: Option<(&SyntaxSet, &mut HighlightLines<'_>)>,
 ) -> Vec<Span<'static>> {
     let mut visual_column = 0;
-    match highlight_lines.highlight_line(code, syntax_set) {
-        Ok(ranges) => ranges
+    let ranges =
+        highlighter.and_then(|(syntax_set, lines)| lines.highlight_line(code, syntax_set).ok());
+    match ranges {
+        Some(ranges) => ranges
             .iter()
             .map(|(style, text)| {
                 let color = Color::Rgb(style.foreground.r, style.foreground.g, style.foreground.b);
@@ -325,14 +321,17 @@ fn syntax_highlight(
                 expand_tabs_for_display(span, &mut visual_column)
             })
             .collect(),
-        Err(_) => Vec::from([expand_tabs_for_display(
+        None => Vec::from([expand_tabs_for_display(
             Span::raw(code.to_owned()),
             &mut visual_column,
         )]),
     }
 }
 
-fn expand_tabs_for_display(mut span: Span<'static>, visual_column: &mut usize) -> Span<'static> {
+/// Number of spans [`CodeLineNumbers::spans`] puts in front of the code of a line.
+pub const CODE_GUTTER_SPANS: usize = 6;
+
+pub fn expand_tabs_for_display<'a>(mut span: Span<'a>, visual_column: &mut usize) -> Span<'a> {
     const TAB_WIDTH: usize = 4;
 
     if !span.content.contains('\t') {
@@ -423,7 +422,11 @@ impl CodeLineNumbers {
         }
     }
 
-    pub fn spans(self, strings: &mut SharedStrings, theme: &'static Theme) -> [Span<'static>; 6] {
+    pub fn spans(
+        self,
+        strings: &mut SharedStrings,
+        theme: &'static Theme,
+    ) -> [Span<'static>; CODE_GUTTER_SPANS] {
         match self.kind {
             CodeLineKind::Addition { new_line } => [
                 Span::raw(strings.get_spaces(self.old_width as _)),
@@ -451,12 +454,53 @@ impl CodeLineNumbers {
             ],
         }
     }
+
+    /// The gutter of the rows that a wrapped line continues on, without the numbers and the marker.
+    pub fn continuation_spans(
+        self,
+        strings: &mut SharedStrings,
+        theme: &'static Theme,
+    ) -> [Span<'static>; 4] {
+        [
+            Span::raw(strings.get_spaces(self.old_width as _)),
+            Span::styled(" ┊ ", theme.border),
+            Span::raw(strings.get_spaces(self.new_width as _)),
+            Span::styled(" │  ", theme.border),
+        ]
+    }
 }
 
 #[derive(Debug, Copy, Clone, Default)]
-pub struct Options {
+pub struct Options<'a> {
     pub skip_commit_header: bool,
     pub skip_line_stats: bool,
+    /// Limits the changes of a commit or branch, see [`is_change_in()`].
+    pub paths: &'a [BString],
+}
+
+/// Whether `change` is to one of `paths`: files, directories or patterns like `*.rs`, from the root
+/// of the checkout. Without any, every change is included. A renamed file counts by both its paths.
+pub fn is_change_in(change: &TreeChange, paths: &[BString]) -> bool {
+    let previous_path = match &change.status {
+        TreeStatus::Rename {
+            previous_path_bytes,
+            ..
+        } => Some(previous_path_bytes),
+        _ => None,
+    };
+    paths.is_empty()
+        || once(&change.path_bytes)
+            .chain(previous_path)
+            .any(|file| paths.iter().any(|path| is_file_in(file, path)))
+}
+
+/// Whether `file` is at `path`, a file, directory or pattern like `*.rs`.
+pub fn is_file_in(file: &BString, path: &BString) -> bool {
+    // The directories it is in, and the file itself.
+    let mut ends = file.find_iter("/").chain(once(file.len()));
+    let mode = gix::glob::wildmatch::Mode::empty();
+    path.is_empty()
+        || ends.any(|end| gix::glob::wildmatch(path.as_bstr(), file[..end].as_bstr(), mode))
 }
 
 pub fn render_commit(
@@ -536,13 +580,14 @@ pub fn render_commit(
             let tree_changes = workspace_commit
                 .tree_changes_using_repo(&repo)?
                 .into_iter()
-                .filter_map(|tree_change| {
+                .filter(|tree_change| {
+                    is_change_in(&tree_change.inner.clone().into(), options.paths)
+                })
+                .map(|tree_change| {
                     let patch = tree_change
                         .inner
-                        .unified_patch(&repo, ctx.settings.context_lines)
-                        .ok()
-                        .flatten()?;
-                    Some((tree_change, patch))
+                        .unified_patch(&repo, ctx.settings.context_lines);
+                    (tree_change, patch_or_no_lines(patch))
                 })
                 .collect::<Vec<_>>();
 
@@ -574,6 +619,7 @@ pub fn render_commit(
                 .diff_with_first_parent
                 .iter()
                 .map(|change| TreeChange::from(change.clone()))
+                .filter(|change| is_change_in(change, options.paths))
                 .collect::<Vec<_>>();
 
             let tree_changes = tree_changes_with_patches(ctx, tree_changes);
@@ -606,8 +652,21 @@ pub fn render_branch(
     let mut id_gen = id_gen.scoped("branches");
     let mut id_gen = id_gen.scoped(&name);
 
-    let tree_changes = but_api::branch::branch_diff(ctx, name.clone())?;
-    let tree_changes = tree_changes_with_patches(ctx, tree_changes.changes);
+    let changes = but_api::branch::branch_diff(ctx, name)?.changes;
+    render_changes(changes, ctx, theme, &mut id_gen, options, out)
+}
+
+/// Render `changes` without IDs, for a diff that isn't of one commit in the workspace.
+pub fn render_changes(
+    mut changes: Vec<TreeChange>,
+    ctx: &Context,
+    theme: &'static Theme,
+    id_gen: &mut IdGen<'_>,
+    options: Options,
+    out: &mut dyn DiffLineWriter,
+) -> anyhow::Result<()> {
+    changes.retain(|change| is_change_in(change, options.paths));
+    let tree_changes = tree_changes_with_patches(ctx, changes);
 
     if !options.skip_line_stats {
         let mut line_stats = LineStats::default();
@@ -623,9 +682,7 @@ pub fn render_branch(
         out.write_section_separator()?;
     }
 
-    render_tree_changes(tree_changes, theme, &mut id_gen, out)?;
-
-    Ok(())
+    render_tree_changes(tree_changes, theme, id_gen, out)
 }
 
 pub fn render_uncommitted(
@@ -648,49 +705,11 @@ pub fn render_uncommitted_source(
 ) -> anyhow::Result<()> {
     let mut id_gen = id_gen.scoped("uncommitted");
 
-    let id_map = IdMap::legacy_new_from_context(ctx)?;
-    let uncommitted_hunks = filter_uncommitted_hunks(ctx, &id_map, |hunk| hunk.source == source)?;
-
-    if !options.skip_line_stats {
-        let line_stats = render_line_stats(compute_line_stats_from_uncommitted_hunks(
-            uncommitted_hunks.iter().map(|(_, _, hunk)| &hunk.hunk),
-        ));
-        out.write_selectable_text(id_gen.new_id("line_stats"), None, line_stats)?;
-        out.write_section_separator()?;
-    }
-
-    for (
-        pos,
-        (
-            raw_id,
-            cli_id,
-            UncommittedHunk {
-                hunk,
-                tree_status,
-                source: _,
-            },
-        ),
-    ) in uncommitted_hunks.into_iter().with_position()
-    {
-        let id = id_gen.new_id(raw_id);
-
-        render_hunk_path_header(
-            id,
-            Some(Arc::clone(&cli_id)),
-            hunk.path.as_ref(),
-            Some(StatusLine::ShortIdAndTreeStatus(raw_id, *tree_status)),
-            out,
-            theme,
-        )?;
-
-        render_hunk(id, Some(Arc::clone(&cli_id)), hunk, theme, out)?;
-
-        if pos.needs_padding_below() {
-            out.write_section_separator()?;
-        }
-    }
-
-    Ok(())
+    let files = {
+        let guard = ctx.shared_worktree_access();
+        IdMap::new_from_context(ctx, guard.read_permission(), None)?.uncommitted_files_in(&source)
+    };
+    render_id_and_hunks(&files, theme, &mut id_gen, options, out)
 }
 
 pub fn render_uncommitted_hunk(
@@ -702,10 +721,8 @@ pub fn render_uncommitted_hunk(
 ) -> anyhow::Result<()> {
     let mut id_gen = id_gen.scoped("hunk");
     let mut id_gen = id_gen.scoped(&hunk.id);
-    let source = hunk.source.clone();
     render_id_and_hunks(
-        hunk.hunks.into_iter().collect(),
-        source,
+        std::slice::from_ref(&hunk),
         theme,
         &mut id_gen,
         options,
@@ -715,7 +732,7 @@ pub fn render_uncommitted_hunk(
 
 pub fn render_path_prefix(
     id: &str,
-    hunks: NonEmpty<IdAndHunk>,
+    files: NonEmpty<UncommittedHunkOrFile>,
     _ctx: &mut Context,
     theme: &'static Theme,
     id_gen: &mut IdGen<'_>,
@@ -724,26 +741,20 @@ pub fn render_path_prefix(
 ) -> anyhow::Result<()> {
     let mut id_gen = id_gen.scoped("path_prefix");
     let mut id_gen = id_gen.scoped(id);
-    render_id_and_hunks(
-        hunks.into_iter().collect(),
-        // A path prefix only ever covers the main worktree.
-        ChangeSourceId::Head,
-        theme,
-        &mut id_gen,
-        options,
-        out,
-    )
+    render_id_and_hunks(&files, theme, &mut id_gen, options, out)
 }
 
-fn render_id_and_hunks(
-    mut hunks: Vec<IdAndHunk>,
-    source: ChangeSourceId,
+fn render_id_and_hunks<'a>(
+    selection: impl IntoIterator<Item = &'a UncommittedHunkOrFile>,
     theme: &'static Theme,
     id_gen: &mut IdGen<'_>,
     options: Options,
     out: &mut dyn DiffLineWriter,
 ) -> anyhow::Result<()> {
-    hunks.sort_by(|a, b| {
+    let mut hunks: Vec<_> = (selection.into_iter())
+        .flat_map(|selected| selected.hunks().map(|hunk| (&selected.file, hunk)))
+        .collect();
+    hunks.sort_by(|(_, a), (_, b)| {
         (
             &a.hunk.path,
             a.hunk.hunk_header.as_ref().map(|header| header.old_start),
@@ -758,21 +769,18 @@ fn render_id_and_hunks(
 
     if !options.skip_line_stats {
         let line_stats = render_line_stats(compute_line_stats_from_uncommitted_hunks(
-            hunks.iter().map(|hunk| &hunk.hunk),
+            hunks.iter().map(|(_, hunk)| &hunk.hunk),
         ));
         out.write_selectable_text(id_gen.new_id("line_stats"), None, line_stats)?;
         out.write_section_separator()?;
     }
 
-    for (pos, id_and_hunk) in hunks.into_iter().with_position() {
+    for (pos, (file, id_and_hunk)) in hunks.into_iter().with_position() {
         let raw_id = &id_and_hunk.id;
         let id = id_gen.new_id(raw_id);
-        let cli_id = Arc::new(CliId::UncommittedHunkOrFile(UncommittedHunkOrFile {
-            id: raw_id.clone(),
-            hunks: NonEmpty::new(id_and_hunk.clone()),
-            is_entire_file: false,
-            source: source.clone(),
-        }));
+        let cli_id = Arc::new(CliId::UncommittedHunkOrFile(
+            UncommittedHunkOrFile::single_hunk(file, id_and_hunk),
+        ));
 
         render_hunk_path_header(
             id,
@@ -894,17 +902,25 @@ fn render_committed_hunk_section(
     )
 }
 
+/// A change without a patch, like of a submodule, is still one to show.
+fn patch_or_no_lines(patch: anyhow::Result<Option<UnifiedPatch>>) -> UnifiedPatch {
+    patch.ok().flatten().unwrap_or(UnifiedPatch::Patch {
+        hunks: Vec::new(),
+        is_result_of_binary_to_text_conversion: false,
+        lines_added: 0,
+        lines_removed: 0,
+    })
+}
+
 fn tree_changes_with_patches(
     ctx: &Context,
     tree_changes: Vec<TreeChange>,
 ) -> Vec<(TreeChange, UnifiedPatch)> {
     tree_changes
         .into_iter()
-        .filter_map(|tree_change| {
-            let patch = but_api::diff::tree_change_diffs(ctx, tree_change.clone())
-                .ok()
-                .flatten()?;
-            Some((tree_change, patch))
+        .map(|tree_change| {
+            let patch = but_api::diff::tree_change_diffs(ctx, tree_change.clone());
+            (tree_change, patch_or_no_lines(patch))
         })
         .collect::<Vec<_>>()
 }
@@ -1037,7 +1053,7 @@ fn render_tree_changes_with_id(
             }
             patch @ UnifiedPatch::Patch { .. } => {
                 let mut id_gen = id_gen.scoped("hunks");
-                let hunks = identify_hunks(&tree_change, patch)?;
+                let hunks = identify_hunks(&tree_change, patch);
                 for (hunk_pos, (j, hunk)) in hunks.into_iter().enumerate().with_position() {
                     let hunk_id = id_gen.new_id(j);
 
@@ -1066,7 +1082,8 @@ fn render_tree_changes_with_id(
                 }
             }
             UnifiedPatch::Binary => {
-                render_binary_hunk(
+                render_no_diff(
+                    "Binary file - no diff available".into(),
                     theme,
                     out,
                     tree_change_pos,
@@ -1079,7 +1096,8 @@ fn render_tree_changes_with_id(
                 )?;
             }
             UnifiedPatch::TooLarge { size_in_bytes } => {
-                render_too_large_hunk(
+                render_no_diff(
+                    format!("File too large ({size_in_bytes} bytes) - no diff available").into(),
                     theme,
                     out,
                     tree_change_pos,
@@ -1088,8 +1106,7 @@ fn render_tree_changes_with_id(
                         &tree_change.short_id,
                         tree_change.inner.status.kind(),
                     )),
-                    id_gen,
-                    size_in_bytes,
+                    &mut id_gen,
                 )?;
             }
         }
@@ -1114,6 +1131,17 @@ fn render_tree_changes(
         let tree_status = Into::<but_core::TreeStatus>::into(tree_change.status.clone()).kind();
 
         match patch {
+            UnifiedPatch::Patch { hunks, .. } if hunks.is_empty() => {
+                render_no_diff(
+                    "No diff available".into(),
+                    theme,
+                    out,
+                    tree_change_pos,
+                    tree_change.path.as_ref(),
+                    Some(StatusLine::TreeStatus(tree_status)),
+                    &mut id_gen,
+                )?;
+            }
             UnifiedPatch::Patch {
                 hunks,
                 is_result_of_binary_to_text_conversion,
@@ -1152,7 +1180,8 @@ fn render_tree_changes(
                 }
             }
             UnifiedPatch::Binary => {
-                render_binary_hunk(
+                render_no_diff(
+                    "Binary file - no diff available".into(),
                     theme,
                     out,
                     tree_change_pos,
@@ -1162,14 +1191,14 @@ fn render_tree_changes(
                 )?;
             }
             UnifiedPatch::TooLarge { size_in_bytes } => {
-                render_too_large_hunk(
+                render_no_diff(
+                    format!("File too large ({size_in_bytes} bytes) - no diff available").into(),
                     theme,
                     out,
                     tree_change_pos,
                     tree_change.path.as_ref(),
                     Some(StatusLine::TreeStatus(tree_status)),
-                    id_gen,
-                    size_in_bytes,
+                    &mut id_gen,
                 )?;
             }
         }
@@ -1178,40 +1207,19 @@ fn render_tree_changes(
     Ok(())
 }
 
-fn render_too_large_hunk(
-    theme: &'static Theme,
-    out: &mut dyn DiffLineWriter,
-    tree_change_pos: Position,
-    path: &BStr,
-    status: Option<StatusLine<'_>>,
-    mut id_gen: IdGen<'_>,
-    size_in_bytes: u64,
-) -> Result<(), anyhow::Error> {
-    let patch_id = id_gen.new_id("too_large");
-    render_hunk_path_header(patch_id, None, path, status, out, theme)?;
-    out.write_selectable_text(
-        patch_id,
-        None,
-        format!("File too large ({size_in_bytes} bytes) - no diff available").into(),
-    )?;
-    if tree_change_pos.needs_padding_below() {
-        out.write_section_separator()?;
-    }
-
-    Ok(())
-}
-
-fn render_binary_hunk(
+/// Render `message` in place of a patch.
+fn render_no_diff(
+    message: Line<'static>,
     theme: &'static Theme,
     out: &mut dyn DiffLineWriter,
     tree_change_pos: Position,
     path: &BStr,
     status: Option<StatusLine<'_>>,
     id_gen: &mut IdGen<'_>,
-) -> Result<(), anyhow::Error> {
-    let patch_id = id_gen.new_id("binary");
-    render_hunk_path_header(patch_id, None, path, status, out, theme)?;
-    out.write_selectable_text(patch_id, None, "Binary file - no diff available".into())?;
+) -> anyhow::Result<()> {
+    let id = id_gen.new_id("no_diff");
+    render_hunk_path_header(id, None, path, status, out, theme)?;
+    out.write_selectable_text(id, None, message)?;
     if tree_change_pos.needs_padding_below() {
         out.write_section_separator()?;
     }
@@ -1422,57 +1430,6 @@ fn compute_line_stats_from_uncommitted_hunks<'a>(
     line_stats
 }
 
-fn filter_uncommitted_hunks<'a, F>(
-    ctx: &'a Context,
-    id_map: &'a IdMap,
-    mut filter: F,
-) -> anyhow::Result<Vec<(&'a str, Arc<CliId>, &'a UncommittedHunk)>>
-where
-    F: FnMut(&UncommittedHunk) -> bool,
-{
-    let mut uncommitted_hunks = id_map
-        .uncommitted_hunks
-        .iter()
-        .filter(move |(_, hunk)| filter(hunk))
-        .map(|(raw_id, hunk)| {
-            let mut cli_ids = id_map.parse_using_context(raw_id, ctx)?;
-            if cli_ids.len() == 1 {
-                Ok((&**raw_id, Arc::new(cli_ids.remove(0)), hunk))
-            } else if cli_ids.is_empty() {
-                bail!("'{raw_id}' no found")
-            } else {
-                bail!(
-                    "'{raw_id}' resolved to more than one hunk ({})",
-                    cli_ids.len()
-                )
-            }
-        })
-        .collect::<anyhow::Result<Vec<_>>>()?;
-
-    uncommitted_hunks.sort_by(|(id_a, _, hunk_a), (id_b, _, hunk_b)| {
-        (
-            &hunk_a.hunk.path,
-            hunk_a
-                .hunk
-                .hunk_header
-                .as_ref()
-                .map(|header| header.old_start),
-            id_a,
-        )
-            .cmp(&(
-                &hunk_b.hunk.path,
-                hunk_b
-                    .hunk
-                    .hunk_header
-                    .as_ref()
-                    .map(|header| header.old_start),
-                id_b,
-            ))
-    });
-
-    Ok(uncommitted_hunks)
-}
-
 trait PositionExt {
     fn needs_padding_below(self) -> bool;
 }
@@ -1546,6 +1503,21 @@ pub fn load_syntax_set() -> SyntaxSet {
     two_face::syntax::extra_no_newlines()
 }
 
+/// Load what [`WithSyntaxHighlighting`] needs, or `None` if no colors are printed.
+///
+/// Highlighting is most of the time it takes to print a diff, and can't be seen without colors.
+pub fn load_syntax_if_colored(
+    theme: &Theme,
+) -> anyhow::Result<Option<(SyntaxSet, highlighting::Theme)>> {
+    if !colored::control::SHOULD_COLORIZE.should_colorize() {
+        return Ok(None);
+    }
+    Ok(Some((
+        load_syntax_set(),
+        theme.load_syntax_highlighting_theme()?,
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use bstr::BString;
@@ -1560,8 +1532,7 @@ mod tests {
     };
     use crate::{
         CliId,
-        id::{IdAndHunk, UncommittedHunkOrFile},
-        utils::change_source::ChangeSourceId,
+        id::{UncommittedFile, UncommittedHunkOrFile},
         utils::string_interning::Strings,
     };
 
@@ -1577,15 +1548,11 @@ mod tests {
         }
     }
 
-    fn id_and_hunk(id: &str, path: &str) -> IdAndHunk {
-        IdAndHunk {
-            id: id.to_owned(),
-            tree_status: but_core::TreeStatusKind::Modification,
-            hunk: but_core::SingleHunk {
-                hunk_header: None,
-                path: BString::from(path),
-                diff: None,
-            },
+    fn hunk(path: &str) -> but_core::SingleHunk {
+        but_core::SingleHunk {
+            hunk_header: None,
+            path: BString::from(path),
+            diff: None,
         }
     }
 
@@ -1601,15 +1568,23 @@ mod tests {
 
     #[test]
     fn renders_the_hunks_stored_in_the_selection() -> anyhow::Result<()> {
-        let selection = UncommittedHunkOrFile {
-            id: "fi".to_owned(),
-            hunks: NonEmpty {
-                head: id_and_hunk("fi:b", "file.txt"),
-                tail: vec![id_and_hunk("fi:a", "file.txt")],
-            },
-            is_entire_file: true,
-            source: ChangeSourceId::Head,
+        let hunk_at = |line| but_core::SingleHunk {
+            hunk_header: Some(HunkHeader {
+                old_start: line,
+                old_lines: 1,
+                new_start: line,
+                new_lines: 1,
+            }),
+            diff: Some(format!("@@ -{line} +{line} @@\n-{line}\n+new {line}\n").into()),
+            ..hunk("file.txt")
         };
+        let hunks = NonEmpty {
+            head: hunk_at(20),
+            tail: vec![hunk_at(1)],
+        };
+        let file = UncommittedFile::from_hunks("fi", hunks);
+        let [later, earlier] = [0, 1].map(|i| file.hunks()[i].id.as_str());
+        let selection = UncommittedHunkOrFile::entire_file(&file);
         let mut id_gen = IdGen::new(Strings::default());
         let mut writer = CollectingWriter::default();
 
@@ -1620,6 +1595,7 @@ mod tests {
             Options {
                 skip_commit_header: true,
                 skip_line_stats: true,
+                paths: &[],
             },
             &mut writer,
         )?;
@@ -1652,7 +1628,7 @@ mod tests {
 
         assert_eq!(
             rendered_ids,
-            ["fi:a", "fi:b"],
+            [earlier, later],
             "the renderer uses every supplied hunk and preserves deterministic ordering"
         );
         Ok(())
@@ -1660,7 +1636,7 @@ mod tests {
 
     #[test]
     fn computes_stats_from_the_supplied_hunks() {
-        let mut first = id_and_hunk("fi:a", "first.txt").hunk;
+        let mut first = hunk("first.txt");
         first.hunk_header = Some(HunkHeader {
             old_start: 1,
             old_lines: 1,
@@ -1668,7 +1644,7 @@ mod tests {
             new_lines: 2,
         });
         first.diff = Some(BString::from("@@ -1,1 +1,2 @@\n-x\n+a\n+b\n"));
-        let mut second = id_and_hunk("se:a", "second.txt").hunk;
+        let mut second = hunk("second.txt");
         second.hunk_header = Some(HunkHeader {
             old_start: 1,
             old_lines: 0,

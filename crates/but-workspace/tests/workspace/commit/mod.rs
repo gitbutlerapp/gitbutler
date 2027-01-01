@@ -5,6 +5,7 @@ mod discard_commit;
 mod insert_blank_commit;
 mod move_changes;
 mod move_commit;
+mod revert_commits;
 mod reword;
 mod squash_commits;
 mod uncommit_changes;

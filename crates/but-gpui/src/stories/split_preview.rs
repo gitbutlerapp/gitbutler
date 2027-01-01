@@ -50,7 +50,7 @@ const FOUR: [Story; 4] = [
         (0.5, 0., 0.5, 0.5),
     ),
     tile(
-        Icon::FileCopy,
+        Icon::DiffCopy,
         "Uncommitted changes",
         None,
         (0.5, 0.5, 0.5, 0.5),

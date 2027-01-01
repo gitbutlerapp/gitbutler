@@ -109,6 +109,21 @@ fn off_screen(size: gpui::Size<gpui::Pixels>) -> gpui::WindowBounds {
     ))
 }
 
+/// Open a window and give it to `then`. GPUI opens it from the event loop, once the caller is done.
+fn open_window<V: gpui::Render>(
+    options: gpui::WindowOptions,
+    build: impl FnOnce(&mut gpui::Window, &mut gpui::App) -> gpui::Entity<V> + 'static,
+    then: impl FnOnce(anyhow::Result<gpui::WindowHandle<V>>, &mut gpui::App) + 'static,
+    cx: &mut gpui::App,
+) {
+    let window = cx.open_window(options, build);
+    cx.spawn(async move |cx| {
+        let window = window.await;
+        cx.update(|cx| then(window, cx));
+    })
+    .detach();
+}
+
 /// How a window of the app opens, its headers standing in for a title bar.
 fn window_options(
     title: gpui::SharedString,
@@ -243,28 +258,6 @@ fn set_dock_icon(icon: &[u8]) {
     }
 }
 
-/// Let the app open more files than the 256 macOS starts it with, which reading a few dozen
-/// projects at once goes past. Git then says that their objects are missing.
-#[cfg(target_os = "macos")]
-fn allow_more_open_files() {
-    let mut limit = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    // SAFETY: both only read or write `limit`.
-    let raised = unsafe {
-        libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 && {
-            // As many as Apple says to ask for at most, OPEN_MAX in its headers.
-            limit.rlim_cur = limit.rlim_cur.max(limit.rlim_max.min(10_240));
-            libc::setrlimit(libc::RLIMIT_NOFILE, &limit) == 0
-        }
-    };
-    if !raised {
-        let err = std::io::Error::last_os_error();
-        tracing::warn!("couldn't raise how many files the app can open: {err}");
-    }
-}
-
 /// Start the log, before anything that could write to it. The desktop app's binary calls it
 /// before its own setup for the client, which logs too.
 pub use backend::logs::init as init_logging;
@@ -275,6 +268,30 @@ pub use backend::rebuild::run_from_dev_app;
 
 #[cfg(feature = "stories")]
 pub use stories::run as run_stories;
+
+/// X11 to start on, when Wayland's socket is dead and the environment names both. GPUI would
+/// try only Wayland, and panic. `WAYLAND_DISPLAY` can outlive its session, as in tmux.
+#[cfg(target_os = "linux")]
+fn x11_for_dead_wayland() -> Option<gpui::WindowingRequest> {
+    use gpui::{GraphicalEnvironment, WindowingRequest};
+
+    // A connection the launcher opened itself, which GPUI uses over the one named.
+    if std::env::var_os("WAYLAND_SOCKET").is_some() {
+        return None;
+    }
+    let named = GraphicalEnvironment::detect();
+    let wayland = named.wayland_display.as_ref().filter(|it| !it.is_empty())?;
+    named.x11_display.as_ref().filter(|it| !it.is_empty())?;
+    // `WAYLAND_DISPLAY` can be a whole path too, which `join` then takes as it is.
+    let folder = named.xdg_runtime_dir.clone().unwrap_or_default();
+    let socket = std::path::PathBuf::from(folder).join(wayland);
+    let err = std::os::unix::net::UnixStream::connect(&socket).err()?;
+    tracing::warn!("no Wayland at {socket:?}, so starting on X11: {err}");
+    Some(WindowingRequest::Windowed(GraphicalEnvironment {
+        wayland_display: None,
+        ..named
+    }))
+}
 
 /// Run the app until it quits: open its window on this thread, which must be the process's
 /// main thread, as macOS draws windows from there. `embedded` when the desktop app's binary
@@ -296,8 +313,6 @@ pub fn run(embedded: Option<Embedded>) {
     if let Err(err) = std::env::set_current_dir("/") {
         tracing::warn!("couldn't leave the folder the app started in: {err}");
     }
-    #[cfg(target_os = "macos")]
-    allow_more_open_files();
     backend::init();
     backend::metrics::start(embedded.as_ref().map(|embedded| embedded.version.clone()));
     // The desktop app writes to the same files, so say which app this is.
@@ -315,10 +330,18 @@ pub fn run(embedded: Option<Embedded>) {
     #[cfg(unix)]
     let handed = but_tty::handed();
 
+    // Before the platform, which takes `WAYLAND_SOCKET` out of the environment.
+    #[cfg(target_os = "linux")]
+    let x11 = x11_for_dead_wayland();
     let platform = gpui_platform::current_platform(false);
     let app = match state::screen_reader_on() {
         true => gpui::Application::with_platform(platform),
         false => gpui::Application::new_inaccessible(platform),
+    };
+    #[cfg(target_os = "linux")]
+    let app = match x11 {
+        Some(x11) => app.with_windowing(x11),
+        None => app,
     };
     // Before `run`, as the link that launched the app can arrive while it starts.
     let links = links::listen(&app, incoming_links);
@@ -340,6 +363,7 @@ pub fn run(embedded: Option<Embedded>) {
             if let Err(err) = cx.text_system().add_fonts(ui::fonts()) {
                 tracing::error!("couldn't load the bundled fonts: {err:#}");
             }
+            backend::SVG_RENDERER.set(cx.svg_renderer()).ok();
             #[cfg(target_os = "linux")]
             ui::prewarm_fonts(cx);
             match embedded {
@@ -392,48 +416,52 @@ pub fn run(embedded: Option<Embedded>) {
                     WindowBounds::Windowed(Bounds::centered(None, default_size, cx)),
                 ),
             };
-            let window = cx.open_window(
+            let view_store = store.clone();
+            open_window(
                 window_options(
                     "GitButler".into(),
                     bounds,
                     display_id,
                     size(fixed(LEAST_WINDOW_WIDTH), fixed(LEAST_WINDOW_HEIGHT)),
                 ),
-                |window, cx| cx.new(|cx| AppView::new(store, window, cx)),
-            );
-            let window = match window {
-                Ok(window) => window,
-                Err(err) => {
-                    tracing::error!("couldn't open the window: {err:#}");
-                    // As when the GPU's drivers can't draw it. Started by the desktop app,
-                    // GitButler then opens as its web app: with the setting that opens this
-                    // client on, quitting alone would keep it from opening at all.
-                    if cx.has_global::<Embedded>() {
-                        backend::metrics::fell_back_to_web(&err);
-                        if let Err(err) = relaunch(true) {
-                            tracing::error!("couldn't open the web app instead: {err:#}");
+                |window, cx| cx.new(|cx| AppView::new(view_store, window, cx)),
+                move |window, cx| {
+                    let window = match window {
+                        Ok(window) => window,
+                        Err(err) => {
+                            tracing::error!("couldn't open the window: {err:#}");
+                            // As when the GPU's drivers can't draw it. Started by the desktop app,
+                            // GitButler then opens as its web app: with the setting that opens this
+                            // client on, quitting alone would keep it from opening at all.
+                            if cx.has_global::<Embedded>() {
+                                backend::metrics::fell_back_to_web(&err);
+                                if let Err(err) = relaunch(true) {
+                                    tracing::error!("couldn't open the web app instead: {err:#}");
+                                }
+                            }
+                            return cx.quit();
                         }
+                    };
+                    // With the window minimized no window is active, so the menu's Quit comes here.
+                    // It asks the window first, as ⌘Q does.
+                    cx.on_action(move |_: &app::Quit, cx| {
+                        window
+                            .update(cx, |app, window, cx| app.quit(&app::Quit, window, cx))
+                            .unwrap_or_else(|_| cx.quit())
+                    });
+                    links::follow(links, window, cx);
+                    #[cfg(unix)]
+                    control::listen(window.into(), cx);
+                    #[cfg(feature = "dev-script")]
+                    dev::run_from_env(window.into(), cx);
+                    if !scripted {
+                        cx.activate(true);
                     }
-                    // Once the event loop runs: on Linux it only starts after this returns, and
-                    // forgets a quit asked for before.
-                    cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
-                    return;
-                }
-            };
-            // With the window minimized no window is active, so the menu's Quit comes here.
-            // It asks the window first, as ⌘Q does.
-            cx.on_action(move |_: &app::Quit, cx| {
-                window
-                    .update(cx, |app, window, cx| app.quit(&app::Quit, window, cx))
-                    .unwrap_or_else(|_| cx.quit())
-            });
-            links::follow(links, window, cx);
-            #[cfg(unix)]
-            control::listen(window.into(), cx);
-            #[cfg(feature = "dev-script")]
-            dev::run_from_env(window.into(), cx);
-            if !scripted {
-                cx.activate(true);
-            }
+                },
+                cx,
+            );
+            // After the window, so that what's listed is handled once it's open: where the last run
+            // left off reaches it as an event.
+            store.update(cx, |store, cx| store.load_projects(cx));
         });
 }

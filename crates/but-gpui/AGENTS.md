@@ -42,7 +42,7 @@ To use a component:
   installed variable font with an optical size axis (`opsz`) lays out many times slower. The
   exceptions are the fonts the user picks, `theme.diff_font` and `theme.terminal_font`, which
   are checked with `ui::digit_advance` first. Never load a user's font with `add_fonts`, which
-  keeps a variable font at its default instance.
+  draws a variable font only at its named instances.
 - A character the embedded Inter lacks is drawn from another font, heavier and off the
   baseline. Before writing a new symbol into the UI, check it's in `../but-ui-gpui/assets/fonts`
   and add it from the full Inter if not. That folder's `README.md` has the recipe.
@@ -100,8 +100,6 @@ unseen is what a laptop's battery pays for.
 - GPUI calls an element unhovered once the pointer moves with the button down on it, and starts
   a drag only past 2px, so a drag handler attached only while hovered is gone by then unless the
   press keeps it (`grip_held`).
-- After a key press GPUI counts the pointer as over nothing until it moves, so a drop right after
-  Escape is skipped.
 - `list` clips to its own bounds, not to each row, so a line drawn on a row boundary is painted
   over by the next row. Wrap it in `deferred()`.
 - Something drawn later (`deferred`, `window.defer_draw`) inside another is drawn, and takes the
@@ -123,6 +121,9 @@ unseen is what a laptop's battery pays for.
   row. The home tile's `Detail` takes up the selection when the update that changed it ends, so
   its page, diff and checks change together. Code that acts on a page it has just selected calls
   `Detail::follow_selection` first.
+- A command acts on `AppView::row_with_keys`, not `Store::selection`: the keys can be in a page
+  pinned beside the selected row's. A click leaves the keys where they were, so a page's button
+  runs a command through `Detail::run_here`, which brings them to its page first.
 - How a page is being looked at goes in its `PageState` variant (`detail/page.rs`), not on
   `Detail`, so it stays with that item in that tile. A position in the loaded diff is kept by what
   it's on, as `Place` does. A field or an editor stays on `Detail`, which saves what it holds as
@@ -133,8 +134,6 @@ unseen is what a laptop's battery pays for.
 - An element's own mouse listeners run only while its hitbox is hovered. What follows the
   pointer over the whole window registers with `window.on_mouse_event` from a `canvas`, as the
   scrollbar does.
-- `InteractiveText` maps a click on centered text (`text_center`) as if each line were
-  left-aligned, so its links miss. Let the parent center a block that fits its text instead.
 
 ## GitButler semantics
 
@@ -161,9 +160,12 @@ unseen is what a laptop's battery pays for.
   turns down another asked for meanwhile; nothing queues. Fetches, pushes and deleting a linked
   worktree (`OpKind::beside`) run beside it. Tell operations apart by `Intent::kind`, never by
   their label.
-- An operation that makes or deletes a branch names it in its snapshot (the transaction's
-  snapshot refs, else `from_details_with_refs_and_perm`), or undo leaves the branch behind or
-  doesn't bring it back. One the oplog can't undo calls `keep_last_snapshot`.
+- A transaction's snapshot names the branches it makes or deletes by itself, so undo deletes or
+  brings back each. An operation outside a transaction names them with
+  `from_details_with_refs_and_perm`, or undo leaves the branch behind or doesn't bring it back.
+  A transaction's snapshot refs are only for branches it moves, as the branch of the linked
+  worktree a commit or amend comes from. An operation the oplog can't undo calls
+  `keep_last_snapshot`.
 - ⌘Z undoes only the app's own operations, and only while one is still its project's undo
   target, so it never takes back an agent's or the CLI's work. The oplog records the workspace
   and the main checkout only, so undo refuses anything that touched a linked worktree.

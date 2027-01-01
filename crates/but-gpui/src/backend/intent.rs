@@ -2,13 +2,14 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
+use bstr::BStr;
 use but_core::DryRun;
 use but_core::sync::RepoExclusive;
 use but_oplog::legacy::SnapshotDetails;
 use but_transaction::{Transaction, TransactionOutcome};
-use gix::refs::FullNameRef;
+use gix::notify::Changes;
 
-use super::{FullName, SnapshotId, history, open, worktrees};
+use super::{Checkout, FullName, SnapshotId, history, open, worktrees};
 
 /// The git side of one user action, applied by [`apply`].
 pub trait Intent: Send + 'static {
@@ -18,6 +19,19 @@ pub trait Intent: Send + 'static {
     fn kind(&self) -> OpKind {
         OpKind::Other
     }
+
+    /// The checkout's possible writes, including those made before an operation fails.
+    /// `None` requests a full refresh when the scope is unknown.
+    fn status_changes(&self) -> Option<(Checkout, Changes)> {
+        None
+    }
+}
+
+/// Invalidate the index and the worktree paths an operation can write.
+pub(super) fn worktree_status_changes<'a>(paths: impl IntoIterator<Item = &'a BStr>) -> Changes {
+    let mut changes = Changes::index();
+    changes.merge(Changes::worktree_paths(paths));
+    changes
 }
 
 /// The operations treated apart from the rest. Labels are only what the user reads.
@@ -136,23 +150,14 @@ impl Run {
         self.watched(|ctx| work(ctx, guard.write_permission()))
     }
 
-    /// Run `work` as one transaction under [`Self::locked`], recorded for undo with `details`
-    /// and `snapshot_refs`.
+    /// Run `work` as one transaction under [`Self::locked`], recorded for undo with `details`.
     pub(super) fn transaction<T: TransactionOutcome>(
         &mut self,
         details: SnapshotDetails,
-        snapshot_refs: &[&FullNameRef],
         work: impl FnOnce(Transaction<'_, '_>) -> Result<T>,
     ) -> Result<T::Outcome> {
         self.locked(|ctx, perm| {
-            but_transaction::with_transaction_with_perm(
-                ctx,
-                perm,
-                details,
-                snapshot_refs,
-                DryRun::No,
-                work,
-            )
+            but_transaction::with_transaction_with_perm(ctx, perm, details, &[], DryRun::No, work)
         })
     }
 

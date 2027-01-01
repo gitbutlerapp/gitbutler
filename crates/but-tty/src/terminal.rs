@@ -32,8 +32,9 @@ pub use vt::{Cursor, Frame, Image, Placement, Row, Run, Status, Style};
 
 pub use libghostty_vt::key::{Key, Mods};
 pub use libghostty_vt::mouse;
-pub use libghostty_vt::render::{CursorVisualStyle, ImageLayer};
+pub use libghostty_vt::render::ImageLayer;
 pub use libghostty_vt::style::Underline;
+pub use libghostty_vt::terminal::CursorStyle as CursorVisualStyle;
 
 /// A shell just started, with nothing emulating it yet, so it can start off the UI thread.
 pub struct Shell {
@@ -197,6 +198,12 @@ impl Terminal {
     pub fn input(&mut self, bytes: &[u8]) {
         let bytes = bytes.to_vec();
         self.run(move |emulator| emulator.input(&bytes));
+    }
+
+    /// Shows the insertion point and drops the selection before IME composition, without
+    /// sending any text to the shell or closing an exited command.
+    pub fn prepare_input(&mut self) {
+        self.run(|emulator| emulator.vt.typed());
     }
 
     /// `key` pressed, typing `text`, as the key `unshifted` would without shift.

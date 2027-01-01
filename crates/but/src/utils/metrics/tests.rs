@@ -371,6 +371,58 @@ fn internal_errors_and_preconditions_report_the_line_that_left_the_command() {
 }
 
 #[test]
+fn internal_errors_report_the_class_of_their_cause_without_the_path() {
+    let missing = std::fs::read("private-path").unwrap_err();
+    let result = Err::<(), CliError>(
+        anyhow::Error::new(missing)
+            .context("Could not read private-path")
+            .into(),
+    );
+    let props = Props::from_cli_error_result(std::time::Instant::now(), &result);
+
+    assert_eq!(
+        props.values["errorClass"], "NotFound",
+        "the context above the cause doesn't hide what kind of failure it is"
+    );
+    assert!(
+        !props.as_json_string().contains("private-path"),
+        "the class is a fixed word, so it leaves out what the error's text names"
+    );
+}
+
+#[test]
+fn errors_carried_through_a_callback_report_the_line_that_raised_them() {
+    fn run_callback(callback: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
+        callback()
+    }
+    fn internal() -> crate::CliResult<()> {
+        Err(anyhow::anyhow!("private failure"))?
+    }
+    fn refusal() -> crate::CliResult<()> {
+        Err(bad_input("private refusal").into())
+    }
+    let raised_by = |step: fn() -> crate::CliResult<()>| step().unwrap_err().site();
+
+    for (step, kind) in [
+        (internal as fn() -> crate::CliResult<()>, "internal"),
+        (refusal, "badInput"),
+    ] {
+        let result = run_callback(|| step().map_err(CliError::carry)).map_err(|err| err.into());
+        let props = Props::from_cli_error_result(std::time::Instant::now(), &result);
+
+        assert_eq!(
+            props.values["errorKind"], kind,
+            "the callback's error is still the one that was raised"
+        );
+        assert_eq!(
+            props.values["errorSite"],
+            raised_by(step).unwrap(),
+            "{kind}: it keeps the line that raised it, not the one that left the callback"
+        );
+    }
+}
+
+#[test]
 fn initialization_errors_use_distinct_kind_without_private_details() {
     let result = Err::<(), _>(CliError::Initialization(
         anyhow::anyhow!("No git repository found at /Users/alice/secret-client"),
@@ -637,6 +689,7 @@ fn commit_outcome_properties_are_low_cardinality() {
         branch_name: Some(BranchNameTarget::New(branch_name)),
         changed_path_count: 11,
         post_commit_hook_failure: None,
+        hook_time: std::time::Duration::from_millis(1500),
     };
     let mut ctx = OneshotMetricsContext::new(CommandName::Commit, Vec::new(), ".".into());
     ctx.record_outcome(&crate::command::CommandOutcome::Commit(outcome));
@@ -652,6 +705,11 @@ fn commit_outcome_properties_are_low_cardinality() {
     assert_eq!(
         prop(&ctx.extra_props, "changedPathCountBucket"),
         Some(&serde_json::json!("11plus"))
+    );
+    assert_eq!(
+        prop(&ctx.extra_props, "hookDurationMs"),
+        Some(&serde_json::json!(1500)),
+        "the hook time is in milliseconds"
     );
     assert_eq!(
         prop(&ctx.extra_props, "stateChanged"),
@@ -813,6 +871,7 @@ fn cli_command_sampling_policy_matches_expected_rates() {
             ("status".into(), 0.01),
             ("diff".into(), 0.05),
             ("branch-list".into(), 0.10),
+            ("worktree-list".into(), 0.05),
             ("refresh-remote-data".into(), 0.05),
         ],
         "only the selected read-only commands should be sampled"

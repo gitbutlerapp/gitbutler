@@ -70,11 +70,13 @@ impl Subcommands {
             Subcommands::Onboarding => Onboarding,
             Subcommands::Setup { .. } => Setup,
             Subcommands::Init(_) => Init,
+            Subcommands::Clone(_) => Clone,
             Subcommands::AgentLog { .. } => AgentLog,
             Subcommands::Status { .. } => Status,
             Subcommands::Tui { .. } => Tui,
             Subcommands::Diff(..) => Diff,
             Subcommands::Show { .. } => Show,
+            Subcommands::Log(..) => Log,
             Subcommands::Pull { .. } => Pull,
             Subcommands::Fetch { .. } => Pull,
             Subcommands::Branch(branch::Platform { cmd, json: _ }) => match cmd {
@@ -129,7 +131,7 @@ impl Subcommands {
             Subcommands::Teardown { .. } => Teardown,
             Subcommands::Config(config::Platform { cmd, json: _ }) => match cmd {
                 Some(config::Subcommands::Forge {
-                    cmd: Some(config::ForgeSubcommand::Auth),
+                    cmd: Some(config::ForgeSubcommand::Auth { .. }),
                 }) => ForgeAuth,
                 Some(config::Subcommands::Forge {
                     cmd: Some(config::ForgeSubcommand::Forget { .. }),
@@ -162,6 +164,7 @@ impl Subcommands {
             // Preserve the original event name for metrics continuity, including the `land` alias.
             Subcommands::Merge { .. } => Land,
             Subcommands::Pick(..) => Pick,
+            Subcommands::Revert(..) => Revert,
             Subcommands::Skill(skill::Platform { cmd, .. }) => match cmd {
                 Some(skill::Subcommands::Install { .. }) => SkillInstall,
                 Some(skill::Subcommands::Check { .. }) => SkillCheck,
@@ -339,6 +342,7 @@ fn command_outcome_props(outcome: &CommandOutcome) -> Vec<(String, serde_json::V
                 "changedPathCountBucket",
                 change_count_bucket(outcome.changed_path_count),
             );
+            push_prop(&mut props, "hookDurationMs", outcome.hook_time.as_millis());
         }
     }
     props
@@ -461,6 +465,11 @@ impl Props {
                 && context.code != but_error::Code::Unknown
             {
                 self.insert("errorCode", context.code.to_string());
+            }
+            // What kind of failure is at the bottom, such as `PermissionDenied`. It's a fixed word,
+            // while the error's text can name paths and branches.
+            if let Some(class) = gix::error::classify(error.as_ref()).dominant_class() {
+                self.insert("errorClass", format!("{class:?}"));
             }
         }
     }

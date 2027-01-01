@@ -2717,20 +2717,24 @@ fn files_that_cannot_be_read() -> Result<()> {
     let worktree_dir = repo.workdir().expect("non-bare");
     std::fs::create_dir(worktree_dir.join("new-dir"))?;
     std::fs::write(worktree_dir.join("new-dir/file"), "new")?;
-    let unreadable = ["plain", "new.bin", "new-dir"].map(|name| worktree_dir.join(name));
+    std::fs::write(worktree_dir.join("data/new"), "new")?;
+    let unreadable = ["plain", "new.bin", "new-dir", "data"].map(|name| worktree_dir.join(name));
     let set_mode = |mode| {
         unreadable.iter().try_for_each(|path| {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
         })
     };
     set_mode(0o000)?;
+    // Its files can be listed, but not accessed.
+    std::fs::set_permissions(&unreadable[3], std::fs::Permissions::from_mode(0o444))?;
     let is_root = std::fs::read(&unreadable[0]).is_ok();
     let actual = paths_and_states(&repo);
+    let ignored = diff::worktree_changes(&repo).map(|changes| changes.ignored_changes);
     set_mode(0o755)?;
     if is_root {
         return Ok(()); // Root can read everything.
     }
-    // The files are listed like the others. Like in Git, the directory isn't.
+    // The files are listed like the others, but what's in the directories isn't.
     snapbox::assert_data_eq!(
         actual?,
         snapbox::str![[r#"
@@ -2741,6 +2745,26 @@ Addition new.bin Some(Blob)
 Modification plain Some(Blob)
 Addition renamed-to.bin Some(Blob)
 Deletion renamed.bin None
+
+"#]]
+    );
+    snapbox::assert_data_eq!(
+        ignored?.to_debug(),
+        snapbox::str![[r#"
+[
+    IgnoredWorktreeChange {
+        path: "data/.gitkeep",
+        status: Inaccessible,
+    },
+    IgnoredWorktreeChange {
+        path: "data/new",
+        status: Inaccessible,
+    },
+    IgnoredWorktreeChange {
+        path: "new-dir",
+        status: Inaccessible,
+    },
+]
 
 "#]]
     );
@@ -2777,6 +2801,77 @@ fn paths_and_states(repo: &gix::Repository) -> Result<String> {
             format!("{:?} {} {kind:?}\n", change.status.kind(), change.path)
         })
         .collect())
+}
+
+#[test]
+fn monitored_snapshots_match_worktree_changes() -> Result<()> {
+    for fixture in [
+        "untracked-unborn",
+        "added-unborn",
+        "file-to-dir-in-worktree",
+        "modified-in-index-and-worktree-mod-mod",
+        "modified-in-index-and-worktree-mod-mod-noop",
+        "renamed-in-index-destination-deleted-and-source-recreated",
+        "renamed-in-index-source-recreated-and-destination-modified",
+        "conflicting",
+        "submodule-changed-head",
+        "submodule-changed-head-ignore-all",
+        "submodule-changed-worktree-ignore-none",
+    ] {
+        assert_status_snapshot_matches(&repo(fixture)?, fixture)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn monitored_snapshots_keep_rename_tracking_when_configured_off() -> Result<()> {
+    let mut repo = repo("renamed-in-index")?;
+    repo.config_snapshot_mut()
+        .set_raw_value("status.renames", "false")?;
+    assert_status_snapshot_matches(&repo, "status.renames=false")
+}
+
+#[test]
+fn monitored_snapshots_hide_untracked_files_when_configured() -> Result<()> {
+    for value in ["no", "normal"] {
+        let mut repo = repo("untracked-unborn")?;
+        repo.config_snapshot_mut()
+            .set_raw_value("status.showUntrackedFiles", value)?;
+        assert_status_snapshot_matches(&repo, &format!("status.showUntrackedFiles={value}"))?;
+    }
+    Ok(())
+}
+
+fn assert_status_snapshot_matches(repo: &gix::Repository, fixture: &str) -> Result<()> {
+    let project = repo.monitor(Default::default())?;
+    let mut monitor = project.worktree_status(repo, diff::status_monitor_options(repo)?)?;
+    let update = monitor.refresh(repo, || false)?;
+    assert!(
+        update.changed(),
+        "{fixture}: the initial snapshot is published"
+    );
+    assert!(
+        update.snapshot().is_complete(),
+        "{fixture}: snapshot is complete"
+    );
+    let actual = diff::worktree_changes_from_status(repo, update.snapshot().iter().flatten())?;
+    let expected = diff::worktree_changes(repo)?;
+    assert_eq!(
+        format!("{actual:?}"),
+        format!("{expected:?}"),
+        "{fixture}: monitored snapshots preserve merged worktree changes"
+    );
+    assert_eq!(
+        format!("{:?}", actual.index_changes),
+        format!("{:?}", expected.index_changes),
+        "{fixture}: the staged changes stay available to callers"
+    );
+    assert_eq!(
+        format!("{:?}", actual.index_conflicts),
+        format!("{:?}", expected.index_conflicts),
+        "{fixture}: conflict entries stay available to callers"
+    );
+    Ok(())
 }
 
 fn unified_patches(

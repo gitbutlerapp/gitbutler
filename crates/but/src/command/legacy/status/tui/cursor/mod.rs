@@ -121,7 +121,7 @@ impl Cursor {
 
         let Some(idx) = lines.iter().position(|line| {
             line.data.cli_id().is_some_and(|cli_id| match &target {
-                ResolvedCliIdArg::UncommittedHunkOrFile(hunk) if !hunk.is_entire_file => {
+                ResolvedCliIdArg::UncommittedHunkOrFile(hunk) if !hunk.is_entire_file() => {
                     match &**cli_id {
                         CliId::UncommittedHunkOrFile(file) => hunk_is_child_of(file, hunk),
                         CliId::AnonymousSegment(..)
@@ -547,6 +547,7 @@ impl Cursor {
                 | StatusOutputLineData::UncommittedChanges { .. } => line.data.cli_id(),
                 StatusOutputLineData::UpdateNotice
                 | StatusOutputLineData::Connector
+                | StatusOutputLineData::LaneJoin
                 | StatusOutputLineData::BetweenStacks
                 | StatusOutputLineData::StagedFile { .. }
                 | StatusOutputLineData::UncommittedFile { .. }
@@ -620,7 +621,48 @@ impl Cursor {
             .enumerate()
             .skip(self.0 + 1)
             .find(|(idx, _)| is_cursor_selectable_at_index(*idx, lines, mode, show_files))?;
-        Some(Self(idx))
+        Some(self.stack_before_worktrees_above_it(idx, lines, mode, show_files))
+    }
+
+    /// Where to go when moving down to `idx` from another stack or the uncommitted changes.
+    ///
+    /// Worktrees on the tip of a stack are drawn above it. While picking a target, the stack's own
+    /// branch still comes before them, as undo refuses to take back what lands on a branch that
+    /// another worktree has checked out. Moving up from the stack reaches them.
+    fn stack_before_worktrees_above_it(
+        self,
+        idx: usize,
+        lines: &[StatusOutputLine],
+        mode: &Mode,
+        show_files: FilesStatusFlag,
+    ) -> Self {
+        let is_separator =
+            |line: &StatusOutputLine| matches!(line.data, StatusOutputLineData::BetweenStacks);
+        let stack_start = lines[..idx]
+            .iter()
+            .rposition(is_separator)
+            .map_or(0, |separator| separator + 1);
+        if matches!(mode, Mode::Normal(..)) || self.0 >= stack_start {
+            return Self(idx);
+        }
+
+        let first_branch = lines[stack_start..]
+            .iter()
+            .take_while(|line| !is_separator(line))
+            .position(|line| {
+                matches!(&line.data, StatusOutputLineData::Branch { cli_id, .. }
+                    if matches!(cli_id.lane(), Some(LaneId::Stack(_))))
+            })
+            .map(|offset| stack_start + offset);
+        match first_branch {
+            Some(branch)
+                if branch > idx
+                    && is_cursor_selectable_at_index(branch, lines, mode, show_files) =>
+            {
+                Self(branch)
+            }
+            _ => Self(idx),
+        }
     }
 
     #[must_use]
@@ -726,7 +768,7 @@ impl Cursor {
             if let Some(idx) =
                 first_selectable_in_section(lines, mode, show_files, next_section_start)
             {
-                return Some(Self(idx));
+                return Some(self.stack_before_worktrees_above_it(idx, lines, mode, show_files));
             }
 
             next_section_start = find_next_section_start(lines, mode, next_section_start)?;
@@ -847,6 +889,15 @@ impl Cursor {
                         }
                     }
 
+                    // Always closes a lane, though the heading of a worktree follows it.
+                    StatusOutputLineData::LaneJoin => {
+                        if connectors_before_section_end > 0 {
+                            connectors_before_section_end -= 1;
+                        } else {
+                            inside_current_branch = false;
+                        }
+                    }
+
                     StatusOutputLineData::MergeBase | StatusOutputLineData::Branch { .. } => {
                         inside_current_branch = false;
                     }
@@ -933,12 +984,11 @@ pub(super) fn same_entity_for_reload(previous: &CliId, current: &CliId) -> bool 
     match previous {
         CliId::UncommittedHunkOrFile(previous) => {
             if let CliId::UncommittedHunkOrFile(current) = current {
-                if previous.is_entire_file != current.is_entire_file {
+                if previous.is_entire_file() != current.is_entire_file() {
                     return false;
                 }
-                if previous.is_entire_file {
-                    previous.source == current.source
-                        && previous.hunks.first().hunk.path == current.hunks.first().hunk.path
+                if previous.is_entire_file() {
+                    previous.source() == current.source() && previous.path() == current.path()
                 } else {
                     previous == current
                 }
@@ -947,9 +997,9 @@ pub(super) fn same_entity_for_reload(previous: &CliId, current: &CliId) -> bool 
             }
         }
         CliId::PathPrefix {
-            hunks: previous, ..
+            files: previous, ..
         } => {
-            if let CliId::PathPrefix { hunks: current, .. } = current {
+            if let CliId::PathPrefix { files: current, .. } = current {
                 previous == current
             } else {
                 false
@@ -1084,6 +1134,7 @@ fn is_discard_commit_boundary(line: &StatusOutputLine) -> bool {
         | StatusOutputLineData::MergeBase => true,
         StatusOutputLineData::UpdateNotice
         | StatusOutputLineData::Connector
+        | StatusOutputLineData::LaneJoin
         | StatusOutputLineData::BetweenStacks
         | StatusOutputLineData::StagedFile { .. }
         | StatusOutputLineData::UncommittedFile { .. }

@@ -47,9 +47,9 @@ use crate::ui::{
 };
 use crate::ui::{
     CommitPlace, Fold as RowFold, MetaStatusVariant, PullRequestState, SidebarRow, SplitCell,
-    SplitPreview, SplitTile, branch_item, commit_item, empty_item, group_label, item_name,
-    loading_item, meta_status, missing_repo_item, more_item, repo_item, row_divider, running_count,
-    sidebar_row, split_preview_map, stack_caption, terminal_item, uncommitted_item, upstream_item,
+    SplitPreview, SplitTile, branch_item, commit_item, empty_item, group_label, loading_item,
+    meta_status, missing_repo_item, more_item, repo_item, row_divider, running_count, sidebar_row,
+    split_preview_map, stack_caption, terminal_item, uncommitted_item, upstream_item,
     worktree_item,
 };
 
@@ -108,9 +108,9 @@ const LIST_TOP: f32 = 0.;
 /// from past its bottom, so it's drawn though the rows moved since.
 const ABOVE_LAST_LISTED: usize = 2;
 
-/// How tall the bar of a card at the navigator's foot is, the drawer's level with the commit
-/// footer beside it, and the space under the drawer's rows.
-pub(super) const CARD_BAR_HEIGHT: f32 = crate::detail::FOOTER_HEIGHT;
+/// How tall the bar of a card at the navigator's foot is, and the space under the
+/// drawer's rows.
+pub(super) const CARD_BAR_HEIGHT: f32 = 33.;
 
 /// How far that bar sits in from its card's edges, as a row from a card's.
 pub(super) const CARD_BAR_INSET: f32 = 3.;
@@ -120,8 +120,8 @@ pub(super) const CARD_BAR_INSET: f32 = 3.;
 pub(super) const DRAWER_ROW: f32 = 28.;
 
 /// The room a drawer keeps above its row, past its hairline, and below it while it's folded, as
-/// but-ui-react's Drawer: `space-xl`.
-pub(super) const DRAWER_BLOCK: f32 = 10.;
+/// but-ui-react's Drawer: `padding-panel`, as the commit box's, so the two are as tall side by side.
+pub(super) const DRAWER_BLOCK: f32 = tokens::PADDING_PANEL;
 
 /// The room between an open drawer's row and its card: `space-lg`.
 pub(super) const DRAWER_GAP: f32 = 8.;
@@ -317,9 +317,9 @@ pub(super) fn card_bar(
 /// `bar` as a drawer's row at the navigator's foot, as but-ui-react's DrawerItem: a row tall,
 /// past its hairline and the room over it, with the room under it before its card, its last
 /// button flush with the card's edge.
-pub(super) fn drawer_bar(bar: Stateful<Div>) -> Stateful<Div> {
+pub(super) fn drawer_bar(bar: Stateful<Div>, theme: &Theme) -> Stateful<Div> {
     bar.group(DRAWER_GROUP)
-        .h(dp(DRAWER_ROW))
+        .h(dp(theme.sizes.control))
         .mt(dp(1. + DRAWER_BLOCK))
         .mb(dp(DRAWER_GAP))
         .pr_0()
@@ -401,7 +401,11 @@ fn click_opens(
         let held = event.modifiers();
         let store = this.store.read(cx);
         let on = store.prefs.click_opens_branch && store.moving.is_none();
-        if on && event.click_count() == 1 && !held.secondary() && !held.shift && !this.filtering(cx)
+        if on
+            && event.click_count() == 1
+            && !held.secondary(cx)
+            && !held.shift
+            && !this.filtering(cx)
         {
             this.click_just_opened = !this.is_open(&branch);
             this.open_on_click(branch.clone(), cx)
@@ -474,13 +478,19 @@ impl<'a> RowStyle<'a> {
     fn marks(&self, el: Stateful<Div>) -> Stateful<Div> {
         let theme = self.theme;
         el.when_some(self.blink, |el, n| {
-            let shape = div().absolute().inset_0().rounded(dp(theme.shape.control));
+            let shape = div()
+                .absolute()
+                .inset_0()
+                .rounded(dp(theme.sidebar_row_radius()));
             el.relative()
                 .child(blink_once(("blink", n), shape, theme.hue(self.mark)))
         })
         // A pop wash, as a commit that just showed up glows: quieter than a drop's outline.
         .when(self.goes_here, |el| {
-            let wash = div().absolute().inset_0().rounded(dp(theme.shape.control));
+            let wash = div()
+                .absolute()
+                .inset_0()
+                .rounded(dp(theme.sidebar_row_radius()));
             el.relative().child(wash.bg(theme.wash(Hue::Pop)))
         })
         .when(self.taken, |el| {
@@ -598,7 +608,11 @@ impl<'a> RowStyle<'a> {
             .aria_label(title)
             // Under its row's id, which goes by the commit.
             .when(self.glow, |el| {
-                el.relative().child(glow_once("glow", self.theme))
+                el.relative().child(glow_once(
+                    "glow",
+                    self.theme.sidebar_row_radius(),
+                    self.theme,
+                ))
             })
     }
 
@@ -670,8 +684,6 @@ pub struct Navigator {
     /// The room above the drawer at the list's end, and its card's height, as last worked out:
     /// see [`Self::fit_footer`].
     footer: Cell<(f32, f32)>,
-    /// The projects unfolded in the drawer, each in a card of its own there.
-    pub(super) drawer_open: HashSet<ProjectId>,
     /// Whether the row being drawn is the drawer's, so what reads a row's place by its index
     /// reads it there.
     drawing_drawer: Cell<bool>,
@@ -940,7 +952,6 @@ impl Navigator {
             list: ListState::new(1, ListAlignment::Top, fixed(56.)),
             drawer_list: ListState::new(0, ListAlignment::Top, fixed(56.)),
             footer: Cell::new((0., 0.)),
-            drawer_open: HashSet::new(),
             drawing_drawer: Cell::new(false),
             drawing_left: Cell::new(None),
             drawn_height: Cell::new(Pixels::ZERO),
@@ -1613,15 +1624,15 @@ impl Navigator {
         let at = |rows: &[Row]| rows.iter().position(&wanted);
         match (at(&self.built.rows), at(&self.built.drawer.rows)) {
             (Some(ix), _) => {
-                let covered = self.under_stuck_heading(ix, f32::from(row) / self.row);
                 // Rows not drawn since the list's width changed, as zooming changes it,
                 // count as one row tall rather than none, so the reveal lands on it.
                 self.list.clone().with_uniform_item_height(row);
-                crate::ui::reveal_row(&self.list, ix, covered);
+                self.list.scroll_to_reveal_item(ix);
+                self.uncover(ix, f32::from(row) / self.row);
                 true
             }
             (None, Some(ix)) => {
-                crate::ui::reveal_row(&self.drawer_list, ix, false);
+                self.drawer_list.scroll_to_reveal_item(ix);
                 self.reveal_in_drawer(ix, row);
                 true
             }
@@ -1629,23 +1640,30 @@ impl Navigator {
         }
     }
 
-    /// Whether row `ix` starts under the heading kept at the list's top, at `scale`, counting the
-    /// rows above it as [`Row::height`] does: the list hasn't measured rows that just changed.
-    fn under_stuck_heading(&self, ix: usize, scale: f32) -> bool {
+    /// Scroll row `ix` out from under the heading its card keeps at the list's top, at `scale`,
+    /// counting the rows above it as [`Row::height`] does: the list hasn't measured rows that
+    /// just changed.
+    fn uncover(&self, ix: usize, scale: f32) {
         let ListTop::Stuck(stuck) = self.list_top(scale) else {
-            return false;
+            return;
         };
+        // Only its own card's rows go under it.
+        let gap = |ix| matches!(self.built.rows.get(ix), Some(Row::Gap));
+        if ix <= stuck.first || (stuck.first..ix).any(gap) {
+            return;
+        }
         let top = self.list.logical_scroll_top();
         let starts = span_height(&self.built.rows, top.item_ix..ix, self.row)
             - f32::from(top.offset_in_item) / scale;
-        starts < stuck.at + stuck.height
+        let covered = (stuck.at + stuck.height - starts).max(0.);
+        self.list.scroll_by(-fixed(covered * scale));
     }
 
     /// Scroll the hidden projects' row `ix` into view: the list does, as their card is its last
     /// item, as tall as its rows; with no cards, the card's own list does.
     fn reveal_in_drawer(&self, ix: usize, row: Pixels) {
         if self.built.rows.is_empty() {
-            return crate::ui::reveal_row(&self.drawer_list, ix, false);
+            return self.drawer_list.scroll_to_reveal_item(ix);
         }
         let scale = f32::from(row) / self.row;
         let above: f32 = (0..ix).map(|ix| self.drawer_row_height(ix)).sum();
@@ -1906,7 +1924,7 @@ impl Navigator {
             return false;
         };
         let store = self.store.read(cx);
-        let shown = (self.scoped_selection.clone()).unwrap_or_else(|| store.selection.clone());
+        let shown = (self.scoped_selection.clone()).unwrap_or_else(|| store.selected_row());
         let lit = shown.as_ref() == Some(item)
             || matches!(item, Selection::Commit(project, id) if store.is_picked(project, *id));
         lit && moving::mark(store, item).is_none()
@@ -2636,7 +2654,7 @@ impl Navigator {
         cx: &mut Context<Self>,
     ) {
         match item {
-            Selection::Commit(project, id) if held.secondary() || held.shift => {
+            Selection::Commit(project, id) if held.secondary(cx) || held.shift => {
                 let range = held.shift.then(|| self.commit_order(project, *id, cx));
                 self.store
                     .update(cx, |store, cx| store.pick(project, *id, range, cx));
@@ -2666,7 +2684,7 @@ impl Navigator {
 
     /// The hidden projects' card, as but-ui-react's: its bar heading it in the card's padding,
     /// then its projects as far as it's open, each ruled off from what's above it across the card.
-    /// Edged as the cards are while the selection's in it and the navigator has the keys.
+    /// Edged as the cards are while it's the one with the keys: see [`Self::find_focused_card`].
     fn drawer_card(&self, alone: bool, theme: &Theme, cx: &Context<Self>) -> Div {
         let rows = list(
             self.drawer_list.clone(),
@@ -2675,7 +2693,7 @@ impl Navigator {
         .size_full();
         let scroll = Scroll::List(self.drawer_list.clone());
         let closing = self.folds.closing(&Fold::Drawer);
-        let focused = self.built.focused_drawer_card.borrow().is_some();
+        let focused = self.built.drawer_focused.get();
         v_flex()
             .relative()
             .size_full()
@@ -2851,20 +2869,46 @@ impl Navigator {
     ) -> Option<Selection> {
         match self.keys.on_head_of(list) {
             true => None,
-            false => self.store.read(cx).selection.clone(),
+            false => self.store.read(cx).selected_row(),
         }
     }
 
-    /// Note the card the selection's in while the navigator has the keys, but in its filter,
-    /// among the cards or in the drawer, for its rows to edge it as the tile with the keys is.
+    /// Whether a card in the list is outlined as what has the keys: not while its filter or the
+    /// drawer's bar has them, which show it themselves.
+    fn outlined(&self, cx: &App) -> bool {
+        self.store.read(cx).prefs.shows(Part::FocusOutline) && self.keys.on_row_of(&self.list())
+    }
+
+    /// Note the card to edge as the tile with the keys is while the navigator is
+    /// [`Self::outlined`]: one among the cards, else the drawer's.
     fn find_focused_card(&self, cx: &App) {
+        let outlined = self.outlined(cx);
+        let card = outlined.then(|| self.card_with_keys(cx)).flatten();
+        self.built.drawer_focused.set(outlined && card.is_none());
+        *self.built.focused_card.borrow_mut() = card;
+    }
+
+    /// The rows of the card with the selection's row, or with that folded away or filtered out,
+    /// its project's, else the first, where ↓ starts. None when that's the drawer's.
+    fn card_with_keys(&self, cx: &App) -> Option<std::ops::Range<usize>> {
         let store = self.store.read(cx);
-        let keys = store.prefs.shows(Part::FocusOutline) && self.keys.on_row_of(&self.list());
-        let selection = store.selection.as_ref().filter(|_| keys);
-        *self.built.focused_card.borrow_mut() =
-            selection.and_then(|s| card_of(&self.built.rows, s));
-        *self.built.focused_drawer_card.borrow_mut() =
-            selection.and_then(|s| card_of(&self.built.drawer.rows, s));
+        let (rows, hidden) = (&self.built.rows, &self.built.drawer.rows);
+        let selection = store.selected_row();
+        let project =
+            (selection.as_ref()).and_then(|s| Some(Selection::Project(s.project()?.clone())));
+        for item in [&selection, &project].into_iter().flatten() {
+            let card = card_of(rows, item);
+            if card.is_some() || card_of(hidden, item).is_some() {
+                return card;
+            }
+        }
+        // Folded, the drawer lists none of its projects. Under the filter it lists what matches.
+        let folded_away = !self.filtering(cx)
+            && (selection.as_ref())
+                .and_then(|s| store.project(s.project()?))
+                .is_some_and(|entry| !entry.expanded);
+        let gap = rows.iter().position(|row| matches!(row, Row::Gap));
+        (!folded_away && !rows.is_empty()).then(|| 0..gap.unwrap_or(rows.len()))
     }
 
     /// How far row `ix` is drawn from where it's laid out in this frame: as far as a reorder
@@ -3015,7 +3059,7 @@ impl Navigator {
                         .absolute()
                         .top_0()
                         .left_0()
-                        .right_0()
+                        .right(dp(right))
                         .h(dp((at + theme.shape.card).max(0.)))
                         .occlude()
                         .bg(theme.canvas),
@@ -3111,24 +3155,6 @@ impl Navigator {
             .mx(dp(ROW_MARGIN))
             .child(empty_item(card.line(), theme))
             .into_any_element()
-    }
-
-    /// Unfold project `id` in the drawer, a card of its own there over the rest, or fold it back.
-    /// Not watched, it may not be loaded yet, and unfolding it loads it, once.
-    fn toggle_in_drawer(&mut self, id: &ProjectId, cx: &mut Context<Self>) {
-        if !self.drawer_open.remove(id) {
-            self.drawer_open.insert(id.clone());
-            let id = id.clone();
-            self.store.update(cx, |store, cx| {
-                if store
-                    .project(&id)
-                    .is_some_and(|entry| entry.workspace.is_none())
-                {
-                    store.reload(&id, cx);
-                }
-            });
-        }
-        cx.notify();
     }
 
     /// Row `ix` of the drawer, set in as a card's rows are.
@@ -3242,14 +3268,16 @@ impl Navigator {
         let store = self.store.read(cx);
         let theme = style.theme;
         let entry = store.project(id)?;
-        let workspace = entry.workspace.as_ref();
         let expanded = entry.expanded;
         // A watched project whose card is folded to this row. The filter lists what it finds,
         // folded or not.
         let filtering = self.filtering(cx);
         let card_folded = expanded && store.project_folded(id) && !filtering;
         // One not watched, unfolded in the drawer: a card's heading there, over its rows.
-        let open_here = !expanded && !filtering && self.drawer_open.contains(id);
+        let open_here = !expanded && !filtering && store.unfolded.contains(id);
+        // Not watched, it says what's in it only unfolded there: nobody asked to follow it, and
+        // what was read of it before may be long out of date.
+        let workspace = (entry.workspace.as_ref()).filter(|_| expanded || open_here);
         let manual = store.prefs.watched_order == WatchedOrder::Manual;
         // Folded, the row sums up the whole card; open, it leaves out what the rows under it
         // say: their uncommitted files and unpushed commits. How far behind the target it is
@@ -3282,32 +3310,11 @@ impl Navigator {
         let glyph = div()
             .text_12()
             .child(project_glyph_at(store, id, style.muted(), 14., theme));
-        // In the drawer, how many branches and worktrees it has, as the cards would list them.
-        let held = workspace.filter(|_| !expanded && !open_here).map(|ws| {
-            let branches = (ws.lanes.iter()).flat_map(|lane| &lane.branches).count();
-            let worktrees = ws.worktrees.len();
-            let branches = count(
-                MetaCountType::Branch,
-                branches,
-                plural(branches, "branch"),
-                style,
-            );
-            let worktrees = count(
-                MetaCountType::Worktrees,
-                worktrees,
-                plural(worktrees, "worktree"),
-                style,
-            );
-            branches.into_iter().chain(worktrees)
-        });
         // A repository with no commits reads `empty` and nothing else, as an empty branch does;
         // only folded, as open its card says so.
         let open = (expanded && !card_folded) || open_here;
         let unborn = workspace.is_some_and(|ws| ws.unborn) && !entry.gone && !open;
-        let (summary, held) = match unborn {
-            true => (None, None),
-            false => (summary, held),
-        };
+        let summary = summary.filter(|_| !unborn);
         // However narrow the navigator, the name stays: what the row sums up gives way first,
         // a whole item at a time from its end. Each item that doesn't fit wraps to a second
         // line, which is cut off. What stays keeps to the row's end, as every other row's counts.
@@ -3331,7 +3338,6 @@ impl Navigator {
                         count(MetaCountType::Behind, t.behind, tip, style)
                     }),
             )
-            .children(held.into_iter().flatten())
             .when(unborn, |el| {
                 el.child(meta_count_on(
                     MetaCountType::Empty,
@@ -3345,7 +3351,7 @@ impl Navigator {
                 entry.is_loading() && !(expanded && !card_folded && !filtering) && !open_here,
                 |el| el.child(small_icon(Icon::Clock).text_color(theme.subtle_foreground)),
             );
-        // Only folded, or in the drawer: open, the rows under it carry the dot.
+        // Only folded: open, the rows under it carry the dot.
         // As but-ui's repo_item, wearing the project's own icon; one whose folder is gone
         // takes its missing row, the crossed-out glyph in red, over what says so.
         let row_id = ElementId::Name(format!("project-{id}").into());
@@ -3354,7 +3360,7 @@ impl Navigator {
             false => repo_item(row_id, entry.project.name.clone(), style.theme).glyph(glyph),
         }
         .found(style.found(&entry.project.name))
-        .unread(unread && (card_folded || !expanded) && !open_here)
+        .unread(unread && card_folded)
         .meta(summary)
         .meta_gives_way();
         let row = match expanded || filtering {
@@ -3366,7 +3372,9 @@ impl Navigator {
             // there, a card of its own over the rest, and its button shows it among the cards.
             false => self.folding(row, Some(open_here), cx, {
                 let id = id.clone();
-                move |this, _, cx| this.toggle_in_drawer(&id, cx)
+                move |this, _, cx| {
+                    (this.store).update(cx, |store, cx| store.toggle_unfolded(&id, cx))
+                }
             }),
         };
         // Only a watched project's: an unwatched one updates from its page or its menu, which
@@ -3448,7 +3456,7 @@ impl Navigator {
         let files = workspace.map_or(&[][..], |ws| &ws.uncommitted);
         let row = sidebar_row(ElementId::Name(format!("uncommitted-{id}").into()))
             .glyph(icon_at(Icon::Diff, 14.).text_color(style.meta(style.theme.warning_text)))
-            .label(item_name("Editing a commit"));
+            .name("Editing a commit");
         let row = change_counts(tally(files), style).fold(row, SidebarRow::meta);
         (style.draw(row, 0.))
             .aria_label("Editing a commit")
@@ -3468,12 +3476,13 @@ impl Navigator {
         cx: &App,
     ) -> Option<Stateful<Div>> {
         let store = self.store.read(cx);
+        let project = on.project()?;
         let (lane, at) = store.lane_for(on)?;
         let branch = lane.branches.get(at)?;
-        let name = store.name_of(on.project(), branch).to_owned();
+        let name = store.name_of(project, branch).to_owned();
         let (value, tip) = match on {
             Selection::Commit(_, id) if branch.commits.first()?.id != *id => {
-                let short = store.short_reference(on.project(), *id);
+                let short = store.short_reference(project, *id);
                 (
                     format!("{name} at {short}"),
                     format!("No branch: on {short}, a commit in {name}"),
@@ -3503,6 +3512,7 @@ impl Navigator {
         cx: &App,
     ) -> Option<String> {
         let store = self.store.read(cx);
+        let project = item.project()?;
         let left = self.left_from().and_then(|ws| match item {
             Selection::Commit(_, id) => ws.lane_holding(*id),
             Selection::Branch(_, name) => ws.lane_of(name.as_ref()),
@@ -3510,10 +3520,10 @@ impl Navigator {
         });
         let (lane, at) = left.or_else(|| store.lane_for(item))?;
         let branch = lane.branches.get(at)?;
-        let name = store.name_of(item.project(), branch);
+        let name = store.name_of(project, branch);
         let below_tip = match item {
             Selection::Commit(_, id) if branch.commits.first()?.id != *id => {
-                format!(" at {}", store.short_reference(item.project(), *id))
+                format!(" at {}", store.short_reference(project, *id))
             }
             _ => String::new(),
         };
@@ -3535,7 +3545,7 @@ impl Navigator {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
-        let id = item.project();
+        let id = item.project()?;
         let entry = store.project(id)?;
         let workspace = self.left_from().or(entry.workspace.as_deref())?;
         let worktree = (checkout.linked()).and_then(|name| workspace.find_worktree(name));
@@ -3612,7 +3622,7 @@ impl Navigator {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
-        let id = item.project();
+        let id = item.project()?;
         let left = self.left_from();
         let workspace = left.or_else(|| store.workspace(id))?;
         let checkout = store.checkout_of(item)?;
@@ -3686,8 +3696,9 @@ impl Navigator {
         if open && !workspace.is_some_and(|ws| checkout_holds(store, ws, project, &checkout)) {
             return;
         }
-        let inside = (store.selection.as_ref().zip(workspace))
-            .is_some_and(|(s, ws)| s.project() == project && in_checkout(store, s, ws, &checkout));
+        let inside = (store.selection.as_ref().zip(workspace)).is_some_and(|(s, ws)| {
+            s.project() == Some(project) && in_checkout(store, s, ws, &checkout)
+        });
         let heading = Selection::Checkout(project.clone(), checkout);
         self.fold_heading(heading, open, inside, window, cx)
     }
@@ -3841,7 +3852,7 @@ impl Navigator {
         let closed = !self.is_open(&clicked) && !branch.commits.is_empty();
         // What's selected under it keeps it open.
         let holds_selected =
-            (store.selection.as_ref()).is_some_and(|s| s.project() == id && s.under(branch));
+            (store.selection.as_ref()).is_some_and(|s| s.project() == Some(id) && s.under(branch));
         let open = !closed || holds_selected;
         // Its icon turns into the chevron that folds the commits away.
         let toggle = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
@@ -4007,7 +4018,7 @@ impl Navigator {
         )
         .icon(Icon::ArrowUp)
         .style(ButtonStyle::Info)
-        .small()
+        .in_sidebar_row()
         .inverted(style.solid)
         .tooltip(ws.push_tooltip(ref_name))
         .busy(pushing.then_some("Pushing"));
@@ -4051,7 +4062,7 @@ impl Navigator {
         )
         .icon(Icon::ArrowDown)
         .style(ButtonStyle::Warning)
-        .small()
+        .in_sidebar_row()
         .inverted(style.solid)
         .tooltip(format!("Update with {} from {remote}", plural(n, "commit")))
         .busy(pulling.then_some("Pulling"));
@@ -4133,7 +4144,7 @@ impl Navigator {
                     el.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         let held = event.modifiers();
                         let moving = this.store.read(cx).moving.is_some();
-                        if !moving && !held.secondary() && !held.shift {
+                        if !moving && !held.secondary(cx) && !held.shift {
                             this.select(item.clone(), window, cx)
                         }
                     }))
@@ -4432,7 +4443,7 @@ impl Navigator {
                     &UpdateFromTarget,
                 ),
         }
-        .small()
+        .in_sidebar_row()
         .inverted(inverted)
         .busy(updating.then_some("Updating"));
         let step = self.row_step(update, cx, move |this, window, cx| {
@@ -4655,7 +4666,7 @@ fn items<'a>(rows: impl IntoIterator<Item = &'a Row>) -> Vec<&'a Selection> {
 /// a branch alone, a terminal or uncommitted changes its worktree's heading, else the project's
 /// row standing in for it. Not while a commit is edited, which lists its files without one.
 fn parent(store: &Store, selection: &Selection) -> Option<Selection> {
-    let project = selection.project();
+    let project = selection.project()?;
     let workspace = store.workspace(project)?;
     if workspace.editing.is_some() {
         return None;
@@ -4684,7 +4695,7 @@ fn parent(store: &Store, selection: &Selection) -> Option<Selection> {
 /// The row folding hides `item` under, as ⇧← goes up to it, up to its project's: a commit's
 /// branch, the row an inactive worktree folds behind, else as [`parent`] says.
 fn holder(store: &Store, item: &Selection) -> Option<Selection> {
-    let project = item.project().clone();
+    let project = item.project()?.clone();
     let up = match item {
         Selection::Project(_) => return None,
         Selection::Commit(_, id) => (store.find_commit(&project, *id))
@@ -5000,6 +5011,7 @@ impl Render for Navigator {
         let moving = store.moving.is_some();
         let squashing =
             (store.moving.as_ref()).is_some_and(|moving| matches!(moving.op, Op::Squash(_)));
+        self.find_focused_card(cx);
 
         v_flex()
             .id("navigator")
@@ -5049,7 +5061,6 @@ impl Render for Navigator {
                 if empty {
                     el
                 } else if self.built.rows.is_empty() {
-                    self.find_focused_card(cx);
                     el.child(self.drawer(&theme, cx))
                 } else {
                     let rows = list(
@@ -5059,7 +5070,6 @@ impl Render for Navigator {
                     .size_full()
                     .pt(dp(LIST_TOP));
                     self.fit_footer(window, cx);
-                    self.find_focused_card(cx);
                     let scroll = Scroll::List(self.list.clone());
                     el.child(
                         // Its thumb in the middle of the room beside the cards, there only while
@@ -5121,10 +5131,13 @@ fn part_ends(rows: &[Row], ix: usize) -> (bool, bool) {
 }
 
 /// The rows of the card in `rows` that `selection` is a row of: those between the gaps round it.
+/// A terminal's row is found by its id, as one being moved is listed in the project it'd land in.
 fn card_of(rows: &[Row], selection: &Selection) -> Option<std::ops::Range<usize>> {
-    let at = rows
-        .iter()
-        .position(|row| matches!(row, Row::Item(item) if item == selection))?;
+    let shows = |item: &Selection| match (item, selection) {
+        (Selection::Terminal(_, id), Selection::Terminal(_, selected)) => id == selected,
+        _ => item == selection,
+    };
+    let at = (rows.iter()).position(|row| matches!(row, Row::Item(item) if shows(item)))?;
     let gap = |ix: &usize| matches!(rows.get(*ix), Some(Row::Gap));
     let start = (0..at).rev().find(gap).map_or(0, |ix| ix + 1);
     let end = (at..rows.len()).find(gap).unwrap_or(rows.len());
@@ -5158,7 +5171,26 @@ fn row_guides<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::past_last_row;
+    use super::{Row, card_of, past_last_row};
+    use crate::state::{ProjectId, Selection};
+    use crate::terminal::TerminalId;
+
+    #[test]
+    fn a_terminal_moving_to_another_project_is_in_that_ones_card() {
+        let project = |id: &str| Row::Item(Selection::Project(ProjectId::from(id)));
+        let terminal = |id: &str| Selection::Terminal(Some(ProjectId::from(id)), TerminalId(1));
+        let rows = [
+            project("p"),
+            Row::Gap,
+            project("q"),
+            Row::Item(terminal("q")),
+        ];
+        assert_eq!(
+            card_of(&rows, &terminal("p")),
+            Some(2..4),
+            "it's still selected as p's until it lands"
+        );
+    }
 
     #[test]
     fn a_card_moving_whole_keeps_its_edge_on_its_last_row() {

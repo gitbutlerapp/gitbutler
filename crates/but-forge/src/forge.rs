@@ -86,7 +86,7 @@ impl ForgeRepoInfo {
 
     /// Whether this host (including known SSH aliases) identifies the public
     /// forge instance. Ports are checked separately.
-    pub(crate) fn is_public_host(&self) -> bool {
+    pub fn is_public_host(&self) -> bool {
         self.forge.public_host().is_some_and(|public| {
             crate::repository_hosts_match(
                 crate::canonical_repository_host(&self.forge, &self.host),

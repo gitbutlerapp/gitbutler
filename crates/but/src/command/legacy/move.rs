@@ -10,13 +10,13 @@ use but_ctx::Context;
 use but_rebase::graph_rebase::mutate::RelativeTo;
 use but_transaction::Transaction;
 use gitbutler_oplog::entry::{OperationKind, SnapshotDetails};
-use gix::refs::{FullName, FullNameRef};
+use gix::refs::FullName;
 use itertools::Itertools;
 use nonempty::NonEmpty;
 use serde::Serialize;
 
 use crate::{
-    CliResult, IdMap,
+    CliError, CliResult, IdMap,
     args::{
         atoms::{BranchArg, BranchOrCommit, CliIdArg, MessageFileArg, Purpose, ResolvedCliIdArg},
         r#move::Platform,
@@ -35,7 +35,6 @@ use crate::{
         CliOutput, CliOutputHuman, IntermediateChannel, WriteWithUtils,
         diff_specs::DiffSpecBuilder,
         merged_upstream::MergedUpstream,
-        name_new_branch,
         targeting::Side,
         worktrees::{worktree_branch, worktree_tip_target},
     },
@@ -273,7 +272,7 @@ pub fn r#move(
     )?;
     ensure_not_touching_merged_upstream(&move_op, &MergedUpstream::from_ctx(ctx, allow_merged)?)?;
 
-    Ok(run(ctx, guard.write_permission(), move_op, switch)?)
+    run(ctx, guard.write_permission(), move_op, switch)
 }
 
 /// Reject moves whose committed sources or targets have already landed in the
@@ -330,49 +329,6 @@ pub enum MoveOperation {
     UnstackBranch(UnstackBranchOperation),
 }
 
-impl MoveOperation {
-    /// Name the branch it makes, if it makes one, as [`name_new_branch`] does in `repo`.
-    fn name_new_branch(&mut self, repo: &gix::Repository) -> anyhow::Result<Option<FullName>> {
-        let name = match self {
-            MoveOperation::CommitsToNewBranch(MoveCommitsToNewBranchOperation {
-                branch_name,
-                ..
-            })
-            | MoveOperation::ChangesToNewBranch(MoveChangesToNewBranchOperation {
-                branch_name,
-                ..
-            })
-            | MoveOperation::CommitsRelativeTo(MoveCommitsRelativeToOperation {
-                target:
-                    MoveTarget::BranchBucket {
-                        new_branch_name: branch_name,
-                        ..
-                    },
-                ..
-            })
-            | MoveOperation::ChangesRelativeTo(MoveChangesRelativeToOperation {
-                target:
-                    MoveTarget::BranchBucket {
-                        new_branch_name: branch_name,
-                        ..
-                    },
-                ..
-            }) => branch_name,
-            MoveOperation::CommitsRelativeTo(MoveCommitsRelativeToOperation {
-                target: MoveTarget::Commit { .. } | MoveTarget::BranchTip { .. },
-                ..
-            })
-            | MoveOperation::ChangesRelativeTo(MoveChangesRelativeToOperation {
-                target: MoveTarget::Commit { .. } | MoveTarget::BranchTip { .. },
-                ..
-            })
-            | MoveOperation::StackBranch(_)
-            | MoveOperation::UnstackBranch(_) => return Ok(None),
-        };
-        name_new_branch(name, repo).map(Some)
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct MoveCommitsRelativeToOperation {
     pub sources: NonEmpty<CommitId>,
@@ -380,7 +336,7 @@ pub struct MoveCommitsRelativeToOperation {
 }
 
 impl MoveCommitsRelativeToOperation {
-    fn execute(self, tx: &mut Transaction<'_, '_>) -> anyhow::Result<Option<FullName>> {
+    fn execute(self, tx: &mut Transaction<'_, '_>) -> CliResult<Option<FullName>> {
         let (relative_to, side, new_branch_name) = self.target.create_target(tx)?;
 
         tx.move_commits(self.sources.iter().map(|c| c.commit_id), relative_to, side)?;
@@ -396,7 +352,7 @@ pub struct MoveCommitsToNewBranchOperation {
 }
 
 impl MoveCommitsToNewBranchOperation {
-    fn execute(self, tx: &mut Transaction<'_, '_>, switch: bool) -> anyhow::Result<FullName> {
+    fn execute(self, tx: &mut Transaction<'_, '_>, switch: bool) -> CliResult<FullName> {
         let new_branch_name = tx.create_unstacked_reference(self.branch_name, switch)?;
         tx.move_commits(
             self.sources.iter().map(|c| c.commit_id),
@@ -416,7 +372,7 @@ pub struct MoveChangesRelativeToOperation {
 }
 
 impl MoveChangesRelativeToOperation {
-    fn execute(self, tx: &mut Transaction<'_, '_>) -> anyhow::Result<(CommitId, Option<FullName>)> {
+    fn execute(self, tx: &mut Transaction<'_, '_>) -> CliResult<(CommitId, Option<FullName>)> {
         let Self {
             target,
             changes,
@@ -448,7 +404,7 @@ impl MoveChangesToNewBranchOperation {
         self,
         tx: &mut Transaction<'_, '_>,
         switch: bool,
-    ) -> anyhow::Result<(CommitId, FullName)> {
+    ) -> CliResult<(CommitId, FullName)> {
         let Self {
             source_commit,
             changes,
@@ -1072,12 +1028,9 @@ fn resolve_sources(
 pub fn run(
     ctx: &mut Context,
     perm: &mut RepoExclusive,
-    mut move_op: MoveOperation,
+    move_op: MoveOperation,
     switch: bool,
-) -> anyhow::Result<(MoveOutcome, WorkspaceState)> {
-    let new_branch = move_op.name_new_branch(&*ctx.repo.get()?)?;
-    // Named so undo deletes the new branch again.
-    let snapshot_refs: Vec<&FullNameRef> = new_branch.iter().map(AsRef::as_ref).collect();
+) -> CliResult<(MoveOutcome, WorkspaceState)> {
     if switch {
         refuse_switch_with_detached_head(&*ctx.repo.get()?)?;
     }
@@ -1091,21 +1044,22 @@ pub fn run(
         MoveOperation::StackBranch(_) => SnapshotDetails::new(OperationKind::MoveBranch),
         MoveOperation::UnstackBranch(_) => SnapshotDetails::new(OperationKind::TearOffBranch),
     };
-    but_transaction::with_transaction_with_perm(
+    let moved = but_transaction::with_transaction_with_perm(
         ctx,
         perm,
         snapshot_details,
-        &snapshot_refs,
+        &[],
         DryRun::No,
-        |tx| move_with_transaction(tx, move_op, switch),
-    )
+        |tx| move_with_transaction(tx, move_op, switch).map_err(CliError::carry),
+    )?;
+    Ok(moved)
 }
 
 fn move_with_transaction(
     mut tx: Transaction<'_, '_>,
     move_op: MoveOperation,
     switch: bool,
-) -> anyhow::Result<but_transaction::Commit<MoveOutcome>> {
+) -> CliResult<but_transaction::Commit<MoveOutcome>> {
     let outcome = match move_op {
         MoveOperation::CommitsRelativeTo(op) => {
             let sources = op.sources.clone();
@@ -1197,7 +1151,9 @@ fn move_with_transaction(
             } => name,
             MoveOutcome::StackBranch { source_branch, .. }
             | MoveOutcome::UnstackBranch { source_branch } => source_branch,
-            _ => anyhow::bail!("BUG: switching requires a branch destination"),
+            _ => {
+                return Err(anyhow::anyhow!("BUG: switching requires a branch destination").into());
+            }
         };
         tx.checkout(branch.as_ref())?;
     }

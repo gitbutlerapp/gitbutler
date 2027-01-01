@@ -82,6 +82,7 @@ fn updates() -> Vec<EnvOp> {
         EnvOp::Remove("EDITOR"),
         EnvOp::Remove("NO_BG_TASKS"),
         EnvOp::Remove("BUT_THEME"),
+        EnvOp::Remove("CLAUDE_CONFIG_DIR"),
         EnvOp::Remove("COPILOT_MODEL"),
         EnvOp::Remove("COPILOT_ALLOW_ALL"),
         EnvOp::Remove("COPILOT_GITHUB_TOKEN"),

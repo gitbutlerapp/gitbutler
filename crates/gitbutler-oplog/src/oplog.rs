@@ -22,7 +22,7 @@ use gitbutler_repo::{
 use gix::objs::Write as _;
 use gix::{
     ObjectId,
-    bstr::ByteSlice,
+    bstr::{BString, ByteSlice},
     index::entry::{Flags, Stage},
     object::tree::EntryKind,
 };
@@ -145,12 +145,14 @@ impl SnapshotProjectMeta {
 /// ├── checkout/ (ad-hoc checkouts only)
 /// │   ├── commit
 /// │   └── ref
-/// ├── additional-refs/ (ad-hoc graph refs, explicitly preserved refs and the branches of linked worktrees that the operation moved)
+/// ├── additional-refs/ (ad-hoc graph refs, explicitly preserved refs and the branches of linked worktrees that the operation moved or switched away from)
 /// │   └── [index]/
 /// │       ├── name
 /// │       ├── target (absent if the ref did not exist)
 /// │       ├── commits/[id]/{commit,tree} (the commits of target that the target branch lacks)
-/// │       └── checked-out-elsewhere (an explicitly preserved ref another worktree had checked out)
+/// │       ├── checked-out-elsewhere (an explicitly preserved ref another worktree had checked out)
+/// │       ├── worktree (the linked worktree that had the ref checked out)
+/// │       └── switched-to (the branch the operation gave that worktree instead)
 /// ├── conflicts/…
 /// ├── index/
 /// ├── index-conflicts/…
@@ -533,7 +535,12 @@ fn reset_index_to_tree(
     if let Some(conflicts_tree_id) = conflicts_tree_id {
         restore_index_conflicts(&mut index, repo.find_tree(conflicts_tree_id)?.id())?;
     }
-    index.write(Default::default(), repo.refs.shared_repository_permissions)?;
+    index.write(
+        Default::default(),
+        repo.refs.shared_repository_permissions,
+        repo.fsync_settings()
+            .method_for(gix::config::fsync::Components::INDEX),
+    )?;
     // Keep the legacy libgit2 handle in sync with the index written through gix.
     #[expect(deprecated, reason = "index cache compatibility boundary")]
     ctx.git2_repo.get()?.index()?.read(true)?;
@@ -614,6 +621,10 @@ struct SnapshotReference {
     commits: Option<gix::ObjectId>,
     /// Another worktree had `ref_name` checked out, so restoring may move it there.
     checked_out_elsewhere: bool,
+    /// The name of the linked worktree that had `ref_name` checked out.
+    worktree: Option<BString>,
+    /// The branch the operation gave `worktree` instead. Only committed snapshots have it.
+    switched_to: Option<gix::refs::FullName>,
 }
 
 /// Restoring a snapshot would have to move a branch that other worktrees have checked out. Their
@@ -640,6 +651,61 @@ impl std::fmt::Display for BranchInOtherWorktree {
 }
 
 impl std::error::Error for BranchInOtherWorktree {}
+
+/// The operation to undo gave a linked worktree another branch. Restoring leaves the worktree
+/// alone, so it would keep that branch while the operation is reported as undone.
+#[derive(Debug)]
+pub struct OtherWorktreeSwitched {
+    /// The checkout of the worktree.
+    pub dir: PathBuf,
+    /// The branch it had checked out in the snapshot.
+    pub before: gix::refs::FullName,
+    /// The branch it has checked out now.
+    pub now: gix::refs::FullName,
+}
+
+impl std::fmt::Display for OtherWorktreeSwitched {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Cannot restore this snapshot because worktree {:?} had '{}' checked out and now has '{}'",
+            self.dir,
+            self.before.shorten(),
+            self.now.shorten()
+        )
+    }
+}
+
+impl std::error::Error for OtherWorktreeSwitched {}
+
+/// The linked worktree that had `reference` checked out, if it has another branch now while
+/// `reference` is where it was, so that switching it back doesn't get in the way of restoring.
+fn switched_worktree(
+    reference: &SnapshotReference,
+    repo: &gix::Repository,
+) -> Result<Option<OtherWorktreeSwitched>> {
+    let Some(name) = &reference.worktree else {
+        return Ok(None);
+    };
+    let current = repo.try_find_reference(reference.ref_name.as_ref())?;
+    if current.and_then(|current| current.target().try_id().map(ToOwned::to_owned))
+        != reference.target
+    {
+        return Ok(None);
+    }
+    let now = but_db::worktrees::worktree_head(repo, name.as_bstr())?
+        .and_then(|head| head.ref_name)
+        .filter(|now| *now != reference.ref_name);
+    let dir = repo
+        .worktree_proxy_by_id(name.as_bstr())?
+        .and_then(|worktree| worktree.base().ok())
+        .filter(|dir| dir.is_dir());
+    Ok(now.zip(dir).map(|(now, dir)| OtherWorktreeSwitched {
+        dir,
+        before: reference.ref_name.clone(),
+        now,
+    }))
+}
 
 /// The worktrees other than `repo`'s own that have `reference` checked out.
 fn other_worktree_dirs(
@@ -702,11 +768,23 @@ fn snapshot_reference(
     let checked_out_elsewhere = reference_tree
         .lookup_entry_by_path("checked-out-elsewhere")?
         .is_some();
+    let read_name = |path: &str| -> Result<Option<BString>> {
+        reference_tree
+            .lookup_entry_by_path(path)?
+            .map(|entry| Ok(repo.find_blob(entry.id())?.data.as_bstr().to_owned()))
+            .transpose()
+    };
+    let worktree = read_name("worktree")?;
+    let switched_to = read_name("switched-to")?
+        .map(gix::refs::FullName::try_from)
+        .transpose()?;
     Ok(SnapshotReference {
         ref_name,
         target,
         commits,
         checked_out_elsewhere,
+        worktree,
+        switched_to,
     })
 }
 
@@ -984,6 +1062,7 @@ fn prepare_snapshot_with_target_and_refs(
         )?;
     }
 
+    let mut worktree_names = HashMap::new();
     let vb_content = {
         let cached_ws;
         let workspace_ref_ws;
@@ -1023,12 +1102,13 @@ fn prepare_snapshot_with_target_and_refs(
         } else {
             // Applied stacks don't cover the branches of linked worktrees. Committing the snapshot
             // drops those the operation didn't move, so restoring refuses because of the others.
-            additional_refs.extend(
-                ws.worktrees
-                    .iter()
-                    .filter_map(|worktree| worktree.ref_name.clone())
-                    .filter(|name| name.category() == Some(gix::refs::Category::LocalBranch)),
-            );
+            worktree_names = ws
+                .worktrees
+                .iter()
+                .filter_map(|worktree| Some((worktree.ref_name.clone()?, worktree.name.clone())))
+                .filter(|(name, _)| name.category() == Some(gix::refs::Category::LocalBranch))
+                .collect();
+            additional_refs.extend(worktree_names.keys().cloned());
         }
         // Open this read-only so there is no write-back, there should be no side-effects when
         // preparing a snapshot.
@@ -1077,46 +1157,23 @@ fn prepare_snapshot_with_target_and_refs(
     };
 
     for (index, ref_name) in additional_refs.iter().enumerate() {
-        let mut reference_tree = snapshot_tree.cursor_at(format!("additional-refs/{index}"))?;
-        reference_tree.upsert(
-            "name",
-            EntryKind::Blob,
-            repo.write_blob(ref_name.as_bstr())?,
+        // Only the caller knows that its operation leaves the other worktree's files
+        // alone, so refs picked up from the graph aren't marked.
+        upsert_additional_ref(
+            &mut snapshot_tree,
+            index,
+            ref_name.as_ref(),
+            movable_elsewhere.contains(&ref_name.as_ref()),
+            default_target_commit_id,
+            &mut graph,
+            &repo,
         )?;
-        if let Some(reference) = repo.try_find_reference(ref_name.as_ref())? {
-            let target = reference.id().detach();
-            reference_tree.upsert(
-                "target",
+        if let Some(worktree) = worktree_names.get(ref_name) {
+            snapshot_tree.upsert(
+                format!("additional-refs/{index}/worktree"),
                 EntryKind::Blob,
-                repo.write_blob(target.to_string().as_bytes())?,
+                repo.write_blob(worktree.as_slice())?,
             )?;
-            // `target` is only an id, and the ref may be gone by the time it is restored.
-            upsert_commits(
-                &mut reference_tree,
-                &repo,
-                commit_ids_excluding_reachable_from_with_graph(
-                    &repo,
-                    target,
-                    default_target_commit_id,
-                    &mut graph,
-                )?,
-            )?;
-            // Only the caller knows that its operation leaves the other worktree's files
-            // alone, so refs picked up from the graph aren't marked.
-            if movable_elsewhere.contains(&ref_name.as_ref())
-                && !other_worktree_dirs(
-                    &but_core::branch::SafeDelete::new(&repo)?,
-                    &reference,
-                    &repo,
-                )
-                .is_empty()
-            {
-                reference_tree.upsert(
-                    "checked-out-elsewhere",
-                    EntryKind::Blob,
-                    repo.write_blob(b"")?,
-                )?;
-            }
         }
     }
 
@@ -1155,6 +1212,93 @@ fn prepare_snapshot_with_target_and_refs(
         tree_id: snapshot_tree.write()?.detach(),
         target_base_oid: default_target_commit_id,
     })
+}
+
+/// Add `ref_names` to the snapshot `snapshot_tree_id`, prepared but not committed yet, as if it
+/// had been prepared with them, and return the tree it then has. `repo` must still have them
+/// where they were when it was prepared. Names it lists already stay as they are.
+pub fn add_snapshot_refs(
+    repo: &gix::Repository,
+    snapshot_tree_id: gix::ObjectId,
+    ref_names: &[gix::refs::FullName],
+) -> Result<gix::ObjectId> {
+    let snapshot_tree = repo.find_tree(snapshot_tree_id)?;
+    let listed: Vec<_> = snapshot_references(&snapshot_tree, repo)?
+        .into_iter()
+        .map(|reference| reference.ref_name)
+        .collect();
+    let added: BTreeSet<_> = ref_names
+        .iter()
+        .filter(|name| !listed.contains(name))
+        .collect();
+    if added.is_empty() {
+        return Ok(snapshot_tree_id);
+    }
+    let (_, _, _, target) = snapshot_metadata(&snapshot_tree, repo)?;
+    let mut graph = repo.revision_graph()?;
+    let mut editor = snapshot_tree.edit()?;
+    for (index, ref_name) in (listed.len()..).zip(added) {
+        upsert_additional_ref(
+            &mut editor,
+            index,
+            ref_name.as_ref(),
+            false,
+            target,
+            &mut graph,
+            repo,
+        )?;
+    }
+    Ok(editor.write()?.detach())
+}
+
+/// Write `ref_name` to `additional-refs/{index}` of `snapshot_tree`, with where `repo` has it now,
+/// if anywhere, and the commits there that `target` lacks. With `movable_elsewhere`, it's marked
+/// if another worktree has it checked out, so restoring may move it there.
+fn upsert_additional_ref(
+    snapshot_tree: &mut gix::object::tree::Editor<'_>,
+    index: usize,
+    ref_name: &gix::refs::FullNameRef,
+    movable_elsewhere: bool,
+    target: gix::ObjectId,
+    graph: &mut gix::revwalk::Graph<
+        '_,
+        '_,
+        gix::revision::plumbing::graph::Commit<gix::revision::plumbing::merge_base::Flags>,
+    >,
+    repo: &gix::Repository,
+) -> Result<()> {
+    let mut reference_tree = snapshot_tree.cursor_at(format!("additional-refs/{index}"))?;
+    reference_tree.upsert(
+        "name",
+        EntryKind::Blob,
+        repo.write_blob(ref_name.as_bstr())?,
+    )?;
+    let Some(reference) = repo.try_find_reference(ref_name)? else {
+        return Ok(());
+    };
+    let ref_target = reference.id().detach();
+    reference_tree.upsert(
+        "target",
+        EntryKind::Blob,
+        repo.write_blob(ref_target.to_string().as_bytes())?,
+    )?;
+    // `ref_target` is only an id, and the ref may be gone by the time it is restored.
+    upsert_commits(
+        &mut reference_tree,
+        repo,
+        commit_ids_excluding_reachable_from_with_graph(repo, ref_target, target, graph)?,
+    )?;
+    if movable_elsewhere
+        && !other_worktree_dirs(&but_core::branch::SafeDelete::new(repo)?, &reference, repo)
+            .is_empty()
+    {
+        reference_tree.upsert(
+            "checked-out-elsewhere",
+            EntryKind::Blob,
+            repo.write_blob(b"")?,
+        )?;
+    }
+    Ok(())
 }
 
 /// Keep `commit_ids` in the snapshot as `commits/{id}/commit` and `commits/{id}/tree`, so
@@ -1227,6 +1371,7 @@ fn commit_snapshot(
 /// Drop the branches that other worktrees have checked out from `snapshot_tree_id` if its
 /// `operation` didn't move them, so restoring it leaves alone what was committed there since.
 /// A pull rebases them but takes no commit off them, so undoing it leaves them rebased.
+/// Those whose worktree it gave another branch stay, marked so restoring refuses.
 /// An ad-hoc checkout keeps them all, so restoring it refuses whichever operation moved them.
 fn without_worktree_branches_to_leave_alone(
     repo: &gix::Repository,
@@ -1248,6 +1393,17 @@ fn without_worktree_branches_to_leave_alone(
     for entry in repo.find_tree(references.id())?.iter() {
         let entry = entry?;
         let reference = snapshot_reference(&repo.find_tree(entry.id())?, repo)?;
+        // A worktree on a branch just created only got a new name for what it has checked out.
+        if operation != OperationKind::CreateBranch
+            && let Some(switched) = switched_worktree(&reference, repo)?
+        {
+            editor.upsert(
+                format!("additional-refs/{}/switched-to", entry.filename()),
+                EntryKind::Blob,
+                repo.write_blob(switched.now.as_bstr())?,
+            )?;
+            continue;
+        }
         let rebased_by_pull =
             operation == OperationKind::MergeUpstream && !reference.checked_out_elsewhere;
         if let Some(current) = repo.try_find_reference(reference.ref_name.as_ref())?
@@ -1374,6 +1530,15 @@ fn restore_snapshot_tree(
     let restored_checkout = snapshot_checkout(&snapshot_tree, &repo)?;
     let restored_references = snapshot_references(&snapshot_tree, &repo)?;
 
+    // Before refusing because a branch moved, as switching the worktree back can solve that too.
+    for reference in &restored_references {
+        if let Some(refusal) = switched_worktree(reference, &repo)?
+            && reference.switched_to.as_ref() == Some(&refusal.now)
+        {
+            bail!(refusal);
+        }
+    }
+
     for reference in &restored_references {
         // A worktree that had the ref checked out when the snapshot was taken gets it moved
         // back with its files as they are.
@@ -1398,10 +1563,13 @@ fn restore_snapshot_tree(
     }
 
     // Preserve the same refs for redo, even if they are no longer in HEAD's graph,
-    // and let redo move only those undo was allowed to move in another worktree.
+    // and let redo move only those undo was allowed to move in another worktree. A worktree that
+    // was switched back no longer shows the branch it had since, which can have new commits.
     let reference_names: Vec<_> = restored_references
         .iter()
-        .map(|reference| reference.ref_name.as_ref())
+        .flat_map(|reference| [Some(&reference.ref_name), reference.switched_to.as_ref()])
+        .flatten()
+        .map(|name| name.as_ref())
         .collect();
     let movable_elsewhere: Vec<_> = restored_references
         .iter()
@@ -1551,16 +1719,12 @@ fn restore_snapshot_tree(
         None => {}
     }
 
-    but_meta::legacy_storage::write_virtual_branches(
-        &ctx.project_data_dir(),
+    but_meta::legacy_storage::write_workspace_snapshot(
+        &ctx.project_data_dir,
+        &mut *ctx.db.get_cache_mut()?,
         &restored_virtual_branches,
+        restored_branch_order.as_ref(),
     )?;
-    if let Some(branch_order) = restored_branch_order {
-        ctx.db
-            .get_cache_mut()?
-            .branch_order_mut()?
-            .replace_snapshot(&branch_order)?;
-    }
 
     // Now that legacy metadata has been restored, update references to reflect the restored heads.
     for stack in legacy_virtual_branches::in_workspace_stacks(&restored_virtual_branches) {

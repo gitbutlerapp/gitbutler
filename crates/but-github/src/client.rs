@@ -220,6 +220,53 @@ impl GitHubClient {
         Ok(dedupe_latest_by_name(check_runs))
     }
 
+    /// Fetch the latest commit status of each context on a branch ref, as check
+    /// runs. CI systems like Jenkins report through commit statuses instead.
+    pub async fn list_commit_statuses_for_ref(
+        &self,
+        owner: &str,
+        repo: &str,
+        reference: &str,
+    ) -> Result<Vec<CheckRun>> {
+        #[derive(Deserialize)]
+        struct CombinedStatusResponse {
+            sha: String,
+            total_count: usize,
+            statuses: Vec<CommitStatus>,
+        }
+
+        let url = format!(
+            "{}/repos/{}/{}/commits/{}/status",
+            self.base_url, owner, repo, reference
+        );
+
+        let mut page = 1;
+
+        let response = self.fetch_commit_statuses(&url, page).await?;
+
+        let result: CombinedStatusResponse = response.json().await?;
+        let sha = result.sha;
+        let total_count = result.total_count;
+        let mut statuses = result.statuses;
+
+        while statuses.len() < total_count {
+            page += 1;
+
+            let response = self.fetch_commit_statuses(&url, page).await?;
+            let result: CombinedStatusResponse = response.json().await?;
+            if result.statuses.is_empty() {
+                break;
+            }
+
+            statuses.extend(result.statuses);
+        }
+
+        Ok(statuses
+            .into_iter()
+            .map(|status| status.into_check_run(&sha))
+            .collect())
+    }
+
     /// Fetch every page of a GitHub list endpoint, 100 items per page,
     /// stopping at the first short page or after `max_pages` (a silent
     /// truncation bound for pathological list sizes; callers that must
@@ -287,6 +334,20 @@ impl GitHubClient {
                 per_page: 100,
                 page,
             })
+            .send()
+            .await?;
+
+        let response = ensure_success(response).await?;
+
+        Ok(response)
+    }
+
+    /// The actual REST API call to fetch a page of the commit statuses.
+    async fn fetch_commit_statuses(&self, url: &str, page: usize) -> Result<reqwest::Response> {
+        let response = self
+            .client
+            .get(url)
+            .query(&[("per_page", "100"), ("page", &page.to_string())])
             .send()
             .await?;
 
@@ -384,10 +445,37 @@ impl GitHubClient {
         };
 
         let response = self.client.post(&url).json(&body).send().await?;
-        let response = ensure_success(response).await?;
-
-        let pr: GitHubPullRequest = response.json().await?;
-        Ok(pr.into())
+        use reqwest::StatusCode;
+        let status = response.status();
+        if !matches!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
+        ) {
+            let pr: GitHubPullRequest = ensure_success(response).await?.json().await?;
+            return Ok(pr.into());
+        }
+        let said = match response.text().await {
+            Ok(body) if !body.is_empty() => refusal_message(body),
+            _ => status.to_string(),
+        };
+        let code = match status {
+            StatusCode::UNPROCESSABLE_ENTITY => but_error::Code::PreconditionFailed,
+            // GitHub answers 403 for a used up rate limit too.
+            StatusCode::FORBIDDEN if said.contains("rate limit") => {
+                but_error::Code::GitHubRateLimited
+            }
+            _ => but_error::Code::GitHubInsufficientPermissions,
+        };
+        let mut refused = format!("GitHub refused to create the pull request: {said}");
+        // GitHub hides what the credentials can't use, so its answer names no reason.
+        if status == StatusCode::NOT_FOUND {
+            refused.push_str(&format!(
+                ". Either {}/{} doesn't exist, or your GitHub account can't open pull requests in it.",
+                params.owner, params.repo
+            ));
+        }
+        Err(anyhow::Error::from(HttpStatusError { status })
+            .context(but_error::Context::new(refused).with_code(code)))
     }
 
     /// PR's base-repo URL. `None` if GitHub omits it (deleted forks).
@@ -1527,6 +1615,46 @@ pub struct CheckRun {
     pub details_url: Option<String>,
 }
 
+/// A status reported through GitHub's legacy commit statuses API.
+#[derive(Deserialize)]
+struct CommitStatus {
+    id: i64,
+    state: String,
+    context: String,
+    #[serde(default)]
+    target_url: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    created_at: Option<String>,
+    #[serde(default)]
+    updated_at: Option<String>,
+}
+
+impl CommitStatus {
+    fn into_check_run(self, sha: &str) -> CheckRun {
+        // Check runs have no `error` conclusion; GitHub treats it as a failure too.
+        let (status, conclusion) = match self.state.as_str() {
+            "pending" => ("in_progress", None),
+            "success" => ("completed", Some("success")),
+            "failure" | "error" => ("completed", Some("failure")),
+            _ => ("unknown", None),
+        };
+        CheckRun {
+            id: self.id,
+            name: self.context,
+            status: status.to_owned(),
+            conclusion: conclusion.map(String::from),
+            completed_at: conclusion.and(self.updated_at),
+            html_url: self.target_url.clone(),
+            head_sha: Some(sha.to_owned()),
+            started_at: self.created_at,
+            url: self.url,
+            details_url: self.target_url,
+        }
+    }
+}
+
 /// GitHub returns check runs from every suite attached to a commit —
 /// including superseded suites from force-push-cancelled runs — so an
 /// orphaned `failure` (e.g. an aggregator that detects its deps got
@@ -2321,12 +2449,31 @@ pub(crate) async fn response_error(response: reqwest::Response) -> String {
 }
 
 /// GitHub's reason for refusing a request. Only its `message` reads well in a toast; the raw
-/// envelope drags a documentation URL along.
+/// envelope drags a documentation URL along. When the message is only "Validation Failed", the
+/// reasons are in `errors`, so they come after it.
 fn refusal_message(body: String) -> String {
-    serde_json::from_str::<serde_json::Value>(&body)
-        .ok()
-        .and_then(|value| value.get("message")?.as_str().map(String::from))
-        .unwrap_or(body)
+    #[derive(Deserialize)]
+    struct Refusal {
+        message: String,
+        #[serde(default)]
+        errors: serde_json::Value,
+    }
+    let Ok(refusal) = serde_json::from_str::<Refusal>(&body) else {
+        return body;
+    };
+    let reasons: Vec<String> = (refusal.errors.as_array().into_iter().flatten())
+        .filter_map(|error| {
+            let text = |key: &str| error.get(key)?.as_str();
+            match text("message").or(error.as_str()) {
+                Some(message) => Some(message.to_owned()),
+                None => Some(format!("{} {}", text("field")?, text("code")?)),
+            }
+        })
+        .collect();
+    match reasons.is_empty() {
+        true => refusal.message,
+        false => format!("{} ({})", refusal.message, reasons.join("; ")),
+    }
 }
 
 #[cfg(test)]
@@ -2509,6 +2656,119 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn commit_statuses_read_as_check_runs() {
+        // What GitHub answers for a commit Jenkins reports on through the legacy
+        // commit statuses API instead of check runs.
+        let statuses = r#"{"sha":"abc","total_count":3,"statuses":[
+            {"id":2,"state":"pending","context":"jenkins","target_url":"https://ci/1","created_at":"2026-06-04T18:00:00Z","updated_at":"2026-06-04T18:00:00Z"},
+            {"id":3,"state":"error","context":"lint","target_url":null,"created_at":"2026-06-04T18:00:00Z","updated_at":"2026-06-04T18:05:00Z"},
+            {"id":4,"state":"success","context":"deploy","created_at":"2026-06-04T18:00:00Z","updated_at":"2026-06-04T18:06:00Z"}
+        ]}"#;
+        let (base_url, server) = serve(vec![(
+            "GET /repos/o/r/commits/feature/status?",
+            "200 OK",
+            statuses,
+        )]);
+        let client = GitHubClient {
+            client: reqwest::Client::new(),
+            base_url,
+        };
+
+        let checks = client
+            .list_commit_statuses_for_ref("o", "r", "feature")
+            .await
+            .expect("the statuses are listed");
+        server.join().unwrap();
+
+        let summary: Vec<_> = checks
+            .iter()
+            .map(|check| {
+                (
+                    check.name.as_str(),
+                    check.status.as_str(),
+                    check.conclusion.as_deref(),
+                    check.head_sha.as_deref(),
+                    check.details_url.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (
+                    "jenkins",
+                    "in_progress",
+                    None,
+                    Some("abc"),
+                    Some("https://ci/1")
+                ),
+                ("lint", "completed", Some("failure"), Some("abc"), None),
+                ("deploy", "completed", Some("success"), Some("abc"), None),
+            ],
+            "a pending status stays unfinished, `error` reads as a failure, and each carries the resolved commit"
+        );
+    }
+
+    /// The name, status and conclusion of each check on a ref that has one green check
+    /// run, when the commit statuses answer with `status` and `body`.
+    async fn checks_beside_a_green_run(
+        status: &'static str,
+        body: &'static str,
+    ) -> Vec<(String, String, Option<String>)> {
+        let (base_url, server) = serve(vec![
+            (
+                "GET /repos/o/r/commits/feature/check-runs?",
+                "200 OK",
+                r#"{"total_count":1,"check_runs":[{"id":1,"name":"build","status":"completed","conclusion":"success"}]}"#,
+            ),
+            ("GET /repos/o/r/commits/feature/status?", status, body),
+        ]);
+        let client = GitHubClient {
+            client: reqwest::Client::new(),
+            base_url,
+        };
+        let checks = crate::checks::checks_and_statuses(&client, "o", "r", "feature")
+            .await
+            .expect("the checks are listed")
+            .expect("the ref resolves");
+        server.join().unwrap();
+        checks
+            .into_iter()
+            .map(|check| (check.name, check.status, check.conclusion))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_pending_status_shows_beside_a_green_check_run() {
+        let checks = checks_beside_a_green_run(
+            "200 OK",
+            r#"{"sha":"abc","total_count":1,"statuses":[{"id":2,"state":"pending","context":"jenkins"}]}"#,
+        )
+        .await;
+        assert_eq!(
+            checks,
+            [
+                ("build".into(), "completed".into(), Some("success".into())),
+                ("jenkins".into(), "in_progress".into(), None),
+            ],
+            "the green run alone would hide that Jenkins is still running"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_token_that_may_not_read_statuses_still_gets_the_check_runs() {
+        let checks = checks_beside_a_green_run(
+            "403 Forbidden",
+            r#"{"message":"Resource not accessible by personal access token"}"#,
+        )
+        .await;
+        assert_eq!(
+            checks,
+            [("build".into(), "completed".into(), Some("success".into()))]
+        );
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_stacked_pull_request_merges_through_the_asynchronous_endpoint() {
         // What GitHub answers the synchronous merge of a pull request in a stack.
@@ -2554,6 +2814,51 @@ mod tests {
                 expected.map_err(String::from),
                 "the merge waits for GitHub's result, its own or one already under way, and \
                  reports a failure in GitHub's words"
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stack_merges_through_its_top_pull_request_only_when_github_has_it() {
+        let params = MergePullRequestParams {
+            owner: "o",
+            repo: "r",
+            pr_number: 7,
+            commit_title: None,
+            commit_message: None,
+            merge_method: Some(MergeMethod::Merge),
+        };
+        let members = r#"[{"number":1,"pull_requests":[{"number":6,"state":"open"},{"number":7,"state":"open"}]}]"#;
+        let merge = [
+            (
+                "PUT /repos/o/r/pulls/7/merge ",
+                "403 Forbidden",
+                r#"{"message":"Use the asynchronous merge endpoint instead."}"#,
+            ),
+            (
+                "PUT /repos/o/r/pulls/7/merge-async ",
+                "202 Accepted",
+                r#"{"status":"merged","details":{"message":"Merged","uuid":"m-1"}}"#,
+            ),
+        ];
+        for (status, stacks, merges) in [
+            ("200 OK", members, true),
+            ("200 OK", "[]", false),
+            ("404 Not Found", "{}", false),
+        ] {
+            let mut responses = vec![("GET /repos/o/r/stacks?pull_request=7 ", status, stacks)];
+            responses.extend(merge.iter().copied().filter(|_| merges));
+            let (base_url, server) = serve(responses);
+            let client = GitHubClient {
+                client: reqwest::Client::new(),
+                base_url,
+            };
+            let merged = client.merge_stack(&params, &[6, 7]).await;
+            server.join().unwrap();
+            assert_eq!(
+                merged.is_ok(),
+                merges,
+                "outside a stack, GitHub would merge it into the branch below: {merged:?}"
             );
         }
     }

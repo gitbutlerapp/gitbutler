@@ -8,13 +8,14 @@ use bstr::ByteSlice as _;
 use but_api::WorkspaceState;
 use but_core::{DryRun, RepositoryExt};
 use but_ctx::Context;
-use but_workspace::ref_info::SegmentIdentity;
+use but_workspace::{legacy::push::UnpublishedTarget, ref_info::SegmentIdentity};
 use json::{BaseBranchInfo, BranchStatusInfo, PullCheckOutput, UpstreamCommit, UpstreamInfo};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     CliResult,
     args::PullUpdate,
+    bad_input,
     command::legacy::resolve::ConflictedCommit,
     command::legacy::upstream::{
         self, BranchStatus as PullBranchStatus, BranchStatusInfo as PullBranchStatusInfo,
@@ -179,17 +180,38 @@ fn untracked_target_hint(ctx: &Context, has_upstream: bool) -> anyhow::Result<Op
 }
 
 /// Read the target branch, after fetching from the remotes if it has an upstream. Without one,
-/// nothing is fetched, so an unreachable remote can't stop the pull.
+/// nothing is fetched, so an unreachable remote can't stop the pull. An upstream that the remote
+/// doesn't have is an error, as in a clone of an empty repository.
 fn fetch_base_branch(
     ctx: &Context,
     has_upstream: bool,
     action: &str,
-) -> anyhow::Result<gitbutler_branch_actions::BaseBranch> {
-    if has_upstream {
-        return but_api::legacy::virtual_branches::fetch_from_remotes(ctx, Some(action.to_owned()));
+) -> CliResult<gitbutler_branch_actions::BaseBranch> {
+    if !has_upstream {
+        let guard = ctx.shared_worktree_access();
+        let base =
+            gitbutler_branch_actions::base::get_base_branch_data(ctx, guard.read_permission())?;
+        return Ok(base);
     }
-    let guard = ctx.shared_worktree_access();
-    gitbutler_branch_actions::base::get_base_branch_data(ctx, guard.read_permission())
+    let base = but_api::legacy::virtual_branches::fetch_from_remotes(ctx, Some(action.to_owned()))?;
+    if let Some(target) = UnpublishedTarget::find(&*ctx.repo.get()?, &ctx.project_meta()?)? {
+        let branch = target.branch.shorten();
+        let hint = if target.remote_tips.is_empty() {
+            "Run `but push` to publish your commits".into()
+        } else {
+            format!(
+                "Run `but config target <remote>/<branch>` to choose a branch that the remote has, \
+                 or `but push {branch}` to publish '{branch}'"
+            )
+        };
+        return Err(bad_input(format!(
+            "There is nothing to pull, as '{}' doesn't exist.",
+            target.upstream.shorten()
+        ))
+        .hint(hint)
+        .into());
+    }
+    Ok(base)
 }
 
 /// The commits on the target that the workspace doesn't have yet, newest first.
@@ -246,7 +268,7 @@ async fn handle_check(
         writeln!(progress, "Fetching from upstream remotes...")?;
     }
 
-    let base_branch = fetch_base_branch(ctx, has_upstream, "auto")?;
+    let base_branch = fetch_base_branch(ctx, has_upstream, "pull")?;
     let incoming = incoming_commits(ctx, &base_branch)?;
 
     let current_head_info = but_api::legacy::workspace::head_info(ctx)?;
@@ -544,6 +566,16 @@ async fn handle_pull(
                 } else {
                     "No new upstream commits found"
                 })
+            )?;
+        }
+        if has_upstream
+            && let Some(tip) = base_branch.current_sha
+            && !ctx.repo.get()?.is_ancestor(base_branch.base_sha, tip)?
+        {
+            writeln!(
+                out,
+                "{} doesn't have all commits you were based on, as after a force push",
+                t.remote_branch.paint(&base_branch.branch_name)
             )?;
         }
         if let Some(hint) = untracked_target_hint(ctx, has_upstream)? {

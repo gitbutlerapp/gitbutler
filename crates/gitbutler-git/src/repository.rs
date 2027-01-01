@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    path::{Path, PathBuf},
+    path::{Path, PathBuf, is_separator},
 };
 
 use futures::{FutureExt, select};
@@ -171,13 +171,17 @@ where
 
     // TODO(qix-): Get parent PID of connecting processes to make sure they're us.
     // This is a bit of a hack. Under a test environment, Cargo is running a
-    // test runner with a quasi-random suffix. The actual executables live in
-    // the parent directory. Thus, we have to do this under test. It's not
-    // ideal, but it works for now.
+    // test runner in `build/<package>/<hash>/out/`, or in `deps/` before Rust 1.100.
+    // The actual executables live beside that `build` or `deps`. Thus, we have to do
+    // this under test. It's not ideal, but it works for now.
     //
     // TODO: remove this special case once `gitbutler-branch-actions` is gone.
     if current_exe.iter().nth_back(1) == Some("deps".as_ref()) {
         current_exe = current_exe.parent().unwrap().to_path_buf();
+    } else if current_exe.iter().nth_back(1) == Some("out".as_ref())
+        && current_exe.iter().nth_back(4) == Some("build".as_ref())
+    {
+        current_exe = current_exe.ancestors().nth(4).unwrap().to_path_buf();
     }
 
     let askpath_path = current_exe
@@ -420,9 +424,14 @@ where
             .config_snapshot()
             .trusted_program(gix::config::tree::Core::SSH_COMMAND)?
             .and_then(|program| program.to_str().map(String::from))),
-        HarnessEnv::Global(_) => Ok(gix::config::File::from_globals()?
-            .string(gix::config::tree::Core::SSH_COMMAND)
-            .and_then(|program| program.to_str().ok().map(String::from))),
+        HarnessEnv::Global(_) => {
+            if let Ok(command) = std::env::var("GIT_SSH_COMMAND") {
+                return Ok(Some(command));
+            }
+            Ok(gix::config::File::from_globals()?
+                .string(gix::config::tree::Core::SSH_COMMAND)
+                .and_then(|program| program.to_str().ok().map(String::from)))
+        }
     }
 }
 
@@ -541,10 +550,34 @@ fn fetch_refspecs(repo: &gix::Repository, remote: &str) -> gix::Result<Vec<Strin
     })
 }
 
+/// Whether Git itself refused a push, by the `stderr` it left. What the remote prints starts with
+/// `remote:`, and may be about a push of its own.
+fn refused_by_git(stderr: &str) -> bool {
+    (stderr.lines()).any(|line| line.trim_start().starts_with("! [rejected]"))
+}
+
+/// `stderr` of a refused push without the lines that give no reason, as the remote's URL.
+fn said_by_git(stderr: &str) -> String {
+    stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            !(line.is_empty()
+                || *line == "remote:"
+                || line.starts_with("To ")
+                || line.starts_with("error: failed to push some refs"))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// If `on_prompt` is provided, we override SSH_ASKPASS to point to our custom askpass client to
 /// ferry prompts and responses between the SSH process and this process. This should be used
 /// carefully as it will unceremoniously override any askpass configuration the user might have,
 /// making it unsuitable for use in e.g. the CLI. It is designed to be used with a GUI/TUI.
+///
+/// With `force`, `expected_tip` is what the remote branch has to be at. `force_push_protection`
+/// is stricter, and takes precedence.
 #[expect(clippy::too_many_arguments)]
 pub async fn push<P, F, Fut, E>(
     repo_path: P,
@@ -553,6 +586,7 @@ pub async fn push<P, F, Fut, E>(
     refspec: RefSpec,
     force: bool,
     force_push_protection: bool,
+    expected_tip: Option<gix::ObjectId>,
     on_prompt: Option<F>,
     push_opts: Vec<String>,
 ) -> Result<String, crate::Error<Error<E>>>
@@ -565,6 +599,8 @@ where
     let mut args = vec!["push", "--quiet", "--no-verify"];
 
     let is_deletion = refspec.source.is_none();
+    let lease = (expected_tip.zip(refspec.destination.as_ref()))
+        .map(|(tip, branch)| format!("--force-with-lease={branch}:{tip}"));
     let refspec = refspec.to_string();
 
     args.push(remote);
@@ -580,7 +616,7 @@ where
                 args.push("--force-if-includes");
             }
         } else {
-            args.push("--force");
+            args.push(lease.as_deref().unwrap_or("--force"));
         }
     }
 
@@ -603,8 +639,19 @@ where
         stderr: stderr.clone(),
     };
 
-    if status == 1 && force && force_push_protection {
+    // Gerrit rejects a push that changes nothing, which isn't a failure.
+    if stderr.to_lowercase().contains("(no new changes)") {
+        return Err(crate::Error::GerritNoNewChanges(base_error));
+    }
+
+    // Git itself refuses to replace commits on the remote that aren't known here, before it sends
+    // anything. The remote has its own refusals, and pushing past the protection doesn't help there.
+    let refused_by_git = refused_by_git(&stderr);
+    if refused_by_git && force && force_push_protection {
         return Err(crate::Error::ForcePushProtection(base_error));
+    }
+    if !refused_by_git && stderr.contains("! [remote rejected]") {
+        return Err(crate::Error::RemoteRejected(said_by_git(&stderr)));
     }
 
     if let Some(refname) = stderr
@@ -617,10 +664,6 @@ where
 
     if stderr.to_lowercase().contains("permission denied") {
         return Err(crate::Error::AuthorizationFailed(base_error));
-    }
-
-    if stderr.to_lowercase().contains("(no new changes)") {
-        return Err(crate::Error::GerritNoNewChanges(base_error));
     }
 
     // Detected last so the more specific typed cases above always win. A non-fast-forward
@@ -641,11 +684,14 @@ where
 /// carefully as it will unceremoniously override any askpass configuration the user might have,
 /// making it unsuitable for use in e.g. the CLI. It is designed to be used with a GUI/TUI.
 ///
+/// Git runs in `work_dir`, which it resolves a relative `repository_url` against.
+///
 /// Unlike fetch/push, this function always uses the Git CLI regardless of any
 /// backend selection, as it needs to work before a repository exists.
 pub async fn clone<P, F, Fut, E>(
     repository_url: &str,
     target_dir: P,
+    work_dir: &Path,
     executor: E,
     on_prompt: Option<F>,
 ) -> Result<(), crate::Error<Error<E>>>
@@ -656,8 +702,6 @@ where
     Fut: std::future::Future<Output = Option<String>>,
 {
     let target_dir = target_dir.as_ref();
-
-    let work_dir = target_dir.parent().unwrap_or(Path::new("."));
 
     let target_dir_str = target_dir.to_string_lossy();
     let args = vec!["clone", "--", repository_url, &target_dir_str];
@@ -698,17 +742,88 @@ where
     }
 }
 
+/// The directory `git clone` puts a clone of `repository` in, a URL or a local path, when it isn't
+/// told: the repository's name. `None` if there is none.
+pub fn clone_directory_name(repository: &str) -> Option<&str> {
+    let repository = repository.trim().trim_end_matches(is_separator);
+    let repository = (repository.strip_suffix(".git"))
+        .unwrap_or(repository)
+        .trim_end_matches(is_separator);
+    let name = repository.rsplit(|c| c == ':' || is_separator(c)).next()?;
+    (!name.is_empty()).then_some(name)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_clone_is_named_after_the_repository() {
+        for (repository, expected) in [
+            (
+                "https://github.com/gitbutlerapp/gitbutler.git",
+                Some("gitbutler"),
+            ),
+            (
+                "https://github.com/gitbutlerapp/gitbutler/",
+                Some("gitbutler"),
+            ),
+            ("git@github.com:owner/repo", Some("repo")),
+            ("host:repo.git", Some("repo")),
+            ("../repo/.git", Some("repo")),
+            ("https://", None),
+            ("  ", None),
+        ] {
+            assert_eq!(
+                super::clone_directory_name(repository),
+                expected,
+                "{repository:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refusal_keeps_every_line_with_a_reason() {
+        let full_disk = "error: remote unpack failed: unable to create temporary object directory\n\
+             To ../remote.git\n \
+             ! [remote rejected] HEAD -> main (unpacker error)\n\
+             error: failed to push some refs to '../remote.git'\n";
+        assert_eq!(
+            super::said_by_git(full_disk),
+            "error: remote unpack failed: unable to create temporary object directory\n\
+             ! [remote rejected] HEAD -> main (unpacker error)",
+            "only the first line says what is wrong"
+        );
+    }
+
+    #[test]
+    fn a_refusal_the_remote_prints_is_not_gits() {
+        assert!(
+            super::refused_by_git("To ../remote.git\n ! [rejected] main -> main (stale info)\n"),
+            "Git's own line"
+        );
+        assert!(
+            !super::refused_by_git(
+                "remote:  ! [rejected] main -> main (fetch first)\n\
+                 To ../remote.git\n \
+                 ! [remote rejected] main -> main (pre-receive hook declined)\n"
+            ),
+            "a hook on the remote pushed on to a mirror, which refused it"
+        );
+    }
+
     #[tokio::test]
     async fn fetch_distinguishes_missing_remotes_from_invalid_configuration() -> anyhow::Result<()>
     {
         let tmp = but_testsupport::gix_testtools::tempfile::tempdir()?;
         let repo = gix::init(tmp.path())?;
         let on_prompt = None::<fn(String) -> std::future::Ready<Option<String>>>;
-        let err = super::fetch(tmp.path(), crate::tokio::TokioExecutor, "origin", on_prompt)
-            .await
-            .unwrap_err();
+        let err = super::fetch(
+            tmp.path(),
+            crate::tokio::TokioExecutor::default(),
+            "origin",
+            on_prompt,
+        )
+        .await
+        .unwrap_err();
         assert!(
             matches!(err, crate::Error::NoSuchRemote(..)),
             "a missing remote retains its public error variant"
@@ -722,9 +837,14 @@ mod tests {
             )?;
             Ok(())
         })?;
-        let err = super::fetch(tmp.path(), crate::tokio::TokioExecutor, "origin", on_prompt)
-            .await
-            .unwrap_err();
+        let err = super::fetch(
+            tmp.path(),
+            crate::tokio::TokioExecutor::default(),
+            "origin",
+            on_prompt,
+        )
+        .await
+        .unwrap_err();
         assert!(
             matches!(
                 err,

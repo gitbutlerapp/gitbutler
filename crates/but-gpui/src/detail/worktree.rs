@@ -310,7 +310,7 @@ impl Detail {
         };
         if changes {
             let meta = meta_row(theme).child(meta_item(folder_icon, theme).child(name));
-            let title = page_title(Icon::FileDiff, theme).child(title_text("Uncommitted changes"));
+            let title = page_title(Icon::DiffCopy, theme).child(title_text("Uncommitted changes"));
             let target = Selection::Uncommitted(project.clone(), checkout.clone());
             return self.page_header(title, meta, target, None, None, theme, cx);
         }
@@ -724,37 +724,43 @@ impl Detail {
                         )
                         .child(faint(label, theme).min_w_0().truncate())
                         .tooltip(Tooltip::text(tip));
-                    row.when_some(glow, |el, glow| el.relative().child(glow_once(glow, theme)))
-                        .when(unread, |el| {
-                            el.relative().child(unread_line(theme.primary_text))
-                        })
-                        .child(small_icon(glyph).text_color(color))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .when(!unread, |el| el.text_color(theme.muted_foreground))
-                                .child(commit_title(made.title())),
-                        )
-                        .child(branch)
-                        .child(overview_column(
-                            relative_time(at),
-                            COMMITS_TIME_WIDTH,
-                            theme,
-                        ))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let target = target.clone();
-                            let tab = opening.as_ref().map(|(tab, _)| *tab);
-                            let shown = (this.store).update(cx, |store, cx| match tab {
-                                Some(tab) => store.show_tab(target.project().clone(), tab, cx),
-                                None => store.select_by_hand(target, cx),
+                    row.when_some(glow, |el, glow| {
+                        el.relative()
+                            .child(glow_once(glow, theme.shape.control, theme))
+                    })
+                    .when(unread, |el| {
+                        el.relative().child(unread_line(theme.primary_text))
+                    })
+                    .child(small_icon(glyph).text_color(color))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .when(!unread, |el| el.text_color(theme.muted_foreground))
+                            .child(commit_title(made.title())),
+                    )
+                    .child(branch)
+                    .child(overview_column(
+                        relative_time(at),
+                        COMMITS_TIME_WIDTH,
+                        theme,
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let target = target.clone();
+                        let tab = opening.as_ref().map(|(tab, _)| *tab);
+                        let shown =
+                            (this.store).update(cx, |store, cx| match (tab, target.project()) {
+                                (Some(tab), Some(project)) => {
+                                    store.show_tab(project.clone(), tab, cx)
+                                }
+                                _ => store.select_by_hand(target, cx),
                             });
-                            if shown {
-                                this.opening = opening.clone();
-                            }
-                        }))
-                        .into_any_element()
+                        if shown {
+                            this.opening = opening.clone();
+                        }
+                    }))
+                    .into_any_element()
                 }
                 Item::Moved(said) => row
                     .text_color(theme.muted_foreground)

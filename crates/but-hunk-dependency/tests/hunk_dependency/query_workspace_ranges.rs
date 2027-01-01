@@ -33,6 +33,13 @@ WorkspaceWithoutRanges {
                             lines: 1,
                             line_shift: 1,
                         },
+                        StableHunkRange {
+                            change_type: Modification,
+                            commit_id: Sha1(057464a39d876b24320b23690f91bfc6de697b0a),
+                            start: 3,
+                            lines: 1,
+                            line_shift: 1,
+                        },
                     ],
                 },
             ],
@@ -94,7 +101,7 @@ WorkspaceWithoutRanges {
                         StableHunkRange {
                             change_type: Addition,
                             commit_id: Sha1(72623dc20d0c01a70a8c82b5d87f8989558c47cd),
-                            start: 1,
+                            start: 3,
                             lines: 1,
                             line_shift: 1,
                         },
@@ -102,6 +109,13 @@ WorkspaceWithoutRanges {
                             change_type: Modification,
                             commit_id: Sha1(ca5567e4be81f1ee69b3d5ac5410d5010bcea756),
                             start: 4,
+                            lines: 1,
+                            line_shift: 1,
+                        },
+                        StableHunkRange {
+                            change_type: Modification,
+                            commit_id: Sha1(057464a39d876b24320b23690f91bfc6de697b0a),
+                            start: 5,
                             lines: 1,
                             line_shift: 1,
                         },
@@ -250,7 +264,7 @@ mod util {
                 commit.id,
             )?;
 
-            let files = tree_changes_to_input_files(repo, commit_changes)?;
+            let (files, _) = tree_changes_to_input_files(repo, commit_changes)?;
             let commit = InputCommit {
                 commit_id: commit.id,
                 files,

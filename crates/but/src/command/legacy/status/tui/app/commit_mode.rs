@@ -7,7 +7,7 @@ use nonempty::NonEmpty;
 use ratatui::{backend::Backend, prelude::Span};
 
 use crate::{
-    CliError, CliId,
+    CliError, CliId, CliResultExt,
     command::legacy::{
         commit,
         reword2::CommitMessageSource,
@@ -558,7 +558,8 @@ where
         commit_selection,
         reword_op,
         false,
-    )?;
+    )
+    .into_internal_error()?;
 
     drop(_suspend_guard);
 

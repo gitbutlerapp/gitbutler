@@ -138,6 +138,125 @@ index 763cf68..1edb7dd 100644
 }
 
 #[test]
+fn commit_leaves_out_a_directory_that_replaced_a_conflicting_file() -> Result<()> {
+    let (tmp, graph, repo, mut meta, _description, mut db) =
+        writable_scenario("commit-below-a-partly-conflicting-change", |_| {})?;
+    let test_txt = tmp.path().join("test.txt");
+    std::fs::remove_file(&test_txt)?;
+    std::fs::create_dir(&test_txt)?;
+    std::fs::write(test_txt.join("empty"), "")?;
+    std::fs::write(test_txt.join("inner"), "inner\n")?;
+    std::fs::write(tmp.path().join("base.txt"), "base, edited\n")?;
+
+    let second = repo.rev_parse_single("stack-1")?.detach();
+    let mut ws = graph.into_workspace()?;
+    let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let outcome = commit_create(
+        editor,
+        worktree_changes_as_specs(&repo)?,
+        RelativeToRef::Commit(second),
+        InsertSide::Below,
+        "below second",
+        0,
+        ChangeSource::Head,
+        Conflicts::Reject,
+    )?;
+    let left_out: Vec<_> = (outcome.rejected_specs.iter())
+        .map(|(_, spec)| spec.path.to_string())
+        .collect();
+    assert_eq!(
+        left_out,
+        ["test.txt", "test.txt/empty", "test.txt/inner"],
+        "`second` changed test.txt, so the directory can't replace it below that"
+    );
+    assert!(
+        outcome.commit_selector.is_some(),
+        "the edit of base.txt goes in"
+    );
+    outcome.rebase.materialize(Default::default())?;
+    assert_eq!(
+        (
+            std::fs::read_to_string(test_txt.join("empty"))?,
+            std::fs::read_to_string(test_txt.join("inner"))?,
+        ),
+        ("".into(), "inner\n".into()),
+        "files that are in no commit stay on disk"
+    );
+    Ok(())
+}
+
+#[test]
+fn commit_leaves_out_a_renamed_file_that_conflicts() -> Result<()> {
+    let (tmp, graph, repo, mut meta, _description, mut db) =
+        writable_scenario("commit-below-a-partly-conflicting-change", |_| {})?;
+    let renamed = tmp.path().join("renamed.txt");
+    std::fs::rename(tmp.path().join("test.txt"), &renamed)?;
+    let content = std::fs::read_to_string(&renamed)?;
+    std::fs::write(tmp.path().join("base.txt"), "base, edited\n")?;
+
+    let second = repo.rev_parse_single("stack-1")?.detach();
+    let mut ws = graph.into_workspace()?;
+    let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let outcome = commit_create(
+        editor,
+        worktree_changes_as_specs(&repo)?,
+        RelativeToRef::Commit(second),
+        InsertSide::Below,
+        "below second",
+        0,
+        ChangeSource::Head,
+        Conflicts::Reject,
+    )?;
+    let left_out: Vec<_> = (outcome.rejected_specs.iter())
+        .map(|(_, spec)| spec.path.to_string())
+        .collect();
+    assert_eq!(
+        left_out,
+        ["renamed.txt"],
+        "`second` changed a line it edits"
+    );
+    outcome.rebase.materialize(Default::default())?;
+    assert_eq!(
+        (git_status(&repo)?, std::fs::read_to_string(&renamed)?),
+        (" D test.txt\n?? renamed.txt\n".into(), content),
+        "base.txt is committed, and the rename stays uncommitted as it was"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn commit_leaves_out_a_mode_change_next_to_a_conflicting_edit() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let (tmp, graph, repo, mut meta, _description, mut db) =
+        writable_scenario("commit-below-a-partly-conflicting-change", |_| {})?;
+    let executable = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(tmp.path().join("late.txt"), executable)?;
+
+    let second = repo.rev_parse_single("stack-1")?.detach();
+    let mut ws = graph.into_workspace()?;
+    let editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    let outcome = commit_create(
+        editor,
+        worktree_changes_as_specs(&repo)?,
+        RelativeToRef::Commit(second),
+        InsertSide::Below,
+        "below second",
+        0,
+        ChangeSource::Head,
+        Conflicts::Reject,
+    )?;
+    outcome.rebase.materialize(Default::default())?;
+    assert_eq!(
+        git_status(&repo)?,
+        " M late.txt\n M test.txt\n",
+        "`second` added late.txt and changed a line of test.txt, so neither goes in whole"
+    );
+    Ok(())
+}
+
+#[test]
 fn commit_below_what_it_builds_on_rejects_it() -> Result<()> {
     let (repo, rejected, status, _tmp) = commit_below_what_it_builds_on(Conflicts::Reject)?;
     assert_eq!(rejected, 1, "the change doesn't merge onto `first`");

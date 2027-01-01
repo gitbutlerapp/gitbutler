@@ -1,35 +1,34 @@
 //! The emulator: libghostty-vt's terminal, with the encoders that turn keys, the mouse and
 //! pastes into what the shell reads, and the frames drawn from it.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
-use std::rc::Rc;
 use std::sync::{Arc, Once};
 use std::time::{Duration, Instant};
 
 use libghostty_vt::color::Rgb as RgbColor;
 use libghostty_vt::effect::{
-    ClipboardWriteError, ProgramStatus, ProgramStatusState, ProgressReport, ProgressState,
+    self, ClipboardWrite, ClipboardWriteError, DeviceAttributes, ProgramStatus, ProgramStatusState,
+    ProgressReport, ProgressState, Replied,
 };
 use libghostty_vt::error::Error;
 use libghostty_vt::fmt::{Format, Formatter};
 use libghostty_vt::focus;
 use libghostty_vt::key::{self, Key, Mods};
-use libghostty_vt::kitty::graphics::{self, ImageFormat, RustPngDecoder};
+use libghostty_vt::kitty::graphics::{self, ImageFormat};
 use libghostty_vt::mode::Mode;
 use libghostty_vt::mouse;
 use libghostty_vt::point::{Coordinate as PointCoordinate, Point as GridPoint};
 use libghostty_vt::render::{
-    CellIterator, CursorVisualStyle, Dirty, ImageIterator, ImageLayer, ImageProtocol, RowId,
-    RowIterator, Snapshot,
+    CellIterator, Dirty, ImageIterator, ImageLayer, ImageProtocol, RowId, RowIterator, Snapshot,
 };
 use libghostty_vt::report::{ColorScheme, SizeReportSize};
 use libghostty_vt::screen::{CellWide, Screen};
 use libghostty_vt::selection::gesture::{self, Gesture};
 use libghostty_vt::style::Underline;
-use libghostty_vt::terminal::ScrollViewport;
-use libghostty_vt::{RenderState, paste};
+use libghostty_vt::terminal::{CursorStyle as CursorVisualStyle, ScrollViewport};
+use libghostty_vt::{RenderState, Terminal, paste, sys};
 
 use super::{Colors, Size};
 
@@ -59,6 +58,8 @@ pub struct Run {
     pub text: Range<usize>,
     /// The column it starts at, and those it takes.
     pub columns: Range<u16>,
+    /// Whether this run is a single double-width character.
+    pub wide: bool,
     pub style: Style,
     /// What its cells link to, as the program running set it (OSC 8).
     pub link: Option<Arc<str>>,
@@ -70,6 +71,8 @@ pub struct Run {
 pub struct Cursor {
     pub x: u16,
     pub y: u16,
+    /// Columns occupied by the character, starting at its leading cell.
+    pub width: u16,
     pub text: String,
     pub style: CursorVisualStyle,
 }
@@ -79,11 +82,29 @@ pub struct Cursor {
 pub struct Frame {
     pub rows: Vec<Arc<Row>>,
     pub cursor: Option<Cursor>,
+    /// The insertion cell in the viewport, even when a program hides the cursor.
+    pub cursor_position: Option<(u16, u16)>,
     pub background: RgbColor,
     pub foreground: RgbColor,
     pub cursor_color: RgbColor,
     /// The images in view. Each layer's, in the order they're listed, are drawn bottom first.
     pub images: Vec<Placement>,
+}
+
+impl Frame {
+    /// Extend the background if the preedit would leave half a character showing.
+    pub fn preedit_columns(&self, columns: u16) -> u16 {
+        let Some((x, y)) = self.cursor_position else {
+            return columns;
+        };
+        let end = x.saturating_add(columns);
+        let splits_wide = self.rows.get(usize::from(y)).is_some_and(|row| {
+            row.runs
+                .iter()
+                .any(|run| run.wide && run.columns.start < end && end < run.columns.end)
+        });
+        columns.saturating_add(u16::from(splits_wide))
+    }
 }
 
 /// An image a program sent with the kitty graphics protocol, as pi shows a picture it read.
@@ -201,14 +222,7 @@ const HOLD_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// The emulator and what it's read and written with.
 pub(crate) struct Vt {
-    term: libghostty_vt::Terminal<'static, 'static>,
-    drawer: Rc<RefCell<Drawer>>,
-    /// The frame shown while the program updates the screen in one go (synchronized output,
-    /// 2026), as nvim redraws, so a half-drawn screen never shows.
-    hold: Rc<Cell<Option<Hold>>>,
-    /// Whether a hold takes the frame it began from: only while the terminal is on screen, as
-    /// one out of sight draws nothing to keep.
-    capturing: Rc<Cell<bool>>,
+    term: Terminal<'static>,
     keys: key::Encoder<'static>,
     key: key::Event<'static>,
     mouse: mouse::Encoder<'static>,
@@ -220,32 +234,149 @@ pub(crate) struct Vt {
     tick: gesture::AutoscrollTickEvent<'static>,
     /// When the gesture was last told a press was, by clicks rather than the clock.
     pressed: Duration,
+    size: Size,
+}
+
+/// What libghostty calls as it reads what the program writes, and what it was told, kept until
+/// it's asked for. The terminal owns it, and it's read through [`Vt::handler`].
+struct Handler {
+    /// In a cell, as drawing changes it while it reads from the terminal that owns it.
+    drawer: RefCell<Drawer>,
+    /// The frame shown while the program updates the screen in one go (synchronized output,
+    /// 2026), as nvim redraws, so a half-drawn screen never shows.
+    hold: Option<Hold>,
+    /// Whether a hold takes the frame it began from: only while the terminal is on screen, as
+    /// one out of sight draws nothing to keep.
+    capturing: bool,
     /// What the emulator answers the shell's queries with, to send it.
-    replies: Rc<Cell<Vec<u8>>>,
-    retitled: Rc<Cell<bool>>,
-    reported: Rc<Cell<Option<Status>>>,
+    replies: Vec<u8>,
+    retitled: bool,
+    reported: Option<Status>,
     /// Whether the program running reports its status by OSC 7501, which then speaks over its
     /// progress reports, as one may send both.
-    reports_status: Rc<Cell<bool>>,
+    reports_status: bool,
     /// What the work the program running reported progress on ends in once the progress is
     /// removed: idle if none is under way.
-    progress_ending: Rc<Cell<Status>>,
+    progress_ending: Status,
     /// The text the program running last copied (OSC 52), for the clipboard.
-    copied: Rc<Cell<Option<String>>>,
+    copied: Option<String>,
     /// Whether the default background reads as light or dark, once the colours are set, for
     /// programs that ask (996) or want to be told when it changes (2031).
-    scheme: Rc<Cell<Option<ColorScheme>>>,
-    size: Size,
+    scheme: Option<ColorScheme>,
+}
+
+impl effect::OnRenderHold for Handler {
+    /// Called as a hold begins, before anything the program wrote after, so the frame taken is
+    /// the one it means to leave up. It runs inside libghostty, where a panic aborts.
+    fn on_render_hold(&mut self, term: &Terminal<'_>, held: bool) {
+        let frame = (held && self.capturing)
+            .then(|| self.drawer.get_mut().frame(term).ok())
+            .flatten();
+        self.hold = frame.map(|frame| Hold {
+            frame,
+            since: Instant::now(),
+        });
+    }
+}
+
+impl effect::OnPtyWrite for Handler {
+    fn on_pty_write(&mut self, _: &Terminal<'_>, bytes: &[u8]) {
+        self.replies.extend_from_slice(bytes);
+    }
+}
+
+impl effect::OnTitleChanged for Handler {
+    fn on_title_changed(&mut self, _: &Terminal<'_>) {
+        self.retitled = true;
+    }
+}
+
+impl effect::OnClipboardWrite for Handler {
+    /// Its text, wherever the program says to copy to, as macOS has the one clipboard. Programs
+    /// may only write it: one that asks to read it (OSC 52 ?) isn't answered.
+    fn on_clipboard_write(&mut self, _: &Terminal<'_>, write: ClipboardWrite<'_>) -> Replied {
+        let text = (write.contents())
+            .find(|content| content.mime.starts_with(b"text/plain"))
+            .map(|content| String::from_utf8_lossy(content.data).into_owned());
+        let result = match text {
+            Some(text) => {
+                self.copied = Some(text);
+                Ok(())
+            }
+            None => Err(ClipboardWriteError::Unsupported),
+        };
+        write.reply(result).finish()
+    }
+}
+
+impl effect::OnColorScheme for Handler {
+    fn on_color_scheme(&mut self, _: &Terminal<'_>) -> Option<ColorScheme> {
+        self.scheme
+    }
+}
+
+impl effect::OnProgramStatus for Handler {
+    /// With this registered, the terminal tells programs that ask that it listens.
+    fn on_program_status(&mut self, _: &Terminal<'_>, report: ProgramStatus<'_>) {
+        if let Some(status) = Status::reported(report) {
+            self.reported = Some(status);
+            self.reports_status = true;
+        }
+    }
+}
+
+impl effect::OnProgressReport for Handler {
+    fn on_progress_report(&mut self, _: &Terminal<'_>, report: ProgressReport<'_>) {
+        if self.reports_status {
+            return;
+        }
+        if let Some(status) = Status::progressed(report, &mut self.progress_ending) {
+            self.reported = Some(status);
+        }
+    }
+}
+
+impl effect::OnSize for Handler {
+    /// Asked for the cells' size in pixels (CSI 16 t), as pi does to size the images it shows
+    /// in cells, and for the rest of the size (14 and 18). Unanswered, pi guesses 9x18, and
+    /// its images are stretched to cells of another shape.
+    fn on_size(&mut self, term: &Terminal<'_>) -> Option<SizeReportSize> {
+        let (cell_width, cell_height) = cell_pixels(term).ok()?;
+        Some(SizeReportSize {
+            rows: term.rows().ok()?,
+            columns: term.cols().ok()?,
+            cell_width,
+            cell_height,
+        })
+    }
+}
+
+impl effect::OnDeviceAttributes for Handler {
+    /// Shells and editors wait on the answer to which terminal this is.
+    fn on_device_attributes(&mut self, _: &Terminal<'_>) -> Option<DeviceAttributes> {
+        use libghostty_vt::effect::{
+            ConformanceLevel, DeviceAttributeFeature, DeviceType, PrimaryDeviceAttributes,
+            SecondaryDeviceAttributes, TertiaryDeviceAttributes,
+        };
+        Some(DeviceAttributes {
+            primary: PrimaryDeviceAttributes::new(
+                ConformanceLevel::VT220,
+                &[DeviceAttributeFeature::ANSI_COLOR],
+            ),
+            secondary: SecondaryDeviceAttributes {
+                device_type: DeviceType::VT220,
+                firmware_version: 0,
+                rom_cartridge: 0,
+            },
+            tertiary: TertiaryDeviceAttributes { unit_id: 0 },
+        })
+    }
 }
 
 impl Vt {
     pub(crate) fn new(size: Size) -> libghostty_vt::error::Result<Self> {
-        use libghostty_vt::effect::{
-            ConformanceLevel, DeviceAttributeFeature, DeviceAttributes, DeviceType,
-            PrimaryDeviceAttributes, SecondaryDeviceAttributes, TertiaryDeviceAttributes,
-        };
         install_png_decoder();
-        let mut term = libghostty_vt::Terminal::new(size.cols, size.rows)?;
+        let mut term = Terminal::new(size.cols, size.rows)?;
         // Images take their size from the cells' pixels.
         term.resize(
             size.cols,
@@ -256,23 +387,8 @@ impl Vt {
         // Ghostty's default `scrollback-limit`.
         term.set_scrollback_max_bytes(Some(10_000_000))?;
         // Ghostty's default `image-storage-limit`. Kitty graphics are off until it's set.
-        term.set_kitty_image_storage_limit(320_000_000)?;
-        let replies = Rc::new(Cell::new(Vec::new()));
-        let retitled = Rc::new(Cell::new(false));
-        let reported = Rc::new(Cell::new(None));
-        let reports_status = Rc::new(Cell::new(false));
-        let progress_ending = Rc::new(Cell::new(Status::Idle));
-        let copied = Rc::new(Cell::new(None));
-        let scheme = Rc::new(Cell::new(None));
-        let (sent, titled) = (replies.clone(), retitled.clone());
-        let (copy, told) = (copied.clone(), scheme.clone());
-        let (heard, spoke) = (reported.clone(), reports_status.clone());
-        let (progressed, by_status, ends) = (
-            reported.clone(),
-            reports_status.clone(),
-            progress_ending.clone(),
-        );
-        let drawer = Rc::new(RefCell::new(Drawer {
+        term.set_kitty_image_storage_limit(Some(320_000_000))?;
+        let drawer = RefCell::new(Drawer {
             state: RenderState::new()?,
             rows: RowIterator::new()?,
             cells: CellIterator::new()?,
@@ -282,95 +398,34 @@ impl Vt {
             images_drawn: None,
             last: Arc::default(),
             redraw_all: true,
-        }));
-        let hold = Rc::new(Cell::new(None));
-        let capturing = Rc::new(Cell::new(true));
-        let (capture, held, shown) = (drawer.clone(), hold.clone(), capturing.clone());
-        // Called as a hold begins, before anything the program wrote after, so the frame taken
-        // is the one it means to leave up. It runs inside libghostty, where a panic aborts.
-        term.on_render_hold(move |term, holds| {
-            let frame = (holds && shown.get())
-                .then(|| capture.try_borrow_mut().ok()?.frame(term).ok())
-                .flatten();
-            held.set(frame.map(|frame| Hold {
-                frame,
-                since: Instant::now(),
-            }));
+        });
+        term.register_effects(Handler {
+            drawer,
+            hold: None,
+            capturing: true,
+            replies: Vec::new(),
+            retitled: false,
+            reported: None,
+            reports_status: false,
+            progress_ending: Status::Idle,
+            copied: None,
+            scheme: None,
         })?
-        .on_pty_write(move |_, bytes| {
-            let mut all = sent.take();
-            all.extend_from_slice(bytes);
-            sent.set(all);
-        })?
-        .on_title_changed(move |_| titled.set(true))?
-        // Its text, wherever the program says to copy to, as macOS has the one clipboard. Programs
-        // may only write it: one that asks to read it (OSC 52 ?) isn't answered.
-        .on_clipboard_write(move |_, write| {
-            let text = (write.contents())
-                .find(|content| content.mime.starts_with(b"text/plain"))
-                .map(|content| String::from_utf8_lossy(content.data).into_owned());
-            match text {
-                Some(text) => {
-                    copy.set(Some(text));
-                    write.reply(Ok(()), false);
-                }
-                None => write.reply(Err(ClipboardWriteError::Unsupported), false),
-            }
-        })?
-        .on_color_scheme(move |_| told.get())?
-        // Set, it has the terminal tell programs that ask that it listens.
-        .on_program_status(move |_, report| {
-            if let Some(status) = Status::reported(report) {
-                heard.set(Some(status));
-                spoke.set(true);
-            }
-        })?
-        .on_progress_report(move |_, report| {
-            if by_status.get() {
-                return;
-            }
-            let mut ending = ends.take();
-            if let Some(status) = Status::progressed(report, &mut ending) {
-                progressed.set(Some(status));
-            }
-            ends.set(ending);
-        })?
-        // Asked for the cells' size in pixels (CSI 16 t), as pi does to size the images it shows
-        // in cells, and for the rest of the size (14 and 18). Unanswered, pi guesses 9x18, and
-        // its images are stretched to cells of another shape.
-        .on_size(|term| {
-            let (cell_width, cell_height) = cell_pixels(term).ok()?;
-            Some(SizeReportSize {
-                rows: term.rows().ok()?,
-                columns: term.cols().ok()?,
-                cell_width,
-                cell_height,
-            })
-        })?
-        // Shells and editors wait on the answer to which terminal this is.
-        .on_device_attributes(|_| {
-            Some(DeviceAttributes {
-                primary: PrimaryDeviceAttributes::new(
-                    ConformanceLevel::VT220,
-                    &[DeviceAttributeFeature::ANSI_COLOR],
-                ),
-                secondary: SecondaryDeviceAttributes {
-                    device_type: DeviceType::VT220,
-                    firmware_version: 0,
-                    rom_cartridge: 0,
-                },
-                tertiary: TertiaryDeviceAttributes { unit_id: 0 },
-            })
-        })?;
+        .with_on_render_hold()?
+        .with_on_pty_write()?
+        .with_on_title_changed()?
+        .with_on_clipboard_write()?
+        .with_on_color_scheme()?
+        .with_on_program_status()?
+        .with_on_progress_report()?
+        .with_on_size()?
+        .with_on_device_attributes()?;
         let mut mouse = mouse::Encoder::new()?;
         mouse
             .set_track_last_cell(true)
             .set_size(encoder_size(size))?;
         Ok(Self {
             term,
-            drawer,
-            hold,
-            capturing,
             keys: key::Encoder::new()?,
             key: key::Event::new()?,
             mouse,
@@ -381,15 +436,16 @@ impl Vt {
             release: gesture::ReleaseEvent::new()?,
             tick: gesture::AutoscrollTickEvent::new()?,
             pressed: Duration::ZERO,
-            replies,
-            retitled,
-            reported,
-            reports_status,
-            progress_ending,
-            copied,
-            scheme,
             size,
         })
+    }
+
+    fn handler(&self) -> &Handler {
+        (self.term.effect_handler()).expect("`new` registers it and nothing replaces it")
+    }
+
+    fn handler_mut(&mut self) -> &mut Handler {
+        (self.term.effect_handler_mut()).expect("`new` registers it and nothing replaces it")
     }
 
     pub(crate) fn key(
@@ -413,15 +469,8 @@ impl Vt {
         bytes
     }
 
-    /// Takes what the program wrote, and the mouse tracking it may have asked for with it.
-    /// Taking that clears which cell motion was last told of, so it's taken here rather than
-    /// with each motion.
-    // ponytail: a program that writes as it's told of motion is told of each move within a cell;
-    // take the tracking per event once Ghostty's setopt_from_terminal keeps the cell, as setopt
-    // does, when nothing changed.
     pub(crate) fn write(&mut self, bytes: &[u8]) {
         self.term.vt_write(bytes);
-        self.mouse.set_options_from_terminal(&self.term);
     }
 
     pub(crate) fn size(&self) -> Size {
@@ -435,23 +484,24 @@ impl Vt {
 
     /// The title, if the shell set one since this was last asked.
     pub(crate) fn retitled(&mut self) -> Option<String> {
-        self.retitled.take().then(|| self.title())
+        std::mem::take(&mut self.handler_mut().retitled).then(|| self.title())
     }
 
     /// What the program running last reported, if it did since this was last asked.
     pub(crate) fn reported(&mut self) -> Option<Status> {
-        self.reported.take()
+        self.handler_mut().reported.take()
     }
 
     /// The program that reported has gone, so the next is heard by whichever way it reports.
-    pub(crate) fn reporter_gone(&self) {
-        self.reports_status.set(false);
-        self.progress_ending.set(Status::Idle);
+    pub(crate) fn reporter_gone(&mut self) {
+        let handler = self.handler_mut();
+        handler.reports_status = false;
+        handler.progress_ending = Status::Idle;
     }
 
     /// The text the program running copied, if it did since this was last asked.
     pub(crate) fn copied(&mut self) -> Option<String> {
-        self.copied.take()
+        self.handler_mut().copied.take()
     }
 
     /// The terminal gaining or losing the keys, as told to a program that asked (1004), as
@@ -471,12 +521,12 @@ impl Vt {
 
     /// What the emulator answered the shell's queries with since this was last asked.
     pub(crate) fn take_replies(&mut self) -> Vec<u8> {
-        self.replies.take()
+        std::mem::take(&mut self.handler_mut().replies)
     }
 
     /// Typing shows the bottom, and drops the selection.
     pub(crate) fn typed(&mut self) {
-        self.term.scroll_viewport(ScrollViewport::Bottom);
+        self.term.scroll_viewport(ScrollViewport::Bottom).ok();
         self.term.set_selection(None).ok();
     }
 
@@ -495,7 +545,7 @@ impl Vt {
     ) -> Vec<u8> {
         let background = colors.background.unwrap_or(background);
         let scheme = scheme_of(background);
-        let rescheme = self.scheme.replace(Some(scheme)) != Some(scheme);
+        let rescheme = self.handler_mut().scheme.replace(scheme) != Some(scheme);
         let term = &mut self.term;
         term.set_default_bg_color(Some(background)).ok();
         term.set_default_fg_color(Some(colors.foreground.unwrap_or(foreground)))
@@ -540,6 +590,7 @@ impl Vt {
         at: mouse::Position,
         mods: Mods,
     ) -> Vec<u8> {
+        self.mouse.set_options_from_terminal(&self.term);
         (self.mouse).set_any_button_pressed(action != mouse::Action::Release && button.is_some());
         (self.pointer)
             .set_action(action)
@@ -574,7 +625,9 @@ impl Vt {
         if let Some(arrows) = self.alternate_scroll(lines) {
             return arrows;
         }
-        (self.term).scroll_viewport(ScrollViewport::Delta(-(lines as isize)));
+        (self.term)
+            .scroll_viewport(ScrollViewport::Delta(-(lines as isize)))
+            .ok();
         Vec::new()
     }
 
@@ -616,7 +669,7 @@ impl Vt {
             .term
             .grid_ref(GridPoint::Viewport(viewport(at, self.size)))?;
         let selection = self.press.apply(&mut self.selecting, &self.term, cell)?;
-        self.term.set_selection(selection.as_ref())?;
+        self.term.set_selection(selection)?;
         Ok(())
     }
 
@@ -636,7 +689,7 @@ impl Vt {
         let selection =
             self.drag
                 .apply(&mut self.selecting, &self.term, cell, geometry(self.size))?;
-        self.term.set_selection(selection.as_ref())?;
+        self.term.set_selection(selection)?;
         Ok(())
     }
 
@@ -653,9 +706,11 @@ impl Vt {
     /// What's selected, as Ghostty copies it: lines the terminal wrapped joined again, and
     /// without the blanks trailing each.
     pub(crate) fn selected(&self) -> Option<String> {
-        let mut formatter = Formatter::new_selection(&self.term).ok()??;
+        let selection = self.term.selection().ok()??;
+        let mut formatter = Formatter::new(&self.term).ok()?;
         formatter
-            .set_format(Format::Plain)
+            .set_selection(Some(selection))
+            .and_then(|f| f.set_format(Format::Plain))
             .and_then(|f| f.set_unwrap(true))
             .and_then(|f| f.set_trim(true))
             .ok()?;
@@ -678,7 +733,7 @@ impl Vt {
 
     pub(crate) fn select_all(&mut self) {
         if let Ok(Some(all)) = self.term.select_all() {
-            self.term.set_selection(Some(&all)).ok();
+            self.term.set_selection(Some(all)).ok();
         }
     }
 
@@ -701,15 +756,16 @@ impl Vt {
         let cell = viewport(at, self.size);
         let selection =
             (self.tick).apply(&mut self.selecting, &self.term, cell, geometry(self.size))?;
-        if let Some(selection) = selection {
-            self.term.set_selection(Some(&selection))?;
+        if selection.is_some() {
+            self.term.set_selection(selection)?;
         }
         Ok(())
     }
 
     pub(crate) fn paste(&self, text: &str) -> Vec<u8> {
         let bracketed = self.term.mode(Mode::BRACKETED_PASTE).unwrap_or(false);
-        let mut data = text.as_bytes().to_vec();
+        // Text copied on Windows ends its lines in CRLF, which would encode as two returns.
+        let mut data = text.replace("\r\n", "\n").into_bytes();
         let mut bytes = vec![0; data.len() + 12];
         let written = paste::encode(&mut data, bracketed, &mut bytes).unwrap_or(0);
         bytes.truncate(written);
@@ -752,12 +808,11 @@ impl Vt {
     /// The frame before, the same one, when nothing changed.
     pub(crate) fn frame(&mut self, chosen: &Colors) -> libghostty_vt::error::Result<Arc<Frame>> {
         self.end_timed_out_hold();
-        let hold = self.hold.take();
-        if let Some(frame) = hold.as_ref().map(|hold| hold.frame.clone()) {
-            self.hold.set(hold);
-            return Ok(frame);
+        let handler = self.handler();
+        if let Some(hold) = &handler.hold {
+            return Ok(hold.frame.clone());
         }
-        let mut drawer = self.drawer.borrow_mut();
+        let mut drawer = handler.drawer.borrow_mut();
         if drawer.chosen != *chosen {
             drawer.chosen = chosen.clone();
             // libghostty doesn't know these colours, so every row is drawn in them again.
@@ -769,29 +824,19 @@ impl Vt {
     /// Ends the program's hold on the screen if it timed out, drawn or not, and returns whether
     /// it did.
     pub(crate) fn end_timed_out_hold(&mut self) -> bool {
-        let hold = self.hold.take();
-        if hold
-            .as_ref()
-            .is_some_and(|hold| hold.since.elapsed() < HOLD_TIMEOUT)
-        {
-            self.hold.set(hold);
-            return false;
-        }
+        let ended = (self.handler_mut().hold).take_if(|hold| hold.since.elapsed() >= HOLD_TIMEOUT);
         // Setting the mode doesn't call back, so the hold is over here.
-        hold.is_some() && self.term.set_mode(Mode::SYNC_OUTPUT, false).is_ok()
+        ended.is_some() && self.term.set_mode(Mode::SYNC_OUTPUT, false).is_ok()
     }
 
     /// When the program's hold on the screen times out, if it holds it.
     pub(crate) fn hold_deadline(&self) -> Option<Instant> {
-        let hold = self.hold.take();
-        let deadline = hold.as_ref().map(|hold| hold.since + HOLD_TIMEOUT);
-        self.hold.set(hold);
-        deadline
+        (self.handler().hold.as_ref()).map(|hold| hold.since + HOLD_TIMEOUT)
     }
 
     /// Whether the terminal is on screen, for holds to take the frame they began from.
-    pub(crate) fn set_capturing(&self, shown: bool) {
-        self.capturing.set(shown);
+    pub(crate) fn set_capturing(&mut self, shown: bool) {
+        self.handler_mut().capturing = shown;
     }
 }
 
@@ -837,10 +882,7 @@ struct Hold {
 impl Drawer {
     /// The frame now, as [`Vt::frame`]. One that fails partway leaves rows marked drawn that
     /// it didn't keep, so the next draws them all.
-    fn frame(
-        &mut self,
-        term: &libghostty_vt::Terminal<'static, '_>,
-    ) -> libghostty_vt::error::Result<Arc<Frame>> {
+    fn frame(&mut self, term: &Terminal<'_>) -> libghostty_vt::error::Result<Arc<Frame>> {
         let frame = self.draw(term);
         match &frame {
             Ok(frame) => self.last = frame.clone(),
@@ -849,18 +891,18 @@ impl Drawer {
         frame
     }
 
-    fn draw(
-        &mut self,
-        term: &libghostty_vt::Terminal<'static, '_>,
-    ) -> libghostty_vt::error::Result<Arc<Frame>> {
+    fn draw(&mut self, term: &Terminal<'_>) -> libghostty_vt::error::Result<Arc<Frame>> {
         let snapshot = self.state.update(term)?;
         let colors = snapshot.colors()?;
-        let cursor = match snapshot.cursor_visible()? {
-            true => snapshot.cursor_viewport()?,
-            false => None,
-        };
-        let cursor_style = snapshot.cursor_visual_style()?;
+        let state = snapshot.cursor()?;
+        // Both cells of a wide character draw from the leading column.
+        let position = state
+            .viewport
+            .map(|c| (c.x.saturating_sub(u16::from(c.at_wide_tail)), c.y));
+        let cursor = position.filter(|_| state.visible);
+        let cursor_style = state.visual_style;
         let mut frame = Frame {
+            cursor_position: position,
             background: colors.background,
             foreground: colors.foreground,
             cursor_color: colors.cursor.unwrap_or(colors.foreground),
@@ -873,12 +915,12 @@ impl Drawer {
         let full =
             std::mem::take(&mut self.redraw_all) || recoloured || snapshot.dirty()? == Dirty::Full;
         // Nor does the cursor moving, or the program reshaping it.
-        let cursor_changed = cursor.map(|cursor| (cursor.x, cursor.y, cursor_style))
-            != (last.cursor.as_ref()).map(|cursor| (cursor.x, cursor.y, cursor.style));
+        let cursor_changed = position != last.cursor_position
+            || cursor.map(|_| cursor_style) != last.cursor.as_ref().map(|c| c.style);
         // Nor does an image being placed or moved.
         let images_now = ImagesRead {
             placements: snapshot.image_placements_generation()?,
-            storage: term.kitty_graphics()?.map_or(Ok(0), |g| g.generation())?,
+            storage: term.kitty_graphics()?.generation()?,
             cell: cell_pixels(term)?,
         };
         let images_changed = self.images_drawn != Some(images_now);
@@ -911,7 +953,7 @@ impl Drawer {
         while let Some(row) = rows.next() {
             let id = row.id()?;
             // The cursor's row is drawn again for the text under it.
-            let cursor_here = cursor.is_some_and(|cursor| cursor.y == y);
+            let cursor_here = cursor.is_some_and(|(_, row)| row == y);
             let unchanged = !full && !cursor_here && !row.dirty()?;
             if let Some(drawn) = unchanged.then(|| self.drawn.get(&id)).flatten() {
                 drawn_now.insert(id, drawn.clone());
@@ -925,7 +967,6 @@ impl Drawer {
             let linking = row.raw_row()?.has_hyperlink()?;
             let mut cells = self.cells.update(row)?;
             let mut x = 0;
-            let mut after_wide = false;
             while let Some(cell) = cells.next() {
                 let at = x;
                 x += 1;
@@ -965,10 +1006,12 @@ impl Drawer {
                     strikethrough: attributes.strikethrough,
                     faint: attributes.faint,
                 };
-                if cursor.is_some_and(|c| c.x == at && c.y == y) {
+                let width = if wide { 2 } else { 1 };
+                if cursor == Some((at, y)) {
                     frame.cursor = Some(Cursor {
                         x: at,
                         y,
+                        width,
                         text: cell_text.clone(),
                         style: cursor_style,
                     });
@@ -988,21 +1031,21 @@ impl Drawer {
                 };
                 let start = drawn.text.len();
                 drawn.text.push_str(&cell_text);
-                let end = (drawn.text.len(), at + if wide { 2 } else { 1 });
+                let end = (drawn.text.len(), at + width);
                 match drawn.runs.last_mut() {
                     Some(last)
-                        if last.style == style && last.link == link && !wide && !after_wide =>
+                        if last.style == style && last.link == link && !wide && !last.wide =>
                     {
                         (last.text.end, last.columns.end) = end;
                     }
                     _ => drawn.runs.push(Run {
                         text: start..end.0,
                         columns: at..end.1,
+                        wide,
                         style,
                         link,
                     }),
                 }
-                after_wide = wide;
             }
             row.set_dirty(false)?;
             let drawn = Arc::new(drawn);
@@ -1021,14 +1064,11 @@ impl Drawer {
 fn placements(
     images: &mut ImageIterator<'static>,
     snapshot: &Snapshot<'static, '_>,
-    term: &libghostty_vt::Terminal<'static, '_>,
+    term: &Terminal<'_>,
     (cell_width, cell_height): (u32, u32),
     before: &[Placement],
 ) -> libghostty_vt::error::Result<Vec<Placement>> {
-    // When Kitty graphics are disabled at build time there is nothing to draw.
-    let Some(graphics) = term.kitty_graphics()? else {
-        return Ok(Vec::new());
-    };
+    let graphics = term.kitty_graphics()?;
     let (cell_width, cell_height) = (cell_width.max(1) as f32, cell_height.max(1) as f32);
     // By z-index, and as Ghostty orders those alike, by image id.
     let mut placements: Vec<((i32, u32), Placement)> = Vec::new();
@@ -1078,9 +1118,7 @@ fn placements(
 
 /// The size of `term`'s cells in pixels, as it was last sized: what programs are told and what
 /// images are sized in.
-fn cell_pixels(
-    term: &libghostty_vt::Terminal<'static, '_>,
-) -> libghostty_vt::error::Result<(u32, u32)> {
+fn cell_pixels(term: &Terminal<'_>) -> libghostty_vt::error::Result<(u32, u32)> {
     let (cols, rows) = (term.cols()?.max(1), term.rows()?.max(1));
     Ok((
         term.width_px()? / u32::from(cols),
@@ -1127,11 +1165,8 @@ fn image(
 fn install_png_decoder() {
     static INSTALLED: Once = Once::new();
     INSTALLED.call_once(|| {
-        // SAFETY: libghostty is reached only through a `Vt`, and this runs before the first is
-        // made, while any other thread making one waits for it, so no thread is inside
-        // libghostty.
-        let installed = unsafe { graphics::set_png_decoder(Some(Box::new(RustPngDecoder::new()))) };
-        if let Err(err) = installed {
+        static DECODER: sys::RustPngDecoder = sys::RustPngDecoder::new();
+        if let Err(err) = sys::PNG_DECODER.install(&DECODER) {
             tracing::warn!("couldn't install the PNG decoder, so PNG images won't show: {err}");
         }
     });
@@ -1140,7 +1175,7 @@ fn install_png_decoder() {
 /// What the cell at `x` and `y` on the viewport links to (OSC 8), empty if nothing, read into
 /// `uri`, which grows to fit it.
 fn link_uri<'uri>(
-    term: &libghostty_vt::Terminal<'static, '_>,
+    term: &Terminal<'_>,
     x: u16,
     y: u16,
     uri: &'uri mut Vec<u8>,
@@ -1519,6 +1554,22 @@ mod tests {
     }
 
     #[test]
+    fn a_line_break_copied_on_windows_pastes_as_one() {
+        let mut vt = Vt::new(SIZE).unwrap();
+        assert_eq!(
+            vt.paste("one\r\ntwo"),
+            b"one\rtwo",
+            "a shell runs a line once, with no empty one after it"
+        );
+        vt.write(b"\x1b[?2004h");
+        assert_eq!(
+            vt.paste("one\r\ntwo"),
+            b"\x1b[200~one\ntwo\x1b[201~",
+            "a program that asked for bracketed pastes gets a plain line break"
+        );
+    }
+
+    #[test]
     fn focus_is_told_only_to_a_program_that_asks() {
         let mut vt = Vt::new(SIZE).unwrap();
         assert_eq!(
@@ -1665,9 +1716,7 @@ mod tests {
         let mut vt = Vt::new(SIZE).unwrap();
         vt.write(b"before\x1b[?2026hafter");
         assert!(vt.hold_deadline().is_some(), "the program holds the screen");
-        let mut hold = vt.hold.take().unwrap();
-        hold.since -= HOLD_TIMEOUT;
-        vt.hold.set(Some(hold));
+        vt.handler_mut().hold.as_mut().unwrap().since -= HOLD_TIMEOUT;
         assert_eq!(
             first_row(&mut vt),
             "beforeafter",
@@ -1741,7 +1790,9 @@ mod tests {
         };
         let left = Some(mouse::Button::Left);
         let mut send = |action, button, at| {
-            String::from_utf8(vt.mouse(action, button, at, Mods::empty())).unwrap()
+            let told = vt.mouse(action, button, at, Mods::empty());
+            vt.write(b"redrawn as it's told");
+            String::from_utf8(told).unwrap()
         };
         let sent = [
             send(mouse::Action::Motion, None, cell(1., 1.)),
@@ -1766,8 +1817,8 @@ mod tests {
             let point = PointCoordinate { x, y: 0 };
             vt.term.grid_ref(GridPoint::Viewport(point)).unwrap()
         };
-        let hello = libghostty_vt::selection::Selection::new(cell(0), cell(4), false);
-        vt.term.set_selection(Some(&hello)).unwrap();
+        let hello = libghostty_vt::selection::Selection::new(&vt.term, cell(0), cell(4), false);
+        vt.term.set_selection(Some(hello)).unwrap();
         let frame = vt.frame(&Colors::default()).unwrap();
         let row = &frame.rows[0];
         let backgrounds: Vec<_> = (row.runs.iter())
@@ -1908,6 +1959,69 @@ mod tests {
             (moved.cursor.as_ref()).map(|cursor| (cursor.x, cursor.y)),
             Some((0, 0)),
             "the cursor moving is drawn, though it marks no row"
+        );
+    }
+
+    #[test]
+    fn the_cursor_covers_the_character_from_either_of_its_columns() {
+        let mut vt = Vt::new(SIZE).unwrap();
+        vt.write("a哈b🙂".as_bytes());
+        for (column, x, width, text) in [
+            (2, 1, 2, "哈"),
+            (3, 1, 2, "哈"),
+            (4, 3, 1, "b"),
+            (6, 4, 2, "🙂"),
+        ] {
+            vt.write(format!("\x1b[{column}G").as_bytes());
+            let frame = vt.frame(&Colors::default()).unwrap();
+            assert_eq!(frame.cursor_position, Some((x, 0)));
+            assert_eq!(
+                frame
+                    .cursor
+                    .as_ref()
+                    .map(|c| (c.x, c.width, c.text.as_str())),
+                Some((x, width, text)),
+                "cursor at column {column}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_input_position_follows_a_hidden_cursor_across_wide_cells() {
+        let mut vt = Vt::new(SIZE).unwrap();
+        vt.write("a哈b\x1b[?25l".as_bytes());
+        for (column, x) in [(1, 0), (3, 1), (4, 3)] {
+            vt.write(format!("\x1b[{column}G").as_bytes());
+            let frame = vt.frame(&Colors::default()).unwrap();
+            assert!(frame.cursor.is_none());
+            assert_eq!(frame.cursor_position, Some((x, 0)));
+        }
+    }
+
+    #[test]
+    fn a_preedit_covers_whole_characters_at_its_right_edge() {
+        let mut vt = Vt::new(SIZE).unwrap();
+        vt.write("ab哈🙂cd\r".as_bytes());
+        let frame = vt.frame(&Colors::default()).unwrap();
+        for (typed, covered) in [(1, 1), (2, 2), (3, 4), (4, 4), (5, 6), (7, 7)] {
+            assert_eq!(frame.preedit_columns(typed), covered);
+        }
+    }
+
+    #[test]
+    fn preparing_to_type_reveals_the_input_cell_and_clears_the_selection() {
+        let mut vt = Vt::new(SIZE).unwrap();
+        vt.write(&b"history\r\n".repeat(50));
+        vt.scroll(50., mouse::Position { x: 0., y: 0. }, Mods::empty());
+        vt.select_all();
+        assert!(vt.selected().is_some());
+        assert_eq!(vt.frame(&Colors::default()).unwrap().cursor_position, None);
+
+        vt.typed();
+        assert_eq!(vt.selected(), None);
+        assert_eq!(
+            vt.frame(&Colors::default()).unwrap().cursor_position,
+            Some((0, SIZE.rows - 1))
         );
     }
 

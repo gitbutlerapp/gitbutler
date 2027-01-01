@@ -44,7 +44,7 @@ pub fn open_in_editor(
     but_api::open::open_in_program(&mut ctx, editor.to_owned(), source, file.to_owned(), line)
 }
 
-/// Open the project at `path` in `terminal`, or with none chosen, in the one the platform has.
+/// Open the checkout at `path` in `terminal`, or with none chosen, in the one the platform has.
 pub fn open_in_terminal(path: &Path, terminal: Option<String>) -> Result<()> {
     let terminal = match terminal {
         Some(terminal) => terminal,

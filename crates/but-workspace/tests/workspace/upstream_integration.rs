@@ -1048,6 +1048,58 @@ fn squash_merged_multi_commit_branch_is_pruned() -> Result<()> {
 }
 
 #[test]
+fn squash_merged_multi_commit_lane_is_pruned_without_a_local_branch_on_top() -> Result<()> {
+    for setup in [
+        // An update of the branch `HEAD` is on starts from its commit.
+        &["checkout A"][..],
+        // Merging a PR with `gh pr merge --squash --delete-branch` deletes the local branch too.
+        &["branch -D A"],
+        &["update-ref refs/remotes/origin/A A", "branch -D A"],
+    ] {
+        let (_tmp, repo, mut meta, _description, mut db) =
+            named_writable_scenario_with_description("squash-merged-branch")?;
+        let bottom = repo.rev_parse_single("A~1")?.detach();
+        for args in setup {
+            git(&repo).args(args.split(' ')).run();
+        }
+
+        let project_meta =
+            target_project_meta("refs/heads/main", repo.rev_parse_single("main")?.detach())?;
+        let graph = but_testsupport::graph_from_head(
+            &repo,
+            &meta,
+            project_meta,
+            &mut db,
+            Options::limited(),
+        )?;
+        let mut workspace = graph.into_workspace()?;
+        integrate_and_materialize(
+            &mut workspace,
+            &mut meta,
+            &repo,
+            &mut db,
+            vec![BottomUpdate {
+                kind: BottomUpdateKind::Rebase,
+                selector: RelativeTo::Commit(bottom),
+            }],
+        )?;
+
+        // Its commits are upstream, so they go away instead of staying as empty ones.
+        assert_eq!(
+            repo.head_name()?.map(|name| name.to_string()).as_deref(),
+            Some("refs/heads/main"),
+            "{setup:?}"
+        );
+        assert_eq!(
+            repo.head_id()?,
+            repo.rev_parse_single("origin/main")?,
+            "{setup:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn squash_merged_branch_below_stacked_work_is_pruned() -> Result<()> {
     let (_tmp, repo, mut meta, _description, mut db) =
         named_writable_scenario_with_description("squash-merged-branch-below-stacked-work")?;
@@ -1856,6 +1908,74 @@ fn checked_out_local_target_follows_the_target() -> Result<()> {
         "two\n",
         "with the target's changes in the worktree"
     );
+    Ok(())
+}
+
+/// Fetching doesn't wait for an update, so it can move the upstream once the graph is built.
+#[test]
+fn commits_fetched_during_an_update_are_left_for_the_next_one() -> Result<()> {
+    let (_tmp, repo, mut meta, mut db, mut workspace) = checked_out_local_target_workspace()?;
+    let target_tip = repo.rev_parse_single("origin/main")?.detach();
+    let fetched = repo
+        .commit(
+            "refs/remotes/origin/main",
+            "three",
+            repo.find_commit(target_tip)?.tree_id()?,
+            [target_tip],
+        )?
+        .detach();
+
+    let project_meta =
+        integrate_and_materialize(&mut workspace, &mut meta, &repo, &mut db, vec![])?;
+
+    assert_eq!(
+        (project_meta.target_commit_id, repo.head_id()?.detach()),
+        (Some(target_tip), target_tip),
+        "the update goes to where the target was when it started"
+    );
+    assert_eq!(
+        repo.rev_parse_single("origin/main")?,
+        fetched,
+        "and what was fetched stays"
+    );
+    Ok(())
+}
+
+/// Going by where the target was would move the local branch back.
+#[test]
+fn local_target_moving_during_an_update_stops_it() -> Result<()> {
+    for has_upstream in [true, false] {
+        let (_tmp, mut repo, mut meta, mut db, mut workspace) =
+            checked_out_local_target_workspace()?;
+        // As `git pull` does, which moves both.
+        let target_tip = repo.rev_parse_single("origin/main")?.detach();
+        let pulled = repo
+            .commit(
+                "refs/remotes/origin/main",
+                "three",
+                repo.find_commit(target_tip)?.tree_id()?,
+                [target_tip],
+            )?
+            .detach();
+        repo.reference("refs/heads/main", pulled, PreviousValue::Any, "")?;
+        if !has_upstream {
+            repo.config_snapshot_mut()
+                .remove_section("branch", Some("main".into()));
+        }
+
+        let result = integrate_and_materialize(&mut workspace, &mut meta, &repo, &mut db, vec![]);
+
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            format!("Failed to find commit {pulled} in rebase editor"),
+            "going on would move the target back, has_upstream: {has_upstream}"
+        );
+        assert_eq!(
+            repo.head_id()?,
+            pulled,
+            "the target keeps its new commit, has_upstream: {has_upstream}"
+        );
+    }
     Ok(())
 }
 
@@ -3127,6 +3247,28 @@ fn content_integrated_stack_does_not_reparent_while_stack_parent_remains() -> Re
 }
 
 #[test]
+fn merged_lane_without_a_branch_stays_when_no_lane_is_updated() -> Result<()> {
+    let (_tmp, repo, mut meta, _description, mut db) =
+        named_writable_scenario_with_description("fully-integrated-branch")?;
+    let merged = repo.rev_parse_single("A")?.detach();
+    let project_meta = target_project_meta("refs/heads/main", merged)?;
+    add_stack(&mut meta, 2, "B", StackState::InWorkspace);
+    git(&repo).args(["branch", "-D", "A"]).run();
+    let graph =
+        but_testsupport::graph_from_head(&repo, &meta, project_meta, &mut db, Options::limited())?;
+    let mut workspace = graph.into_workspace()?;
+
+    integrate_and_materialize(&mut workspace, &mut meta, &repo, &mut db, vec![])?;
+
+    let workdir = repo.workdir().context("BUG: scenario has a worktree")?;
+    assert!(
+        workdir.join("A.txt").exists(),
+        "B doesn't have the merged file yet, so the lane that has it stays"
+    );
+    Ok(())
+}
+
+#[test]
 fn orphan_reparent_does_not_run_when_parent_remains() -> Result<()> {
     let (_tmp, repo, mut meta, _description, mut db) =
         named_writable_scenario_with_description("fully-integrated-branch")?;
@@ -4282,7 +4424,7 @@ fn fast_forwards_local_target_branch() -> Result<()> {
     let target_ref: gix::refs::FullName = "refs/remotes/origin/main".try_into()?;
     let target_id = repo.find_reference(&target_ref)?.id().detach();
 
-    fast_forward_local_tracking_branch(&repo, target_ref.as_ref(), target_id)?;
+    fast_forward_local_tracking_branch(&repo, target_ref.as_ref(), target_id, None)?;
 
     assert_eq!(
         repo.find_reference("refs/heads/feature")?.id().detach(),
@@ -4310,7 +4452,7 @@ fn leaves_diverged_local_target_branch_unchanged() -> Result<()> {
     let target_id = repo.find_reference(&target_ref)?.id().detach();
     let local_id = repo.find_reference("refs/heads/feature")?.id().detach();
 
-    fast_forward_local_tracking_branch(&repo, target_ref.as_ref(), target_id)?;
+    fast_forward_local_tracking_branch(&repo, target_ref.as_ref(), target_id, None)?;
 
     assert_eq!(
         repo.find_reference("refs/heads/feature")?.id().detach(),
@@ -4326,7 +4468,7 @@ fn fast_forwards_explicit_local_target() -> Result<()> {
     let local_target: gix::refs::FullName = "refs/heads/feature".try_into()?;
     let newer_id = repo.find_reference("refs/heads/main")?.id().detach();
 
-    fast_forward_local_tracking_branch(&repo, local_target.as_ref(), newer_id)?;
+    fast_forward_local_tracking_branch(&repo, local_target.as_ref(), newer_id, None)?;
 
     assert_eq!(
         repo.find_reference(&local_target)?.id().detach(),
@@ -4353,7 +4495,7 @@ fn prefers_same_named_local_target_branch() -> Result<()> {
     let target_id = repo.find_reference(&target_ref)?.id().detach();
     let feature_id = repo.find_reference("refs/heads/feature")?.id().detach();
 
-    fast_forward_local_tracking_branch(&repo, target_ref.as_ref(), target_id)?;
+    fast_forward_local_tracking_branch(&repo, target_ref.as_ref(), target_id, None)?;
 
     assert_eq!(
         repo.find_reference("refs/heads/main")?.id().detach(),
@@ -4394,7 +4536,7 @@ fn leaves_checked_out_local_target_branch_unchanged() -> Result<()> {
     let target_id = repo.find_reference(&target_ref)?.id().detach();
     let local_id = repo.find_reference("refs/heads/main")?.id().detach();
 
-    fast_forward_local_tracking_branch(&repo, target_ref.as_ref(), target_id)?;
+    fast_forward_local_tracking_branch(&repo, target_ref.as_ref(), target_id, None)?;
 
     assert_eq!(
         repo.find_reference("refs/heads/main")?.id().detach(),

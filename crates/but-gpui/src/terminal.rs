@@ -1,6 +1,8 @@
 //! Terminals opened on a worktree: the user's shell on a pseudo-terminal, emulated by
 //! libghostty-vt and drawn where the detail goes. They end with the app.
 
+mod input;
+
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -12,18 +14,20 @@ use std::time::Duration;
 #[cfg(unix)]
 use but_tty::Detached;
 use but_tty::{
-    Colors, Cursor, CursorVisualStyle, Frame, Ghostty, Image, ImageLayer, Key, Mods, Placement,
-    RgbColor, Row, Run, Shell, Size, Status, Terminal as Tty, Underline, Updates, mouse,
+    Colors, CursorVisualStyle, Frame, Ghostty, Image, ImageLayer, Key, Mods, Placement, RgbColor,
+    Row, Run, Shell, Size, Status, Terminal as Tty, Underline, Updates, mouse,
 };
 use futures::StreamExt;
 use gpui::{
-    App, AvailableSpace, Bounds, Context, CursorStyle, DispatchPhase, Entity, EventEmitter,
-    ExternalPaths, FocusHandle, Focusable, Font, FontWeight, HitboxBehavior, Hsla, KeyDownEvent,
-    Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, RenderImage, Rgba, ScrollWheelEvent, SharedString,
+    App, AvailableSpace, Bounds, ClipboardEntry, Context, CursorStyle, DispatchPhase, Entity,
+    EventEmitter, ExternalPaths, FocusHandle, Focusable, Font, FontWeight, HitboxBehavior, Hsla,
+    KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Rgba, ScrollEvent, SharedString,
     StrikethroughStyle, Task, TextAlign, TextRun, UnderlineStyle, WeakEntity, Window, actions,
     canvas, div, prelude::*,
 };
+
+use input::{Pending, TerminalInputHandler};
 
 use crate::clipboard;
 use crate::state::Store;
@@ -33,7 +37,16 @@ use crate::transfer::ProjectDrag;
 use crate::ui::Text;
 use crate::ui::{dp, fixed};
 
-actions!(terminal, [NewTerminal, NewTerminalWith]);
+actions!(
+    terminal,
+    [
+        NewTerminal,
+        NewTerminalWith,
+        NewTerminalIn,
+        CopyFromTerminal,
+        PasteIntoTerminal
+    ]
+);
 
 /// A terminal, numbered in the order the session opened them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -66,6 +79,8 @@ pub struct Terminal {
     /// Pixels scrolled that don't make a whole line yet.
     scrolled: Pixels,
     grid: Rc<Cell<Grid>>,
+    /// Last painted IME anchor, to invalidate native candidate geometry when it moves.
+    ime_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     held: Option<Held>,
     /// The link under the pointer while ⌘ is held, ⌃ off macOS, underlined for a click to open.
     link: Option<Arc<str>>,
@@ -80,6 +95,7 @@ pub struct Terminal {
     /// The textures of the images the last frame drawn showed (kitty graphics), by their
     /// generation, which changes with their pixels.
     textures: HashMap<u64, Arc<RenderImage>>,
+    pending: Pending,
     focus: FocusHandle,
     store: WeakEntity<Store>,
     _updates: Task<()>,
@@ -175,6 +191,7 @@ impl Terminal {
             colors,
             scrolled: fixed(0.),
             grid: Rc::new(Cell::new(Grid::opening(size))),
+            ime_bounds: Rc::new(Cell::new(None)),
             held: None,
             link: None,
             autoscrolling: None,
@@ -182,6 +199,7 @@ impl Terminal {
             wanted: size,
             resizing: None,
             textures: HashMap::new(),
+            pending: Pending::default(),
             focus: cx.focus_handle(),
             store,
             // The emulator reads the shell on a thread of its own, as Ghostty does, so a program
@@ -225,6 +243,8 @@ impl Terminal {
             // Its pointer listeners go with it, so no release would end a press it holds.
             self.held = None;
             self.autoscrolling = None;
+            self.ime_bounds.set(None);
+            self.pending = Pending::None;
         }
     }
 
@@ -332,7 +352,10 @@ impl Terminal {
         self.grid.get().surface(position, self.tty.size())
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending.defer(event) {
+            return;
+        }
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         // ⌘ chords stay the app's, but for copying, selecting all and pasting and, as Ghostty
@@ -340,17 +363,9 @@ impl Terminal {
         if modifiers.platform {
             let alone = !(modifiers.shift || modifiers.alt || modifiers.control);
             match keystroke.key.as_str() {
-                "c" if alone => {
-                    if let Some(text) = self.tty.selected() {
-                        clipboard::copy_silently(text, cx);
-                    }
-                }
+                "c" if alone => self.copy_selected(cx),
                 "a" if alone => self.tty.select_all(),
-                "v" => {
-                    if let Some(text) = clipboard::text(cx) {
-                        self.tty.paste(&text);
-                    }
-                }
+                "v" => self.paste_clipboard(window, cx),
                 "backspace" if alone => self.tty.input(b"\x15"),
                 "left" if alone => self.tty.input(b"\x01"),
                 "right" if alone => self.tty.input(b"\x05"),
@@ -390,7 +405,7 @@ impl Terminal {
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         if event.button == MouseButton::Left
-            && follows_links(event.modifiers)
+            && follows_links(event.modifiers, cx)
             && let Some(link) = self.link_at(event.position)
         {
             cx.open_url(&link);
@@ -474,7 +489,7 @@ impl Terminal {
         cx: &mut Context<Self>,
     ) {
         let link = position
-            .filter(|_| follows_links(modifiers))
+            .filter(|_| follows_links(modifiers, cx))
             .and_then(|position| self.link_at(position));
         if link != self.link {
             self.link = link;
@@ -569,6 +584,33 @@ impl Terminal {
         self.tty.mouse(action, button, at, mods(modifiers));
     }
 
+    fn copy_selected(&self, cx: &mut Context<Self>) {
+        if let Some(text) = self.tty.selected() {
+            clipboard::copy_silently(text, cx);
+        }
+    }
+
+    /// Paste the clipboard: files as if dropped, else text as it is, which on Windows an image
+    /// of it can come with. A terminal can't be sent an image, so one alone is pasted as the key
+    /// that has an agent read it from the clipboard itself: ⌃V, or on Windows Alt+V.
+    fn paste_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = clipboard::item(cx) else {
+            return;
+        };
+        let files = item.entries().iter().find_map(|entry| match entry {
+            ClipboardEntry::ExternalPaths(paths) => Some(paths),
+            _ => None,
+        });
+        if let Some(files) = files {
+            self.dropped(files, window, cx);
+        } else if let Some(text) = item.text() {
+            self.paste(&text, window, cx);
+        } else if (item.entries().iter()).any(|entry| matches!(entry, ClipboardEntry::Image(_))) {
+            let key: &[u8] = if cfg!(windows) { b"\x1bv" } else { b"\x16" };
+            self.tty.input(key);
+        }
+    }
+
     /// Files dropped on the terminal are pasted as their paths, quoted for the shell, as in
     /// Ghostty.
     fn dropped(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
@@ -614,7 +656,7 @@ impl Terminal {
         self.typed(cx);
     }
 
-    fn scroll(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let line = self.grid.get().cell.height;
         self.scrolled += event.delta.pixel_delta(line).y;
         let lines = (self.scrolled / line).trunc();
@@ -646,6 +688,9 @@ impl Render for Terminal {
         let scale = window.scale_factor();
         let cell_height = ((ascent + descent) * scale).round() / scale;
         let focused = self.focus.is_focused(window);
+        if !focused {
+            self.pending = Pending::None;
+        }
         // GPUI draws the window again as focus moves and as it comes in front or goes behind.
         self.tty.set_focused(focused && window.is_window_active());
         // Given the keys, a result it showed is no news.
@@ -662,37 +707,62 @@ impl Render for Terminal {
         let this = cx.entity().downgrade();
         let measured = Rc::new(Cell::new(self.wanted));
         let drawn = self.grid.clone();
+        let ime_bounds = self.ime_bounds.clone();
         let pointer = this.clone();
         let (background, foreground) = (hsla(frame.background), hsla(frame.foreground));
         let cursor_color = hsla(frame.cursor_color);
         // A bar or underline is a device pixel thick, as Ghostty's.
         let thickness = fixed(1.) / scale;
-        let cursor = frame.cursor.clone().map(|Cursor { x, y, text, style }| {
+        let preedit = self.pending.marked().map(|text| {
+            text_system.shape_line(
+                text.clone(),
+                font_size,
+                &[TextRun {
+                    len: text.len(),
+                    font: font.clone(),
+                    color: foreground,
+                    underline: Some(UnderlineStyle {
+                        thickness,
+                        color: Some(foreground),
+                        wavy: false,
+                    }),
+                    ..Default::default()
+                }],
+                None,
+            )
+        });
+        let cursor = frame.cursor.as_ref().filter(|_| preedit.is_none());
+        let cursor = cursor.map(|cursor| {
             let at = div()
                 .absolute()
-                .left(cell_width * f32::from(x))
-                .top(cell_height * f32::from(y))
-                .w(cell_width)
+                .left(cell_width * f32::from(cursor.x))
+                .top(cell_height * f32::from(cursor.y))
+                .w(cell_width * f32::from(cursor.width))
                 .h(cell_height);
             // In the shape the program asks for, as nvim's bar in insert mode, but hollow while
             // unfocused whatever it is, as in Ghostty.
-            match style {
+            match cursor.style {
                 _ if !focused => at.border_1().border_color(cursor_color),
                 CursorVisualStyle::BlockHollow => at.border_1().border_color(cursor_color),
                 CursorVisualStyle::Bar => at.w(thickness).bg(cursor_color),
                 // Where the text's underline is drawn.
                 CursorVisualStyle::Underline => at
                     .top(
-                        cell_height * f32::from(y)
+                        cell_height * f32::from(cursor.y)
                             + gpui::underline_y_offset(cell_height, ascent, descent),
                     )
                     .h(thickness)
                     .bg(cursor_color),
                 // A block, as is the default, for a shape libghostty adds later.
-                _ => at.bg(cursor_color).text_color(background).child(text),
+                _ => at
+                    .bg(cursor_color)
+                    .text_color(background)
+                    .child(cursor.text.clone()),
             }
         });
         let mut cursor = div().size_full().children(cursor).into_any_element();
+        let input = cx.entity();
+        let focus = self.focus.clone();
         let grid = canvas(
             move |bounds, window, cx| {
                 // Cells in device pixels, as Ghostty tells programs. Programs that show images,
@@ -719,6 +789,19 @@ impl Render for Terminal {
                 (hitbox, placed, cursor)
             },
             move |_, (hitbox, grid, mut cursor), window, cx| {
+                let anchor = frame.cursor_position.filter(|_| focused).map(|(x, y)| {
+                    Bounds::new(
+                        grid.origin
+                            + gpui::point(
+                                grid.cell.width * f32::from(x),
+                                grid.cell.height * f32::from(y),
+                            ),
+                        grid.cell,
+                    )
+                });
+                if ime_bounds.replace(anchor) != anchor && focused {
+                    window.invalidate_character_coordinates();
+                }
                 let link = link.as_deref();
                 // In layers, as Ghostty draws them.
                 paint_images(&images, ImageLayer::BelowBackground, grid, window);
@@ -728,6 +811,35 @@ impl Render for Terminal {
                 // The cursor goes with the text, as in Ghostty, so an image over its cell hides it.
                 cursor.paint(window, cx);
                 paint_images(&images, ImageLayer::AboveText, grid, window);
+                // Long pre-edit is clipped here; wrapping is outside this terminal input model.
+                if let Some((line, at)) = preedit.as_ref().zip(anchor) {
+                    // Shaping can put a nominally two-cell run a fraction past its edge.
+                    let cells = (line.width / grid.cell.width).round().max(1.) as u16;
+                    let columns = frame.preedit_columns(cells);
+                    let width = grid.cell.width * f32::from(columns);
+                    window.paint_quad(gpui::fill(
+                        Bounds::new(at.origin, gpui::size(width, grid.cell.height)),
+                        background,
+                    ));
+                    line.paint(
+                        at.origin,
+                        grid.cell.height,
+                        TextAlign::Left,
+                        None,
+                        window,
+                        cx,
+                    )
+                    .ok();
+                }
+                window.handle_input(
+                    &focus,
+                    TerminalInputHandler {
+                        terminal: input,
+                        cursor_bounds: anchor,
+                        line: preedit.map(Box::new),
+                    },
+                    cx,
+                );
                 window.on_mouse_event({
                     let this = pointer.clone();
                     move |event: &MouseMoveEvent, phase, window, cx| {
@@ -749,13 +861,22 @@ impl Render for Terminal {
             .id("terminal")
             .key_context("Terminal TextInput")
             .track_focus(&self.focus)
+            .on_action(cx.listener(|terminal, _: &CopyFromTerminal, _, cx| {
+                terminal.copy_selected(cx);
+                terminal.typed(cx);
+            }))
+            .on_action(cx.listener(|terminal, _: &PasteIntoTerminal, window, cx| {
+                terminal.paste_clipboard(window, cx);
+                terminal.typed(cx);
+            }))
             .on_key_down(cx.listener(Self::key_down))
+            .on_key_up(cx.listener(|this, _, _, _| this.pending.forget_key()))
             .on_any_mouse_down(cx.listener(Self::mouse_down))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .on_drop(cx.listener(Self::dropped))
             .on_drop(cx.listener(Self::dropped_row))
             .on_drop(cx.listener(Self::dropped_project))
-            .on_scroll_wheel(cx.listener(Self::scroll))
+            .on_scroll(cx.listener(Self::scroll))
             .cursor(pointer_style)
             .size_full()
             // As far in as its bar's icon, so the text lines up under it.
@@ -830,15 +951,29 @@ fn link_at(rows: &[Arc<Row>], grid: Grid, position: Point<Pixels>) -> Option<Arc
 /// `words` side by side, each quoted for the shell where it needs to be.
 pub(crate) fn shell_quoted(words: impl IntoIterator<Item = impl AsRef<str>>) -> String {
     let quoted: Vec<_> = (words.into_iter())
-        .map(|word| shell_words::quote(word.as_ref()).into_owned())
+        .map(|word| match cfg!(windows) {
+            true => windows_quoted(word.as_ref()),
+            false => shell_words::quote(word.as_ref()).into_owned(),
+        })
         .collect();
     quoted.join(" ")
 }
 
+/// `word` in double quotes where it needs them, for cmd.exe, which terminals start on Windows and
+/// which takes a single quote for part of the name. PowerShell run in one expands a `$` between
+/// them, but nothing quotes a `$` for both.
+fn windows_quoted(word: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || r"\/:._-~".contains(c);
+    if word.chars().all(plain) {
+        return word.to_owned();
+    }
+    format!("\"{}\"", word.replace('"', "\"\""))
+}
+
 /// Whether ⌘ alone is held, ⌃ alone off macOS, for a click to open the link under the
 /// pointer, as in Ghostty.
-fn follows_links(modifiers: Modifiers) -> bool {
-    modifiers == Modifiers::secondary_key()
+fn follows_links(modifiers: Modifiers, cx: &App) -> bool {
+    modifiers == Modifiers::secondary_key(cx)
 }
 
 /// `theme`'s terminal colours, with the app's own ground and ink for what they leave unset.
@@ -1450,6 +1585,7 @@ mod tests {
             (row.runs).push(Run {
                 text: start..row.text.len(),
                 columns: column..column + columns,
+                wide: false,
                 style,
                 link: None,
             });
@@ -1534,6 +1670,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn dropped_paths_are_quoted_for_the_shell() {
         let paths = [
             "/Users/me/notes.txt",
@@ -1545,6 +1682,21 @@ mod tests {
             r#"/Users/me/notes.txt '/Users/me/My Files/it'\''s here.md' '/tmp/$HOME;rm'"#,
             "a plain path as it is, one with blanks, quotes or what the shell expands quoted"
         );
+    }
+
+    #[test]
+    fn windows_paths_are_quoted_as_its_shells_read_them() {
+        for (path, quoted) in [
+            (r"C:\Users\me\notes.txt", r"C:\Users\me\notes.txt"),
+            (
+                r"C:\Users\me\it's my shot.png",
+                r#""C:\Users\me\it's my shot.png""#,
+            ),
+            (r"C:\R&D\a.txt", r#""C:\R&D\a.txt""#),
+            (r#"a" & b"#, r#""a"" & b""#),
+        ] {
+            assert_eq!(windows_quoted(path), quoted, "{path} is one argument");
+        }
     }
 
     #[test]

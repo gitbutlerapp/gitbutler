@@ -22,7 +22,7 @@ use crate::{
             },
         },
     },
-    id::{BranchId, CommitId, CommittedFileId, IdAndHunk, LaneId, UncommittedHunkOrFile},
+    id::{BranchId, CommitId, CommittedFileId, LaneId, UncommittedFile, UncommittedHunkOrFile},
     utils::{change_source::ChangeSourceId, targeting::Side},
 };
 
@@ -123,16 +123,10 @@ fn uncommitted_cli_id(path: &str, id: &str) -> Arc<CliId> {
 }
 
 fn uncommitted_cli_id_with_old_start(path: &str, id: &str, old_start: u32) -> Arc<CliId> {
-    Arc::new(CliId::UncommittedHunkOrFile(UncommittedHunkOrFile {
-        id: id.to_owned(),
-        hunks: NonEmpty::new(IdAndHunk {
-            id: id.to_owned(),
-            tree_status: but_core::TreeStatusKind::Modification,
-            hunk: hunk(path, old_start),
-        }),
-        is_entire_file: true,
-        source: crate::ChangeSourceId::Head,
-    }))
+    let file = UncommittedFile::from_hunks(id, NonEmpty::new(hunk(path, old_start)));
+    Arc::new(CliId::UncommittedHunkOrFile(
+        UncommittedHunkOrFile::entire_file(&file),
+    ))
 }
 
 fn uncommitted_file_line(path: &str, id: &str) -> StatusOutputLine {
@@ -221,35 +215,18 @@ fn select_resolved_target_selects_committed_file() {
 
 #[test]
 fn select_resolved_target_selects_parent_file_for_hunk() {
-    let first_hunk = IdAndHunk {
-        id: "fi:a".into(),
-        tree_status: but_core::TreeStatusKind::Modification,
-        hunk: hunk("file.txt", 1),
+    let hunks = NonEmpty {
+        head: hunk("file.txt", 1),
+        tail: vec![hunk("file.txt", 20)],
     };
-    let second_hunk = IdAndHunk {
-        id: "fi:b".into(),
-        tree_status: but_core::TreeStatusKind::Modification,
-        hunk: hunk("file.txt", 20),
-    };
-    let file = UncommittedHunkOrFile {
-        id: "fi".into(),
-        hunks: NonEmpty {
-            head: first_hunk,
-            tail: vec![second_hunk.clone()],
-        },
-        is_entire_file: true,
-        source: crate::ChangeSourceId::Head,
-    };
-    let selected_hunk = UncommittedHunkOrFile {
-        id: second_hunk.id.clone(),
-        hunks: NonEmpty::new(second_hunk),
-        is_entire_file: false,
-        source: crate::ChangeSourceId::Head,
-    };
+    let file = UncommittedFile::from_hunks("fi", hunks);
+    let selected_hunk = UncommittedHunkOrFile::single_hunk(&file, file.hunks()[1]);
     let lines = vec![
         uncommitted_file_line("other.txt", "ot"),
         line(StatusOutputLineData::UncommittedFile {
-            cli_id: Arc::new(CliId::UncommittedHunkOrFile(file)),
+            cli_id: Arc::new(CliId::UncommittedHunkOrFile(
+                UncommittedHunkOrFile::entire_file(&file),
+            )),
         }),
     ];
 
@@ -2160,13 +2137,18 @@ fn status_line(rendered: &str) -> StatusOutputLineData {
         "┊" | "├╯" | "┊│" | "┊-" | "┊┊" | "┊├╯" | "┊┊┊" | "┊┊├╯" | "┊┊┊┊" => {
             StatusOutputLineData::Connector
         }
-        "┊╭┄ br [branch]" | "┊├┄ br [branch]" => StatusOutputLineData::Branch {
-            cli_id: random_cli_id(),
-            is_merged_upstream: false,
-        },
+        "┊┊╭╯" | "┊╭╯" => StatusOutputLineData::LaneJoin,
+        "┊╭┄ br [branch]" | "┊├┄ br [branch]" | "┊ ├┄ br [branch]" => {
+            StatusOutputLineData::Branch {
+                cli_id: random_cli_id(),
+                is_merged_upstream: false,
+            }
+        }
         "┊╭┄┄ (upstream: on origin/branch)" => StatusOutputLineData::UpstreamChanges,
         "┊●   abc (no commit message)"
         | "┊┊●   abc (no commit message)"
+        | "┊ ●   abc (no commit message)"
+        | "┊┊ ●   abc (no commit message)"
         | "┊┊┊●   abc (no commit message)" => StatusOutputLineData::Commit {
             cli_id: random_cli_id(),
             stack_id: None,
@@ -2192,7 +2174,11 @@ fn status_line(rendered: &str) -> StatusOutputLineData {
         }
         "┊┊┊╭┄ wt:@ {worktree uncommitted} (no changes)"
         | "┊┊╭┄ wt:@ {worktree uncommitted} (no changes)"
-        | "┊╭┄ wt:@ {worktree uncommitted} (no changes)" => {
+        | "┊╭┄ wt:@ {worktree uncommitted} (no changes)"
+        | "┊├┄ wt:@ {worktree uncommitted} (no changes)"
+        | "┊┊├┄ wt:@ {worktree uncommitted} (no changes)"
+        | "┊ ╭┄ wt:@ {worktree uncommitted} (no changes)"
+        | "┊┊ ╭┄ wt:@ {worktree uncommitted} (no changes)" => {
             StatusOutputLineData::WorktreeUncommitted {
                 cli_id: random_cli_id(),
             }
@@ -2460,52 +2446,6 @@ fn lines_part_of_current_branch_with_upstream_commits_and_files() {
 }
 
 #[test]
-fn lines_part_of_current_branch_with_stacked_worktrees() {
-    let lines = status_lines(
-        r#"
-        ╭┄ @ [uncommitted] (no changes)
-        ┊
-        ┊╭┄ br [branch]
-        ┊┊
-        ┊┊╭┄ wt:@ {worktree uncommitted} (no changes)
-        ┊┊●   abc (no commit message)
-        ┊├╯
-        ┊┊
-        ┊┊╭┄ wt:@ {worktree uncommitted} (no changes)
-        ┊├╯
-        ┊●   abc (no commit message)
-        ├╯
-        ┊
-        ┴ c94099713d (common base) 2026-08-26 Merge pull request
-        "#,
-    );
-
-    let mode = Mode::Branch(BranchMode::default());
-
-    assert_eq!(
-        Vec::from([
-            false, // ╭┄ @ [uncommitted] (no changes)
-            false, // ┊
-            true,  // ┊╭┄ br [branch]
-            true,  // ┊┊
-            true,  // ┊┊╭┄ wt:@ {worktree uncommitted} (no changes)
-            true,  // ┊┊●   abc (no commit message)
-            true,  // ┊├╯
-            true,  // ┊┊
-            true,  // ┊┊╭┄ wt:@ {worktree uncommitted} (no changes)
-            true,  // ┊├╯
-            true,  // ┊●   abc (no commit message)
-            false, // ├╯
-            false, // ┊
-            false, // ┴ c94099713d (common base) 2026-08-26 Merge pull request
-        ]),
-        Cursor(2)
-            .lines_part_of_current_branch(&mode, &lines)
-            .unwrap(),
-    );
-}
-
-#[test]
 fn lines_part_of_current_branch_with_stacked_worktrees_with_commits_above() {
     let lines = status_lines(
         r#"
@@ -2640,6 +2580,7 @@ fn lines_part_of_current_branch_with_dirty_worktree_commit_files() {
         ╭┄ @ [uncommitted] (no changes)
         ┊
         ┊╭┄ br [branch]
+        ┊●   abc (no commit message)
         ┊┊
         ┊┊╭┄ wt:@ {worktree uncommitted} (no changes)
         ┊┊┊   ab M file.rs
@@ -2660,6 +2601,7 @@ fn lines_part_of_current_branch_with_dirty_worktree_commit_files() {
             false, // ╭┄ @ [uncommitted] (no changes)
             false, // ┊
             true,  // ┊╭┄ br [branch]
+            true,  // ┊●   abc (no commit message)
             true,  // ┊┊
             true,  // ┊┊╭┄ wt:@ {worktree uncommitted} (no changes)
             true,  // ┊┊┊   ab M file.rs
@@ -2685,6 +2627,7 @@ fn lines_part_of_current_branch_with_nested_worktree_between_dirty_worktree_comm
         ╭┄ @ [uncommitted] (no changes)
         ┊
         ┊╭┄ br [branch]
+        ┊●   abc (no commit message)
         ┊┊
         ┊┊╭┄ wt:@ {worktree uncommitted} (no changes)
         ┊┊┊   ab M file.rs
@@ -2709,6 +2652,7 @@ fn lines_part_of_current_branch_with_nested_worktree_between_dirty_worktree_comm
             false, // ╭┄ @ [uncommitted] (no changes)
             false, // ┊
             true,  // ┊╭┄ br [branch]
+            true,  // ┊●   abc (no commit message)
             true,  // ┊┊
             true,  // ┊┊╭┄ wt:@ {worktree uncommitted} (no changes)
             true,  // ┊┊┊   ab M file.rs
@@ -2739,6 +2683,7 @@ fn lines_part_of_current_branch_with_dirty_nested_worktree_between_dirty_worktre
         ╭┄ @ [uncommitted] (no changes)
         ┊
         ┊╭┄ br [branch]
+        ┊●   abc (no commit message)
         ┊┊
         ┊┊╭┄ wt:@ {worktree uncommitted} (no changes)
         ┊┊┊   ab M file.rs
@@ -2764,6 +2709,7 @@ fn lines_part_of_current_branch_with_dirty_nested_worktree_between_dirty_worktre
             false, // ╭┄ @ [uncommitted] (no changes)
             false, // ┊
             true,  // ┊╭┄ br [branch]
+            true,  // ┊●   abc (no commit message)
             true,  // ┊┊
             true,  // ┊┊╭┄ wt:@ {worktree uncommitted} (no changes)
             true,  // ┊┊┊   ab M file.rs
@@ -2834,5 +2780,118 @@ fn lines_part_of_current_branch_with_dirty_nested_worktrees_with_commits() {
         Cursor(2)
             .lines_part_of_current_branch(&mode, &lines)
             .unwrap(),
+    );
+}
+
+#[test]
+fn lines_part_of_current_branch_with_worktree_stacked_on_worktree() {
+    let lines = status_lines(
+        r#"
+        ╭┄ @ [uncommitted] (no changes)
+        ┊
+        ┊ ╭┄ wt:@ {worktree uncommitted} (no changes)
+        ┊ ├┄ br [branch]
+        ┊ ●   abc (no commit message)
+        ┊╭╯
+        ┊├┄ wt:@ {worktree uncommitted} (no changes)
+        ┊├┄ br [branch]
+        ┊●   abc (no commit message)
+        ├╯
+        ┊
+        ┴ c94099713d (common base) 2026-08-26 Merge pull request
+        "#,
+    );
+
+    let mode = Mode::Branch(BranchMode::default());
+
+    assert_eq!(
+        Vec::from([
+            false, // ╭┄ @ [uncommitted] (no changes)
+            false, // ┊
+            false, // ┊ ╭┄ wt:@ {worktree uncommitted} (no changes)
+            true,  // ┊ ├┄ br [branch]
+            true,  // ┊ ●   abc (no commit message)
+            false, // ┊╭╯
+            false, // ┊├┄ wt:@ {worktree uncommitted} (no changes)
+            false, // ┊├┄ br [branch]
+            false, // ┊●   abc (no commit message)
+            false, // ├╯
+            false, // ┊
+            false, // ┴ c94099713d (common base) 2026-08-26 Merge pull request
+        ]),
+        Cursor(3)
+            .lines_part_of_current_branch(&mode, &lines)
+            .unwrap(),
+        "the upper worktree's branch should end where its lane joins the lower one",
+    );
+
+    assert_eq!(
+        Vec::from([
+            false, // ╭┄ @ [uncommitted] (no changes)
+            false, // ┊
+            false, // ┊ ╭┄ wt:@ {worktree uncommitted} (no changes)
+            false, // ┊ ├┄ br [branch]
+            false, // ┊ ●   abc (no commit message)
+            false, // ┊╭╯
+            false, // ┊├┄ wt:@ {worktree uncommitted} (no changes)
+            true,  // ┊├┄ br [branch]
+            true,  // ┊●   abc (no commit message)
+            false, // ├╯
+            false, // ┊
+            false, // ┴ c94099713d (common base) 2026-08-26 Merge pull request
+        ]),
+        Cursor(7)
+            .lines_part_of_current_branch(&mode, &lines)
+            .unwrap(),
+        "the lower worktree's branch should not include the lane above it",
+    );
+}
+
+#[test]
+fn lines_part_of_current_branch_with_nested_worktree_stacked_on_worktree() {
+    let lines = status_lines(
+        r#"
+        ╭┄ @ [uncommitted] (no changes)
+        ┊
+        ┊╭┄ br [branch]
+        ┊●   abc (no commit message)
+        ┊┊
+        ┊┊ ╭┄ wt:@ {worktree uncommitted} (no changes)
+        ┊┊ ●   abc (no commit message)
+        ┊┊╭╯
+        ┊┊├┄ wt:@ {worktree uncommitted} (no changes)
+        ┊┊●   abc (no commit message)
+        ┊├╯
+        ┊●   abc (no commit message)
+        ├╯
+        ┊
+        ┴ c94099713d (common base) 2026-08-26 Merge pull request
+        "#,
+    );
+
+    let mode = Mode::Branch(BranchMode::default());
+
+    assert_eq!(
+        Vec::from([
+            false, // ╭┄ @ [uncommitted] (no changes)
+            false, // ┊
+            true,  // ┊╭┄ br [branch]
+            true,  // ┊●   abc (no commit message)
+            true,  // ┊┊
+            true,  // ┊┊ ╭┄ wt:@ {worktree uncommitted} (no changes)
+            true,  // ┊┊ ●   abc (no commit message)
+            true,  // ┊┊╭╯
+            true,  // ┊┊├┄ wt:@ {worktree uncommitted} (no changes)
+            true,  // ┊┊●   abc (no commit message)
+            true,  // ┊├╯
+            true,  // ┊●   abc (no commit message)
+            false, // ├╯
+            false, // ┊
+            false, // ┴ c94099713d (common base) 2026-08-26 Merge pull request
+        ]),
+        Cursor(2)
+            .lines_part_of_current_branch(&mode, &lines)
+            .unwrap(),
+        "stacked worktrees nested in a branch should not end its highlight",
     );
 }

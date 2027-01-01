@@ -183,7 +183,7 @@ impl<'ws, 'meta, M: RefMetadata> Editor<'ws, 'meta, M> {
                     refname: refname.clone(),
                     mutable: reference_mutable,
                 });
-                reference_to_ix.insert(refname.clone(), ix);
+                reference_to_ix.insert(refname, ix);
                 nodes.push(ix);
             }
 

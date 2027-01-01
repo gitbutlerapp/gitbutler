@@ -38,6 +38,7 @@ mod button;
 mod byline;
 mod checkbox;
 mod code_block;
+mod commit_box;
 mod crumb_menu;
 mod diff_stats;
 mod empty_state;
@@ -56,7 +57,9 @@ mod meta_count;
 mod meta_part;
 mod popup;
 mod radio;
+mod range;
 mod rank_row;
+mod running_name;
 mod segmented;
 mod select;
 mod selectable_card;
@@ -84,6 +87,7 @@ pub use button::*;
 pub use byline::*;
 pub use checkbox::*;
 pub use code_block::*;
+pub use commit_box::*;
 pub use crumb_menu::*;
 pub use diff_stats::*;
 pub use empty_state::*;
@@ -102,6 +106,7 @@ pub use meta_count::*;
 pub use meta_part::*;
 pub use popup::*;
 pub use radio::*;
+pub use range::*;
 pub use rank_row::*;
 pub use segmented::*;
 pub use select::*;
@@ -121,3 +126,11 @@ pub use text_link::*;
 pub use toast::*;
 pub use toggle_group::*;
 pub use tooltip::*;
+
+/// Draws SVGs in tests, which have no app to take the renderer from. Their text isn't drawn.
+#[cfg(test)]
+fn test_svg_renderer() -> gpui::SvgRenderer {
+    use std::sync::Arc;
+    let no_text = gpui::TextSystem::new(Arc::new(gpui::NoopTextSystem::new()));
+    gpui::SvgRenderer::new(Arc::new(Assets), Arc::new(no_text))
+}

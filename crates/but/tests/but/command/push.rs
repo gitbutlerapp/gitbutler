@@ -50,6 +50,107 @@ fn pushing_a_worktree_branch_pushes_what_it_rests_on_first() {
 "#]]);
 }
 
+/// Until `aa-second` gets a commit, both branches are on the same one, and `aa-second` sorts first.
+#[test]
+fn pushing_a_worktree_branch_leaves_out_an_empty_one_started_on_it() {
+    let env = repo_with_unpushed_branch();
+    env.but("worktree new zz-first").assert().success();
+    env.file("first.txt", "first\n");
+    env.but("commit -m first -b zz-first").assert().success();
+    env.but("worktree new aa-second -A zz-first")
+        .assert()
+        .success();
+    // Both branches move along.
+    env.file("more.txt", "more\n");
+    env.but("amend -t zz-first").assert().success();
+
+    env.but("push zz-first")
+        .assert()
+        .success()
+        .stdout_eq(str![[r#"
+
+✓ Push completed successfully
+
+  zz-first -> origin/zz-first ((new branch) -> 30a5962)
+
+"#]]);
+}
+
+#[test]
+fn pushing_a_worktree_branch_leaves_out_the_one_below_that_caught_up_with_it() {
+    let env = repo_with_unpushed_branch();
+    let first = add_worktree_with_commit(&env, "zz-first", "main");
+    env.but("worktree new aa-second -A zz-first")
+        .assert()
+        .success();
+    env.file("second.txt", "second\n");
+    env.but("commit -m second -b aa-second").assert().success();
+    env.invoke_git(&format!("-C {} merge --ff-only aa-second", first.display()));
+
+    env.but("push aa-second")
+        .assert()
+        .success()
+        .stdout_eq(str![[r#"
+
+✓ Push completed successfully
+
+  aa-second -> origin/aa-second ((new branch) -> afea0e9)
+
+"#]]);
+}
+
+#[test]
+fn pushing_a_worktree_branch_leaves_out_another_started_on_the_same_commit() {
+    let env = repo_with_unpushed_branch();
+    env.invoke_bash(
+        "git push -q origin $(git commit-tree -p main -m shared main^{tree}):refs/heads/feature && git fetch -q origin",
+    );
+    env.but("worktree new fix -A origin/feature")
+        .assert()
+        .success();
+    env.but("reword fix -m zz-fix").assert().success();
+    env.file("fix.txt", "fix\n");
+    env.but("commit -m fix -b zz-fix").assert().success();
+    let fix = env.invoke_git("rev-parse zz-fix");
+    env.but(format!("uncommit {fix}")).assert().success();
+    env.but("worktree new feature -A origin/feature")
+        .assert()
+        .success();
+
+    env.but("push feature")
+        .assert()
+        .success()
+        .stdout_eq(str![[r#"
+
+✓ Push completed successfully
+
+
+"#]]);
+}
+
+#[test]
+fn pushing_an_empty_worktree_branch_leaves_out_the_target_it_was_started_on() {
+    let env = repo_with_unpushed_branch();
+    let main = env.app_data_dir().join("main-worktree");
+    env.invoke_git(&format!("worktree add {} main", main.display()));
+    env.invoke_git(&format!(
+        "-C {} commit --allow-empty -m local",
+        main.display()
+    ));
+    env.but("worktree new aa-second -A main").assert().success();
+
+    env.but("push aa-second")
+        .assert()
+        .success()
+        .stdout_eq(str![[r#"
+
+✓ Push completed successfully
+
+  aa-second -> origin/aa-second ((new branch) -> af148ae)
+
+"#]]);
+}
+
 #[test]
 fn push_accepts_force_but_not_force_with_lease() {
     let env = repo_with_unpushed_branch();
@@ -267,6 +368,30 @@ Hint: Check the remote's URL with `git remote -v`, your network connection and y
 
 "#]]).stderr_eq(str![[r#"
 Error: failed to push 2 of 2 branches
+
+"#]]);
+}
+
+#[test]
+fn push_says_why_the_remote_refused() {
+    let env = repo_with_unpushed_branch();
+    let hook = env.app_data_dir().join("origin.git/hooks/pre-receive");
+    let hook = hook.display();
+    env.invoke_bash(format!(
+        "mkdir -p \"$(dirname {hook})\" \
+         && printf '#!/bin/sh\\necho \"branch names need a ticket\" >&2; exit 1\\n' > {hook} \
+         && chmod +x {hook}",
+    ));
+
+    env.but("push branchB")
+        .assert()
+        .failure()
+        .stderr_eq(str![[r#"
+Error: The remote refused the push:
+remote: branch names need a ticket
+! [remote rejected] [..] -> branchB (pre-receive hook declined)
+
+Hint: Fix what the remote reports, then retry. After a race with another push or a server error, retrying may be enough
 
 "#]]);
 }
@@ -791,6 +916,18 @@ fn push_all_exits_nonzero_when_push_fails() {
 Error: failed to push [..] of [..] branches
 
 "#]]);
+
+    env.but("push branchB")
+        .assert()
+        .failure()
+        .stderr_eq(str![[r#"
+Error: pre-push hook failed:
+PRE-PUSH DENY
+
+Hint: Fix what the hook reports, then retry, or skip the hook with `--no-hooks`
+
+"#]]);
+    env.but("push branchB --no-hooks").assert().success();
 }
 
 #[test]
@@ -895,4 +1032,326 @@ Error: No push remote configured
 Error: No push remote configured
 
 "#]]);
+}
+
+/// A clone of an empty repository with a first commit on `main`.
+pub(super) fn clone_of_empty_repo_with_commit() -> Sandbox {
+    let env = Sandbox::empty();
+    let remote = shell_quote_path(&env.app_data_dir().join("empty.git"));
+    env.invoke_bash(format!(
+        "git init -q --bare -b main {remote} && git clone -q {remote} . 2>/dev/null"
+    ));
+    env.file("first.txt", "content\n");
+    env.but("commit -m first").assert().success();
+    env
+}
+
+/// Make a commit without parents the remote's `main`, with `file` in it.
+pub(super) fn put_unrelated_main_on_remote(env: &Sandbox, file: &str) {
+    env.invoke_bash(format!(
+        r#"cd "$(git remote get-url origin)"
+        blob=$(echo theirs | git hash-object -w --stdin)
+        tree=$(printf '100644 blob %s\t{file}\n' "$blob" | git mktree)
+        git update-ref refs/heads/main "$(git commit-tree -m theirs "$tree")""#
+    ));
+}
+
+#[test]
+fn bare_push_publishes_the_target_branch_to_an_empty_remote() {
+    let env = clone_of_empty_repo_with_commit();
+
+    env.but("push --dry-run")
+        .assert()
+        .success()
+        .stdout_eq(str![[r#"
+
+Dry run: Showing what would be pushed
+
+
+   Branch: main
+    → Would push to: origin/main
+    Commits: 1 unpushed commit
+
+      [..] first
+
+
+Summary: Would push 1 commit across 1 branch
+
+Run without --dry-run to push these changes.
+
+"#]]);
+    env.but("push --json")
+        .assert()
+        .success()
+        .stdout_eq(str![[r#"
+{
+  "pushed": [
+    {
+      "remote": "origin",
+      "branchToRemote": [
+        [
+          "main",
+          "refs/remotes/origin/main",
+          "main"
+        ]
+      ],
+...
+  "failed": []
+}
+
+"#]]);
+    env.but("push").assert().success().stdout_eq(str![[r#"
+No branches have unpushed commits.
+
+"#]]);
+
+    // Naming it again must not suggest `but apply main`, which refuses the target branch too.
+    env.but("push main").assert().failure().stderr_eq(str![[r#"
+Error: Cannot push 'main': it is the workspace target branch.
+
+Hint: Push a feature branch instead, or merge one into 'main' with `but merge <branch>`
+
+"#]]);
+}
+
+#[test]
+fn bare_push_to_an_empty_remote_sends_the_target_branch_first() {
+    for main_in_worktree in [false, true] {
+        let env = clone_of_empty_repo_with_commit();
+        env.file("second.txt", "content\n");
+        env.but("commit -b feature -m second").assert().success();
+        if main_in_worktree {
+            env.invoke_git("worktree add -q .git/main-worktree main");
+            env.invoke_git("-C .git/main-worktree merge -q --ff-only feature");
+        }
+
+        env.but("push").assert().success().stdout_eq(str![[r#"
+
+✓ Successfully pushed [..] commits
+
+  main -> origin/main ((new branch) -> [..])
+  feature -> origin/feature ((new branch) -> [..])
+
+"#]]);
+    }
+}
+
+#[test]
+fn a_target_branch_missing_on_a_remote_with_branches_is_only_pushed_by_name() {
+    let env = clone_of_empty_repo_with_commit();
+    env.file("second.txt", "content\n");
+    env.but("commit -b feature -m second").assert().success();
+    env.but("push feature").assert().success();
+
+    // Someone may have renamed the branch on the remote, so this doesn't bring it back unasked.
+    for command in ["push", "push --dry-run"] {
+        env.but(command).assert().success().stdout_eq(str![[r#"
+No branches have unpushed commits.
+
+"#]]);
+    }
+    env.but("push main").assert().success().stdout_eq(str![[r#"
+
+✓ Push completed successfully
+
+  main -> origin/main ((new branch) -> [..])
+
+"#]]);
+}
+
+#[test]
+fn publishing_the_target_branch_never_replaces_one_on_the_remote() {
+    let env = clone_of_empty_repo_with_commit();
+    put_unrelated_main_on_remote(&env, "theirs.txt");
+
+    let refusal = str![[r#"
+Error: 'origin/main' has commits that 'main' doesn't.
+
+Hint: To put your commits on top of them, run `but switch main`, then `but pull`, then push again
+
+"#]];
+    env.but("push main")
+        .assert()
+        .failure()
+        .stderr_eq(refusal.clone());
+
+    // The second commit puts the branch in a lane, whose pushes are otherwise forced.
+    env.but("switch main").assert().success();
+    env.invoke_git("commit -q --allow-empty -m second");
+    env.but("push main").assert().failure().stderr_eq(refusal);
+
+    env.but("switch main").assert().success();
+    env.but("pull").assert().success();
+    env.but("push").assert().success();
+    assert_eq!(
+        env.invoke_git("log --format=%s origin/main"),
+        "second\nfirst\ntheirs",
+        "the commit that was on the remote first is still there"
+    );
+}
+
+/// Move the remote's target branch to a new commit on top of it, as when a teammate pushes.
+fn push_theirs(env: &Sandbox) {
+    env.invoke_bash(
+        r#"cd "$(git config remote.origin.url)"
+        git update-ref refs/heads/main "$(git commit-tree -m theirs -p main main^{tree})""#,
+    );
+}
+
+fn target_push_refusal(branch: &str) -> String {
+    format!(
+        "Error: 'origin/main' has commits that '{branch}' doesn't.\n\n\
+         Hint: To put your commits on top of them, run `but pull`, then push again. \
+         To replace them, push with `-s`\n"
+    )
+}
+
+#[test]
+fn pushing_the_target_branch_never_replaces_commits_it_never_had() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    env.invoke_git("commit -q --allow-empty -m second");
+    env.but("commit --empty -b feature -m third")
+        .assert()
+        .success();
+    push_theirs(&env);
+
+    // The branch is stacked on the target branch, which goes out first.
+    for fetched in [false, true] {
+        if fetched {
+            env.invoke_git("fetch -q");
+        }
+        env.but("push feature")
+            .assert()
+            .failure()
+            .stderr_eq(target_push_refusal("feature"));
+    }
+    env.but("pull").assert().success();
+    env.but("undo").assert().success();
+    env.but("push feature")
+        .assert()
+        .failure()
+        .stderr_eq(target_push_refusal("feature"));
+    env.but("pull").assert().success();
+    env.but("push").assert().success();
+    assert_eq!(
+        env.invoke_git("log --format=%s origin/main"),
+        "second\ntheirs\nfirst"
+    );
+
+    // Rewriting what is on the remote needs no pull, unless there's more by now.
+    env.but("switch main").assert().success();
+    env.invoke_git("commit -q --amend --allow-empty -m amended");
+    env.but("push main").assert().success();
+    env.invoke_git("commit -q --amend --allow-empty -m again");
+    push_theirs(&env);
+    env.but("push main")
+        .assert()
+        .failure()
+        .stderr_eq(target_push_refusal("main"));
+
+    env.but("push main --skip-force-push-protection")
+        .assert()
+        .success();
+    assert_eq!(
+        env.invoke_git("log --format=%s origin/main"),
+        "again\ntheirs\nfirst"
+    );
+}
+
+/// Git makes `origin/main` the upstream of a branch or worktree started from it.
+#[test]
+fn a_branch_made_from_the_target_upstream_goes_to_its_own_remote_branch() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    add_worktree_with_commit(&env, "wt", "origin/main");
+    env.invoke_git("switch -q -c plain origin/main");
+    env.invoke_git("commit -q --allow-empty -m second");
+
+    for branch in ["plain", "wt"] {
+        env.but(format!("push {branch} --dry-run"))
+            .assert()
+            .success()
+            .stdout_eq(format!("...\n[..]Would push to: origin/{branch}\n...\n"));
+        env.but(format!("push {branch}")).assert().success();
+        assert_eq!(
+            env.invoke_git(&format!("rev-parse --abbrev-ref {branch}@{{upstream}}")),
+            "origin/main",
+            "the upstream stays, so `git pull` still gets what is new on main"
+        );
+    }
+    assert_eq!(
+        env.invoke_git("ls-remote --heads origin"),
+        env.invoke_git("for-each-ref refs/heads --format=%(objectname)%09%(refname)"),
+        "each branch is on the remote under its own name, and main didn't move"
+    );
+}
+
+#[test]
+fn the_target_branch_goes_to_a_new_empty_remote() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    // As after cloning a template, `origin/main` is still that of the old remote.
+    env.invoke_bash(
+        "git init -q --bare .git/mine.git && git remote set-url origin \"$PWD/.git/mine.git\"",
+    );
+    env.invoke_git("commit -q --allow-empty -m mine");
+    env.but("push").assert().success();
+    assert_eq!(
+        env.invoke_git("--git-dir .git/mine.git log --format=%s main"),
+        "mine\nfirst"
+    );
+}
+
+#[test]
+fn a_target_branch_with_the_workspace_commit_is_not_published() {
+    let env = clone_of_empty_repo_with_commit();
+    for branch in ["one", "two"] {
+        env.but(format!("branch new {branch}")).assert().success();
+        env.but(format!("apply {branch}")).assert().success();
+    }
+    env.invoke_git("branch -f main gitbutler/workspace");
+
+    env.but("push main").assert().failure().stderr_eq(str![[r#"
+Error: main is built on GitButler's workspace commit, [..]
+
+"#]]);
+}
+
+#[test]
+fn a_target_branch_with_conflicted_commits_is_not_published() {
+    let env = clone_of_empty_repo_with_commit();
+    env.invoke_bash(
+        r#"git branch other
+        for content in a b c; do echo $content >first.txt; git commit -qam $content; done"#,
+    );
+    let [last, first] = ["main", "main~2"].map(|rev| env.invoke_git(&format!("rev-parse {rev}")));
+    env.but(format!("move {last} --below {first}"))
+        .assert()
+        .success();
+    // This takes the branch out of the lanes.
+    env.but("switch other").assert().success();
+    env.file("second.txt", "content\n");
+    env.but("commit -b other -m second").assert().success();
+
+    // Nothing else goes out, as it would become the default branch.
+    env.but("push").assert().failure().stdout_eq(str![[r#"
+
+
+✗ Failed to push 2 branches:
+    main - Cannot push branch 'main': the push would include 1 conflicted commit.
+Conflicted commits: [..]
+
+Hint: Start resolving with `but switch main`, then `but resolve conflicts [..]`, then push again
+    other - 'main' has to be published first.
+
+"#]]);
+    env.but("push --dry-run")
+        .assert()
+        .failure()
+        .stderr_eq(str![[r#"
+Error: would refuse to push 2 of 2 branches
+
+"#]]);
+    env.but("push other").assert().success();
 }

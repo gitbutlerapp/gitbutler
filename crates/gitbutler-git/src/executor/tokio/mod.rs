@@ -5,7 +5,7 @@ mod unix;
 #[cfg(windows)]
 mod windows;
 
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, path::Path, process::Stdio};
 
 use gix::bstr::ByteSlice;
 use tokio::process::Command;
@@ -17,7 +17,12 @@ pub use self::windows::TokioAskpassServer;
 
 /// A Git executor implementation using the `git` command-line tool
 /// via [`tokio::process::Command`].
-pub struct TokioExecutor;
+#[derive(Default)]
+pub struct TokioExecutor {
+    /// Let Git write to this process's stderr, where it shows its progress if that is a terminal.
+    /// The stderr returned is then empty.
+    pub inherit_stderr: bool,
+}
 
 #[expect(unsafe_code)]
 unsafe impl super::GitExecutor for TokioExecutor {
@@ -39,7 +44,7 @@ unsafe impl super::GitExecutor for TokioExecutor {
         cmd.args(args);
 
         #[cfg(windows)]
-        {
+        if !self.inherit_stderr {
             // On windows, CLI applications that aren't the `windows` subsystem
             // will create and show a console window that pops up next to the
             // main application window when run. We disable this behavior when
@@ -62,7 +67,12 @@ unsafe impl super::GitExecutor for TokioExecutor {
             }
         }
 
-        let output = cmd.output().await?;
+        cmd.stdout(Stdio::piped());
+        cmd.stderr(match self.inherit_stderr {
+            true => Stdio::inherit(),
+            false => Stdio::piped(),
+        });
+        let output = cmd.spawn()?.wait_with_output().await?;
 
         debug_log_sanitised_git_cmd(&mut cmd);
 

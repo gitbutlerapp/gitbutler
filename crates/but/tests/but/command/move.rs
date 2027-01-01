@@ -5142,15 +5142,14 @@ Stacked branch 'B' on top of branch 'wt-inside'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A] [HEAD]
-┊┊
-┊┊╭┄ h0:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ h0 [B]
-┊┊●   lrm add B
-┊┊│
-┊┊├┄ wt [wt-inside]
-┊┊●   nsn add W
-┊├╯
+┊ ╭┄ h0:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ h0 [B]
+┊ ●   lrm add B
+┊ │
+┊ ├┄ wt [wt-inside]
+┊ ●   nsn add W
+┊╭╯
+┊├┄ g0 [A] [HEAD]
 ┊●   tpm add A
 ├╯
 ┊
@@ -5174,6 +5173,26 @@ Hint: run `but help` for all commands
         wt_dir.join("B").exists(),
         "the moved branch's file reached the worktree's checkout"
     );
+}
+
+/// A branch in a worktree's lane can't be unstacked, but its commits can.
+#[test]
+fn unstack_a_branch_in_a_worktree_is_refused() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+    env.setup_metadata(&["A", "B"]);
+    env.but("status").assert().success();
+    crate::command::util::add_worktree_with_commit(&env, "wt-inside", "A");
+    env.but("move B --above wt-inside").assert().success();
+
+    env.but("move B --unstack")
+        .assert()
+        .failure()
+        .stdout_eq(snapbox::str![])
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot unstack 'B' because it is in worktree 'wt-inside'. If it has commits, unstack those instead
+
+"#]]);
+    env.but("move lrm --unstack").assert().success();
 }
 
 #[test]
@@ -5836,18 +5855,17 @@ Moved lrm to new branch 'a-branch-1' below branch 'wt-lower'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ wt [wt-inside]
-┊┊●   ntk add W2
-┊┊│
-┊┊├┄ lo [wt-lower]
-┊┊●   nsn add W
-┊┊│
-┊┊├┄ br [a-branch-1]
-┊┊●   lrm add B
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ wt [wt-inside]
+┊ ●   ntk add W2
+┊ │
+┊ ├┄ lo [wt-lower]
+┊ ●   nsn add W
+┊ │
+┊ ├┄ br [a-branch-1]
+┊ ●   lrm add B
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
@@ -5895,18 +5913,17 @@ Stacked branch 'B' on top of branch 'wt-lower'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A] [HEAD]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ wt [wt-inside]
-┊┊●   ntk add W2
-┊┊│
-┊┊├┄ h0 [B]
-┊┊●   lrm add B
-┊┊│
-┊┊├┄ lo [wt-lower]
-┊┊●   nsn add W
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ wt [wt-inside]
+┊ ●   ntk add W2
+┊ │
+┊ ├┄ h0 [B]
+┊ ●   lrm add B
+┊ │
+┊ ├┄ lo [wt-lower]
+┊ ●   nsn add W
+┊╭╯
+┊├┄ g0 [A] [HEAD]
 ┊●   tpm add A
 ├╯
 ┊
@@ -5960,12 +5977,11 @@ Stacked branch 'wt-lower' on top of branch 'B'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ in:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ in [wt-inside]
-┊┊●   ntk add W2
-┊├╯
+┊ ╭┄ in:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ in [wt-inside]
+┊ ●   ntk add W2
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
@@ -6009,12 +6025,11 @@ Stacked branch 'wt-inside' on top of branch 'B'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ lo:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ lo [wt-lower]
-┊┊●   nsn add W
-┊├╯
+┊ ╭┄ lo:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ lo [wt-lower]
+┊ ●   nsn add W
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
@@ -6162,11 +6177,10 @@ Stacked branch 'wt-inside' on top of branch 'B'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ i0:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ i0 (no commits)
-┊├╯
+┊ ╭┄ i0:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ i0 (no commits)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊

@@ -208,7 +208,15 @@ fn integration_graph_for_branch(
             gix::HeadOwned::Unborn(_) => bail!("test repositories should not be unborn"),
         };
         let target_id = repo.find_reference(target_ref_name)?.id().detach();
-        let upstream_ref_name = resolve_tracking_branch_ref_name(ref_name, repo)?;
+        let project_meta = but_core::ref_metadata::ProjectMeta {
+            target_ref: Some(but_core::ref_metadata::resolve_local_target(
+                target_ref_name,
+                repo,
+            )?),
+            target_commit_id: Some(target_id),
+            ..Default::default()
+        };
+        let upstream_ref_name = resolve_tracking_branch_ref_name(ref_name, repo, &project_meta)?;
         let upstream_id = repo
             .find_reference(upstream_ref_name.as_ref())?
             .id()
@@ -218,14 +226,7 @@ fn integration_graph_for_branch(
             repo,
             meta,
             but_graph::init::Overlay::default(),
-            but_core::ref_metadata::ProjectMeta {
-                target_ref: Some(but_core::ref_metadata::resolve_local_target(
-                    target_ref_name,
-                    repo,
-                )?),
-                target_commit_id: Some(target_id),
-                ..Default::default()
-            },
+            project_meta,
             head_ref_name.as_ref().map(|name| name.as_ref()),
             Some(head_id),
             [upstream_id, target_id],
@@ -234,7 +235,9 @@ fn integration_graph_for_branch(
             options.commits_limit_hint,
         )?
         .graph)
-    } else if let Ok(upstream_ref_name) = resolve_tracking_branch_ref_name(ref_name, repo) {
+    } else if let Ok(upstream_ref_name) =
+        resolve_tracking_branch_ref_name(ref_name, repo, &Default::default())
+    {
         let head = repo.head()?;
         let (head_id, head_ref_name) = match head.detach_repo() {
             gix::HeadOwned::Symbolic(reference) => {

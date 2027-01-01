@@ -76,7 +76,7 @@ pub fn uncommitted_hunk_picker(
     hunk: UncommittedHunkOrFile,
     theme: &'static Theme,
 ) -> FuzzyPicker<CopySelectionItem> {
-    let path = hunk.hunks.head.hunk.path.to_str_lossy().into_owned();
+    let path = hunk.path().to_str_lossy().into_owned();
     picker(
         NonEmpty::from_slice(&[
             CopySelectionItem::ShortId(hunk.id.clone()),
@@ -315,7 +315,7 @@ fn uncommitted_hunk_or_file_to_diff(
     // a linked worktree's file would copy the main worktree's diff of that path.
     let (repo, changes_source) = {
         let main_repo = ctx.repo.get()?;
-        match uncommitted.source.worktree_name() {
+        match uncommitted.source().worktree_name() {
             None => (
                 (*main_repo).clone(),
                 but_api::commit::json::ChangesSource::Head,
@@ -366,12 +366,9 @@ fn uncommitted_hunk_matches_selection(
     hunk: &but_core::SingleHunk,
     uncommitted: &UncommittedHunkOrFile,
 ) -> bool {
-    let selected_hunk = uncommitted.hunks.first();
-
-    if uncommitted.is_entire_file {
-        hunk.path == selected_hunk.hunk.path
-    } else {
-        hunk.identifies_same_hunk(&selected_hunk.hunk)
+    match &uncommitted.hunk {
+        None => hunk.path == uncommitted.path(),
+        Some(selected_hunk) => hunk.identifies_same_hunk(&selected_hunk.hunk),
     }
 }
 

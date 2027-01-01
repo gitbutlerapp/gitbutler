@@ -11,7 +11,8 @@
 	align-items: center;
 	min-height: var(--but-size-control);
 	padding-inline: var(--but-space-lg) var(--row-end);
-	border-radius: var(--but-radius-control);
+	/* As round as its card. */
+	border-radius: var(--but-radius-card);
 	color: var(--but-foreground);
 	text-decoration: none;
 	cursor: var(--control-cursor);
@@ -46,9 +47,12 @@
 
 	.icon,
 	.toggle,
-	.empty,
-	.place {
+	.empty {
 		color: var(--but-inverse-muted-foreground);
+	}
+
+	.place {
+		color: var(--but-inverse-subtle-foreground);
 	}
 
 	.toggle:hover::before {
@@ -93,13 +97,17 @@
 
 	/* The inverted button colours, on the buttons themselves, since a variant declares these on
 	   its own element and an inherited value would lose to it. An outline's edge takes the inverted
-	   outline's colour; a ghost has no edge for it to colour. */
+	   outline's colour; a ghost has no edge for it to colour. A coloured button keeps its colour, in
+	   the values it names itself. */
 	button {
 		--button-bg: transparent;
-		--button-fg: var(--but-inverse-foreground);
-		--button-hover-bg: var(--but-inverse-ghost-hover);
+		--button-fg: var(--button-selected-fg, var(--but-inverse-foreground));
+		--button-hover-bg: var(--button-selected-hover-bg, var(--but-inverse-ghost-hover));
 
-		border-color: color-mix(in srgb, var(--but-inverse-foreground) 26%, transparent);
+		border-color: var(
+			--button-selected-edge,
+			color-mix(in srgb, var(--but-inverse-foreground) 26%, transparent)
+		);
 	}
 }
 
@@ -478,6 +486,12 @@ button.toggle {
 	align-items: center;
 }
 
+/* Concentric with the row's corners, which it sits in by the row's end. */
+.row:not(.drawer) > .end > .actions > button,
+.row > .groupTrailing > button {
+	border-radius: calc(var(--but-radius-card) - var(--row-end));
+}
+
 /* A split's map, last on the row and an icon wide, so the maps line up down the list. It stands a
    step further off than the counts sit from each other, so it reads as its own mark. */
 .split {
@@ -638,7 +652,7 @@ button.toggle {
 /* Where a terminal is open reads under its name and gives way before it does. */
 .place {
 	flex-shrink: 100;
-	color: var(--but-muted-foreground);
+	color: var(--but-subtle-foreground);
 }
 
 /* "Stack" keeps its width, a step above the muted tip after it, which gives way. */
@@ -769,6 +783,8 @@ button.nav {
    fold is a button stretched over the whole row, so a press anywhere folds it; its end sits above
    the stretch, so its buttons take their own clicks. The row rings, rather than the button. */
 .drawer {
+	/* On the panel's ground with no fill of its own, so its corners stay a control's. */
+	border-radius: var(--but-radius-control);
 	color: var(--but-muted-foreground);
 
 	&:where(:hover) {
@@ -849,8 +865,9 @@ button.nav {
 	}
 }
 
+/* The commit box's padding, so the two bars are as tall where they stand side by side. */
 .drawerSection {
-	padding-block: var(--but-space-xl);
+	padding-block: var(--but-padding-panel);
 	border-top: 1px solid var(--but-border-subtle);
 }
 
@@ -877,7 +894,7 @@ button.nav {
 	margin: 0;
 	padding-inline: calc(var(--but-space-lg) - 1px) var(--but-space-lg);
 	overflow: hidden;
-	color: var(--but-muted-foreground);
+	color: var(--but-subtle-foreground);
 	line-height: var(--but-size-control);
 	text-overflow: ellipsis;
 	white-space: nowrap;

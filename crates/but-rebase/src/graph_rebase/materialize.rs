@@ -1,10 +1,16 @@
+use std::time::Duration;
+
 use anyhow::{Context, Result, bail};
 use but_core::{
     ObjectStorageExt as _, RefMetadata, ensure_files_available,
-    worktree::{checkout::Options, safe_checkout_from_head},
+    worktree::{
+        checkout::Options, ensure_index_ready, safe_checkout_from_head, safe_checkout_from_head_and,
+    },
 };
 use gix::{
     bstr::{BString, ByteSlice as _},
+    config::tree::Core,
+    lock::acquire::Fail,
     refs::{
         Category, Target,
         transaction::{Change, PreviousValue, RefEdit},
@@ -108,24 +114,47 @@ fn names_nest(a: &gix::refs::FullNameRef, b: &gix::refs::FullNameRef) -> bool {
     is_directory_of(a, b) || is_directory_of(b, a)
 }
 
-fn edit_references_deleting_directory_conflicts_first(
-    repo: &gix::Repository,
-    edits: Vec<RefEdit>,
-) -> Result<()> {
+/// Split `edits` into those to do first and those that can only be made after that. The latter is
+/// empty unless a name needs a directory where a deleted reference is, or the other way around.
+fn in_order_of_directory_conflicts(edits: Vec<RefEdit>) -> (Vec<RefEdit>, Vec<RefEdit>) {
     let updated: Vec<_> = edits
         .iter()
         .filter(|edit| matches!(edit.change, Change::Update { .. }))
         .map(|edit| edit.name.clone())
         .collect();
-    let (directory_conflicts, edits): (Vec<_>, Vec<_>) = edits.into_iter().partition(|edit| {
+    let (directory_conflicts, others): (Vec<_>, Vec<_>) = edits.into_iter().partition(|edit| {
         matches!(edit.change, Change::Delete { .. })
             && updated
                 .iter()
                 .any(|name| names_nest(name.as_ref(), edit.name.as_ref()))
     });
-    repo.edit_references(directory_conflicts)?;
-    repo.edit_references(edits)?;
-    Ok(())
+    if directory_conflicts.is_empty() {
+        (others, Vec::new())
+    } else {
+        (directory_conflicts, others)
+    }
+}
+
+/// Lock the references in `edits` and check that each is as expected, which is what usually fails
+/// about editing them. They only change once the result is committed, and dropping it unlocks them.
+fn prepare_reference_edits(
+    repo: &gix::Repository,
+    edits: Vec<RefEdit>,
+) -> Result<gix::refs::file::Transaction<'_, '_>> {
+    let config = repo.config_snapshot();
+    let [reference, packed_refs] = [
+        (&Core::FILES_REF_LOCK_TIMEOUT, 100),
+        (&Core::PACKED_REFS_TIMEOUT, 1000),
+    ]
+    .map(|(key, git_default_ms)| {
+        let configured = key.try_into_lock_timeout(Ok(config.integer(key)));
+        let default = Fail::AfterDurationWithBackoff(Duration::from_millis(git_default_ms));
+        configured.ok().flatten().unwrap_or(default)
+    });
+    Ok(repo
+        .refs
+        .transaction()
+        .prepare(edits, reference, packed_refs)?)
 }
 
 fn linked_worktree_id(repo: &gix::Repository) -> Result<Option<BString>> {
@@ -300,6 +329,68 @@ fn head_checkout(checkouts: &[PaddedCheckout<'_>]) -> Result<Option<HeadCheckout
 }
 
 impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
+    /// The local branches that materializing creates or deletes, which a snapshot taken before
+    /// lists so that undo deletes each again or brings it back. Left out are:
+    ///
+    /// - GitButler's own branches, under `refs/heads/gitbutler/`, which snapshots handle
+    ///   separately.
+    /// - A branch that a linked worktree ends on, if this creates it and the worktree's commit
+    ///   stays the same, and the branch that worktree was on before: it only got a new name for
+    ///   what it has checked out. Undo can't restore that worktree, and would refuse with them
+    ///   listed. Had its commit changed, the branch is listed, so undo refuses rather than claims
+    ///   a restore.
+    /// - A created and a deleted branch where one name is the other's directory, as `foo` and
+    ///   `foo/bar`. Undo recreates before it deletes, and would lose both.
+    pub fn branches_to_restore(&self) -> Result<Vec<gix::refs::FullName>> {
+        let is_users_branch = |name: &gix::refs::FullName| {
+            name.category() == Some(Category::LocalBranch)
+                && !name.as_bstr().starts_with(b"refs/heads/gitbutler/")
+        };
+        let mut created = Vec::new();
+        let mut deleted = Vec::new();
+        for edit in self
+            .ref_edits
+            .iter()
+            .filter(|edit| is_users_branch(&edit.name))
+        {
+            match &edit.change {
+                Change::Update {
+                    expected: PreviousValue::MustNotExist,
+                    ..
+                } => created.push(edit.name.clone()),
+                Change::Delete { .. } => deleted.push(edit.name.clone()),
+                Change::Update { .. } => {}
+            }
+        }
+        let specs = linked_checkout_specs(&self.padded_checkouts()?)?;
+        let renamed_in_place: Vec<_> = specs
+            .iter()
+            .filter(|spec| spec.target == spec.initial_head)
+            .filter(|spec| {
+                spec.ref_name
+                    .as_ref()
+                    .is_some_and(|name| created.contains(name))
+            })
+            .flat_map(|spec| spec.ref_name.iter().chain(&spec.initial_ref_name))
+            .collect();
+        let nests_with_any = |name: &gix::refs::FullName, others: &[gix::refs::FullName]| {
+            others
+                .iter()
+                .any(|other| names_nest(name.as_ref(), other.as_ref()))
+        };
+        Ok(created
+            .iter()
+            .filter(|name| !nests_with_any(name, &deleted))
+            .chain(
+                deleted
+                    .iter()
+                    .filter(|name| !nests_with_any(name, &created)),
+            )
+            .filter(|name| !renamed_in_place.contains(name))
+            .cloned()
+            .collect())
+    }
+
     /// Materializes a history rewrite, and records how its branches stack in the metadata.
     ///
     /// The editor's own checkout and the visible linked worktrees move off a branch the rewrite
@@ -353,6 +444,25 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
 
         ref_edits.extend(worktree_head_edits(&specs)?);
 
+        if let Some(head) = &head {
+            let target = head_target(head.target, head.ref_name.clone());
+            if repo.find_reference("HEAD")?.inner().target != target {
+                let checked_out = match &target {
+                    Target::Symbolic(refname) => refname.shorten().to_owned(),
+                    Target::Object(id) => id.to_string().into(),
+                };
+                ref_edits.push(RefEdit::update(
+                    "HEAD".try_into().expect("root refs are always valid"),
+                    target,
+                    PreviousValue::Any,
+                    gix::reference::log::message("safe checkout", checked_out.as_ref(), 0),
+                ));
+            }
+        }
+
+        let (mut first_edits, then_edits) = in_order_of_directory_conflicts(ref_edits);
+        let committer = repo.committer().transpose()?;
+        let mut prepared = None;
         let mut conflicted_checkouts = Vec::new();
         if !materialize_options.without_checkout {
             let linked_repos = open_linked_checkout_repos(&repo, specs)?;
@@ -370,6 +480,19 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
                     None => repo.head_tree_id_or_empty()?.detach(),
                 };
                 ensure_files_available(repo, from, to)?;
+            }
+            // The first one that moves isn't checked, as nothing has changed yet if it fails.
+            let mut moving = linked_repos.iter().filter(|linked| {
+                linked.merge_base_override.is_some()
+                    || !linked.repo.head_id().is_ok_and(|id| id == linked.target)
+            });
+            let any_moves = moving.next().is_some();
+            for linked in moving {
+                ensure_index_ready(linked.target, &linked.repo, linked.merge_base_override)
+                    .with_context(|| linked.worktree.clone())?;
+            }
+            if let Some(head) = head.as_ref().filter(|_| any_moves) {
+                ensure_index_ready(head.target, &repo, head.merge_base_override)?;
             }
             for linked_repo in linked_repos {
                 let outcome = safe_checkout_from_head(
@@ -390,7 +513,8 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
             }
 
             if let Some(head) = &head {
-                let outcome = safe_checkout_from_head(
+                // A reference in `first_edits` that is locked or not as expected undoes the checkout.
+                let outcome = safe_checkout_from_head_and(
                     head.target,
                     &repo,
                     Options {
@@ -402,6 +526,11 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
                             HeadPlacement::Followed
                         ),
                     },
+                    || {
+                        let edits = std::mem::take(&mut first_edits);
+                        prepared = Some(prepare_reference_edits(&repo, edits)?);
+                        Ok(())
+                    },
                 )?;
                 if outcome.conflict_occurred {
                     conflicted_checkouts.push(ConflictedCheckout::Head);
@@ -409,23 +538,11 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
             }
         }
 
-        if let Some(head) = head {
-            let target = head_target(head.target, head.ref_name);
-            if repo.find_reference("HEAD")?.inner().target != target {
-                let checked_out = match &target {
-                    Target::Symbolic(refname) => refname.shorten().to_owned(),
-                    Target::Object(id) => id.to_string().into(),
-                };
-                ref_edits.push(RefEdit::update(
-                    "HEAD".try_into().expect("root refs are always valid"),
-                    target,
-                    PreviousValue::Any,
-                    gix::reference::log::message("safe checkout", checked_out.as_ref(), 0),
-                ));
-            }
-        }
-
-        edit_references_deleting_directory_conflicts_first(&repo, ref_edits)?;
+        match prepared.map(|edits| edits.commit(committer)) {
+            Some(committed) => committed?,
+            None => repo.edit_references(first_edits)?,
+        };
+        repo.edit_references(then_edits)?;
         if let Err(err) = repo.delete_local_branches(deleted_branches) {
             tracing::warn!(?err, "deleted branches kept their local configuration");
         }

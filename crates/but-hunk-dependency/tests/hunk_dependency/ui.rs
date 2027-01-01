@@ -28,6 +28,12 @@ fn hunk_dependencies_json_sample() -> anyhow::Result<()> {
             "type": "stack_1"
           },
           "commitId": "9dd99b79687c4b67024d0855c08a6ad55bfa6632"
+        },
+        {
+          "target": {
+            "type": "stack_1"
+          },
+          "commitId": "9c7ad9af048c7b9ad1e84b0c17641347b84db1d1"
         }
       ]
     ],
@@ -41,6 +47,12 @@ fn hunk_dependencies_json_sample() -> anyhow::Result<()> {
         "diff": "@@ -7,2 +8,1 @@\n-update 7\n-update 8\n+aaaaa\n"
       },
       [
+        {
+          "target": {
+            "type": "stack_1"
+          },
+          "commitId": "9dd99b79687c4b67024d0855c08a6ad55bfa6632"
+        },
         {
           "target": {
             "type": "stack_1"
@@ -112,10 +124,6 @@ StableHunkDependencies {
             [
                 HunkLock {
                     target: Unidentified,
-                    commit_id: Sha1(9375fb38f57a4c4b1b27da267cf2ccc1b54dbfab),
-                },
-                HunkLock {
-                    target: Unidentified,
                     commit_id: Sha1(c85aaba55013536a1d44d8972d0b9fe9e484eb6f),
                 },
                 HunkLock {
@@ -131,10 +139,6 @@ StableHunkDependencies {
             +updated d
             "),
             [
-                HunkLock {
-                    target: Unidentified,
-                    commit_id: Sha1(109a5229203def5810b0e9fbaf053039f6d601b4),
-                },
                 HunkLock {
                     target: Unidentified,
                     commit_id: Sha1(109a5229203def5810b0e9fbaf053039f6d601b4),
@@ -171,6 +175,10 @@ StableHunkDependencies {
                     target: Unidentified,
                     commit_id: Sha1(9dd99b79687c4b67024d0855c08a6ad55bfa6632),
                 },
+                HunkLock {
+                    target: Unidentified,
+                    commit_id: Sha1(9c7ad9af048c7b9ad1e84b0c17641347b84db1d1),
+                },
             ],
         ),
         (
@@ -181,6 +189,10 @@ StableHunkDependencies {
             +aaaaa
             "),
             [
+                HunkLock {
+                    target: Unidentified,
+                    commit_id: Sha1(9dd99b79687c4b67024d0855c08a6ad55bfa6632),
+                },
                 HunkLock {
                     target: Unidentified,
                     commit_id: Sha1(9c7ad9af048c7b9ad1e84b0c17641347b84db1d1),

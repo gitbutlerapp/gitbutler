@@ -1,5 +1,6 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::str::{self, FromStr as _};
+use std::sync::{Arc, LazyLock};
 
 use bstr::{BStr, BString, ByteSlice};
 use but_core::sync::RepoShared;
@@ -7,6 +8,7 @@ use but_core::{ChangeId, TreeStatusKind, UnifiedPatch, commit::padding, ref_meta
 use but_ctx::Context;
 use but_graph::workspace::{Stack, StackCommit, StackSegment, WorktreeStack};
 use gix::hash::hasher;
+use itertools::Itertools as _;
 use nonempty::NonEmpty;
 
 use crate::id::{
@@ -15,7 +17,7 @@ use crate::id::{
 };
 use crate::theme;
 use crate::utils::change_source::{
-    self, ChangeSourceId, InvokedDirectory, InvokedFrom, SourceChanges,
+    self, ChangeSourceId, DiffHunks, InvokedDirectory, InvokedFrom, SourceChanges,
 };
 use crate::utils::{detect_agent, get_change_id_for_commit};
 
@@ -286,7 +288,7 @@ impl<'a> ChangesInCommit for ChangesInCommitImpl<'a> {
     }
 }
 
-trait Node<'a>: std::fmt::Debug {
+trait Node<'a> {
     fn parse(
         self: Box<Self>,
         element: &str,
@@ -339,23 +341,16 @@ impl<'a> Node<'a> for CommittedFile {
         else {
             return Ok(matches);
         };
-        let tree_change_with_id = TreeChangeWithId {
-            short_id: self.short_id,
-            inner: tree_change,
-        };
-
-        for (hunk_short_id, hunk) in identify_hunks_internal(&tree_change_with_id, patch)? {
+        let hunks = but_core::SingleHunk::from_tree_change(&tree_change, Some(patch));
+        for (hunk_short_id, hunk) in
+            identify_hunks_internal(&self.short_id, tree_change.status.kind(), hunks)
+        {
             if hunk_short_id.matches_prefix(element) {
-                let short_id = format!(
-                    "{}:{}",
-                    tree_change_with_id.short_id,
-                    hunk_short_id.short_id()
-                );
                 let cli_id = CliId::CommittedHunk(CommittedHunk {
                     committed_file: self.committed_file.clone(),
-                    id: short_id,
-                    hunk,
-                    tree_status: tree_change_with_id.inner.status.kind(),
+                    id: hunk.id,
+                    hunk: hunk.hunk,
+                    tree_status: hunk.tree_status,
                 });
                 matches.push(Box::new(Leaf { cli_id }));
             }
@@ -372,33 +367,36 @@ impl<'a> Node<'a> for CommittedFile {
     }
 }
 
-pub fn identify_hunks(
-    tree_change: &TreeChangeWithId,
-    patch: UnifiedPatch,
-) -> anyhow::Result<Vec<IdAndHunk>> {
-    Ok(identify_hunks_internal(tree_change, patch)?
-        .into_iter()
-        .map(|(id, hunk)| IdAndHunk {
-            id: format!("{}:{}", tree_change.short_id, id.short_id()),
-            hunk,
-            tree_status: tree_change.inner.status.kind(),
-        })
-        .collect())
+pub fn identify_hunks(tree_change: &TreeChangeWithId, patch: UnifiedPatch) -> NonEmpty<IdAndHunk> {
+    let hunks = but_core::SingleHunk::from_tree_change(&tree_change.inner, Some(patch));
+    identify_hunks_internal(
+        &tree_change.short_id,
+        tree_change.inner.status.kind(),
+        hunks,
+    )
+    .map(|(_, id_and_hunk)| id_and_hunk)
 }
 
+/// The hunks of a file, each with its ID in the file.
+type IdentifiedHunks = NonEmpty<(UnqualifiedHunkId, IdAndHunk)>;
+
+/// Give each of the `hunks` of the file `file_id` its ID.
 fn identify_hunks_internal(
-    tree_change: &TreeChangeWithId,
-    patch: UnifiedPatch,
-) -> anyhow::Result<Vec<(UnqualifiedHunkId, but_core::SingleHunk)>> {
-    let hunks = but_core::SingleHunk::from_tree_change(&tree_change.inner, Some(patch));
-    let mut short_ids_and_hunks: Vec<_> = hunks
-        .into_iter()
-        .map(|hunk| (UnqualifiedHunkId::default(), hunk))
-        .collect();
-
-    IdMap::assign_content_based_hunk_ids(short_ids_and_hunks.iter_mut())?;
-
-    Ok(short_ids_and_hunks)
+    file_id: &str,
+    tree_status: TreeStatusKind,
+    hunks: NonEmpty<but_core::SingleHunk>,
+) -> IdentifiedHunks {
+    let mut ids_and_hunks = hunks.map(|hunk| (UnqualifiedHunkId::default(), hunk));
+    IdMap::assign_content_based_hunk_ids(ids_and_hunks.iter_mut());
+    ids_and_hunks.map(|(hunk_id, hunk)| {
+        let id = format!("{file_id}:{}", hunk_id.short_id());
+        let id_and_hunk = IdAndHunk {
+            id,
+            hunk,
+            tree_status,
+        };
+        (hunk_id, id_and_hunk)
+    })
 }
 
 #[derive(Debug)]
@@ -751,8 +749,7 @@ pub struct IdMap {
     invoked_directory: Option<InvokedDirectory>,
 
     /// Maps full reverse hex IDs to uncommitted files.
-    pub uncommitted_files: BTreeMap<ChangeId, UncommittedFile>,
-    pub uncommitted_hunks: HashMap<ShortId, UncommittedHunk>,
+    pub uncommitted_files: BTreeMap<ChangeId, Arc<UncommittedFile>>,
 }
 
 fn common_prefix_len(a: &[u8], b: &[u8]) -> usize {
@@ -779,7 +776,7 @@ impl IdMap {
             })
             .collect();
         let UncommittedInfo {
-            partitioned_changes_and_hunks,
+            partitioned_changes,
             uncommitted_short_filenames,
         } = UncommittedInfo::from_sources(sources);
         let StacksInfo {
@@ -792,10 +789,9 @@ impl IdMap {
             &uncommitted_short_filenames,
             &commit_id_to_change_id,
         )?;
-        let mut uncommitted_files: BTreeMap<ChangeId, UncommittedFile> = BTreeMap::new();
-        for (source, change, hunks) in partitioned_changes_and_hunks {
-            let path = &change.path_bytes;
-            let reverse_hex = create_reverse_hex_id(&source, path)?;
+        let mut uncommitted_files = BTreeMap::new();
+        for (source, change, diff_hunks) in partitioned_changes {
+            let reverse_hex = create_reverse_hex_id(&source, &change.path)?;
             // Ensure that uncommitted files do not collide with CLI IDs generated after
             if let Some(uint_id) = UintId::from_name(&reverse_hex[..2]) {
                 id_usage.mark_used(uint_id);
@@ -805,18 +801,13 @@ impl IdMap {
             }
             uncommitted_files.insert(
                 reverse_hex,
-                UncommittedFile {
-                    source,
-                    tree_status: Into::<but_core::TreeChange>::into(change).status.kind(),
-                    short_id: ShortId::default(),
-                    short_id_hunks: hunks.map(|hunk| (UnqualifiedHunkId::default(), hunk)),
-                },
+                (ShortId::default(), source, change, diff_hunks),
             );
         }
 
         let mut reverse_hex_short_ids: Vec<(ChangeId, Option<&mut ShortId>)> = uncommitted_files
             .iter_mut()
-            .flat_map(|(reverse_hex, uncommitted_file)| {
+            .flat_map(|(reverse_hex, (short_id, ..))| {
                 [
                     // Change IDs of commits compete for the same namespace as uncommitted file
                     // short IDs (reverse hex). Thus, creating a new commit may result in a prefix
@@ -833,7 +824,7 @@ impl IdMap {
                         ChangeId::from(BString::from(reverse_hex.get(..1).unwrap_or_default())),
                         None,
                     ),
-                    (reverse_hex.clone(), Some(&mut uncommitted_file.short_id)),
+                    (reverse_hex.clone(), Some(short_id)),
                 ]
             })
             .collect();
@@ -890,23 +881,6 @@ impl IdMap {
                 .collect(),
         );
 
-        let mut uncommitted_hunks = HashMap::new();
-        for uncommitted_file in uncommitted_files.values_mut() {
-            {
-                Self::assign_content_based_hunk_ids(uncommitted_file.short_id_hunks.iter_mut())?;
-            }
-
-            for (hunk_id, hunk) in &uncommitted_file.short_id_hunks {
-                uncommitted_hunks.insert(
-                    format!("{}:{}", uncommitted_file.short_id, hunk_id.short_id()),
-                    UncommittedHunk {
-                        source: uncommitted_file.source.clone(),
-                        tree_status: uncommitted_file.tree_status,
-                        hunk: hunk.clone(),
-                    },
-                );
-            }
-        }
         for stack in &mut stacks {
             if stack.lane.stack_id().is_some() {
                 stack.short_id = Some(id_usage.next_available()?.to_short_id());
@@ -915,8 +889,13 @@ impl IdMap {
 
         Ok(Self {
             lanes: stacks,
-            uncommitted_files,
-            uncommitted_hunks,
+            uncommitted_files: uncommitted_files
+                .into_iter()
+                .map(|(reverse_hex, (short_id, source, change, diff_hunks))| {
+                    let file = UncommittedFile::new(short_id, source, change, diff_hunks);
+                    (reverse_hex, Arc::new(file))
+                })
+                .collect(),
             diff_context_lines,
             paths_in,
             invoked_directory: None,
@@ -948,28 +927,30 @@ impl IdMap {
     /// IDs that previously pointed to other colliding hunks.
     ///
     /// Note that hunks that lack a diff follow the same rules, using a prefix of
-    /// [`HUNK_EMPTY_CONTENT_PREFIX`] instead.
+    /// [`HUNK_EMPTY_CONTENT_PREFIX`] instead. So do hunks that can't be hashed, which only crafted
+    /// content achieves.
     fn assign_content_based_hunk_ids<'a>(
         short_ids_and_hunks: impl Iterator<Item = &'a mut (UnqualifiedHunkId, but_core::SingleHunk)>,
-    ) -> anyhow::Result<()> {
+    ) {
         let mut content_hash_to_short_ids: BTreeMap<String, Vec<&'a mut UnqualifiedHunkId>> =
             BTreeMap::new();
         let global_min_short_id_chars = min_length_for_prefix_based_short_ids();
 
         for (hunk_id, hunk) in short_ids_and_hunks {
-            let content_hash = match hunk.diff.as_ref() {
-                Some(diff) => {
-                    let mut content_hasher = hasher(gix::hash::Kind::Sha1);
-                    for line in diff
-                        .lines_with_terminator()
-                        .filter(|line| !line.starts_with_str(b"@@"))
-                    {
-                        content_hasher.update(line);
-                    }
-                    content_hasher.try_finalize()?.to_string()
+            let content_hash = hunk.diff.as_ref().and_then(|diff| {
+                let mut content_hasher = hasher(gix::hash::Kind::Sha1);
+                for line in diff
+                    .lines_with_terminator()
+                    .filter(|line| !line.starts_with_str(b"@@"))
+                {
+                    content_hasher.update(line);
                 }
-                None => Self::HUNK_EMPTY_CONTENT_PREFIX.to_string(),
-            };
+                content_hasher.try_finalize().ok()
+            });
+            let content_hash = content_hash.map_or_else(
+                || Self::HUNK_EMPTY_CONTENT_PREFIX.to_string(),
+                |hash| hash.to_string(),
+            );
 
             content_hash_to_short_ids
                 .entry(content_hash)
@@ -1007,8 +988,6 @@ impl IdMap {
             len_in_common_with_last = len_in_common_with_next;
             current = next;
         }
-
-        Ok(())
     }
 
     /// Creates a new instance from `ctx` for more convenience over calling [IdMap::new], in
@@ -1131,43 +1110,29 @@ impl IdMap {
     ) -> Vec<Box<dyn Node<'a> + 'a>> {
         let mut matches = Vec::<Box<dyn Node<'a> + 'a>>::new();
         for uncommitted_file in self.uncommitted_files.values() {
-            let hunks = uncommitted_file.hunks();
-            let hunk = hunks.first();
             // TODO once the set of allowed CLI IDs is determined and the
             // access patterns of `uncommitted_files` are known, change its data
             // structure to be more efficient than the current linear search.
-            if hunk.1.path == element.as_bytes() && *source == uncommitted_file.source {
+            if uncommitted_file.path() == element.as_bytes() && *source == uncommitted_file.source {
                 matches.push(Box::new(uncommitted_file));
             }
         }
         matches
     }
 
-    /// The uncommitted hunks under the path prefix `element` in the checkout `source`.
+    /// The uncommitted files under the path prefix `element` in the checkout `source`.
     fn parse_uncommitted_path_prefix<'a>(
         &'a self,
         element: &str,
         source: &ChangeSourceId,
     ) -> Vec<Box<dyn Node<'a> + 'a>> {
-        let mut hunks = Vec::new();
-        for (short_id, uncommitted_hunk) in self.uncommitted_hunks.iter() {
-            let hunk = &uncommitted_hunk.hunk;
-            if hunk.path.starts_with(element.as_bytes()) && uncommitted_hunk.source == *source {
-                hunks.push(IdAndHunk {
-                    id: short_id.to_owned(),
-                    hunk: hunk.to_owned(),
-                    tree_status: uncommitted_hunk.tree_status,
-                });
-            }
-        }
-        hunks.sort_by(|a, b| a.hunk.path.cmp(&b.hunk.path));
-        let Some(hunks) = NonEmpty::from_vec(hunks) else {
+        let Some(files) = NonEmpty::from_vec(self.uncommitted_files_below(element, source)) else {
             return vec![];
         };
         vec![Box::new(Leaf {
             cli_id: CliId::PathPrefix {
                 id: element.to_string(),
-                hunks,
+                files,
                 source: source.clone(),
             },
         })]
@@ -1617,18 +1582,30 @@ impl IdMap {
         self.stack(stack_id)?.stack_cli_id()
     }
 
-    /// Every uncommitted file of `source`, as whole-file IDs.
+    /// Split every uncommitted file into its hunks now, so that later edits don't change them.
+    pub fn diff_uncommitted_files(&self) {
+        for file in self.uncommitted_files.values() {
+            LazyLock::force(&file.hunks);
+        }
+    }
+
+    /// Every uncommitted file of `source` by path, as whole-file IDs.
     ///
     /// This is what a container selector expands to, so `but commit <worktree>`
     /// means the same as naming each of that checkout's files.
     pub fn uncommitted_files_in(&self, source: &ChangeSourceId) -> Vec<UncommittedHunkOrFile> {
-        self.uncommitted_files
-            .values()
-            .filter(|file| file.source == *source)
-            .filter_map(|file| match file.to_id() {
-                CliId::UncommittedHunkOrFile(uncommitted) => Some(uncommitted),
-                _ => None,
-            })
+        self.uncommitted_files_below("", source)
+    }
+
+    fn uncommitted_files_below(
+        &self,
+        prefix: &str,
+        source: &ChangeSourceId,
+    ) -> Vec<UncommittedHunkOrFile> {
+        (self.uncommitted_files.values())
+            .filter(|file| file.source == *source && file.path().starts_with(prefix.as_bytes()))
+            .sorted_by(|a, b| a.path().cmp(b.path()))
+            .map(UncommittedHunkOrFile::entire_file)
             .collect()
     }
 
@@ -1773,16 +1750,14 @@ impl PartialEq for IdAndHunk {
     }
 }
 
-#[derive(Debug, Clone)]
+/// An uncommitted file, or one hunk of it.
+#[derive(Clone)]
 pub struct UncommittedHunkOrFile {
-    /// The short CLI ID for this file (typically 2 characters)
+    /// The short CLI ID of the file, or of the hunk including that of its file.
     pub id: ShortId,
-    pub hunks: NonEmpty<IdAndHunk>,
-    /// `true` if self represents all hunks in a stack-assignment or file pair.
-    /// Note that this file may have hunks with other stack assignments.
-    pub is_entire_file: bool,
-    /// The checkout these hunks were read from.
-    pub source: ChangeSourceId,
+    pub file: Arc<UncommittedFile>,
+    /// The hunk of `file` this names, or `None` if it's all of them.
+    pub hunk: Option<IdAndHunk>,
 }
 
 #[derive(Debug, Clone)]
@@ -1801,51 +1776,88 @@ impl PartialEq for CommittedHunk {
 
 impl PartialEq for UncommittedHunkOrFile {
     fn eq(&self, other: &Self) -> bool {
-        let Self {
-            hunks,
-            is_entire_file,
-            // The source is part of the identity: the same hunk in two checkouts
-            // is two distinct changes, and treating them as one would let a
-            // selection silently span sources.
-            source,
-            // Intentionally don't compare the short id since it depends on what other hunks exist
-            // and thus doesn't change the identity of this hunk specifically.
-            //
-            // `fn synthetic_hunk` relies on this.
-            id: _,
-        } = self;
-        *is_entire_file == other.is_entire_file && hunks == &other.hunks && *source == other.source
+        // Intentionally don't compare the short id since it depends on what other hunks exist
+        // and thus doesn't change the identity of this hunk specifically.
+        //
+        // The source is part of the identity: the same hunk in two checkouts is two distinct
+        // changes, and treating them as one would let a selection silently span sources.
+        self.is_entire_file() == other.is_entire_file()
+            && self.source() == other.source()
+            && self.path() == other.path()
+            && self.hunks() == other.hunks()
+    }
+}
+
+impl std::fmt::Debug for UncommittedHunkOrFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut out = f.debug_struct("UncommittedHunkOrFile");
+        out.field("id", &self.id);
+        // Printing doesn't read the file.
+        if self.hunk.is_some() || LazyLock::get(&self.file.hunks).is_some() {
+            out.field("hunks", &self.hunks());
+        }
+        out.field("is_entire_file", &self.is_entire_file())
+            .field("source", self.source())
+            .finish()
     }
 }
 
 impl UncommittedHunkOrFile {
-    pub fn describe(&self) -> String {
-        let hunk_cardinality = if self.is_entire_file {
-            if self.hunks.len() == 1 {
-                "the only hunk"
-            } else {
-                "all hunks"
-            }
-        } else {
-            "a hunk"
-        };
-        format!(
-            "{hunk_cardinality} in {} in {}",
-            self.hunks.first().hunk.path,
-            self.source.describe(),
-        )
+    /// All of `file`, which is read now, so that this keeps naming what the file has at the moment.
+    pub fn entire_file(file: &Arc<UncommittedFile>) -> Self {
+        LazyLock::force(&file.hunks);
+        Self::unread_file(file)
+    }
+
+    /// All of `file` without reading it, for listing files. Resolving what a user named takes
+    /// [`Self::entire_file`].
+    pub fn unread_file(file: &Arc<UncommittedFile>) -> Self {
+        Self {
+            id: file.short_id.clone(),
+            file: file.clone(),
+            hunk: None,
+        }
+    }
+
+    pub fn single_hunk(file: &Arc<UncommittedFile>, hunk: &IdAndHunk) -> Self {
+        Self {
+            id: hunk.id.clone(),
+            file: file.clone(),
+            hunk: Some(hunk.clone()),
+        }
+    }
+
+    pub fn is_entire_file(&self) -> bool {
+        self.hunk.is_none()
+    }
+
+    pub fn path(&self) -> &BStr {
+        self.file.path()
+    }
+
+    /// The checkout this was read from.
+    pub fn source(&self) -> &ChangeSourceId {
+        &self.file.source
+    }
+
+    /// The hunks this names.
+    pub fn hunks(&self) -> NonEmpty<&IdAndHunk> {
+        match &self.hunk {
+            Some(hunk) => NonEmpty::new(hunk),
+            None => self.file.hunks(),
+        }
     }
 }
 
 #[derive(Debug, Clone)]
 pub enum CliId {
     UncommittedHunkOrFile(UncommittedHunkOrFile),
-    /// A path prefix, representing several uncommitted hunks.
+    /// A path prefix, representing several uncommitted files.
     PathPrefix {
         /// The prefix, from the root of the checkout
         id: ShortId,
-        hunks: NonEmpty<IdAndHunk>,
-        /// The checkout these hunks were read from: a prefix spanning several
+        files: NonEmpty<UncommittedHunkOrFile>,
+        /// The checkout these files were read from: a prefix spanning several
         /// checkouts could never be committed in one go, so it only ever matches
         /// in one.
         source: ChangeSourceId,
@@ -1895,7 +1907,7 @@ impl PartialEq for CliId {
             }
             CliId::PathPrefix {
                 id: _,
-                hunks: _,
+                files: _,
                 source: _,
             } => false,
             CliId::CommittedFile {
@@ -2055,106 +2067,72 @@ impl CliId {
     }
 }
 
-#[derive(Debug, Clone)]
+/// An uncommitted change to a file, which is only split into hunks when something asks for them.
 pub struct UncommittedFile {
     /// The shortest ID that can be used to unambiguously refer to this file.
     pub short_id: ShortId,
     /// The checkout this file was read from.
     pub source: ChangeSourceId,
-    tree_status: TreeStatusKind,
-    /// Every element has the same [`but_core::SingleHunk::path`] so the first hunk can be used
-    /// to obtain it.
-    short_id_hunks: NonEmpty<(UnqualifiedHunkId, but_core::SingleHunk)>,
+    path: BString,
+    /// Lets go of what splits the file once that is done, as it can hold a running filter process.
+    hunks: LazyLock<IdentifiedHunks, Box<dyn FnOnce() -> IdentifiedHunks + Send>>,
 }
 
 impl UncommittedFile {
+    fn new(
+        short_id: ShortId,
+        source: ChangeSourceId,
+        change: but_core::TreeChange,
+        diff_hunks: DiffHunks,
+    ) -> Self {
+        let file_id = short_id.clone();
+        Self {
+            short_id,
+            source,
+            path: change.path.clone(),
+            hunks: LazyLock::new(Box::new(move || {
+                identify_hunks_internal(&file_id, change.status.kind(), diff_hunks(&change))
+            })),
+        }
+    }
+
     pub fn path(&self) -> &BStr {
-        self.hunks().first().1.path.as_ref()
+        self.path.as_ref()
     }
 
-    pub fn to_id(&self) -> CliId {
-        CliId::UncommittedHunkOrFile(UncommittedHunkOrFile {
-            hunks: self.hunks().map(|(hunk_id, hunk)| IdAndHunk {
-                id: format!("{}:{hunk_id}", self.short_id),
-                hunk: hunk.to_owned(),
-                tree_status: self.tree_status,
-            }),
-            id: self.short_id.clone(),
-            is_entire_file: true,
-            source: self.source.clone(),
-        })
-    }
-
-    /// The hunks of this file, paired with hunk IDs that are not qualified by the file ID.
-    pub fn hunks(&self) -> NonEmpty<(String, &but_core::SingleHunk)> {
-        self.short_id_hunks
-            .as_ref()
-            .map(|(short_id, hunk)| (short_id.short_id(), hunk))
+    /// The hunks of this file, as it was at the first call.
+    pub fn hunks(&self) -> NonEmpty<&IdAndHunk> {
+        self.hunks.as_ref().map(|(_, id_and_hunk)| id_and_hunk)
     }
 }
 
-impl<'a> Node<'a> for &'a UncommittedFile {
+impl<'a> Node<'a> for &'a Arc<UncommittedFile> {
     fn parse(
         self: Box<Self>,
         element: &str,
         _id_map: &'a IdMap,
         _changes_in_commit: &dyn ChangesInCommit,
     ) -> anyhow::Result<Vec<Box<dyn Node<'a> + 'a>>> {
-        match element.strip_prefix(INDEX_SEPARATOR) {
-            Some(maybe_index) if let Ok(index) = usize::from_str(maybe_index) => {
-                if let Some((hunk_id, hunk)) = self.short_id_hunks.get(index) {
-                    let id = format!("{}:{}", self.short_id, hunk_id.short_id());
-                    let cli_id = CliId::UncommittedHunkOrFile(UncommittedHunkOrFile {
-                        id: id.clone(),
-                        hunks: NonEmpty::new(IdAndHunk {
-                            id,
-                            tree_status: self.tree_status,
-                            hunk: hunk.to_owned(),
-                        }),
-                        is_entire_file: false,
-                        source: self.source.clone(),
-                    });
-                    Ok(vec![Box::new(Leaf { cli_id })])
-                } else {
-                    Ok(vec![])
-                }
-            }
-            _ => {
-                let matches = self
-                    .short_id_hunks
-                    .iter()
-                    .filter(|(hunk_id, _)| hunk_id.matches_prefix(element))
-                    .map(|(hunk_id, hunk)| {
-                        let id = format!("{}:{}", self.short_id, hunk_id.short_id());
-                        let cli_id = CliId::UncommittedHunkOrFile(UncommittedHunkOrFile {
-                            id: id.clone(),
-                            hunks: NonEmpty::new(IdAndHunk {
-                                id,
-                                tree_status: self.tree_status,
-                                hunk: hunk.to_owned(),
-                            }),
-                            is_entire_file: false,
-                            source: self.source.clone(),
-                        });
-                        Box::new(Leaf { cli_id }) as Box<dyn Node<'a> + 'a>
-                    });
-
-                Ok(matches.collect())
-            }
-        }
+        let index = (element.strip_prefix(INDEX_SEPARATOR))
+            .and_then(|maybe_index| usize::from_str(maybe_index).ok());
+        let matches = (self.hunks.iter().enumerate())
+            .filter(|(i, (hunk_id, _))| match index {
+                Some(index) => *i == index,
+                None => hunk_id.matches_prefix(element),
+            })
+            .map(|(_, (_, id_and_hunk))| {
+                let hunk = UncommittedHunkOrFile::single_hunk(&self, id_and_hunk);
+                let cli_id = CliId::UncommittedHunkOrFile(hunk);
+                Box::new(Leaf { cli_id }) as Box<dyn Node<'a> + 'a>
+            });
+        Ok(matches.collect())
     }
 
     fn to_cli_id(self: Box<Self>) -> Option<CliId> {
-        Some((*self).to_id())
+        Some(CliId::UncommittedHunkOrFile(
+            UncommittedHunkOrFile::entire_file(&self),
+        ))
     }
-}
-
-#[derive(Debug)]
-pub struct UncommittedHunk {
-    pub hunk: but_core::SingleHunk,
-    /// The checkout this hunk was read from.
-    pub source: ChangeSourceId,
-    pub tree_status: TreeStatusKind,
 }
 
 #[derive(Debug, Clone, Eq)]

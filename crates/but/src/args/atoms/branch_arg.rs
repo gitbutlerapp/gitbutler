@@ -1,5 +1,6 @@
 use bstr::{BStr, ByteSlice};
 use gix::refs::{Category, FullName, FullNameRef};
+use itertools::Itertools as _;
 
 use crate::{CliError, CliResult, bad_input};
 
@@ -232,37 +233,56 @@ impl BranchArg {
         Ok(stack.cloned())
     }
 
-    /// Resolve a legacy top-level `but apply` branch name to the narrowest directly applicable ref.
+    /// Resolve the argument to an existing branch, local branches before those of remotes.
     ///
-    /// This preserves exact-name behavior while restoring the removed alias that lets a bare branch
-    /// name map to a unique remote-tracking branch. When multiple remotes provide the same branch
-    /// identity, the original input is preserved so the shared apply command keeps its current error.
-    pub fn resolve_legacy_top_level_apply_branch_name(
-        &self,
-        repo: &gix::Repository,
-    ) -> anyhow::Result<String> {
-        if repo.try_find_reference(&self.0)?.is_some() {
-            return Ok(self.0.to_owned());
+    /// As with `git switch`, the remote's name can be left out when only one remote has the branch.
+    pub fn resolve_local_or_remote_branch(&self, repo: &gix::Repository) -> CliResult<FullName> {
+        let find_branch = |name: String| -> anyhow::Result<Option<FullName>> {
+            // A word that no reference can have as its name, like `a b`, names no branch either.
+            let Ok(name) = FullName::try_from(name) else {
+                return Ok(None);
+            };
+            let is_local = match name.category() {
+                Some(Category::LocalBranch) => true,
+                Some(Category::RemoteBranch) => false,
+                _ => return Ok(None),
+            };
+            // `origin/HEAD` only points to a branch.
+            let found = (repo.try_find_reference(&name)?)
+                .is_some_and(|reference| is_local || reference.try_id().is_some());
+            Ok(found.then_some(name))
+        };
+
+        // Git's own lookup of short names would find tags and files like `.git/CONFIG` too.
+        for prefix in ["", "refs/heads/", "refs/remotes/", "refs/"] {
+            if let Some(branch) = find_branch(format!("{prefix}{self}"))? {
+                return Ok(branch);
+            }
         }
 
-        let mut remote_matches = repo
+        let on_remotes = repo
             .remote_names()
             .iter()
-            .filter_map(|remote_name| {
-                let full_name = format!("refs/remotes/{remote_name}/{}", self.0);
-                repo.try_find_reference(&full_name)
-                    .transpose()
-                    .map(|reference| reference.map(|_| full_name))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-
-        if remote_matches.len() == 1 {
-            return Ok(remote_matches
-                .pop()
-                .expect("exactly one remote match exists"));
+            .filter_map(|remote| find_branch(format!("refs/remotes/{remote}/{self}")).transpose())
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        match on_remotes.as_slice() {
+            [] => Err(bad_input(format!("Could not find branch: '{self}'"))
+                .hint(
+                    "Run `but branch list` to see the branches, or `but pull --check` first to \
+                    fetch new ones from the remote",
+                )
+                .into()),
+            [branch] => Ok(branch.clone()),
+            [first, ..] => Err(bad_input(format!(
+                "Several remotes have a branch '{self}': {}",
+                on_remotes.iter().map(|branch| branch.shorten()).join(", ")
+            ))
+            .hint(format!(
+                "Include the remote's name, such as '{}'",
+                first.shorten()
+            ))
+            .into()),
         }
-
-        Ok(self.0.to_owned())
     }
 }
 

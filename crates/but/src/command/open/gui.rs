@@ -3,7 +3,8 @@
 //! line the editor would. A place with no CLI ID, as a project's graph, is given as the link's own
 //! parameters, which the GUI reads, and an ID can take more of them.
 
-use but_core::{ChangeId, SingleHunk, ref_metadata::StackId};
+use bstr::BStr;
+use but_core::{ChangeId, ref_metadata::StackId};
 use but_ctx::Context;
 use but_path::{
     AppChannel,
@@ -121,15 +122,17 @@ fn resolve_changes(
                 committed_hunk.committed_file.commit_id,
                 committed_hunk.committed_file.change_id.as_ref(),
             ),
-            Some(file_at(repo, &committed_hunk.hunk, false)?),
+            Some(file_at(
+                committed_hunk.hunk.path.as_ref(),
+                Openable::try_from_hunk(repo, &committed_hunk.hunk)?,
+            )),
         ),
         ResolvedCliIdArg::UncommittedHunkOrFile(changes) => (
-            uncommitted(&changes.source),
+            uncommitted(changes.source()),
             Some(file_at(
-                repo,
-                &changes.hunks.first().hunk,
-                changes.is_entire_file,
-            )?),
+                changes.path(),
+                Openable::try_from_uncommitted(repo, &changes)?,
+            )),
         ),
         ResolvedCliIdArg::Uncommitted(source) => (uncommitted(&source), None),
         ResolvedCliIdArg::AnonymousSegment(segment) => {
@@ -199,15 +202,15 @@ fn full_ref_name(segment: &SegmentWithId) -> Option<String> {
 }
 
 /// At the line `_open` opens an editor at.
-fn file_at(repo: &gix::Repository, hunk: &SingleHunk, whole: bool) -> anyhow::Result<FileAt> {
-    let line = match Openable::try_from_hunk(repo, hunk, whole)? {
+fn file_at(path: &BStr, openable: Openable) -> FileAt {
+    let line = match openable {
         Openable::Hunk(hunk) => Some(compute_line_number_to_open_at(&hunk)),
         Openable::File(_) | Openable::Files(_) => None,
     };
-    Ok(FileAt {
-        path: hunk.path.to_string(),
+    FileAt {
+        path: path.to_string(),
         line,
-    })
+    }
 }
 
 fn run(link: OpenLink, dry_run: bool) -> anyhow::Result<Option<GuiOutcome>> {

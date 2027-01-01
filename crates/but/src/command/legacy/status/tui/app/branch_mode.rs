@@ -432,6 +432,7 @@ impl App {
             }
             StatusOutputLineData::UpdateNotice
             | StatusOutputLineData::Connector
+            | StatusOutputLineData::LaneJoin
             | StatusOutputLineData::BetweenStacks
             | StatusOutputLineData::StagedChanges { .. }
             | StatusOutputLineData::StagedFile { .. }
@@ -506,7 +507,7 @@ fn landing_roots(landings: &[messaging::Landing]) -> Vec<(String, but_api::land:
         .iter()
         .filter(|candidate| {
             !landings.iter().any(|landing| {
-                landing.lower.unnamed_commits > 0
+                landing.lower.other_commit_count > 0
                     && landing.lower.segments.contains(&candidate.branch)
             })
         })
@@ -520,7 +521,8 @@ fn landing_roots_keep_whole_stack_consent_local_to_the_covering_top() {
         branch: branch.into(),
         lower: but_api::land::LowerStack {
             segments: lower.iter().map(|name| name.to_string()).collect(),
-            unnamed_commits,
+            other_commit_count: unnamed_commits,
+            ..Default::default()
         },
     };
     let roots = landing_roots(&[
@@ -530,8 +532,8 @@ fn landing_roots_keep_whole_stack_consent_local_to_the_covering_top() {
     ]);
     assert_eq!(roots.len(), 2);
     assert_eq!(roots[0].0, "top");
-    assert_eq!(roots[0].1.unnamed_commits, 1);
+    assert_eq!(roots[0].1.other_commit_count, 1);
     assert_eq!(roots[1].0, "middle");
     assert_eq!(roots[1].1.segments, ["base"]);
-    assert_eq!(roots[1].1.unnamed_commits, 0);
+    assert_eq!(roots[1].1.other_commit_count, 0);
 }

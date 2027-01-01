@@ -25,7 +25,7 @@ use crate::ui::Text;
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{
     ButtonStyle, FocusedAt, Icon, ShowFocused, SnackbarVariant, ToastType, button, dp,
-    error_summary, field, fixed, h_flex, icon, icon_at, kbd, kbd_width, list_row, muted, popover,
+    error_summary, field, fixed, h_flex, icon, icon_at, keys_text, list_row, muted, popover,
     shortcut, snackbar_undo, toast, v_flex,
 };
 
@@ -521,10 +521,7 @@ impl AppView {
         if let Some(menu) = menu {
             return menu;
         }
-        // The row of the page with the keys, a pinned one's rather than the selected row's.
-        let row = (detail.and_then(|detail| detail.read(cx).selection()))
-            .or_else(|| self.store.read(cx).selection.clone());
-        let Some(row) = row else {
+        let Some(row) = self.row_with_keys(window, cx) else {
             return (Vec::new(), None);
         };
         let navigator = self.navigator.read(cx);
@@ -579,7 +576,7 @@ impl AppView {
     ) -> Option<(String, &'static [&'static str])> {
         match discards {
             Discards::Row(row) => (self.row_discard(row, cx))
-                .filter(|_| Discard.listed(self, cx))
+                .filter(|_| Discard.listed(self, window, cx))
                 .map(|discard| (discard.phrase, discard.aliases)),
             Discards::Here => {
                 let detail = self.detail_with_keys(window, cx)?.read(cx);
@@ -590,7 +587,7 @@ impl AppView {
 
     /// Whether ⌘K and the menus offer `command` where the keys are.
     pub(crate) fn offers(&self, command: &dyn Command, window: &Window, cx: &App) -> bool {
-        window.is_action_available(command, cx) && command.listed(self, cx)
+        window.is_action_available(command, cx) && command.listed(self, window, cx)
     }
 
     #[expect(clippy::too_many_arguments)]
@@ -794,7 +791,8 @@ impl AppView {
         let end_width = (menu.items.iter())
             .map(|item| {
                 let detail = (item.detail.as_ref()).map(|detail| text_width(detail, window, theme));
-                let key = (item.key.as_ref()).map(|key| kbd_width(key, window, theme));
+                let key = (item.key.as_ref())
+                    .map(|key| text_width(&keys_text(key).into(), window, theme));
                 match (detail, key) {
                     (Some(detail), Some(key)) => detail + 16. + key,
                     (detail, key) => detail.or(key).unwrap_or(0.),
@@ -806,26 +804,25 @@ impl AppView {
             let line = (item.separated && ix > 0).then(|| {
                 div()
                     .h(fixed(1.))
-                    .mx(dp(10.))
-                    .my(dp(4.))
+                    .my(dp(6.))
                     .bg(theme.border_subtle)
                     .into_any_element()
             });
             // As but-ui-react's menu sections head theirs.
             let heading = item.heading.clone().map(|heading| {
                 div()
-                    .px(dp(14.))
-                    // Beside the gutter, on the labels' line: the row's inset and padding, the
-                    // tick and its gap. Without it, 2px out from them, as React's.
+                    // On the labels' line: the row's inset and padding, then any tick and its gap.
+                    .px(dp(4. + 8.))
                     .when(choice, |el| el.pl(dp(4. + 8. + 14. + 8.)))
                     .pt(dp(4.))
-                    .pb(dp(2.))
+                    .pb(dp(4.))
                     .text_12()
                     .text_color(theme.subtle_foreground)
                     .child(heading)
                     .into_any_element()
             });
-            let row = list_row(("menu-item", ix), menu.highlighted == Some(ix), theme)
+            let highlighted = menu.highlighted == Some(ix);
+            let row = list_row(("menu-item", ix), highlighted, theme)
                 .mx(dp(4.))
                 .gap(dp(16.))
                 .text_13()
@@ -833,6 +830,12 @@ impl AppView {
                     theme.danger_text
                 } else {
                     theme.foreground
+                })
+                .when(highlighted, |el| match item.danger {
+                    true => el
+                        .bg(theme.danger_soft)
+                        .text_color(theme.danger_soft_foreground),
+                    false => el.bg(theme.hover),
                 })
                 .child(
                     h_flex()
@@ -846,7 +849,11 @@ impl AppView {
                             }))
                         })
                         .when_some(item.icon, |el, glyph| {
-                            el.child(icon(glyph).text_color(theme.muted_foreground))
+                            el.child(icon(glyph).text_color(match (item.danger, highlighted) {
+                                (true, true) => theme.danger_soft_foreground,
+                                (true, false) => theme.danger_text,
+                                (false, _) => theme.muted_foreground,
+                            }))
                         })
                         .child(item.label.clone()),
                 )
@@ -860,7 +867,11 @@ impl AppView {
                             .when_some(item.detail.clone(), |el, detail| {
                                 el.child(div().text_color(theme.subtle_foreground).child(detail))
                             })
-                            .when_some(item.key.clone(), |el, key| el.child(kbd(&key, theme))),
+                            .when_some(item.key.clone(), |el, key| {
+                                // Plain text, as but-ui-react's menu writes them.
+                                let color = theme.derived.menu_shortcut;
+                                el.child(div().text_color(color).child(keys_text(&key)))
+                            }),
                     )
                 })
                 // The pointer moves the highlight too, so only one item is lit.
@@ -878,7 +889,7 @@ impl AppView {
         });
         // A menu taller than the window, as one of many projects is, scrolls inside the margins
         // `floating` keeps it in.
-        let card = (popover(theme).id("context-menu").min_w(dp(180.)))
+        let card = (popover(theme).id("context-menu").min_w(dp(160.)))
             .track_focus(&self.menu_focus)
             .key_context("ContextMenu")
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.step_menu(1, cx)))
@@ -1052,6 +1063,7 @@ impl AppView {
             }
         }
         let bar = self.status_bar_height(cx);
+        let commit_box = crate::ui::commit_box_height(theme);
         div()
             .absolute()
             .inset_0()
@@ -1067,9 +1079,9 @@ impl AppView {
                     .children(self.render_update_card(cx)),
             )
             .children(snackbar.map(|snackbar| {
-                // Lifted above the commit footer's buttons, as the design system's hosts do.
+                // Lifted above the commit box's buttons, as the design system's hosts do.
                 let footer = match self.detail.read(cx).shows_footer(cx) {
-                    true => crate::detail::FOOTER_HEIGHT,
+                    true => commit_box,
                     false => 0.,
                 };
                 h_flex()

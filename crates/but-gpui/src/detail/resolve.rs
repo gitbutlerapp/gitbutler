@@ -19,7 +19,7 @@ use crate::state::{Overlay, ProjectId, Rereads, Selection, snack};
 use crate::theme::{Hue, Theme};
 use crate::transfer::{Move, Op};
 use crate::ui::Text;
-use crate::ui::conflict::{self, Actions, Kept, Name, Part, Pick};
+use crate::ui::conflict::{self, Actions, Kept, Name, Part, Pick, Selecting};
 use crate::ui::diff::{DiffRow, Layout, OnToggle};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{ButtonStyle, Icon, Tooltip, button, commit_title, dp, h_flex, icon_at, plural};
@@ -27,7 +27,7 @@ use crate::ui::{ButtonStyle, Icon, Tooltip, button, commit_title, dp, h_flex, ic
 actions!(
     conflict,
     [
-        /// Go to the oldest conflicted commit of the selected branch or commit's stack.
+        /// Go to the oldest conflicted commit of the stack of the branch or commit with the keys.
         ResolveConflicts,
         KeepNewBase,
         KeepCommit,
@@ -319,6 +319,8 @@ impl Detail {
         self.resolving
             .keeping
             .insert(id.clone(), Keeping::Pick(pick));
+        // What was kept before was drawn in the same row, so a selection in it would stay.
+        self.text_selection = None;
         self.rebuild_rows(cx);
         let next = self.next_undecided(Some(&id)).or(Some(id));
         self.focus_conflict(next, cx);
@@ -378,6 +380,7 @@ impl Detail {
         self.resolving.suggesting.remove(&id);
         self.resolving.current = Some(id.clone());
         self.resolving.editing = Some((id, input, listen));
+        self.text_selection = None;
         self.rebuild_rows(cx);
     }
 
@@ -496,6 +499,7 @@ impl Detail {
         self.resolving
             .suggesting
             .insert(id, (String::new(), writing));
+        self.text_selection = None;
         self.rebuild_rows(cx);
     }
 
@@ -666,26 +670,11 @@ impl Detail {
         true
     }
 
-    /// One of the rows of `found`, a conflict of the file at `path`, acting on it through
-    /// `entity`.
-    #[expect(clippy::too_many_arguments)]
-    pub(super) fn conflict_row(
-        &self,
-        path: &str,
-        found: &Conflict,
-        part: Part,
-        layout: &Layout,
-        last: bool,
-        entity: WeakEntity<Detail>,
-        window: &Window,
-        cx: &App,
-    ) -> AnyElement {
-        let theme = Theme::get(cx);
+    /// What's kept of `found`, a conflict of the file at `path`, or being written to keep.
+    pub(super) fn kept(&self, path: &str, found: &Conflict) -> Option<Kept<'_>> {
         let r = &self.resolving;
         let id = key(path, found);
-        let number = (self.conflicts().position(|(_, p, c)| is(&id, p, c))).map_or(1, |at| at + 1);
-        let total = self.conflicts().count();
-        let kept = match (
+        match (
             r.editing.as_ref(),
             r.suggesting.get(&id),
             r.keeping.get(&id),
@@ -703,7 +692,30 @@ impl Detail {
                 writing: false,
             }),
             _ => None,
-        };
+        }
+    }
+
+    /// One of the rows of `found`, a conflict of the file at `path`, acting on it through
+    /// `entity`.
+    #[expect(clippy::too_many_arguments)]
+    pub(super) fn conflict_row(
+        &self,
+        path: &str,
+        found: &Conflict,
+        part: Part,
+        layout: &Layout,
+        last: bool,
+        selecting: Selecting,
+        entity: WeakEntity<Detail>,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let theme = Theme::get(cx);
+        let r = &self.resolving;
+        let id = key(path, found);
+        let number = (self.conflicts().position(|(_, p, c)| is(&id, p, c))).map_or(1, |at| at + 1);
+        let total = self.conflicts().count();
+        let kept = self.kept(path, found);
         let names = self.side_names(found, cx);
         let act = |f: fn(&mut Detail, Key, &mut Window, &mut Context<Detail>)| -> OnToggle {
             let (entity, id) = (entity.clone(), id.clone());
@@ -742,6 +754,7 @@ impl Detail {
             ancestor: r.ancestors.contains(&id),
             last,
             layout,
+            selecting,
             actions: Actions {
                 pick,
                 edit: act(|this, id, window, cx| this.edit(id, window, cx)),
@@ -989,30 +1002,31 @@ pub(super) fn banner_action(id: &'static str, label: &'static str) -> crate::ui:
 }
 
 impl AppView {
-    /// Register [`ResolveConflicts`] while the selected branch or commit's stack has a
-    /// conflicted commit.
+    /// Register [`ResolveConflicts`] while the stack of the branch or commit with the keys has
+    /// a conflicted commit.
     pub fn resolve_actions(
         &self,
         el: gpui::Stateful<gpui::Div>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let conflicted = self.conflict_to_resolve(cx).is_some();
+        let conflicted = self.conflict_to_resolve(window, cx).is_some();
         el.when(conflicted, |el| {
             el.on_action(cx.listener(|this, _: &ResolveConflicts, window, cx| {
-                if let Some((project, id)) = this.conflict_to_resolve(cx) {
+                if let Some((project, id)) = this.conflict_to_resolve(window, cx) {
                     this.resolve_commit(project, id, window, cx);
                 }
             }))
         })
     }
 
-    /// The selected commit when it's conflicted, else the oldest conflicted commit of the
-    /// selected branch or commit's stack.
-    fn conflict_to_resolve(&self, cx: &App) -> Option<(ProjectId, CommitId)> {
+    /// The commit with the keys when it's conflicted, else the oldest conflicted commit of the
+    /// stack of the branch or commit with them.
+    fn conflict_to_resolve(&self, window: &Window, cx: &App) -> Option<(ProjectId, CommitId)> {
         let store = self.store.read(cx);
-        let selection = self.selection(cx).filter(|s| !store.in_linked(s))?;
+        let selection = (self.row_with_keys(window, cx)).filter(|s| !store.in_linked(s))?;
         let selection = &selection;
-        let workspace = store.workspace(selection.project())?;
+        let workspace = store.workspace(selection.project()?)?;
         let conflicted =
             |id: CommitId| workspace.find_commit(id).is_some_and(|(_, c)| c.conflicted);
         let commit = match selection {
@@ -1029,7 +1043,7 @@ impl AppView {
         let id = oldest_first(workspace, commit)
             .into_iter()
             .find(|id| conflicted(*id))?;
-        Some((selection.project().clone(), id))
+        Some((selection.project()?.clone(), id))
     }
 
     /// Show `project`'s conflicted commit `commit`, its first conflict up for the keyboard.

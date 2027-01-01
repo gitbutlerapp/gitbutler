@@ -1,12 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
 use but_core::TreeStatusKind;
-use gix::bstr::{BString, ByteSlice};
+use gix::bstr::BString;
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 
 use crate::{InputCommit, InputDiffHunk, InputStack, ui::HunkLockTarget};
-use but_core::unified_diff::DiffHunk;
 
 mod hunk;
 pub use hunk::HunkRange;
@@ -135,119 +134,41 @@ impl WorkspaceRanges {
         })
     }
 
-    /// For `Modification`-type commit ranges that only *touch* (are adjacent to, but don't
-    /// overlap) the worktree hunk, the adjacency is only counted as an intersection when the
-    /// hunk's diff content suggests the change is a reorder or block-move — the class of
-    /// edits that can produce an LCS insertion point right at the boundary and thereby cause
-    /// a cherry-pick conflict even with no overlapping lines.  Plain substitutions (where
-    /// none of the old lines appear in the new lines) are not flagged.
-    pub fn intersection(&self, path: &BString, hunk: &DiffHunk) -> Option<Vec<&HunkRange>> {
-        let start = hunk.old_start;
-        let lines = hunk.old_lines;
-        if let Some(hunk_range) = self.paths.get(path) {
-            let intersection = hunk_range
-                .iter()
-                .filter(|hr| {
-                    if hr.change_type == TreeStatusKind::Modification {
-                        if hr.intersects(start, lines).unwrap_or(false) {
-                            return true;
-                        }
-                        // Extend to adjacent ranges when:
-                        // - the worktree hunk is a pure insertion (old_lines == 0)
-                        //   AND the commit range is a deletion point (hr.lines == 0):
-                        //   a deletion removes the anchor that the merge algorithm
-                        //   uses to place the insertion, so this can conflict.
-                        //   Insertions adjacent to normal modification spans are safe
-                        //   because `intersects()` already catches insertions *inside*
-                        //   the span, and the merge algorithm can anchor outside it.
-                        // - the hunk content signals a reorder/move (not a plain
-                        //   substitution) via `hunk_suggests_boundary_insertion`.
-                        hr.intersects_or_adjacent(start, lines).unwrap_or(false)
-                            && ((lines == 0 && hr.lines == 0)
-                                || (lines > 0 && hunk_suggests_boundary_insertion(&hunk.diff)))
-                    } else {
-                        // For additions and deletions, we consider the hunk to always intersect.
-                        true
-                    }
-                })
-                .collect_vec();
-            if !intersection.is_empty() {
-                return Some(intersection);
-            }
-        }
-        None
+    /// The ranges of the commits that a hunk with these old lines depends on, as it overlaps or
+    /// borders them.
+    pub fn intersection(&self, path: &BString, start: u32, lines: u32) -> Option<Vec<&HunkRange>> {
+        self.ranges(path, |range| range.touches(start, lines))
     }
 
-    /// Like [`intersection`], but takes raw coordinates instead of a [`DiffHunk`].
-    /// The adjacency check is not applied — only strict range overlap is tested.
-    /// Prefer [`intersection`] in production code; this exists for unit tests that
-    /// construct ranges without real diff content.
-    #[cfg(test)]
-    pub(crate) fn intersection_at(
+    /// The ranges of the commits that last changed the lines a hunk replaces, or the lines next to it
+    /// if it only adds some.
+    pub(crate) fn owners(&self, path: &BString, start: u32, lines: u32) -> Option<Vec<&HunkRange>> {
+        self.ranges(path, |range| match lines {
+            0 => range.touches(start, lines),
+            _ => range.start < start + lines && start < range.start + range.lines,
+        })
+    }
+
+    fn ranges(
         &self,
         path: &BString,
-        start: u32,
-        lines: u32,
+        is_match: impl Fn(&HunkRange) -> bool,
     ) -> Option<Vec<&HunkRange>> {
-        if let Some(hunk_range) = self.paths.get(path) {
-            let intersection = hunk_range
-                .iter()
-                .filter(|hunk| {
-                    if hunk.change_type == TreeStatusKind::Modification {
-                        hunk.intersects(start, lines).unwrap_or(false)
-                    } else {
-                        true
-                    }
-                })
-                .collect_vec();
-            if !intersection.is_empty() {
-                return Some(intersection);
-            }
-        }
-        None
+        let ranges = self
+            .paths
+            .get(path)?
+            .iter()
+            .filter(|range| {
+                // Every hunk depends on a commit that adds or deletes the file.
+                range.change_type != TreeStatusKind::Modification || is_match(range)
+            })
+            .collect_vec();
+        (!ranges.is_empty()).then_some(ranges)
     }
 
     pub fn ranges_by_path_map(&self) -> &HashMap<BString, Vec<HunkRange>> {
         &self.paths
     }
-}
-
-/// Returns `true` when the hunk diff content suggests that applying this change may create
-/// an LCS insertion point at the trailing boundary — the condition that causes a cherry-pick
-/// conflict with an adjacent commit even when the line ranges don't strictly overlap.
-///
-/// The signal is a *reorder or block-move*: at least one line appears in both the old (`-`)
-/// and new (`+`) sides, **and** the last new line differs from the last old line (meaning the
-/// LCS is unlikely to terminate with a matched anchor at the end, leaving an unmatched
-/// insertion at the boundary).
-///
-/// Plain substitutions (e.g. `- "2"\n+ "two"`) return `false` because no line is shared
-/// between old and new, so the LCS cannot produce a boundary collision.
-fn hunk_suggests_boundary_insertion(diff: &gix::bstr::BString) -> bool {
-    let content = diff.to_str_lossy();
-    // DiffHunk.diff starts with an @@ header line, never ---/+++ file headers,
-    // so we skip lines starting with @@ and collect all -/+ prefixed lines.
-    let old_lines: Vec<&str> = content
-        .lines()
-        .filter(|l: &&str| l.starts_with('-'))
-        .map(|l| &l[1..])
-        .collect();
-    let new_lines: Vec<&str> = content
-        .lines()
-        .filter(|l: &&str| l.starts_with('+'))
-        .map(|l| &l[1..])
-        .collect();
-
-    if old_lines.is_empty() || new_lines.is_empty() {
-        return false;
-    }
-    // At least one line must appear in both sides (movement/reorder signal).
-    let has_moved_line = old_lines.iter().any(|o| new_lines.iter().any(|n| o == n));
-    if !has_moved_line {
-        return false;
-    }
-    // The last new line must differ from the last old line (trailing insertion signal).
-    old_lines.last() != new_lines.last()
 }
 
 /// Combines ranges from multiple branches/stacks into a single vector
@@ -267,48 +188,32 @@ fn combine_path_ranges(path: &BString, stacks: &[StackRanges]) -> Vec<HunkRange>
     // Next hunk to consider for each branch containing path.
     let mut hunk_indexes: Vec<usize> = vec![0; filtered_paths.len()];
 
-    loop {
-        let start_lines = filtered_paths
-            .iter()
-            .enumerate()
-            .map(|(i, path_dep)| path_dep.hunk_ranges.get(hunk_indexes[i]))
-            .map(|hunk| hunk.map(|hunk_dep| hunk_dep.start))
-            .collect_vec();
-
-        // Find the index of the dependency path with the lowest start line.
-        let next_index = start_lines
-            .iter()
-            .enumerate() // We want to filter out None values, but keep their index.
-            .filter(|(_, start_line)| start_line.is_some())
-            .min_by_key(|&(index, &start_line)| {
-                start_line.unwrap() + start_lines[index].unwrap_or(0)
-            })
-            .map(|(index, _)| index);
-
-        if next_index.is_none() {
-            break; // No more items to process.
-        }
-
-        let next_index = next_index.unwrap();
-        let hunk_index = hunk_indexes[next_index];
-
-        let path_dep = &filtered_paths[next_index];
-        let hunk_dep = &path_dep.hunk_ranges[hunk_index];
-
-        result.push(HunkRange {
-            start: hunk_dep
-                .start
-                .saturating_add_signed(line_shifts[next_index]),
-            ..*hunk_dep
-        });
-
+    // Hunks are positioned as if only their own stack was applied, so compare where they end up
+    // with the lines that the other stacks added or removed above them.
+    while let Some((next_index, hunk)) = filtered_paths
+        .iter()
+        .enumerate()
+        .filter_map(|(i, path_dep)| {
+            let hunk = path_dep.hunk_ranges.get(hunk_indexes[i])?;
+            let start = hunk.start.saturating_add_signed(line_shifts[i]);
+            Some((i, HunkRange { start, ..*hunk }))
+        })
+        // Lines added above a line come before what another stack makes of that line.
+        .min_by_key(|(_, hunk)| {
+            (
+                hunk.start,
+                i64::from(hunk.lines) - i64::from(hunk.line_shift),
+            )
+        })
+    {
         hunk_indexes[next_index] += 1;
 
         for (i, shift) in line_shifts.iter_mut().enumerate() {
             if i != next_index {
-                *shift += hunk_dep.line_shift;
+                *shift += hunk.line_shift;
             }
         }
+        result.push(hunk);
     }
     result
 }

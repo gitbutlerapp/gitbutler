@@ -32,16 +32,13 @@ use crate::ui::{ButtonStyle, Icon, button, dp, duration, fixed, h_flex, muted, v
 const LINE_HEIGHT: f32 = 18.;
 
 impl AppView {
-    /// Build and restart, for the status bar, or Building… while it builds.
+    /// Rebuild, for the status bar, or Building… while it builds.
     pub(crate) fn build_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let building =
             (self.building.as_ref()).is_some_and(|(output, _)| output.read(cx).running());
         let (label, tooltip) = match building {
             true => ("Building…", "Show the build"),
-            false => (
-                "Build and restart",
-                "Build the app with cargo, and restart on it",
-            ),
+            false => ("Rebuild", "Build the app with cargo, and restart on it"),
         };
         button("build-and-restart", label)
             .small()

@@ -309,7 +309,7 @@ fn ensure_not_ignored(repo: &gix::Repository, relative_path: &Path) -> Result<()
     // On a case-insensitive filesystem `Tracked` names the tracked file
     // `tracked`; retry the index lookup case-insensitively before refusing.
     if repo.filesystem_options()?.ignore_case {
-        let icase_accelerator = index.prepare_icase_backing();
+        let icase_accelerator = index.prepare_icase_backing(gix::index::accelerate::Mode::Lazy);
         if index
             .entry_by_path_icase(relative_path_bstr.as_ref(), true, &icase_accelerator)
             .is_some()

@@ -37,9 +37,15 @@ pub fn run(args: Platform, path: &Path, out: &mut OutputChannel) -> CliResult<In
                     false
                 };
 
-            let repo = gix::init(path).with_context(|| {
-                format!("Failed to initialize Git repository at {}", path.display())
-            })?;
+            let repo = gix::ThreadSafeRepository::init_opts(
+                path,
+                gix::create::Kind::WithWorktree,
+                Default::default(),
+                gix::open::Options::default_for_level(gix::sec::Trust::Full)
+                    .config_overrides(but_core::git_config::FSYNC_CONFIG_OVERRIDES),
+            )
+            .with_context(|| format!("Failed to initialize Git repository at {}", path.display()))?
+            .to_thread_local();
 
             let new_commit = if with_initial_commit {
                 let mut ctx = but_ctx::Context::from_repo_with_settings(

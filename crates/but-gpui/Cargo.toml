@@ -8,8 +8,8 @@ license-file = "../../LICENSE.md"
 description = "An experimental native GitButler client built on GPUI"
 publish = false
 default-run = "gitbutler-gpui"
-# GPUI follows Zed's toolchain.
-rust-version = "1.98"
+# As GPUI's toolchain.
+rust-version = "1.100"
 
 [[bin]]
 name = "gitbutler-gpui"
@@ -114,13 +114,13 @@ but-workspace = { workspace = true, features = ["legacy"] }
 gitbutler-operating-modes.workspace = true
 gitbutler-project.workspace = true
 gitbutler-repo.workspace = true
-gitbutler-filemonitor.workspace = true
+but-filemonitor.workspace = true
 
 gpui.workspace = true
 # The theme and the components but-ui-react has too.
 but-ui-gpui.workspace = true
 # On Linux, windows on Wayland or X11, whichever the session runs.
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "28d0a3547f16b9609b301b48ab363bfca649c864", features = ["font-kit", "wayland", "x11"] }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "ae352876787d0f3ec39592b7ba8fc6186eb4700e", features = ["font-kit", "wayland", "x11"] }
 # Only the parsing and the dumps two-face embeds: no YAML or plist loading.
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "dump-load", "regex-fancy"] }
 # bat's syntaxes on top of syntect's, for TypeScript, Svelte, TOML and the like, as the CLI's.

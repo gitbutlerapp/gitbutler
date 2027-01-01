@@ -61,6 +61,43 @@ fn journey() -> anyhow::Result<()> {
 }
 
 #[test]
+fn workspace_writes_signal_but_initialization_is_silent() -> anyhow::Result<()> {
+    use but_meta::legacy_storage::{read_virtual_branches, write_virtual_branches};
+
+    let tmp = tempdir()?;
+    let dir = tmp.path();
+    let signal = dir.join(but_project_handle::ProjectSignal::Workspace.file_name());
+    read_virtual_branches(dir)?;
+    assert!(!signal.try_exists()?, "initializing on read is silent");
+    write_fixture_to_db("virtual-branches-01", dir)?;
+    assert_eq!(
+        std::fs::read_to_string(&signal)?,
+        but_project_handle::process_sentinel_token(),
+        "the writer identifies itself after persisting new stacks"
+    );
+    std::fs::remove_file(&signal)?;
+    let mut vb = read_virtual_branches(dir)?;
+    let stack = vb
+        .branches
+        .values_mut()
+        .find(|stack| stack.order == 3)
+        .expect("the fixture's fourth stack has two heads");
+    stack.heads.swap(0, 1);
+    write_virtual_branches(dir, &vb)?;
+    assert_eq!(
+        read_virtual_branches(dir)?,
+        vb,
+        "head positions survive storage"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&signal)?,
+        but_project_handle::process_sentinel_token(),
+        "reordering heads changes the workspace"
+    );
+    Ok(())
+}
+
+#[test]
 fn read_only_store_does_not_write_on_drop() -> anyhow::Result<()> {
     let (store, _tmp) = vb_store_rw("virtual-branches-01")?;
     let path = store.path().to_owned();
@@ -76,6 +113,93 @@ fn read_only_store_does_not_write_on_drop() -> anyhow::Result<()> {
         VirtualBranchesMetadata::from_path(&path)?.iter().count(),
         15,
         "read-only metadata is projection input and must not reconcile or persist on drop"
+    );
+    Ok(())
+}
+
+#[test]
+fn branch_order_changes_signal_without_a_legacy_workspace_write() -> anyhow::Result<()> {
+    let tmp = tempdir()?;
+    let signal = tmp
+        .path()
+        .join(but_project_handle::ProjectSignal::Workspace.file_name());
+    let mut store = BranchOrderMetadata::from_path(tmp.path())?;
+    let refs: [gix::refs::FullName; 3] = [
+        "refs/heads/A".try_into()?,
+        "refs/heads/B".try_into()?,
+        "refs/heads/C".try_into()?,
+    ];
+    store.set_branch_stack_order(&refs)?;
+    assert_eq!(
+        std::fs::read_to_string(&signal)?,
+        but_project_handle::process_sentinel_token(),
+        "setting order alone notifies workspace readers"
+    );
+    std::fs::remove_file(&signal)?;
+    store.set_branch_stack_order(&refs)?;
+    store.remove_missing_branch_stack_order_references(&refs)?;
+    assert!(
+        !signal.try_exists()?,
+        "neither an identical chain nor pruning nothing notifies"
+    );
+
+    store.remove_missing_branch_stack_order_references(&refs[..2])?;
+    assert!(
+        signal.try_exists()?,
+        "pruning the missing tail changed the order"
+    );
+    std::fs::remove_file(&signal)?;
+    assert!(
+        store.remove(refs[0].as_ref())?,
+        "a branch with only order metadata was removed"
+    );
+    assert!(signal.try_exists()?, "removing a branch changed the order");
+    std::fs::remove_file(&signal)?;
+    assert!(
+        !store.remove(refs[0].as_ref())?,
+        "the branch is already gone"
+    );
+    assert!(!signal.try_exists()?, "removing an absent branch is silent");
+    Ok(())
+}
+
+#[test]
+fn restoring_workspace_and_order_commits_and_signals_together() -> anyhow::Result<()> {
+    use but_meta::legacy_storage::{read_virtual_branches, write_workspace_snapshot};
+
+    let tmp = tempdir()?;
+    let dir = tmp.path();
+    let signal = dir.join(but_project_handle::ProjectSignal::Workspace.file_name());
+    let empty = read_virtual_branches(dir)?;
+    write_fixture_to_db("virtual-branches-01", dir)?;
+    let original = read_virtual_branches(dir)?;
+    std::fs::remove_file(&signal)?;
+    let mut db = but_db::DbHandle::new_in_directory(dir)?;
+    let empty_order = db.branch_order().get_snapshot()?;
+    db.branch_order_mut()?.set_order(&["refs/heads/A".into()])?;
+    let mut invalid = db.branch_order().get_snapshot()?;
+    invalid.entries.push(invalid.entries[0].clone());
+    assert!(
+        write_workspace_snapshot(dir, &mut db, &empty, Some(&invalid)).is_err(),
+        "the duplicate branch violates the primary key"
+    );
+    assert_eq!(
+        read_virtual_branches(dir)?,
+        original,
+        "both writes roll back"
+    );
+    assert!(!signal.try_exists()?, "failed restores never notify");
+
+    write_workspace_snapshot(dir, &mut db, &empty, Some(&empty_order))?;
+    assert!(
+        signal.try_exists()?,
+        "the completed restore notifies readers"
+    );
+    assert_eq!(read_virtual_branches(dir)?, empty, "workspace restored");
+    assert_eq!(
+        db.branch_order().get_snapshot()?,
+        empty_order,
+        "order restored"
     );
     Ok(())
 }
@@ -113,7 +237,17 @@ fn managed_workspace_order_is_available_to_ad_hoc_workspaces() -> anyhow::Result
         },
     ];
 
+    let signal = tmp
+        .path()
+        .join(but_project_handle::ProjectSignal::Workspace.file_name());
     store.set_workspace(&workspace)?;
+    assert!(
+        signal.try_exists()?,
+        "workspace orders are committed before the legacy store drops"
+    );
+    std::fs::remove_file(&signal)?;
+    store.set_workspace(&workspace)?;
+    assert!(!signal.try_exists()?, "both stack orders are unchanged");
 
     assert_eq!(
         store.branch_stack_order(refs[1].as_ref())?,
@@ -125,6 +259,22 @@ fn managed_workspace_order_is_available_to_ad_hoc_workspaces() -> anyhow::Result
         Some(vec![refs[3].clone()]),
         "independent stacks should remain independent"
     );
+
+    workspace.stacks[0].branches.reverse();
+    workspace.stacks[1].branches.push(WorkspaceStackBranch {
+        ref_name: refs[3].clone(),
+        archived: false,
+    });
+    assert!(
+        store.set_workspace(&workspace).is_err(),
+        "the second order contains a duplicate branch"
+    );
+    assert_eq!(
+        store.branch_stack_order(refs[1].as_ref())?,
+        Some(refs[..3].to_vec()),
+        "a later failure rolls back the first stack's order"
+    );
+    assert!(!signal.try_exists()?, "rolled-back orders never notify");
     Ok(())
 }
 

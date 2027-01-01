@@ -33,6 +33,11 @@ nothing else, so it reads the same everywhere:
   second `filter`.
 - `search` is finding what isn't on screen, as a popup's or the command
   palette's field. A field that only narrows the list under it takes `filter`.
+- `sidebar` and `sidebar-hidden` are the button that shows or hides the
+  sidebar: the first while it shows, the second once it's hidden.
+- `sidebar-preview-pane`, `sidebar-only`, `preview-pane` and `sidebar-top` are
+  pictures of the window in each layout, for a menu that picks one. Only
+  `sidebar-top` is on the button too, while the sidebar is across the top.
 
 **The exception: file icons.** `packages/but-ui-react/src/file-icons/` holds
 language/filetype glyphs in their brand colors (the Rust gear, the TypeScript

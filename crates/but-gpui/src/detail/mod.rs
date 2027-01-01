@@ -33,6 +33,8 @@ mod slots;
 mod upstream;
 mod worktree;
 
+pub(crate) use composer::takes_commits;
+
 pub use diff_view::DiffPane;
 #[cfg(feature = "dev-script")]
 pub(crate) use graph::GraphWindow;
@@ -79,11 +81,11 @@ use crate::ui::change_marks::{Change, ChangeMarks};
 use crate::ui::diff::{self, DiffRow};
 use crate::ui::fold::{FOLD, Folds, Slide, edge, inert};
 use crate::ui::illustration::{Illustration, illustration};
-use crate::ui::message_editor::{COMMIT_PLACEHOLDERS, MessageEditor, MessageSize};
+use crate::ui::message_editor::{COMMIT_BOX_PLACEHOLDERS, MessageEditor, MessageSize};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{
-    ButtonStyle, Icon, TextPoint, button, commit_title, dp, empty_state, fixed, h_flex, placed,
-    resize_handle, resize_pane, v_flex,
+    ButtonStyle, Icon, TextPoint, button, commit_title, dp, empty_state, fixed, h_flex, pane_edge,
+    placed, resize_handle, resize_pane, v_flex,
 };
 
 actions!(
@@ -276,13 +278,16 @@ struct FoldRows {
 
 /// What folds on the pages beside the diff: a folder of a tree of files, a stack's branches or
 /// a branch's commits on the Branches page, the commits a merge on the target brought in, the
-/// People card's rest, or on a pull request, a thread or the checks that passed.
+/// rows a reload brought to a project's history or took from it, or on a pull request, a thread
+/// or the checks that passed.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum PageFold {
     Dir(String),
     Stack(FullName),
     Branch(FullName),
     Merge(CommitId),
+    Came(ProjectId),
+    Went(ProjectId),
     Thread(String),
     Checks,
 }
@@ -325,11 +330,6 @@ impl DiffKey {
                     .is_some_and(|commit| store.hides_commit_file(project, commit, path))
         }
     }
-
-    /// The checkout this diff's files open from: a commit's from the main one.
-    fn files_checkout(&self) -> Checkout {
-        self.checkout().unwrap_or_default()
-    }
 }
 
 /// How long the pointer rests on the files button before it lists the files.
@@ -337,12 +337,6 @@ const FILES_POPOVER_DELAY: Duration = Duration::from_millis(100);
 
 /// How long a diff loads before the pane says it's loading.
 const SHOW_LOADING: Duration = Duration::from_millis(150);
-
-/// How tall the uncommitted changes' commit footer is, and the composer's row of buttons.
-pub const FOOTER_HEIGHT: f32 = 33.;
-
-/// How wide Commit… and the composer's Commit are at least, so the one covers the other.
-const COMMIT_BUTTON_WIDTH: f32 = 72.;
 
 struct LoadedDiff {
     key: DiffKey,
@@ -360,6 +354,22 @@ struct LoadedDiff {
     marks: Option<Rc<ChangeMarks>>,
     /// What was selected when it loaded.
     selection: Option<Selection>,
+}
+
+impl LoadedDiff {
+    /// The checkout this diff's files open from: the one whose uncommitted files they are, or
+    /// that the commits shown are in. The main one for commits in none, as the target's.
+    fn files_checkout(&self, store: &Store) -> Checkout {
+        let shown = || store.checkout_of(self.selection.as_ref()?);
+        // One picked on a page of the project's, as in the graph.
+        let picked = || match self.key.source {
+            DiffSource::Commit(id) => {
+                store.checkout_of(&Selection::Commit(self.key.project.clone(), id))
+            }
+            _ => None,
+        };
+        (self.key.checkout().or_else(shown).or_else(picked)).unwrap_or_default()
+    }
 }
 
 /// A place to open the diff on its way at.
@@ -447,6 +457,8 @@ pub struct Detail {
     /// What the new branch the commit being placed goes in is named, as typed when it was
     /// picked, made only with the commit.
     new_branch_name: Option<String>,
+    /// Where the composer's branch field is, for its list to open from.
+    target_field: std::rc::Rc<crate::palette::FieldAnchor>,
     checks: composer::Checks,
     /// The checks of the other checkouts looked at, by project and checkout, kept for coming
     /// back to them.
@@ -534,6 +546,8 @@ pub struct Detail {
     page_folds: Folds<PageFold>,
     /// Text selected in the diff, from where the drag started to where it is now.
     text_selection: Option<(TextPoint, TextPoint)>,
+    /// The side it's on, side by side, where a drag stays: 0 the old, 1 the new. Unified, 1.
+    text_side: usize,
     /// The left button went down on a line and hasn't come up yet.
     selecting: bool,
     /// Where a drag that selects text went past the edge of the diff, brought back inside it,
@@ -565,6 +579,9 @@ pub struct Detail {
     /// How far the Branches list's picked filters are scrolled sideways.
     branch_tags_scroll: ScrollHandle,
     _upstream_load: Task<()>,
+    /// The project whose newest commits are being read. A reload leaves that read to land, as
+    /// agents at work cause reloads faster than a read takes.
+    upstream_loading: Option<ProjectId>,
     /// Each Branches page's branches, the same way, and the filter over them.
     branches: HashMap<ProjectId, branches::Branches>,
     branch_filter: Entity<TextInput>,
@@ -572,6 +589,8 @@ pub struct Detail {
     target_filter: Entity<TextInput>,
     branches_scroll: ListState,
     _branches_load: Task<()>,
+    /// The project whose branches are being read, the same way.
+    branches_loading: Option<ProjectId>,
     /// What's fetched of other machines' branches; see `detail/machine.rs`.
     mesh: machine::MeshFetches,
     _branch_commits_load: Task<()>,
@@ -649,7 +668,7 @@ impl Detail {
             None => store.read(cx).selection.clone(),
         };
         let message =
-            cx.new(|cx| MessageEditor::new(MessageSize::Compact, COMMIT_PLACEHOLDERS, cx));
+            cx.new(|cx| MessageEditor::new(MessageSize::Compact, COMMIT_BOX_PLACEHOLDERS, cx));
         let branch_filter = cx.new(|cx| TextInput::new("Filter branches", false, cx));
         let target_filter = cx.new(|cx| TextInput::new("Filter commits", false, cx));
         let history_filter = cx.new(|cx| TextInput::new("Filter operations", false, cx));
@@ -906,6 +925,7 @@ impl Detail {
             message,
             commit_target: None,
             new_branch_name: None,
+            target_field: Default::default(),
             checks: Default::default(),
             other_checks: HashMap::new(),
             other_targets: HashMap::new(),
@@ -945,6 +965,7 @@ impl Detail {
             project_header_height: Rc::new(Cell::new(0.)),
             page_folds: Folds::default(),
             text_selection: None,
+            text_side: 1,
             selecting: false,
             follow: None,
             note_selection: None,
@@ -960,11 +981,13 @@ impl Detail {
             filter_tags_scroll: ScrollHandle::new(),
             branch_tags_scroll: ScrollHandle::new(),
             _upstream_load: Task::ready(()),
+            upstream_loading: None,
             branches: HashMap::new(),
             branch_filter,
             target_filter,
             branches_scroll: panes::side_list_state(),
             _branches_load: Task::ready(()),
+            branches_loading: None,
             mesh: machine::MeshFetches::default(),
             _branch_commits_load: Task::ready(()),
             history: HashMap::new(),
@@ -1248,7 +1271,7 @@ impl Detail {
     /// Load what the page just shown needs.
     fn page_shown(&mut self, cx: &mut Context<Self>) {
         if let Some(project) = self.on_tab(ProjectTab::Overview) {
-            self.resume_project_page(&project);
+            self.resume_project_page(&project, cx);
         }
         self.reload_page(true, cx);
         self.refresh_diff(true, cx);
@@ -1383,7 +1406,7 @@ impl Detail {
     /// fields and editors it was left with, and how far its pull request was scrolled.
     fn enter_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A pinned tile's detail hands back what it read for the list it left.
-        if let Some(project) = self.shows.as_ref().map(|shows| shows.project().clone()) {
+        if let Some(project) = self.selected_project() {
             match &mut self.page {
                 page::PageState::Branches { list, .. } => {
                     if let Some(list) = list.take() {
@@ -1542,8 +1565,7 @@ impl Detail {
         if self.pinned.is_some() {
             self.reword_left(&mut page, cx);
             // What's read goes with this detail, so it's kept with the page.
-            let project = self.shows.as_ref().map(|shows| shows.project().clone());
-            match (&mut page, project) {
+            match (&mut page, self.selected_project()) {
                 (page::PageState::Branches { list, .. }, Some(project)) => {
                     *list = self.branches.remove(&project);
                 }
@@ -1562,7 +1584,7 @@ impl Detail {
     }
 
     fn selected_project(&self) -> Option<ProjectId> {
-        self.selection().map(|s| s.project().clone())
+        self.selection()?.project().cloned()
     }
 
     /// The pull request of what a page has picked: the branch opened on the Branches page, or
@@ -1658,7 +1680,7 @@ impl Detail {
             }
         };
         Some(DiffKey {
-            project: selection.project().clone(),
+            project: selection.project()?.clone(),
             source,
         })
     }
@@ -1791,7 +1813,7 @@ impl Detail {
         // A single step loads at once. Selections arriving faster than this, from a held
         // arrow key, wait it out: each replaces the task before its blocking load, which
         // nothing can stop once it starts, so only the commit landed on is loaded. Worktree
-        // reloads follow the file watcher, which already batches bursts of writes.
+        // reloads read the latest status as soon as the current load allows.
         const SETTLE: Duration = Duration::from_millis(40);
         let delay = if selection_changed
             && self
@@ -2384,6 +2406,25 @@ impl Detail {
                 ProjectTab::Graph => None,
             },
             _ => None,
+        }
+    }
+
+    /// What [`Self::selected_menu`]'s items act on, for ⌘K to name: the file under the cursor or
+    /// how many are picked, or what's selected in a list on a project's page.
+    pub(crate) fn selected_name(&self, window: &Window, cx: &App) -> Option<SharedString> {
+        if let Some(name) = self.focused_file_name(window, cx) {
+            return Some(name);
+        }
+        let Selection::Project(project) = self.selection()? else {
+            return None;
+        };
+        match self.project_tab() {
+            ProjectTab::Branches => self.selected_branch_name(&project),
+            ProjectTab::History => {
+                (self.selected_operation(&project)).map(|operation| operation.title.clone().into())
+            }
+            ProjectTab::Overview => self.selected_target_name(&project),
+            ProjectTab::Graph => None,
         }
     }
 
@@ -3228,19 +3269,20 @@ impl Detail {
             .is_some_and(|diff| same_files(diff.files.iter().map(|shown| &shown.file), files))
     }
 
-    /// Open the file under the cursor in the editor, at its hunk.
+    /// Open the file under the cursor in the editor, at its hunk. With none, as on a worktree's
+    /// page, the app opens the folder of what the page shows, if it has one.
     fn open_in_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(diff) = &self.diff else {
-            return;
+            return cx.propagate();
         };
         let Some(file) = self.cursor.in_file().and_then(|file| diff.files.get(file)) else {
-            return;
+            return cx.propagate();
         };
         let line = (self.cursor.at.near())
             .and_then(|ix| file.hunks().get(ix))
             .map(|h| h.key.0.new_start);
         let (project, path) = (diff.key.project.clone(), file.file.path.clone());
-        let worktree = diff.key.files_checkout();
+        let worktree = diff.files_checkout(self.store.read(cx));
         let position = window.mouse_position();
         self.app.update_later(window, cx, move |app, _, cx| {
             app.open_in_editor(&project, worktree, Some(path), line, position, cx)
@@ -3266,11 +3308,11 @@ impl Detail {
         }
     }
 
-    /// Whether the uncommitted changes' commit footer, or the composer that takes its place,
+    /// Whether the uncommitted changes' commit box, or the bar that takes its place,
     /// is at the bottom of the page, where a snackbar would cover its buttons.
     pub fn shows_footer(&self, cx: &App) -> bool {
         let store = self.store.read(cx);
-        // Drawn with nothing uncommitted too, as Commit… and the composer still are.
+        // Drawn with nothing uncommitted too, as the commit box still is.
         !self.hides_files(cx)
             && self.selected_checkout().is_some_and(|(project, worktree)| {
                 (store.workspace(&project))
@@ -3732,9 +3774,10 @@ impl Detail {
     /// The place the diff shows from: its top row and how far down it, by its height.
     fn scrolled_to(&self) -> f32 {
         let top = self.list.logical_scroll_top();
+        // A guess taller than the row as drawn scrolls past its end: count that as its end.
         let into = (self.list.bounds_for_item(top.item_ix))
             .filter(|item| item.size.height > Pixels::ZERO)
-            .map_or(0., |item| top.offset_in_item / item.size.height);
+            .map_or(0., |item| (top.offset_in_item / item.size.height).min(1.));
         top.item_ix as f32 + into
     }
 
@@ -4313,8 +4356,7 @@ impl Render for Detail {
                                 .flex_none()
                                 .relative()
                                 .h_full()
-                                .border_r_1()
-                                .border_color(theme.border_subtle)
+                                .pr(fixed(1.))
                                 // A list page's list takes the arrows itself, and the files
                                 // beside it hold their focus there.
                                 .when(!list_page, |el| {
@@ -4326,7 +4368,8 @@ impl Render for Detail {
                                     )
                                 })
                                 .child(side)
-                                .child(resize_handle(column_pane, self.store.clone(), &theme));
+                                .child(pane_edge(&theme))
+                                .child(resize_handle(column_pane, &self.store, &theme, cx));
                             let column = inert(column, !files_shown);
                             el.child(match cut {
                                 Some(open) => div()
@@ -4762,8 +4805,6 @@ fn usage_notice(theme: &Theme) -> AnyElement {
     };
     let styled = gpui::StyledText::new(text)
         .with_highlights([(policy.clone(), linked), (opt_out.clone(), linked)]);
-    // One line the column centers, not `text_center`: GPUI maps a click on centered text as if
-    // the line were left-aligned, so the links would miss.
     div()
         .text_12()
         .text_color(theme.subtle_foreground)
@@ -4877,11 +4918,9 @@ fn same_files<'a>(
     }
     let shown: HashMap<&str, &FileChange> = shown.map(|file| (file.path.as_str(), file)).collect();
     files.iter().all(|now| {
-        shown.get(now.path.as_str()).is_some_and(|shown| {
-            (shown.modified, shown.size) == (now.modified, now.size)
-                && shown.base() == now.base()
-                && shown.conflicted == now.conflicted
-        })
+        shown
+            .get(now.path.as_str())
+            .is_some_and(|shown| shown.worktree_version == now.worktree_version)
     })
 }
 
@@ -5012,13 +5051,13 @@ mod tests {
             same_files(tree.iter(), &files),
             "a tree draws the folder before the file beside it, which sorts first by path"
         );
-        let written = FileChange {
-            modified: Some(1),
-            ..FileChange::bare("src/a.rs")
+        let rechecked = FileChange {
+            worktree_version: 1,
+            ..files[0].clone()
         };
         assert!(
-            !same_files(tree.iter(), &[written, FileChange::bare("src/b/x.rs")]),
-            "a file written since the diff was read isn't shown as it is"
+            !same_files(tree.iter(), &[rechecked, files[1].clone()]),
+            "a rechecked file can have a stale diff even with unchanged file stamps"
         );
         assert!(
             !same_files(tree.iter().take(1), &files),

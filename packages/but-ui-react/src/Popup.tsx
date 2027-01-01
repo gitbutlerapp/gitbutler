@@ -3,7 +3,7 @@ import { classes } from "./classes.ts";
 import { EmptyState } from "./EmptyState.tsx";
 import { Icon } from "./Icon.tsx";
 import type { IconName } from "./iconNames.ts";
-import { Kbd } from "./Kbd.tsx";
+import { formatAsText } from "./formatHotkey.ts";
 import styles from "./Popup.module.css";
 import { ScrollArea } from "./ScrollArea.tsx";
 import { AlertDialog, Dialog, mergeProps, Popover, useRender } from "@base-ui/react";
@@ -588,14 +588,16 @@ export const PopupItem: FC<
 		end?: ReactNode;
 		/** The shortcut that does what the row does, sat before any trailing glyph. */
 		kbd?: string | HotkeySequence;
+		/** The row's action destroys something: its label and glyph are red, and so is its tint. */
+		danger?: boolean;
 		children: ReactNode;
 	} & useRender.ComponentProps<"button">
-> = ({ ticked, icon, leading, trailing, end, kbd, children, render, ...props }) =>
+> = ({ ticked, icon, leading, trailing, end, kbd, danger = false, children, render, ...props }) =>
 	useRender({
 		// oxlint-disable-next-line jsx_a11y/control-has-associated-label -- Labelled by its children.
 		render: render ?? <button type="button" />,
 		props: mergeProps<"button">(props, {
-			className: classes("text-13", styles.item),
+			className: classes("text-13", styles.item, danger && styles.itemDanger),
 			// Two halves, so a menu can line them up as its two columns: what the row is, then what
 			// closes it.
 			children: (
@@ -611,7 +613,7 @@ export const PopupItem: FC<
 					{(end !== undefined || kbd !== undefined || trailing !== undefined) && (
 						<span className={styles.itemEnds}>
 							{end !== undefined && <span className={styles.itemEnd}>{end}</span>}
-							{kbd !== undefined && <Kbd hotkey={kbd} className={styles.itemKbd} />}
+							{kbd !== undefined && <kbd className={styles.itemKbd}>{formatAsText(kbd)}</kbd>}
 							{trailing !== undefined && <Icon name={trailing} className={styles.itemIcon} />}
 						</span>
 					)}

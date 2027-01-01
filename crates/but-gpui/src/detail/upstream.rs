@@ -12,6 +12,7 @@ use gpui::{
 };
 
 mod changed_path;
+mod reload;
 mod shipped;
 
 use super::panes::{
@@ -22,11 +23,11 @@ use super::panes::{
 use super::pull_request::{TABS_HEIGHT, tabs_id};
 use super::slots::{SlotGesture, SlotPick, ends_drag, slot_gestures};
 use super::{Detail, PageFold};
-use crate::app::{CopyCommitId, OpenPullRequest};
+use crate::app::{CopyCommitId, CopyPullRequestLink, OpenPullRequest};
 use crate::backend::upstream::{self, ACTIVITY_DAYS, Overview, PathQuery, Person, TargetCommit};
 use crate::backend::{self, Checkout, CommitId, DiffSource, Forge};
 use crate::clipboard;
-use crate::edits::CherryPick;
+use crate::edits::{CherryPick, Revert};
 use crate::overlays::{MenuItem, has_keys};
 use crate::state::{Pane, Part, ProjectId, ProjectTab, Selection};
 use crate::theme::{Hue, Theme};
@@ -39,8 +40,8 @@ use crate::ui::meta_path;
 use crate::ui::person::{author_avatar, byline, byline_avatar};
 use crate::ui::{
     ButtonStyle, CommitPlace, Fold, Guide, Icon, SidebarRow, Tab, Tooltip, activity_chart, button,
-    commit_item, dp, error_summary, field_leading, filter_input, group_label, h_flex, icon,
-    icon_button, list_row, list_sticky_header, loading_item, more_item, muted, plural,
+    commit_item, dp, error_summary, field_leading, filter_input, fixed, group_label, h_flex, icon,
+    icon_button, list_row, list_sticky_header, loading_item, more_item, muted, pane_edge, plural,
     resize_handle, resize_pane, shortcut, shown_row, sidebar_row, small_icon, tab, tabs, tag,
     v_flex,
 };
@@ -204,6 +205,8 @@ struct View {
     open_merges: HashSet<CommitId>,
     /// The Shipped lists Show all has listed in full.
     open_lists: HashSet<shipped::ShippedList>,
+    /// The rows to draw while [`PageFold::Came`] and [`PageFold::Went`] move.
+    moving: reload::Moving,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -214,6 +217,7 @@ enum Paging {
     Failed,
 }
 
+#[derive(Clone, PartialEq)]
 enum Row {
     /// A day's label, and whether a group goes before it, so a gap goes over it.
     Heading(String, bool),
@@ -236,7 +240,7 @@ enum Row {
 
 impl Detail {
     /// Load the newest target commits, or with `more` the next page; unless `force`, only
-    /// when the target moved or the list is a minute old.
+    /// when the target moved or the list is a minute old, and not while they're being read.
     pub(super) fn load_upstream(
         &mut self,
         project: &ProjectId,
@@ -254,9 +258,10 @@ impl Detail {
         let current = self.upstream_for(project);
         if !force
             && !more
-            && current.is_some_and(|u| {
-                u.failed.is_none() && u.seen.0 == seen && u.seen.1.elapsed() < STALE_AFTER
-            })
+            && (self.upstream_loading.as_ref() == Some(project)
+                || current.is_some_and(|u| {
+                    u.failed.is_none() && u.seen.0 == seen && u.seen.1.elapsed() < STALE_AFTER
+                }))
         {
             return;
         }
@@ -297,6 +302,8 @@ impl Detail {
         if newest && workspace.is_some_and(|ws| ws.target.is_some()) {
             self.load_branches(&project, false, cx);
         }
+        let refs = self.refs(&project, cx);
+        self.upstream_loading = newest.then(|| project.clone());
         self._upstream_load = cx.spawn(async move |this, cx| {
             let result = backend::run(move || {
                 // What merged lately takes longest, so it's read beside the page rather than
@@ -332,6 +339,10 @@ impl Detail {
             })
             .await;
             this.update(cx, |this, cx| {
+                this.upstream_loading = None;
+                let shown = this.on_tab(ProjectTab::Overview).as_ref() == Some(&project);
+                // Whether branches or pull requests changed while this was read.
+                let refs_moved = newest && refs != this.refs(&project, cx);
                 let ((commits, mut has_more), fetch, unconnected_forge, summary) = match result {
                     Ok(loaded) => loaded,
                     // Paging further back keeps what's listed.
@@ -367,9 +378,14 @@ impl Detail {
                             },
                         );
                         this.refresh_diff(false, cx);
+                        if shown && (refs_moved || seen != this.upstream_fingerprint(&project, cx))
+                        {
+                            this.load_upstream(&project, false, true, cx);
+                        }
                         return cx.notify();
                     }
                 };
+                let listed = this.listed(&project, cx);
                 let mut previous = this.upstream.remove(&project);
                 let view =
                     (previous.as_mut().map(|u| std::mem::take(&mut u.view))).unwrap_or_default();
@@ -446,6 +462,7 @@ impl Detail {
                         view,
                     },
                 );
+                this.follow_reload(&project, &listed, cx);
                 if selected != was {
                     this.open_at_path_filtered(&project);
                 }
@@ -453,7 +470,6 @@ impl Detail {
                 this.load_selected_merge(&project, cx);
                 // Left since, the page keeps the pick for later rather than taking over what's
                 // shown now, as a composer opened meanwhile.
-                let shown = this.on_tab(ProjectTab::Overview).as_ref() == Some(&project);
                 match found {
                     Some(id) if shown => {
                         this.pick_on_page(&project, Picked::Commit(id), None, cx);
@@ -469,11 +485,13 @@ impl Detail {
                 if shown {
                     this.open_waiting(true, cx);
                 }
-                // A page further back that cut short a reload of the newest reads them again.
+                // The newest are read again if they changed meanwhile: a reload left this read to
+                // land, or a page further back cut one short.
                 if pending.is_some() {
                     this.load_upstream(&project, true, false, cx);
-                } else if shown && seen.0 != this.upstream_fingerprint(&project, cx) {
-                    this.load_upstream(&project, false, false, cx);
+                } else if shown && (refs_moved || seen.0 != this.upstream_fingerprint(&project, cx))
+                {
+                    this.load_upstream(&project, false, true, cx);
                 }
                 cx.notify();
             })
@@ -707,14 +725,14 @@ impl Detail {
                         .flex_none()
                         .relative()
                         .h_full()
-                        .border_r_1()
-                        .border_color(theme.border_subtle)
+                        .pr(fixed(1.))
                         // Its own focus, so a file picked shows solid and the arrows step
                         // through the files, as in a checkout's file list.
                         .track_focus(&self.files_focus)
                         .key_context("Files")
                         .child(self.render_diff_file_list(theme, window, cx))
-                        .child(resize_handle(Pane::BesideFiles, self.store.clone(), theme)),
+                        .child(pane_edge(theme))
+                        .child(resize_handle(Pane::BesideFiles, &self.store, theme, cx)),
                     !shown,
                 ))
             })
@@ -880,7 +898,10 @@ impl Detail {
         let menu = merge.map(|merge| {
             let project = project.clone();
             icon_button("target-menu", Icon::Kebab).on_click(cx.listener(
-                move |this, event: &gpui::ClickEvent, _, cx| {
+                move |this, event: &gpui::ClickEvent, window, cx| {
+                    if !this.is_focused(window, cx) {
+                        window.focus(&this.focus, cx);
+                    }
                     this.target_commit_menu(&project, merge, merged, event.position(), cx)
                 },
             ))
@@ -1476,12 +1497,20 @@ impl Detail {
 
     /// Coming back to the project's page, which shows what was picked on it last: a read cut
     /// short as it was left isn't still going.
-    pub(super) fn resume_project_page(&mut self, project: &ProjectId) {
+    pub(super) fn resume_project_page(&mut self, project: &ProjectId, cx: &Context<Self>) {
         let Some(upstream) = self.upstream.get_mut(project) else {
             return;
         };
         upstream.paging.set(Paging::Idle);
         upstream.pending = None;
+        // An Update since then may have brought in what the list has as new. Reading the list
+        // again can take a while, as it waits for a worktree being deleted.
+        let target = (self.store.read(cx).workspace(project)).and_then(|ws| ws.target.as_ref());
+        if target.is_some_and(|target| target.behind == 0) {
+            for commit in &mut upstream.commits {
+                commit.incoming = false;
+            }
+        }
     }
 
     /// Back to what the page opens on, as when it's picked again.
@@ -1603,7 +1632,7 @@ impl Detail {
     /// applies to it there: its merged commits shown or hidden, its pull request opened and
     /// its ID copied, as for a branch's. Only one the workspace doesn't have yet is
     /// cherry-picked into a branch, as the others are already under every branch, and not a
-    /// merge.
+    /// merge. The others can be reverted, a merge with all it brought in.
     fn target_commit_menu(
         &mut self,
         project: &ProjectId,
@@ -1635,7 +1664,8 @@ impl Detail {
     }
 
     /// Register what's done to the target's commit picked on the project's page, from the
-    /// list or its header: copying its ID, and copying one coming in into the workspace.
+    /// list or its header: copying its ID, copying one coming in into the workspace, and
+    /// reverting one the workspace has.
     pub(super) fn upstream_page_actions(
         &self,
         el: gpui::Stateful<gpui::Div>,
@@ -1648,9 +1678,16 @@ impl Detail {
             return el;
         };
         let incoming = id == commit.id && commit.incoming && !commit.merge;
+        let landed = !commit.incoming;
         let title: SharedString = commit.title.clone().into();
+        let reverted = project.clone();
         let el = clipboard::copy_on::<CopyCommitId>(el, &self.store, id.0.to_string());
-        el.when(incoming, |el| {
+        el.when(landed, |el| {
+            el.on_action(cx.listener(move |this, _: &Revert, _, cx| {
+                (this.store).update(cx, |store, cx| store.revert(&reverted, id, cx))
+            }))
+        })
+        .when(incoming, |el| {
             el.on_action(cx.listener(move |this, _: &CherryPick, window, cx| {
                 let (project, copies) = (project.clone(), [(id, title.clone())].into());
                 this.app.update_later(window, cx, move |app, window, cx| {
@@ -1687,6 +1724,15 @@ impl Detail {
         ))
     }
 
+    /// What [`Self::target_page_menu`]'s items act on.
+    pub(super) fn selected_target_name(&self, project: &ProjectId) -> Option<SharedString> {
+        let commit = self.selected_target_commit(project)?;
+        match self.upstream_for(project)?.merged_pick {
+            Some(merged) => Some(merged.short().into()),
+            None => Some(label(commit)),
+        }
+    }
+
     /// What right-clicking the target's commit `merge`, or `merged` among its commits, offers.
     fn target_commit_items(
         &self,
@@ -1718,7 +1764,9 @@ impl Detail {
         }
         items.extend([
             MenuItem::command(&CherryPick, cx),
+            MenuItem::command(&Revert, cx),
             MenuItem::command(&OpenPullRequest, cx),
+            MenuItem::command(&CopyPullRequestLink, cx),
             MenuItem::command(&CopyCommitId, cx).separated(),
         ]);
         items
@@ -1857,9 +1905,9 @@ impl Detail {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let project = page.project();
         let store = self.store.read(cx);
-        let Some(entry) = store.project(project) else {
+        let shown = (page.project()).and_then(|id| Some((id, store.project(id)?)));
+        let Some((project, entry)) = shown else {
             return div().into_any_element();
         };
         let mark = ProjectIcon::parse(store.project_icon(project)).wear(
@@ -1934,9 +1982,7 @@ impl Detail {
                                 "Fetch, and check pull requests and CI again",
                                 shortcut(&crate::app::Fetch, cx),
                             ))
-                            .on_click(|_, window, cx| {
-                                window.dispatch_action(Box::new(crate::app::Fetch), cx)
-                            })
+                            .on_click(self.run_here(&crate::app::Fetch))
                             .child(item)
                             .into_any_element()
                     }
@@ -1982,7 +2028,7 @@ impl Detail {
             .gap(dp(8.))
             .child(trigger)
             .child(title_text(entry.project.name.clone()));
-        let tabs = self.project_tabs(page, theme, window, cx);
+        let tabs = self.project_tabs(project, theme, window, cx);
         self.project_page_header(title, meta, project, tabs, theme, cx)
     }
 
@@ -1990,16 +2036,15 @@ impl Detail {
         self.project_tabs_focus.is_focused(window)
     }
 
-    /// The tabs to a project's pages, `page` the one selected; Branches says how many are in
-    /// progress without being applied. They take the keys as the panes do.
+    /// The tabs to `project`'s pages; Branches says how many are in progress without being
+    /// applied. They take the keys as the panes do.
     fn project_tabs(
         &self,
-        page: &Selection,
+        project: &ProjectId,
         theme: &Theme,
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let project = page.project();
         let unapplied = self.unapplied(project).filter(|n| *n > 0);
         let solid = has_keys(&self.project_tabs_focus, window, cx);
         let row = ProjectTab::ALL.map(|to| {
@@ -2076,7 +2121,7 @@ impl Detail {
                 let last = fetched.map(|at| format!(" It last fetched {}.", crate::ui::ago(at)));
                 let again = super::resolve::banner_action("fetch-again", "Try again")
                     .busy(fetching.then_some("Fetching"))
-                    .dispatch(&crate::app::Fetch);
+                    .on_click(self.run_here(&crate::app::Fetch));
                 super::resolve::warn_banner(
                     "Couldn't fetch",
                     format!("{}{}", git_said(&err), last.unwrap_or_default()),
@@ -2258,31 +2303,33 @@ impl Detail {
             }
             Some(upstream) => {
                 let target = target.unwrap_or_else(|| "the target".into());
-                let rows = self.upstream_rows(upstream, &target, cx);
                 let merge_at =
                     |ix: usize| upstream.commits.get(ix).filter(|c| c.merge).map(|c| c.id);
-                let (rows, places) = self.page_folds.place(
-                    rows,
-                    |row| match *row {
-                        Row::Commit(ix) => merge_at(ix).map(PageFold::Merge),
-                        _ => None,
-                    },
-                    |merge, row| match (merge, row) {
-                        (Row::Commit(ix), Row::Merged(of, _)) => ix == of,
-                        (Row::Commit(_), Row::Note(_)) => true,
-                        _ => false,
-                    },
-                    |merge| rows_under(&self.upstream_scroll, merge, theme),
-                );
+                let reloaded = self.page_folds.openness(&PageFold::Came(project.clone()));
+                let (rows, places) = match reloaded {
+                    Some(_) => upstream.view.moving.clone(),
+                    None => self.page_folds.place(
+                        self.upstream_rows(upstream, &target, cx),
+                        |row| match *row {
+                            Row::Commit(ix) => merge_at(ix).map(PageFold::Merge),
+                            _ => None,
+                        },
+                        |merge, row| match (merge, row) {
+                            (Row::Commit(ix), Row::Merged(of, _)) => ix == of,
+                            (Row::Commit(_), Row::Note(_)) => true,
+                            _ => false,
+                        },
+                        |merge| rows_under(&self.upstream_scroll, merge, theme),
+                    ),
+                };
                 let shown = project.clone();
                 self.restore_side_top(&self.upstream_scroll, rows.len(), cx);
                 // The label of the group scrolled into, pinned over the list's top once its own
                 // has scrolled away; at rest, none.
-                let heads = |row: &Row| matches!(row, Row::Heading(..) | Row::Incoming);
                 let (pinned, push, scrolled) = pinned_label(
                     &self.upstream_scroll,
                     &rows,
-                    heads,
+                    reload::is_label,
                     |row| row_height(row, theme),
                     |row| match row {
                         Row::Heading(_, true) => GROUP_GAP,
@@ -2460,7 +2507,7 @@ impl Detail {
                                             (this.store.read(cx).updating(&shown))
                                                 .then_some("Updating"),
                                         )
-                                        .dispatch(&crate::app::UpdateFromTarget),
+                                        .on_click(this.run_here(&crate::app::UpdateFromTarget)),
                                 )
                                 .into_any_element(),
                             // Under a merge's commits, the last thing under it.

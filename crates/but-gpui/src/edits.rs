@@ -1,5 +1,5 @@
-//! The actions on the selected commits, branches and changes: push, rename, delete and discard,
-//! move, squash and split commits, new branches, merge, pull,
+//! The actions on the commits, branches and changes with the keys: push, rename, delete and
+//! discard, move, squash and split commits, new branches, merge, pull,
 //! unstack and unapply. `edit_actions` registers them around the navigator; Push is on the
 //! window instead, so the branch page's button reaches it, and so is Discard for the selected
 //! row, which `discard_actions` registers.
@@ -7,14 +7,17 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use gpui::{App, Context, Div, Focusable, SharedString, Stateful, Window, actions, prelude::*};
+use gpui::{
+    App, Context, Div, Entity, Focusable, SharedString, Stateful, Window, actions, prelude::*,
+};
 
-use crate::app::{AppView, FocusNavigator, NewBranchOnTop, Push};
+use crate::app::{AppView, FocusNavigator, FocusTerminals, NewBranchOnTop, Push};
 use crate::backend::{
     self, Branch, Checkout, Commit, CommitId, Destination, FullName, Lane, Selected, Undiscarded,
     Workspace, short_ref,
 };
 use crate::clipboard;
+use crate::detail::Detail;
 use crate::overlays::run_named;
 use crate::state::{BranchAt, Label, Overlay, ProjectId, Rereads, Selection, Store, snack};
 use crate::terminal::TerminalId;
@@ -27,6 +30,7 @@ actions!(
         AddEmptyCommitAbove,
         AddEmptyCommitBelow,
         CherryPick,
+        Revert,
         SquashAll,
         SquashPicked,
         NewBranchBelow,
@@ -295,19 +299,23 @@ impl CommitEdits {
 
 impl AppView {
     /// Register the edits on the element around the navigator and the detail. New branch above
-    /// is always there; the rest only where the selection lets them do something, which is also
-    /// what the palette offers. Where one key does what fits the selection, as r rewords a commit
-    /// and renames a branch, it's bound to each, and runs the one registered here.
-    pub fn edit_actions(&self, el: Div, cx: &mut Context<Self>) -> Div {
+    /// is there in any project; the rest only where the row with the keys lets them do something,
+    /// which is also what the palette offers. Where one key does what fits the row, as r rewords a
+    /// commit and renames a branch, it's bound to each, and runs the one registered here.
+    pub fn edit_actions(&self, el: Div, window: &Window, cx: &mut Context<Self>) -> Div {
         let store = self.store.read(cx);
-        let el = el.on_action(cx.listener(Self::new_branch_on_top));
-        let picked = store.picked.len() > 1;
-        match &store.selection {
+        let row = self.row_with_keys(window, cx);
+        let in_project = row.as_ref().is_none_or(|row| row.project().is_some());
+        let el = el.when(in_project, |el| {
+            el.on_action(cx.listener(Self::new_branch_on_top))
+        });
+        match &row {
             Some(Selection::Commit(project, id)) => {
                 let edits = (store.find_commit(project, *id))
                     .map_or_else(CommitEdits::default, |(branch, commit)| {
                         CommitEdits::of(branch, commit)
                     });
+                let picked = store.among_picks(project, *id);
                 // Commits list newest first.
                 let oldest_picked = (store.with_picks(project, *id).last()) == Some(id);
                 // Conflicted commits are resolved, not uncommitted, as their files are one side's:
@@ -317,15 +325,15 @@ impl AppView {
                 });
                 el.on_action(cx.listener(Self::reword))
                     .when(!conflicted, |el| el.on_action(cx.listener(Self::uncommit)))
-                    .on_action(cx.listener(|this, _: &AddEmptyCommitAbove, _, cx| {
-                        this.add_empty_commit(true, cx)
+                    .on_action(cx.listener(|this, _: &AddEmptyCommitAbove, window, cx| {
+                        this.add_empty_commit(true, window, cx)
                     }))
-                    .on_action(cx.listener(|this, _: &AddEmptyCommitBelow, _, cx| {
-                        this.add_empty_commit(false, cx)
+                    .on_action(cx.listener(|this, _: &AddEmptyCommitBelow, window, cx| {
+                        this.add_empty_commit(false, window, cx)
                     }))
                     .on_action(cx.listener(Self::start_cherry_pick))
-                    .on_action(cx.listener(|this, _: &MoveToNewBranch, _, cx| {
-                        let Some((project, commit)) = this.selected_commit(cx) else {
+                    .on_action(cx.listener(|this, _: &MoveToNewBranch, window, cx| {
+                        let Some((project, commit)) = this.commit_with_keys(window, cx) else {
                             return;
                         };
                         let id = commit.id;
@@ -342,9 +350,11 @@ impl AppView {
                     // it isn't the oldest of them, which Squash picked commits goes into.
                     .when(picked && !oldest_picked, |el| {
                         let into = *id;
-                        el.on_action(cx.listener(move |this, _: &SquashIntoSelected, _, cx| {
-                            this.squash_picks(Some(into), cx)
-                        }))
+                        el.on_action(cx.listener(
+                            move |this, _: &SquashIntoSelected, window, cx| {
+                                this.squash_picks(Some(into), window, cx)
+                            },
+                        ))
                     })
                     .when(edits.new_branch_here, |el| {
                         el.on_action(cx.listener(Self::new_branch_here))
@@ -353,13 +363,13 @@ impl AppView {
                         el.on_action(cx.listener(Self::rewrap_message))
                     })
                     .when(edits.change_id, |el| {
-                        el.on_action(
-                            cx.listener(|this, _: &CopyChangeId, _, cx| this.copy_commit(true, cx)),
-                        )
+                        el.on_action(cx.listener(|this, _: &CopyChangeId, window, cx| {
+                            this.copy_commit(true, window, cx)
+                        }))
                     })
-                    .on_action(
-                        cx.listener(|this, _: &CopyMessage, _, cx| this.copy_commit(false, cx)),
-                    )
+                    .on_action(cx.listener(|this, _: &CopyMessage, window, cx| {
+                        this.copy_commit(false, window, cx)
+                    }))
             }
             // A remote's commit, into a branch here.
             Some(Selection::Upstream(..)) => el.on_action(cx.listener(Self::start_cherry_pick)),
@@ -385,8 +395,8 @@ impl AppView {
                 };
                 let edits = BranchEdits::of(workspace, ref_name);
                 el.on_action(cx.listener(Self::rename_branch))
-                    .on_action(cx.listener(|this, _: &AddEmptyCommitAbove, _, cx| {
-                        this.add_empty_commit(true, cx)
+                    .on_action(cx.listener(|this, _: &AddEmptyCommitAbove, window, cx| {
+                        this.add_empty_commit(true, window, cx)
                     }))
                     .when(edits.squash_all, |el| {
                         el.on_action(cx.listener(Self::squash_all))
@@ -429,10 +439,10 @@ impl AppView {
         }
     }
 
-    /// Bring the commits only the selected branch's remote has into it, the local ones
+    /// Bring the commits only the remote of the branch with the keys has into it, the local ones
     /// rebased on top; with `theirs`, after asking, swap the branch for the remote's.
     pub fn pull_remote(&mut self, theirs: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((project, ref_name)) = self.selected_named_branch(cx) else {
+        let Some((project, ref_name)) = self.named_branch_with_keys(window, cx) else {
             return;
         };
         if !(self.store.read(cx).workspace(&project)).is_some_and(|ws| ws.can_pull(&ref_name)) {
@@ -465,28 +475,36 @@ impl AppView {
         );
     }
 
-    fn selected_commit<'a>(&self, cx: &'a App) -> Option<(ProjectId, &'a Commit)> {
-        let store = self.store.read(cx);
-        let Some(Selection::Commit(project, id)) = &store.selection else {
+    /// The commit whose row has the keys, as [`Self::row_with_keys`].
+    fn commit_with_keys<'a>(
+        &self,
+        window: &Window,
+        cx: &'a App,
+    ) -> Option<(ProjectId, &'a Commit)> {
+        let Selection::Commit(project, id) = self.row_with_keys(window, cx)? else {
             return None;
         };
-        let (_, commit) = store.find_commit(project, *id)?;
-        Some((project.clone(), commit))
+        let (_, commit) = self.store.read(cx).find_commit(&project, id)?;
+        Some((project, commit))
     }
 
-    /// The selected branch, or a selected stack's top one, when it has a name.
-    fn selected_named_branch(&self, cx: &App) -> Option<(ProjectId, FullName)> {
-        match self.store.read(cx).selection.as_ref()? {
-            Selection::Branch(..) | Selection::Stack(..) => (self.branch_of_selection(cx))
+    /// The branch whose row has the keys, or such a stack's top one, when it has a name.
+    fn named_branch_with_keys(&self, window: &Window, cx: &App) -> Option<(ProjectId, FullName)> {
+        match self.row_with_keys(window, cx)? {
+            Selection::Branch(..) | Selection::Stack(..) => (self.branch_with_keys(window, cx))
                 .and_then(|(project, ref_name)| Some((project, ref_name?))),
             _ => None,
         }
     }
 
-    /// The selected branch, or the branch holding the selected commit, named or not. A
+    /// The branch whose row has the keys, or the branch holding such a commit, named or not. A
     /// stack acts through its top branch, which takes the ones below it along.
-    pub(crate) fn branch_of_selection(&self, cx: &App) -> Option<(ProjectId, Option<FullName>)> {
-        let selection = self.selection(cx)?;
+    pub(crate) fn branch_with_keys(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<(ProjectId, Option<FullName>)> {
+        let selection = self.row_with_keys(window, cx)?;
         let store = self.store.read(cx);
         let branch = match &selection {
             Selection::Stack(project, bottom) => store
@@ -496,15 +514,16 @@ impl AppView {
                 .first()?,
             _ => store.branch_for(&selection)?,
         };
-        Some((selection.project().clone(), branch.ref_name.clone()))
+        Some((selection.project()?.clone(), branch.ref_name.clone()))
     }
 
-    /// Push the selected branch, or from the uncommitted changes the branch they commit to.
-    pub fn push_selected(&mut self, _: &Push, window: &mut Window, cx: &mut Context<Self>) {
-        let branch = match self.selection(cx) {
+    /// Push the branch with the keys, or from the uncommitted changes the branch they commit to.
+    pub fn push_with_keys(&mut self, _: &Push, window: &mut Window, cx: &mut Context<Self>) {
+        let detail = (self.detail_with_keys(window, cx).unwrap_or(&self.detail)).read(cx);
+        let branch = match self.row_with_keys(window, cx) {
             // A message starts with a capital letter, which typed where the keys act, as after
             // clicking the diff, would push the branch it's for.
-            Some(Selection::Uncommitted(_, Checkout::Main)) if self.detail.read(cx).composing() => {
+            Some(Selection::Uncommitted(_, Checkout::Main)) if detail.composing() => {
                 return snack(
                     &self.store,
                     "Not while writing a commit: push from its branch",
@@ -515,13 +534,12 @@ impl AppView {
                 Selection::Uncommitted(project, Checkout::Main)
                 | Selection::Checkout(project, Checkout::Main),
             ) => {
-                let target = self.detail.read(cx).effective_target(&project, cx);
-                let Some(target) = target else {
+                let Some(target) = detail.effective_target(&project, cx) else {
                     return snack(&self.store, "Select a branch to push", cx);
                 };
                 Some((project, Some(target)))
             }
-            _ => self.branch_of_selection(cx),
+            _ => self.branch_with_keys(window, cx),
         };
         let Some((project, ref_name)) = branch else {
             return;
@@ -691,10 +709,10 @@ impl AppView {
                     this.discard(project, checkout, changes, window, cx);
                 })
             }
-            Selection::Terminal(project, id) => {
+            Selection::Terminal(_, id) => {
                 let aliases = &["Remove terminal", "Delete terminal", "Discard terminal"];
                 discarding("Close terminal", aliases, move |this, window, cx| {
-                    this.close_terminal(project, id, window, cx)
+                    this.close_terminal(id, window, cx)
                 })
             }
             Selection::Checkout(project, Checkout::Linked(name)) => {
@@ -719,7 +737,6 @@ impl AppView {
     /// what's running in it goes with it.
     pub(crate) fn close_terminal(
         &mut self,
-        project: ProjectId,
         id: TerminalId,
         window: &mut Window,
         cx: &mut Context<AppView>,
@@ -733,7 +750,7 @@ impl AppView {
         };
         let message = format!("Close terminal {}?", quoted(title));
         self.confirm_then(
-            Some(Selection::Terminal(project, id)),
+            store.terminals.selection(id),
             message,
             "Its shell stops, and whatever is running in it.",
             "Close",
@@ -743,25 +760,46 @@ impl AppView {
         );
     }
 
-    /// Edit the selected commit's title in its row, as a branch's name is, or its whole message
-    /// in its header, where it's edited already or with the navigator out of sight.
+    /// Edit the title of the commit with the keys in its row, as a branch's name is, or its whole
+    /// message in its header, where it's edited already, on a pinned page or with the navigator
+    /// out of sight.
     fn reword(&mut self, _: &Reword, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Selection::Commit(project, id)) = self.selection(cx) else {
+        let Some(Selection::Commit(project, id)) = self.row_with_keys(window, cx) else {
             return;
         };
-        if self.rows_in_sight() && self.detail.read(cx).rewording_selected(cx).is_none() {
+        let page = self.page_to_edit_in(window, cx);
+        if page == self.detail
+            && self.rows_in_sight()
+            && page.read(cx).rewording_selected(cx).is_none()
+        {
             (self.navigator).update(cx, |navigator, cx| {
                 navigator.reword(project, id, window, cx)
             })
         } else {
-            (self.detail).update(cx, |detail, cx| detail.start_reword(window, cx))
+            page.update(cx, |detail, cx| detail.start_reword(window, cx))
         }
+    }
+
+    /// The page whose header a name or a message is edited in: the pinned one with the keys, as
+    /// the navigator edits only the selected row, else the home tile's.
+    fn page_to_edit_in(&self, window: &Window, cx: &App) -> Entity<Detail> {
+        (self.detail_with_keys(window, cx).unwrap_or(&self.detail)).clone()
     }
 
     /// Edit the selected terminal's name in its row.
     fn rename_terminal(&mut self, _: &RenameTerminal, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Selection::Terminal(project, id)) = self.selection(cx) else {
             return;
+        };
+        // Only the terminal overview lists one in a folder.
+        let Some(project) = project else {
+            self.focus_terminals(&FocusTerminals, window, cx);
+            // It has the keys a draw later, and across the top is drawn only once it has them.
+            return Self::once_drawn(window, cx, move |_, window, cx| {
+                Self::once_drawn(window, cx, move |this, window, cx| {
+                    (this.terminals.clone()).update(cx, |this, cx| this.rename(id, window, cx))
+                })
+            });
         };
         if !self.rows_in_sight() {
             self.set_navigator(true, window, cx);
@@ -772,20 +810,20 @@ impl AppView {
     }
 
     fn rename_branch(&mut self, _: &RenameBranch, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Selection::Branch(project, Some(ref_name))) = self.selection(cx) {
+        if let Some(Selection::Branch(project, Some(ref_name))) = self.row_with_keys(window, cx) {
             self.edit_branch_name(project, Some(ref_name), window, cx)
         }
     }
 
     /// Name the unnamed branch at its newest commit.
     fn name_branch(&mut self, _: &NameBranch, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Selection::Branch(project, None)) = self.selection(cx) {
+        if let Some(Selection::Branch(project, None)) = self.row_with_keys(window, cx) {
             self.edit_branch_name(project, None, window, cx)
         }
     }
 
-    /// Edit the name of `project`'s branch `ref_name` in its row, or give the unnamed branch
-    /// one when it's `None`.
+    /// Edit the name of `project`'s branch `ref_name` in its row, or in its header on a pinned
+    /// page, or give the unnamed branch one when it's `None`.
     fn edit_branch_name(
         &mut self,
         project: ProjectId,
@@ -793,6 +831,10 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let page = self.page_to_edit_in(window, cx);
+        if page != self.detail {
+            return self.rename_branch_in_header(page, project, ref_name, window, cx);
+        }
         let submit = self.submit_branch_name(&project, ref_name.clone(), cx);
         // The name is edited in its row there, out over the detail too.
         if !self.rows_in_sight() {
@@ -803,17 +845,18 @@ impl AppView {
         })
     }
 
-    /// Edit the name of `project`'s branch `ref_name` in its header, or give the unnamed branch
-    /// one when it's `None`.
+    /// Edit the name of `project`'s branch `ref_name` in the header of its `page`, or give the
+    /// unnamed branch one when it's `None`.
     pub(crate) fn rename_branch_in_header(
         &mut self,
+        page: Entity<Detail>,
         project: ProjectId,
         ref_name: Option<FullName>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let submit = self.submit_branch_name(&project, ref_name.clone(), cx);
-        (self.detail).update(cx, |detail, cx| {
+        page.update(cx, |detail, cx| {
             detail.rename_branch(project, ref_name, window, cx, submit)
         })
     }
@@ -829,6 +872,8 @@ impl AppView {
         let store = self.store.read(cx);
         let branch = Selection::Branch(project.clone(), ref_name.clone());
         let undoable = store.undoable(project, store.checkout_of(&branch));
+        // Renamed on a pinned page, what's selected stays selected.
+        let select = store.selection.as_ref() == Some(&branch);
         let workspace = store.workspace(project);
         // An unnamed branch has no ref to rename, so it gets one at its newest commit.
         let unnamed_top = (workspace.filter(|_| ref_name.is_none()))
@@ -845,6 +890,7 @@ impl AppView {
                     detail.branch_renamed(&selected, from.as_ref(), &to, cx)
                 }))
                 .ok();
+                store.retile_branch(&selected, from.as_ref(), &to, cx);
                 if !undoable {
                     store.keep_last_snapshot(cx);
                 }
@@ -856,7 +902,9 @@ impl AppView {
                     );
                     store.snack_after(undoable, message, cx);
                 }
-                store.select(Some(Selection::Branch(selected, Some(to))), cx)
+                if select {
+                    store.select(Some(Selection::Branch(selected, Some(to))), cx)
+                }
             };
             store.update(cx, |store, cx| match (renamed, unnamed_top) {
                 (Some(branch), _) => {
@@ -880,7 +928,7 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         let Some((project, below)) = self
-            .branch_of_selection(cx)
+            .branch_with_keys(window, cx)
             .and_then(|(project, ref_name)| Some((project, ref_name?)))
         else {
             return;
@@ -889,7 +937,7 @@ impl AppView {
         // has checked out, the worktree checks the new one out and commits there, so the title
         // says so.
         let store = self.store.read(cx);
-        let worktree = (store.selection.as_ref()).and_then(|s| store.worktree_for(s));
+        let worktree = (self.row_with_keys(window, cx)).and_then(|s| store.worktree_for(&s));
         let checked_out_in = (store.workspace(&project))
             .and_then(|ws| ws.checked_out_in(&below))
             .map(|w| w.name.clone());
@@ -952,10 +1000,10 @@ impl AppView {
         });
     }
 
-    /// Take the selected commit, with the commits picked with it, out of its branch and into
+    /// Take the commit with the keys, with the commits picked with it, out of its branch and into
     /// uncommitted changes.
-    fn uncommit(&mut self, _: &Uncommit, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Selection::Commit(project, id)) = self.selection(cx) {
+    fn uncommit(&mut self, _: &Uncommit, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Selection::Commit(project, id)) = self.row_with_keys(window, cx) {
             self.store.update(cx, |store, cx| {
                 let ids = store.with_picks(&project, id);
                 store.uncommit(&project, ids, None, cx)
@@ -1197,10 +1245,10 @@ impl AppView {
         }
     }
 
-    /// An empty commit above or below the selected commit, or on top of the selected branch,
+    /// An empty commit above or below the commit with the keys, or on top of such a branch,
     /// selected, as the TUI selects it: its stand-in at once, and it once it's there.
-    fn add_empty_commit(&mut self, above: bool, cx: &mut Context<Self>) {
-        let at = match self.store.read(cx).selection.clone() {
+    fn add_empty_commit(&mut self, above: bool, window: &Window, cx: &mut Context<Self>) {
+        let at = match self.row_with_keys(window, cx) {
             Some(Selection::Commit(project, id)) if above => {
                 (project, Destination::AboveCommit(id))
             }
@@ -1234,15 +1282,18 @@ impl AppView {
         });
     }
 
-    /// Start cherry-picking the selected commit, and those picked with it, or a remote's, in
+    /// Start cherry-picking the commit with the keys, and those picked with it, or a remote's, in
     /// the navigator, which steps through where copies of them can go.
     fn start_cherry_pick(&mut self, _: &CherryPick, window: &mut Window, cx: &mut Context<Self>) {
-        (self.navigator).update(cx, |navigator, cx| navigator.start_cherry_pick(window, cx));
+        let row = self.row_with_keys(window, cx);
+        (self.navigator).update(cx, |navigator, cx| {
+            navigator.start_cherry_pick(row, window, cx)
+        });
     }
 
-    /// Squash every commit of the selected branch into its oldest, keeping all messages.
-    fn squash_all(&mut self, _: &SquashAll, _: &mut Window, cx: &mut Context<Self>) {
-        let Some((project, ref_name)) = self.selected_named_branch(cx) else {
+    /// Squash every commit of the branch with the keys into its oldest, keeping all messages.
+    fn squash_all(&mut self, _: &SquashAll, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((project, ref_name)) = self.named_branch_with_keys(window, cx) else {
             return;
         };
         let store = self.store.read(cx);
@@ -1269,17 +1320,22 @@ impl AppView {
     }
 
     /// Squash the picked commits into the oldest of them.
-    fn squash_picked(&mut self, _: &SquashPicked, _: &mut Window, cx: &mut Context<Self>) {
-        self.squash_picks(None, cx)
+    fn squash_picked(&mut self, _: &SquashPicked, window: &mut Window, cx: &mut Context<Self>) {
+        self.squash_picks(None, window, cx)
     }
 
     /// Squash the picked commits into one, in the place of `into` when it's one of them, or
     /// of the oldest. Their messages are kept, one after another.
-    pub fn squash_picks(&mut self, into: Option<CommitId>, cx: &mut Context<Self>) {
-        let store = self.store.read(cx);
-        let Some(Selection::Commit(project, _)) = store.selection.clone() else {
+    pub fn squash_picks(
+        &mut self,
+        into: Option<CommitId>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Selection::Commit(project, _)) = self.row_with_keys(window, cx) else {
             return;
         };
+        let store = self.store.read(cx);
         let Some(workspace) = store.workspace(&project) else {
             return;
         };
@@ -1316,14 +1372,14 @@ impl AppView {
         });
     }
 
-    /// A new branch under the selected one, which keeps its commits.
+    /// A new branch under the one with the keys, which keeps its commits.
     fn new_branch_below(
         &mut self,
         _: &NewBranchBelow,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((project, ref_name)) = self.selected_named_branch(cx) else {
+        let Some((project, ref_name)) = self.named_branch_with_keys(window, cx) else {
             return;
         };
         let oldest = self
@@ -1344,9 +1400,9 @@ impl AppView {
         self.new_branch_at(project, false, None, at, window, cx, create);
     }
 
-    /// Split the selected commit's branch at it.
+    /// Split the branch of the commit with the keys at it.
     fn new_branch_here(&mut self, _: &NewBranchHere, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((project, commit)) = self.selected_commit(cx) {
+        if let Some((project, commit)) = self.commit_with_keys(window, cx) {
             let id = commit.id;
             self.new_branch_ending_at(project, id, window, cx)
         }
@@ -1368,10 +1424,10 @@ impl AppView {
         self.new_branch_at(project, false, None, at, window, cx, create);
     }
 
-    /// Offer the branches the selected one can be stacked on, to put it right above the one
+    /// Offer the branches the one with the keys can be stacked on, to put it right above the one
     /// picked, as dropping it on that branch does.
     fn stack_on(&mut self, _: &StackOn, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((project, ref_name)) = self.selected_named_branch(cx) else {
+        let Some((project, ref_name)) = self.named_branch_with_keys(window, cx) else {
             return;
         };
         let store = self.store.read(cx);
@@ -1404,8 +1460,8 @@ impl AppView {
         );
     }
 
-    fn unstack(&mut self, _: &Unstack, _: &mut Window, cx: &mut Context<Self>) {
-        let Some((project, ref_name)) = self.selected_named_branch(cx) else {
+    fn unstack(&mut self, _: &Unstack, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((project, ref_name)) = self.named_branch_with_keys(window, cx) else {
             return;
         };
         self.store.update(cx, |store, cx| {
@@ -1413,8 +1469,8 @@ impl AppView {
         });
     }
 
-    fn unapply_stack(&mut self, _: &UnapplyStack, _: &mut Window, cx: &mut Context<Self>) {
-        let Some((project, ref_name)) = self.selected_named_branch(cx) else {
+    fn unapply_stack(&mut self, _: &UnapplyStack, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((project, ref_name)) = self.named_branch_with_keys(window, cx) else {
             return;
         };
         // The stack goes at once, and the snackbar counts the other branches leaving with it.
@@ -1448,11 +1504,11 @@ impl AppView {
         });
     }
 
-    /// Put the selected branch onto the target and push it there, after asking: the push
+    /// Put the branch with the keys onto the target and push it there, after asking: the push
     /// can't be undone. A target with no upstream just moves, which can be. The bottom branch
     /// of a stack merges alone; the top one with the branches below it.
     fn merge_branch(&mut self, _: &MergeBranch, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((project, ref_name)) = self.selected_named_branch(cx) else {
+        let Some((project, ref_name)) = self.named_branch_with_keys(window, cx) else {
             return;
         };
         let store = self.store.read(cx);
@@ -1560,8 +1616,8 @@ impl AppView {
         );
     }
 
-    fn rewrap_message(&mut self, _: &RewrapMessage, _: &mut Window, cx: &mut Context<Self>) {
-        let Some((project, commit)) = self.selected_commit(cx) else {
+    fn rewrap_message(&mut self, _: &RewrapMessage, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((project, commit)) = self.commit_with_keys(window, cx) else {
             return;
         };
         let message = backend::wrapped_message(&commit.message);
@@ -1588,9 +1644,9 @@ impl AppView {
         });
     }
 
-    /// Copy the selected commit's change ID, or its whole message.
-    fn copy_commit(&mut self, change_id: bool, cx: &mut Context<Self>) {
-        let Some((_, commit)) = self.selected_commit(cx) else {
+    /// Copy the change ID of the commit with the keys, or its whole message.
+    fn copy_commit(&mut self, change_id: bool, window: &Window, cx: &mut Context<Self>) {
+        let Some((_, commit)) = self.commit_with_keys(window, cx) else {
             return;
         };
         let text = if change_id {

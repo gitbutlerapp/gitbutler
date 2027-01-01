@@ -3614,12 +3614,11 @@ Uncommitted nsn
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A] [HEAD]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature}
-┊┊┊   nv A wt-file.txt
-┊┊├┄ wt [wt-feature] (no commits)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature}
+┊ ┊   nv A wt-file.txt
+┊ ├┄ wt [wt-feature] (no commits)
+┊╭╯
+┊├┄ g0 [A] [HEAD]
 ┊●   tpm add A
 ├╯
 ┊
@@ -3675,11 +3674,10 @@ Amended lrm
 ╭┄ @ [uncommitted]
 ┊   nu A main-file.txt
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
-┊┊├┄ wt [wt-feature] (no commits)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
+┊ ├┄ wt [wt-feature] (no commits)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ┊│     tpm:t A A
 ├╯
@@ -3724,11 +3722,10 @@ Amended lrm
 ╭┄ @ [uncommitted]
 ┊   nu A main-file.txt
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
-┊┊├┄ wt [wt-feature] (no commits)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
+┊ ├┄ wt [wt-feature] (no commits)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ┊│     tpm:t A A
 ├╯
@@ -3780,7 +3777,7 @@ fn squash_whole_branch_with_message_from_stdin() {
 Commit:    f644bc04b0cc83e4e27c0f30ab163021ea2a9c9a
 Change-ID: unllrlqkktorzunwnukvtrnwtunkoktw
 Author:    author <author@example.com>
-Date:      2000-01-02 00:00:00 +0000 (26y ago)
+Date:      2000-01-02 00:00:00 +0000 ([Y] ago)
 Committer: committer <committer@example.com>
 
 squashed a branch
@@ -3791,6 +3788,24 @@ Files changed:
   A one
   A three
   A two
+
+"#]]);
+}
+
+/// Reading the message can wait for the user, who may edit the files to squash in the meantime.
+#[test]
+fn sources_are_resolved_before_the_message_is_read() {
+    let env = one_branch_three_commits();
+
+    env.but("squash nope -t unl -F missing.txt")
+        .assert()
+        .failure()
+        .stdout_eq(str![])
+        // The source is refused, not the missing message file.
+        .stderr_eq(str![[r#"
+Error: Could not find source: 'nope'
+
+Hint: Run `but status` for applicable targets.
 
 "#]]);
 }

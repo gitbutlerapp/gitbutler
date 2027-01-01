@@ -104,7 +104,7 @@ pub fn uncommit_changes_from_commits<'ws, 'meta, M: RefMetadata>(
     for group in &groups {
         match editor.find_selectable_commit(group.commit_id) {
             Ok((_selector, commit)) => {
-                if commit.clone().attach(editor.repo()).is_conflicted() {
+                if commit.attach(editor.repo()).is_conflicted() {
                     failures.push(failure(
                         group,
                         "Cannot uncommit changes from a conflicted commit",

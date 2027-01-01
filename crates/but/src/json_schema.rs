@@ -105,8 +105,9 @@ pub(crate) fn outputs(command_path: &[&str]) -> Option<Vec<JsonOutput>> {
     use crate::{
         args::SubcommandDiscriminant as Command,
         command::legacy::{
-            absorb, apply, clean, commit, diff, discard, init, r#move, pick, pull, push, resolve,
-            reword, reword2, show, squash, status, switch, teardown, unapply, undo_redo,
+            absorb, apply, clean, commit, diff, discard, init, log, r#move, pick, pull, push,
+            resolve, revert, reword, reword2, show, squash, status, switch, teardown, unapply,
+            undo_redo,
         },
     };
 
@@ -120,8 +121,10 @@ pub(crate) fn outputs(command_path: &[&str]) -> Option<Vec<JsonOutput>> {
             JsonOutput::of::<resolve::WorkflowHelpOutcome>(),
         ]),
         Command::Init => Vec::from([JsonOutput::of::<init::InitOutcome>()]),
+        Command::Clone => Vec::from([JsonOutput::of::<crate::command::clone::CloneOutcome>()]),
         Command::Diff => Vec::from([JsonOutput::of::<diff::DiffOutcome<'static>>()]),
         Command::Show => Vec::from([JsonOutput::of::<show::ShowOutcome>()]),
+        Command::Log => Vec::from([JsonOutput::of::<log::LogOutcome<'static>>()]),
         Command::Commit => Vec::from([JsonOutput::of::<commit::CommitOutcome>()]),
         Command::Squash | Command::Uncommit | Command::Amend => {
             Vec::from([JsonOutput::of::<squash::SquashOutcome>()])
@@ -154,6 +157,7 @@ pub(crate) fn outputs(command_path: &[&str]) -> Option<Vec<JsonOutput>> {
         }
         Command::Teardown => Vec::from([JsonOutput::of::<teardown::TeardownOutcome>()]),
         Command::Pick => Vec::from([JsonOutput::of::<pick::PickOutcome>()]),
+        Command::Revert => Vec::from([JsonOutput::of::<revert::RevertOutcome>()]),
         Command::Switch => Vec::from([JsonOutput::of::<switch::SwitchOutcome>()]),
         Command::Alias => alias_outputs(path)?,
         Command::AgentLog => agentlog_outputs(path)?,
@@ -207,6 +211,7 @@ fn resolve_outputs(command_path: &[&str]) -> Option<Vec<JsonOutput>> {
             JsonOutput::of::<resolve::ConflictedFilesOutcome>(),
             JsonOutput::of::<resolve::MarkedResolvedOutcome>(),
             JsonOutput::of::<resolve::AiResolutionsOutcome>(),
+            JsonOutput::of::<resolve::ApplyResolutionsOutcome>(),
             JsonOutput::of::<resolve::WorkflowHelpOutcome>(),
         ]),
         Some(Resolve::Conflicts) => Vec::from([JsonOutput::of::<resolve::ListConflictsOutcome>()]),

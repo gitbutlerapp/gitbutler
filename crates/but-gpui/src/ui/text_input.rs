@@ -126,6 +126,16 @@ fn title_of(action: &dyn gpui::Action) -> String {
     crate::commands::title_of(action.name())
 }
 
+/// `$keys` with ⌘, or Ctrl off macOS. `KeyBinding::new` panics on `secondary-`.
+macro_rules! secondary {
+    ($keys:literal) => {
+        match cfg!(target_os = "macos") {
+            true => concat!("cmd-", $keys),
+            false => concat!("ctrl-", $keys),
+        }
+    };
+}
+
 /// The platform's text keys: on macOS the Cocoa text system's, ⌘ for lines, ⌥ for words and
 /// Emacs's ⌃ keys; elsewhere ctrl for words and the document, home and end for lines.
 pub fn bind_keys(cx: &mut App) {
@@ -149,16 +159,16 @@ pub fn bind_keys(cx: &mut App) {
         extend("shift-down", Down),
         extend("shift-home", LineStart),
         extend("shift-end", LineEnd),
-        KeyBinding::new("secondary-a", SelectAll, c),
+        KeyBinding::new(secondary!("a"), SelectAll, c),
         KeyBinding::new("enter", Newline, c),
         KeyBinding::new("shift-enter", Newline, c),
-        KeyBinding::new("secondary-enter", Submit, c),
+        KeyBinding::new(secondary!("enter"), Submit, c),
         KeyBinding::new("escape", Cancel, c),
-        KeyBinding::new("secondary-v", Paste, c),
-        KeyBinding::new("secondary-c", Copy, c),
-        KeyBinding::new("secondary-x", Cut, c),
-        KeyBinding::new("secondary-z", Undo, c),
-        KeyBinding::new("secondary-shift-z", Redo, c),
+        KeyBinding::new(secondary!("v"), Paste, c),
+        KeyBinding::new(secondary!("c"), Copy, c),
+        KeyBinding::new(secondary!("x"), Cut, c),
+        KeyBinding::new(secondary!("z"), Undo, c),
+        KeyBinding::new(secondary!("shift-z"), Redo, c),
     ]);
     #[cfg(target_os = "macos")]
     cx.bind_keys([
@@ -957,14 +967,6 @@ struct Prepaint {
     cursor: Option<PaintQuad>,
     selections: Vec<PaintQuad>,
     scroll_x: Pixels,
-}
-
-impl IntoElement for TextElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for TextElement {

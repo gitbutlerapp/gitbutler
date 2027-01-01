@@ -40,12 +40,18 @@ actions!(
 );
 
 impl AppView {
-    /// Register what the selected row of the navigator offers beyond the edits: watching a
-    /// project, a checkout's folder, archiving a worktree, and from anywhere in a project, its
-    /// archived worktrees and its repository on the forge.
-    pub(crate) fn navigator_actions(&self, el: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
+    /// Register what the row the keys are on offers beyond the edits: watching a project, a
+    /// checkout's folder, archiving a worktree, and from anywhere in a project, its archived
+    /// worktrees and its repository on the forge.
+    pub(crate) fn navigator_actions(
+        &self,
+        el: Stateful<Div>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let store = self.store.read(cx);
-        let selected = (store.selection.as_ref()).map(|selection| selection.project().clone());
+        let row = self.row_with_keys(window, cx);
+        let selected = row.as_ref().and_then(|row| row.project().cloned());
         let unarchivable = selected.clone().filter(|project| {
             (store.workspace(project)).is_some_and(|ws| !ws.archived_worktrees.is_empty())
         });
@@ -62,7 +68,7 @@ impl AppView {
                     this.open_repository(&project, cx)
                 }))
             });
-        match store.selection.clone() {
+        match row {
             Some(Selection::Project(project)) => {
                 let expanded = store.project(&project).is_some_and(|p| p.expanded);
                 let path = store.path(&project);
@@ -90,21 +96,20 @@ impl AppView {
                     checkout_actions(el, path, main, cx)
                 })
             }
-            Some(Selection::Checkout(project, Checkout::Linked(name))) => {
-                let worktree =
-                    (store.workspace(&project)).and_then(|ws| ws.find_worktree(name.as_ref()));
-                let Some(path) = worktree.map(|w| w.path.clone()) else {
+            Some(Selection::Checkout(project, checkout)) => {
+                let Some(path) = store.checkout_path(&project, &checkout) else {
                     return el;
                 };
-                let linked = (project.clone(), Checkout::Linked(name.clone()));
-                checkout_actions(el, path, linked, cx).on_action(cx.listener(
-                    move |this, _: &ArchiveWorktree, _, cx| {
-                        let (project, name) = (project.clone(), name.clone());
-                        (this.store).update(cx, |store, cx| {
-                            store.set_worktree_archived(&project, name, true, cx)
-                        })
-                    },
-                ))
+                let el = checkout_actions(el, path, (project.clone(), checkout.clone()), cx);
+                let Checkout::Linked(name) = checkout else {
+                    return el;
+                };
+                el.on_action(cx.listener(move |this, _: &ArchiveWorktree, _, cx| {
+                    let (project, name) = (project.clone(), name.clone());
+                    (this.store).update(cx, |store, cx| {
+                        store.set_worktree_archived(&project, name, true, cx)
+                    })
+                }))
             }
             _ => el,
         }
@@ -263,8 +268,18 @@ fn read_marks<'a, C: Seeable + 'a>(
 /// worktree, as `but worktree new` makes, under the name its prompt takes.
 fn new_branch_items(cx: &App) -> Vec<MenuItem> {
     vec![
-        MenuItem::command(&NewBranch, cx),
+        MenuItem::command(&NewBranch, cx).separated(),
         MenuItem::command(&NewWorktreeWithName, cx),
+    ]
+}
+
+/// Opening the folder of a project or a worktree, and copying its path, which ⌘C does there.
+fn folder_items(cx: &App) -> Vec<MenuItem> {
+    vec![
+        MenuItem::command(&crate::open_in::OpenInEditor, cx).separated(),
+        MenuItem::command(&crate::open_in::OpenInTerminal, cx),
+        MenuItem::command(&Reveal, cx),
+        MenuItem::command(&CopyPath, cx).keys(&CopySelection, cx),
     ]
 }
 
@@ -358,7 +373,7 @@ impl Navigator {
                 let marks = read_marks(store, project, commit, cx);
                 let mut items = vec![
                     command(&CherryPick),
-                    command(&CopyCommitId).keys(&CopySelection, cx),
+                    command(&CopyCommitId).keys(&CopySelection, cx).separated(),
                 ];
                 items.extend(marks);
                 items
@@ -375,11 +390,7 @@ impl Navigator {
                 // Beside Move, as where the project goes: among the cards or the hidden ones.
                 // Hidden, it's a project as any other, so the rest of the menu is the same.
                 items.extend([command(&Watch).keys(&Expand, cx), command(&StopWatching)]);
-                let mut branch = new_branch_items(cx);
-                if let Some(first) = branch.first_mut() {
-                    first.separated = true;
-                }
-                items.extend(branch);
+                items.extend(new_branch_items(cx));
                 // Standing in for the main checkout's heading, it offers what that does.
                 if !store.main_headed(project) {
                     items.extend([command(&NewTerminal).separated(), command(&NewTerminalWith)]);
@@ -391,10 +402,8 @@ impl Navigator {
                     command(&UpdateFromTarget),
                     command(&UnarchiveWorktree),
                 ]);
+                items.extend(folder_items(cx));
                 items.extend([
-                    command(&crate::open_in::OpenInEditor).separated(),
-                    command(&crate::open_in::OpenInTerminal),
-                    command(&Reveal),
                     command(&OpenRepository),
                     // The note saying why the project can't be read may name a command to run.
                     command(&CopyErrorMessage),
@@ -403,7 +412,8 @@ impl Navigator {
                 items
             }
             Selection::Checkout(project, Checkout::Main) => {
-                let mut items = new_branch_items(cx);
+                let mut items = folder_items(cx);
+                items.extend(new_branch_items(cx));
                 items.extend([command(&NewTerminal).separated(), command(&NewTerminalWith)]);
                 items.extend(store.path(project).and_then(|path| build_item(&path, cx)));
                 items
@@ -512,22 +522,23 @@ impl Navigator {
                 else {
                     return Vec::new();
                 };
-                let mut items = vec![
-                    command(&crate::open_in::OpenInEditor),
-                    command(&Reveal),
-                    command(&CopyPath).keys(&CopySelection, cx),
+                let mut items = folder_items(cx);
+                items.extend([
                     command(&NewTerminal).separated(),
                     command(&NewTerminalWith),
                     command(&MoveSelection).separated(),
                     command(&ArchiveWorktree),
                     MenuItem::discard_row(target, cx),
-                ];
+                ]);
                 items.extend(build_item(&worktree.path, cx));
                 items
             }
             // Through its top branch, which takes the ones below it along.
             Selection::Stack(..) => vec![
                 command(&Push),
+                command(&OpenPullRequest),
+                command(&CopyPullRequestLink),
+                command(&crate::pr::MergeStack),
                 command(&NewBranchOnTop).separated(),
                 command(&crate::edits::MergeBranch),
                 command(&UnapplyStack),

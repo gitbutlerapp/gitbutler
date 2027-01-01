@@ -7,8 +7,8 @@ use crate::{
     args::atoms::BranchArg,
     bad_input,
     id::{
-        AnonymousSegmentId, CommitId, CommitIdRef, CommittedFileId, CommittedHunk, IdAndHunk,
-        LaneId, UncommittedHunkOrFile,
+        AnonymousSegmentId, CommitId, CommitIdRef, CommittedFileId, CommittedHunk, LaneId,
+        UncommittedHunkOrFile,
     },
     theme,
     utils::change_source::{ChangeSourceId, conflicted_worktree_paths},
@@ -117,8 +117,8 @@ impl CliIdArg {
             CliId::UncommittedHunkOrFile(uncommitted) => {
                 ResolvedCliIdArg::UncommittedHunkOrFile(Box::new(uncommitted))
             }
-            CliId::PathPrefix { id, hunks, source } => {
-                ResolvedCliIdArg::PathPrefix { id, hunks, source }
+            CliId::PathPrefix { id, files, source } => {
+                ResolvedCliIdArg::PathPrefix { id, files, source }
             }
             CliId::CommittedFile { committed_file, .. } => {
                 ResolvedCliIdArg::CommittedFile(committed_file)
@@ -270,26 +270,7 @@ impl CliIdArg {
         };
         match target {
             CliId::UncommittedHunkOrFile(uncommitted) => Ok(Some(vec![uncommitted])),
-            CliId::PathPrefix {
-                id: _,
-                hunks,
-                source,
-            } => Ok(Some(
-                hunks
-                    .into_iter()
-                    .map(|id_and_hunk| UncommittedHunkOrFile {
-                        id: id_and_hunk.id.clone(),
-                        hunks: NonEmpty::new(id_and_hunk),
-                        // In a world without staging, all these hunks should be turned
-                        // into "entire file" IDs for every file under the given PathPrefix.
-                        // However, currently, already assigned changes are not resolved by
-                        // PathPrefix. This should all be fixed at the level of resolving the
-                        // PathPrefix rather than here, though.
-                        is_entire_file: false,
-                        source: source.clone(),
-                    })
-                    .collect(),
-            )),
+            CliId::PathPrefix { files, .. } => Ok(Some(files.into())),
             // A worktree's uncommitted area expands to every file in it - the same thing
             // as naming each of them by ID.
             CliId::UncommittedArea {
@@ -525,7 +506,7 @@ pub enum ResolvedCliIdArg {
     Uncommitted(ChangeSourceId),
     PathPrefix {
         id: String,
-        hunks: NonEmpty<IdAndHunk>,
+        files: NonEmpty<UncommittedHunkOrFile>,
         source: ChangeSourceId,
     },
     Stack {
@@ -600,8 +581,8 @@ impl ResolvedCliIdArg {
             ResolvedCliIdArg::CommittedHunk(committed_hunk) => {
                 ResolvedCliIdArgRef::CommittedHunk(committed_hunk)
             }
-            ResolvedCliIdArg::PathPrefix { id, hunks, source } => {
-                ResolvedCliIdArgRef::PathPrefix { id, hunks, source }
+            ResolvedCliIdArg::PathPrefix { id, files, source } => {
+                ResolvedCliIdArgRef::PathPrefix { id, files, source }
             }
             ResolvedCliIdArg::Uncommitted(source) => ResolvedCliIdArgRef::Uncommitted(source),
             ResolvedCliIdArg::Stack { id, stack_id } => ResolvedCliIdArgRef::Stack {
@@ -656,16 +637,16 @@ impl PartialEq<CliId> for ResolvedCliIdArg {
             }
             ResolvedCliIdArg::PathPrefix {
                 id: lhs_id,
-                hunks: lhs_hunks,
+                files: lhs_files,
                 source: lhs_source,
             } => {
                 if let CliId::PathPrefix {
                     id: rhs_id,
-                    hunks: rhs_hunks,
+                    files: rhs_files,
                     source: rhs_source,
                 } = other
                 {
-                    return lhs_id == rhs_id && lhs_hunks == rhs_hunks && lhs_source == rhs_source;
+                    return lhs_id == rhs_id && lhs_files == rhs_files && lhs_source == rhs_source;
                 }
             }
             ResolvedCliIdArg::Stack {
@@ -720,7 +701,7 @@ pub enum ResolvedCliIdArgRef<'a> {
     CommittedHunk(&'a CommittedHunk),
     PathPrefix {
         id: &'a str,
-        hunks: &'a NonEmpty<IdAndHunk>,
+        files: &'a NonEmpty<UncommittedHunkOrFile>,
         source: &'a ChangeSourceId,
     },
     Uncommitted(&'a ChangeSourceId),

@@ -29,7 +29,7 @@ impl From<super::CreateCommitOutcome> for CreateCommitOutcome {
         super::CreateCommitOutcome {
             rejected_specs,
             new_commit,
-            consumed_specs: _,
+            consumed: _,
             references: _,
             rebase_output,
             index: _,

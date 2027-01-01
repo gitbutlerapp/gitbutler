@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub enum CommandName {
     Init,
+    Clone,
     Setup,
     Absorb,
     Discard,
@@ -17,6 +18,7 @@ pub enum CommandName {
     Diff,
     Edit,
     Show,
+    Log,
     Commit,
     Push,
     Reword,
@@ -81,6 +83,7 @@ pub enum CommandName {
     AgentSetup,
     AgentUninstall,
     Pick,
+    Revert,
     Clean,
     External,
 }
@@ -105,7 +108,7 @@ impl CommandName {
     pub fn sample_rate(&self) -> f32 {
         match self {
             Self::Status => 0.01,
-            Self::Diff | Self::RefreshRemoteData => 0.05,
+            Self::Diff | Self::RefreshRemoteData | Self::WorktreeList => 0.05,
             Self::BranchList => 0.10,
             _ => 1.0,
         }

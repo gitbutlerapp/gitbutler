@@ -298,8 +298,11 @@
 }
 
 /* Sections divide from each other rather than closing themselves off, so the last one in a popup
-   never draws a line against the container's own edge. */
+   never draws a line against the container's own edge. The line keeps 2px more on each side than
+   the sections' own inset, so it stands clear of a highlighted row. */
 .section + .section {
+	margin-top: 2px;
+	padding-top: 2px;
 	border-top: 1px solid var(--but-border-subtle);
 }
 
@@ -313,15 +316,16 @@
 }
 
 /* A row of its own has no section to draw the divider on, so the heading below the line hosts it
-   inside its own box. The previous section's inset, the divider, then this heading's own inset. */
+   inside its own box. The previous section's inset, the divider with its 2px on each side, then this
+   heading's own inset. */
 .sectionLabelDivided {
 	position: relative;
-	padding-top: calc(var(--but-padding-menu) + 1px + 8px);
+	padding-top: calc(var(--but-padding-menu) + 2px + 1px + 2px + 8px);
 
 	&::before {
 		position: absolute;
 		inset-inline: 0;
-		top: var(--but-padding-menu);
+		top: calc(var(--but-padding-menu) + 2px);
 		border-top: 1px solid var(--but-border-subtle);
 		content: "";
 	}
@@ -365,6 +369,21 @@
 	&:disabled,
 	&[data-disabled] {
 		opacity: var(--but-opacity-disabled);
+	}
+}
+
+/* An action that destroys something: red at rest, and a red tint in place of the gray one. */
+.itemDanger {
+	color: var(--but-danger-text);
+
+	& .itemIcon {
+		color: inherit;
+	}
+
+	&:hover:not(:disabled, [data-disabled]),
+	&[data-highlighted]:not([data-disabled]) {
+		background-color: var(--but-danger-soft);
+		color: var(--but-danger-soft-foreground);
 	}
 }
 
@@ -449,9 +468,11 @@
 	);
 }
 
+/* A shortcut as plain text, as a native menu's: keycaps on several rows would outweigh the labels. */
 .itemKbd {
 	flex: none;
-	color: var(--but-subtle-foreground);
+	color: color-mix(in srgb, var(--but-foreground) 30%, transparent);
+	font: inherit;
 }
 
 /* Something of its own at the row's end, a status, in its own colour. */

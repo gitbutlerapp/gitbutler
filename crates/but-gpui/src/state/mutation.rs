@@ -61,8 +61,8 @@ pub struct Overlay {
     pub new_branch: Option<MakingBranch>,
     /// What it changes, which the reload after it reads again.
     pub rereads: Rereads,
-    /// The pull request, by number, it merges.
-    pub merges: Option<u64>,
+    /// The pull requests, by number, it merges: one, or a whole stack's.
+    pub merges: Vec<u64>,
     /// The pull request, by number, whose auto-merge it turns on or off, and which.
     pub auto_merges: Option<(u64, bool)>,
     /// The pull request, by number, it makes a draft, or ready for review with `false`.
@@ -173,7 +173,7 @@ impl Overlay {
     /// `review`'s state once this is done, if it changes it. One that's closed or merged is
     /// no draft to change.
     fn review_state(&self, review: &Review) -> Option<ReviewState> {
-        if self.merges == Some(review.number) {
+        if self.merges.contains(&review.number) {
             return Some(ReviewState::Merged);
         }
         let (_, draft) = self
@@ -291,7 +291,7 @@ impl Overlay {
     /// stack it is, once this has taken branches of its checkout away: see
     /// [`backend::in_place_of`].
     fn in_place_of<'a>(&self, selection: &Selection, store: &'a Store) -> Option<&'a Branch> {
-        let project = selection.project();
+        let project = selection.project()?;
         let workspace = store.workspace(project)?;
         let ref_name = match selection {
             Selection::Stack(_, bottom) => bottom.as_ref(),
@@ -353,6 +353,7 @@ pub(super) struct Running {
     pub(super) phase: Phase,
     /// Reloads asked for while it ran, which the reload after it reads too.
     pub(super) deferred: Reload,
+    status_changes: Option<(Checkout, gix::notify::Changes)>,
     /// What it does once it worked, as selecting the commit it rewrote, waiting for the
     /// reload after it: see [`Store::run_done`].
     done: Option<DoneHandler>,
@@ -1083,28 +1084,20 @@ impl Store {
                 // A push can open or move a pull request's checks, and the branches below
                 // may have gone up before the one refused.
                 store.refresh_forge(&pushed);
-                let reason = match outcome {
-                    Err(reason) => reason,
-                    Ok(sync_failed) => {
-                        store.pushed(&pushed);
-                        store.snack(store.card_title(&pushed, format!("Pushed {all}")), cx);
-                        if let Some(message) = sync_failed {
-                            let title = format!(
-                                "Pushed {name}{}, but the stack's pull requests weren't updated",
-                                store.in_project(&pushed)
-                            );
-                            store.error(title, message, cx);
-                        }
-                        return;
+                if let Ok(sync_failed) = outcome {
+                    store.pushed(&pushed);
+                    store.snack(store.card_title(&pushed, format!("Pushed {all}")), cx);
+                    if let Some(message) = sync_failed {
+                        let title = format!(
+                            "Pushed {name}{}, but the stack's pull requests weren't updated",
+                            store.in_project(&pushed)
+                        );
+                        store.error(title, message, cx);
                     }
-                };
-                let title = store.card_title(&pushed, format!("{name} wasn't pushed"));
-                if !reason.is_empty() {
-                    // Forcing past a protected branch or a push rule won't help.
-                    return store.error(title, format!("The remote refused it: {reason}"), cx);
+                    return;
                 }
                 store.error_with_retry(
-                    title,
+                    store.card_title(&pushed, format!("{name} wasn't pushed")),
                     "Someone pushed since the last fetch, and pushing would drop their commits. \
                      Fetch to see them, or push anyway.",
                     "Push anyway",
@@ -1199,12 +1192,11 @@ impl Store {
                     Err(err) => {
                         // The branches may have gone up before the forge said no.
                         store.pushed(&published);
-                        let failed = match backend::upstream::push_refusal(&err).as_deref() {
-                            None => backend::failure_detail(&err),
-                            Some("") => "Someone pushed to the branch since the last fetch, and \
-                                         pushing would drop their commits. Fetch to see them."
+                        let failed = match backend::upstream::remote_moved(&err) {
+                            false => backend::failure_detail(&err),
+                            true => "Someone pushed to the branch since the last fetch, and \
+                                     pushing would drop their commits. Fetch to see them."
                                 .to_owned(),
-                            Some(said) => format!("The remote refused the push: {said}"),
                         };
                         let said = "Couldn't create the pull request".to_owned();
                         let said = store.card_title(&published, said);
@@ -1449,6 +1441,23 @@ impl Store {
         );
     }
 
+    /// Revert `commit` of `project` on a new branch, and select that branch: what's next is its
+    /// pull request.
+    pub fn revert(&mut self, project: &ProjectId, commit: CommitId, cx: &mut Context<Self>) {
+        let selected = project.clone();
+        self.apply(
+            project,
+            "Revert",
+            Overlay::default(),
+            backend::Revert { commit },
+            move |store, name, cx| {
+                store.select(Some(Selection::Branch(selected, Some(name))), cx);
+                store.snack_undoable("Reverted on a new branch", cx)
+            },
+            cx,
+        );
+    }
+
     /// Take `branch` out of the stack it shares into a stack of its own, right before the stack
     /// holding `before` or after them all, or move it there if it's alone in its stack already,
     /// landing the move with the keys `lands` if it's that.
@@ -1660,6 +1669,7 @@ impl Store {
         }
         let beside = kind.beside();
         let remote_only = kind.remote_only();
+        let pushes = matches!(kind, OpKind::Push(_));
         let Label {
             name,
             text: label,
@@ -1675,7 +1685,7 @@ impl Store {
         // on after a delete, or with none, to the project's page.
         let selection = self.selection.as_ref();
         let moved = selection
-            .filter(|s| s.project() == project && overlay.takes_away(s, self))
+            .filter(|s| s.project() == Some(project) && overlay.takes_away(s, self))
             .map(|s| {
                 let instead = match overlay.in_place_of(s, self) {
                     Some(branch) => Selection::Branch(project.clone(), branch.ref_name.clone()),
@@ -1746,6 +1756,7 @@ impl Store {
             started: now,
             phase: Phase::Working,
             deferred: Reload::default(),
+            status_changes: intent.status_changes(),
             done: None,
         });
         // Selected from the key press on, rather than once the reload shows what it made.
@@ -1825,7 +1836,7 @@ impl Store {
                             // finished selects, as the commit it made, doesn't take them back,
                             // and what it says names its project.
                             store.staying = (store.selection.as_ref()).is_some_and(|selection| {
-                                *selection.project() != finished
+                                selection.project() != Some(&finished)
                                     || pending.as_ref().is_some_and(|pending| selection != pending)
                             });
                             // Its Undo is its own, though another finished since, as a fetch
@@ -1850,6 +1861,10 @@ impl Store {
                         }
                     }
                     Err(err) => {
+                        // The branches below may have gone up before the one refused.
+                        if pushes {
+                            store.refresh_forge(&project);
+                        }
                         let first_card = store.next_toast;
                         // It made nothing, so a branch's stand-in goes, and the selection
                         // back from it, before the reload says so.
@@ -1997,6 +2012,26 @@ impl Store {
     /// Whether one of `project`'s operations has finished and waits for a load to start.
     pub(super) fn awaits_reload(&self, project: &ProjectId) -> bool {
         self.running_in(project).any(|r| r.phase == Phase::Finished)
+    }
+
+    /// Merge known writes for the operations the next load will settle.
+    /// A single unknown scope calls for a full refresh.
+    pub(super) fn status_changes(
+        &self,
+        project: &ProjectId,
+    ) -> Option<HashMap<Checkout, gix::notify::Changes>> {
+        let mut changes = HashMap::<Checkout, gix::notify::Changes>::new();
+        for operation in self
+            .running_in(project)
+            .filter(|r| r.phase == Phase::Finished)
+        {
+            let (checkout, update) = operation.status_changes.as_ref()?;
+            changes
+                .entry(checkout.clone())
+                .or_default()
+                .merge(update.clone());
+        }
+        Some(changes)
     }
 
     /// Run what `project`'s operations whose reload just landed do once they worked. What one
@@ -2210,7 +2245,7 @@ impl Store {
     /// Whether `review`'s merge is running.
     pub fn merging(&self, project: &ProjectId, review: &Review) -> bool {
         self.overlays(project)
-            .any(|o| o.merges == Some(review.number))
+            .any(|o| o.merges.contains(&review.number))
     }
 
     /// Whether `review` merges by itself once it can, as pending mutations leave it.
@@ -2518,7 +2553,7 @@ fn update_conflicts_detail(
     let moves_worktrees = workspace.is_some_and(|ws| {
         (ws.lanes.iter()).any(|lane| {
             let on_target = lane.checkout.is_linked() && lane.rests_on.is_none();
-            let on_stack = || ws.beneath(lane).any(|link| !link.lane.checkout.is_linked());
+            let on_stack = || ws.moving(lane).any(|link| !link.lane.checkout.is_linked());
             (scope.worktrees() && on_target) || (scope.workspace() && on_stack())
         })
     });
@@ -2686,7 +2721,7 @@ mod tests {
     #[test]
     fn a_pending_merge_shows_the_review_merged() {
         let merging = Overlay {
-            merges: Some(7),
+            merges: vec![7],
             ..Overlay::default()
         };
         assert_eq!(

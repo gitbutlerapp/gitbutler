@@ -17,6 +17,7 @@ use crate::pr::{CreatePullRequest, create_offer};
 use crate::state::{Part, ProjectId, ProjectTab, SLOW, Selection};
 use crate::theme::Theme;
 use crate::transfer::{Op, Transfer};
+use crate::ui::text_input::Submit;
 use crate::ui::{
     Icon, STATUS_BAR_HEIGHT, StatusNote, StatusOperation, StatusTone, Tooltip, ago, dp, duration,
     keys_text, plural, shortcut, shortcut_here, status_alert, status_bar, status_hint, status_note,
@@ -48,7 +49,7 @@ impl AppView {
         // A conflicted commit is resolved, not uncommitted, as its files are one side's.
         let conflicted = |id: &CommitId| {
             (store.selection.as_ref())
-                .and_then(|s| store.find_commit(s.project(), *id))
+                .and_then(|s| store.find_commit(s.project()?, *id))
                 .is_some_and(|(_, commit)| commit.conflicted)
         };
         let picks_conflicted = store.picked.iter().any(conflicted);
@@ -156,19 +157,21 @@ impl AppView {
                 (_, true, true) => "edit the message",
                 (_, _, _) => moving.verb(store),
             };
-            // In the message of what's amended the keys write it, and those that confirm amend.
-            let writing = moving.amending() && detail.message_focused(window, cx);
+            // In the message the keys write it, and only the box's own key lands it.
+            let writing = (moving.op == Op::Commit || moving.amending())
+                && detail.message_focused(window, cx);
+            let land = match writing {
+                true => (shortcut(&Submit, cx)).map(|keys| (keys, moving.landing_verb(store))),
+                false => shortcut(&MoveHere, cx).map(|keys| (keys, verb)),
+            };
             // What a drag holds goes by the pointer, which only Escape stops.
             let dragged = moving.dragged(store);
             let keys = (!unseen && !writing && !dragged)
                 .then(|| ("↑↓".into(), "choose where"))
                 .into_iter()
-                .chain(
-                    (shortcut(&MoveHere, cx).filter(|_| lands && !writing && !dragged))
-                        .map(|keys| (keys, verb)),
-                )
+                .chain(land.filter(|_| lands && !dragged))
                 .chain(messages.filter(|_| !dragged))
-                .chain(instead.filter(|_| !writing && !dragged))
+                .chain(instead.filter(|_| !(writing && moving.amending()) && !dragged))
                 .chain([(
                     "Esc".into(),
                     match writing {
@@ -224,14 +227,11 @@ impl AppView {
         } else {
             (self.render_notes(&theme, cx), Vec::new(), true)
         };
-        // How fresh the selected project's view of its remote is, which a click fetches again.
-        // A target with no upstream stands where it is whatever a fetch brings. Not on the
-        // project's page, whose header says it, with its own Fetch.
-        let fetched = (store.selection.as_ref()).and_then(|selection| {
-            if let Selection::Project(_) = selection {
-                return None;
-            }
-            let id = selection.project();
+        // How fresh the view of its remote is in the project with the keys, which a click
+        // fetches again.
+        // A target with no upstream stands where it is whatever a fetch brings.
+        let fetched = (self.row_with_keys(window, cx)).and_then(|row| {
+            let id = row.project()?;
             store.workspace(id)?.target.as_ref().filter(|t| !t.local)?;
             match store.fetch_failed_at(id) {
                 Some(_) => Some((true, "Couldn't fetch".to_owned())),
@@ -251,11 +251,17 @@ impl AppView {
             // What's selected isn't what the keys do while a drag holds the pointer.
             Vec::new()
         } else if composing {
-            // The other's key shows as what to do instead while one's being placed.
+            // The other's key shows as what to do instead while one's being placed, and in the
+            // message its own shows there too.
             let moving = store.moving.as_ref();
-            let commit = (&StartCommit as &dyn Action, "commit");
+            let writing = detail.message_focused(window, cx);
+            let commit: (&dyn Action, _) = match writing {
+                true => (&Submit, "commit"),
+                false => (&StartCommit, "commit"),
+            };
             let amend = (&StartAmend as &dyn Action, "amend");
             match moving.map(|moving| (moving.op, moving.amending())) {
+                Some((Op::Commit, _)) | Some((Op::Squash(_), true)) if writing => Vec::new(),
                 Some((Op::Commit, _)) => Vec::from([commit]),
                 Some((Op::Squash(_), true)) => Vec::from([amend]),
                 Some((Op::Move | Op::Squash(_) | Op::CherryPick, _)) | None => {
@@ -312,10 +318,8 @@ impl AppView {
                     let behind = (store.workspace(project))
                         .and_then(|ws| ws.target.as_ref())
                         .is_some_and(|target| target.needs_update());
-                    [(&Fetch as &dyn Action, "fetch")]
-                        .into_iter()
-                        .chain(behind.then_some((&UpdateFromTarget as &dyn Action, "update")))
-                        .collect()
+                    let update = (&UpdateFromTarget as &dyn Action, "update");
+                    behind.then_some(update).into_iter().collect()
                 }
                 Some(selection @ Selection::Branch(project, ref_name)) => {
                     let workspace = store.workspace(project);
@@ -426,14 +430,15 @@ impl AppView {
     /// doesn't fit goes whole, from the end.
     fn render_notes(&self, theme: &Theme, cx: &Context<Self>) -> Vec<AnyElement> {
         let store = self.store.read(cx);
-        let Some(project) = (store.selection.as_ref()).map(|s| s.project().clone()) else {
+        let Some(shown) = store.selection.as_ref() else {
             return Vec::new();
         };
-        let shown = store.selection.as_ref();
         let mut conflicts = Vec::new();
         let mut notes = Vec::new();
-        if let Some(workspace) = store.workspace(&project) {
-            for (need, text, to) in needs(&project, workspace, shown) {
+        if let Some(project) = shown.project()
+            && let Some(workspace) = store.workspace(project)
+        {
+            for (need, text, to) in needs(project, workspace, Some(shown)) {
                 let (id, icon, tone, tip) = match need {
                     Need::ConflictedCommits => (
                         "conflicted-commits",
@@ -468,7 +473,7 @@ impl AppView {
             }
             // The checkout selected says both of its own, so only the others' count.
             let here = (self.detail.read(cx).selected_checkout()).map(|(_, checkout)| checkout);
-            let writing: Vec<Checkout> = (store.being_written(&project).into_iter())
+            let writing: Vec<Checkout> = (store.being_written(project).into_iter())
                 .filter(|checkout| Some(checkout) != here.as_ref())
                 .collect();
             let names: Vec<String> = (writing.iter())
@@ -478,7 +483,7 @@ impl AppView {
                 })
                 .collect();
             // Alone, the main checkout is the only one there is to name.
-            let text = match store.main_headed(&project) {
+            let text = match store.main_headed(project) {
                 true => written_in(&names),
                 false => (!names.is_empty()).then(|| "Being written now".to_owned()),
             };
@@ -494,7 +499,7 @@ impl AppView {
             let unread: Vec<CommitId> = (workspace.lanes.iter())
                 .filter(|lane| Some(&lane.checkout) != here.as_ref())
                 .flat_map(|lane| lane.branches.iter().flat_map(|branch| &branch.commits))
-                .filter(|commit| store.is_unread(&project, *commit))
+                .filter(|commit| store.is_unread(project, *commit))
                 .map(|commit| commit.id)
                 .collect();
             if let Some(first) = unread.first() {
@@ -511,7 +516,7 @@ impl AppView {
         // history lists it first.
         if let Some((done_in, said, at)) = store.last_done()
             && store.project(done_in).is_some()
-            && (shown != Some(&Selection::Project(done_in.clone()))
+            && (*shown != Selection::Project(done_in.clone())
                 || self.detail.read(cx).project_tab() != ProjectTab::History)
         {
             notes.push(Note {
@@ -532,10 +537,14 @@ impl AppView {
             let name = note.note.label.clone().unwrap_or_default();
             status_note(note.id, name, note.note, theme)
                 .tooltip(Tooltip::text(note.tip))
-                .on_click(cx.listener(move |this, _, window, cx| match tab {
-                    Some(tab) => this.open_project_tab(to.project().clone(), tab, window, cx),
-                    None => this.select(to.clone(), window, cx),
-                }))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| match (tab, to.project()) {
+                        (Some(tab), Some(project)) => {
+                            this.open_project_tab(project.clone(), tab, window, cx)
+                        }
+                        _ => this.select(to.clone(), window, cx),
+                    }),
+                )
                 .into_any_element()
         };
         let alert = (!conflicts.is_empty())

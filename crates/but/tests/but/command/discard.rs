@@ -294,6 +294,25 @@ Hint: run `but help` for all commands
 }
 
 #[test]
+#[cfg(unix)]
+fn discard_restores_changed_symlinks_and_files_they_replaced() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+    env.invoke_bash("ln -s M link; ln -s M other-link");
+    env.but("commit -b A -m 'add links'").assert().success();
+
+    env.invoke_bash("ln -sf M A; rm link; echo 'a file' >link; ln -sf A other-link");
+    assert_eq!(
+        env.invoke_git("status --short"),
+        "T A\n T link\n M other-link"
+    );
+
+    env.but("discard").assert().success();
+
+    assert_eq!(env.invoke_git("status --short"), "");
+}
+
+#[test]
 fn discarding_multiple_hunks_in_a_file_works() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
     env.setup_metadata(&["A"]);
@@ -729,6 +748,30 @@ Hint: Discard branches, commits, committed files, or uncommitted changes separat
 ┴ 0dc3733 (common base, main, origin/main) 2000-01-02 add M
 
 Hint: run `but diff` to see uncommitted changes and `but commit -b <branch> -m "message" <id>` to commit them
+
+"#]]);
+}
+
+#[test]
+fn failed_discard_says_what_is_left_and_what_to_do() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+
+    env.file("a.txt", "a\n");
+    env.file("dir/file", "file\n");
+    env.but("commit -b A -m 'two files'").assert().success();
+
+    // The file that replaced `dir` is in the way of `dir/file`.
+    env.invoke_bash("echo changed >a.txt; rm -r dir; echo in-the-way >dir");
+    env.but("discard a.txt dir/file")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: The discard failed, and some changes may already be gone. It wasn't recorded, so `but undo` would undo the operation before it. Run `but status` to see what's left, then retry with `but discard <id>...`, leaving out a file that keeps failing. `but discard` alone discards everything
+
+Caused by:
+    0: Could not discard 'dir/file'
+    1: [..]
 
 "#]]);
 }
@@ -1409,11 +1452,10 @@ Discarded uncommitted changes from note.txt
 ╭┄ @ [uncommitted]
 ┊   qy A main.txt
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
-┊┊├┄ wt [wt-feature] (no commits)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
+┊ ├┄ wt [wt-feature] (no commits)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊

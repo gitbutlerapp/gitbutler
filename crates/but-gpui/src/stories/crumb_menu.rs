@@ -9,10 +9,10 @@ pub struct CrumbMenuStory;
 impl Render for CrumbMenuStory {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(cx);
-        // The window's layout control: the layout's glyph, then the ⌃⌄ that picks another.
-        let layout = |glyph: Icon, id: &'static str| {
+        // The window's layout control: whether the sidebar shows, then the ⌃⌄ that picks a layout.
+        let layout = |glyph: Icon, id: &'static str, tip: &'static str| {
             h_flex()
-                .child(icon_button(id, glyph).tooltip("Hide sidebar"))
+                .child(icon_button(id, glyph).tooltip(tip))
                 .child(crumb_menu_button(("layout-menu", glyph as usize), "Layout"))
         };
         page([
@@ -32,10 +32,21 @@ impl Render for CrumbMenuStory {
                 "Layout control",
                 theme,
                 [
-                    variant("Both", theme, layout(Icon::SidebarPreviewPane, "both")),
-                    variant("Sidebar only", theme, layout(Icon::Sidebar, "sidebar")),
-                    variant("Preview only", theme, layout(Icon::PreviewPane, "preview")),
-                    variant("Sidebar on top", theme, layout(Icon::SidebarTop, "top")),
+                    variant(
+                        "Sidebar shown",
+                        theme,
+                        layout(Icon::Sidebar, "shown", "Hide sidebar"),
+                    ),
+                    variant(
+                        "Sidebar hidden",
+                        theme,
+                        layout(Icon::SidebarHidden, "hidden", "Show sidebar"),
+                    ),
+                    variant(
+                        "Sidebar on top",
+                        theme,
+                        layout(Icon::SidebarTop, "top", "The sidebar is across the top"),
+                    ),
                 ],
             ),
         ])

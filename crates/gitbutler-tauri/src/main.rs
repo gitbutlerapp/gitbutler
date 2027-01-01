@@ -84,10 +84,10 @@ fn main() -> anyhow::Result<()> {
     } else {
         custom_settings
     };
-    // Every GitButler client writes the settings file the first time it runs, so without one,
-    // this is the first launch on this machine.
+    // The CLI writes the settings file too, so having one doesn't mean the app has run before.
     #[cfg(feature = "builtin-gpui")]
-    let first_launch = !but_settings::AppSettings::default_settings_path(&config_dir).exists();
+    let first_launch = !but_settings::AppSettings::default_settings_path(&config_dir).exists()
+        || !desktop_app_has_run();
     let mut app_settings =
         AppSettingsWithDiskSync::new_with_customization(config_dir, custom_settings)
             .expect("failed to create app settings");
@@ -188,6 +188,7 @@ fn main() -> anyhow::Result<()> {
                 let app_handle = tauri_app.handle();
 
                 logs::init(app_handle, &app_log_dir, performance_logging, tokio_debug);
+                but_api::fd_limit::raise_soft_limit();
 
                 #[cfg(target_os = "macos")]
                 but_api::legacy::cli::auto_fix_broken_but_cli_symlink();
@@ -461,13 +462,6 @@ fn main() -> anyhow::Result<()> {
                         .state::<WindowState>()
                         .remove(window.label());
                 }
-                tauri::WindowEvent::Focused(focused) if *focused => {
-                    window
-                        .app_handle()
-                        .state::<WindowState>()
-                        .flush(window.label())
-                        .ok();
-                }
                 _ => {}
             });
 
@@ -537,6 +531,19 @@ fn inherit_interactive_login_shell_environment_if_not_launched_from_terminal() {
     } else {
         doit();
     }
+}
+
+/// Whether the desktop app of any channel, as they share their settings, has run on this machine.
+///
+/// It goes by files that the CLI never writes: the log folder both clients make when they start,
+/// and the web app's saved window, in case the logs were cleaned up. Linux has only the first.
+#[cfg(feature = "builtin-gpui")]
+fn desktop_app_has_run() -> bool {
+    but_path::AppChannel::ALL.into_iter().any(|channel| {
+        but_path::app_log_dir_for_channel(channel).is_ok_and(|dir| dir.exists())
+            || but_path::app_data_dir_for_channel(channel)
+                .is_ok_and(|dir| dir.join(".window-state.json").exists())
+    })
 }
 
 /// Install the update the feed offers, with the updater the web app uses, for the native

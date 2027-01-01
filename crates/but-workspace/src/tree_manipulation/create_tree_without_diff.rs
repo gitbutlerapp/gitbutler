@@ -98,7 +98,7 @@ pub fn create_tree_without_diff(
             .previous_path
             .clone()
             .unwrap_or_else(|| change.path.clone());
-        let before_entry = before.lookup_entry(before_path.clone().split_str("/"))?;
+        let before_entry = before.lookup_entry(before_path.split_str("/"))?;
 
         let Some(after_entry) = after.lookup_entry(change.path.clone().split_str("/"))? else {
             let Some(before_entry) = before_entry else {

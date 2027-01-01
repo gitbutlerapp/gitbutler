@@ -42,6 +42,10 @@ pub mod help {
             out,
             "               - In non-interactive mode: pushes all branches with unpushed commits"
         )?;
+        writeln!(
+            out,
+            "               While the remote is empty, both include the target branch"
+        )?;
         writeln!(out,)?;
         writeln!(out, "Options:")?;
         writeln!(

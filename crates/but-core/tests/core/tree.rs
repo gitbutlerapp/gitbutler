@@ -1,5 +1,6 @@
-use but_core::DiffSpec;
-use but_testsupport::writable_scenario;
+use bstr::ByteSlice;
+use but_core::{DiffSpec, tree::create_tree::RejectionReason};
+use but_testsupport::{CommandExt, git, hunk_header, visualize_tree, writable_scenario};
 use gix::object::tree::EntryKind;
 
 #[test]
@@ -197,6 +198,176 @@ fn rename_with_new_directory_at_old_path_keeps_directory() -> anyhow::Result<()>
         a.mode().is_tree(),
         "`A` must be a directory, not a leftover blob"
     );
+    Ok(())
+}
+
+#[test]
+fn a_rename_that_is_left_out_keeps_the_original_file() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("unborn-empty");
+    let work_dir = repo.workdir().expect("non-bare repo");
+    std::fs::write(work_dir.join("old"), "content\n")?;
+    git(&repo).args(["add", "old"]).run();
+    git(&repo).args(["commit", "-m", "base"]).run();
+    std::fs::rename(work_dir.join("old"), work_dir.join("new"))?;
+    std::fs::write(work_dir.join("other"), "other\n")?;
+
+    let assert_left_out = |rename: DiffSpec, reason| -> anyhow::Result<()> {
+        let changes = vec![rename.clone(), spec(None, "other")];
+        let outcome = but_core::tree::create_tree(&repo, changes, 0)?;
+        assert_eq!(outcome.rejected_specs, [(reason, rename)]);
+        let tree = repo.find_tree(outcome.changed_tree.expect("`other` went in"))?;
+        let files: Vec<_> = tree.decode()?.entries.iter().map(|e| e.filename).collect();
+        assert_eq!(files, ["old", "other"]);
+        Ok(())
+    };
+    let rename = spec(Some("old"), "new");
+    let stale_rename = DiffSpec {
+        hunk_headers: vec![hunk_header("-9,1", "+9,1")],
+        ..rename.clone()
+    };
+    assert_left_out(stale_rename, RejectionReason::MissingDiffSpecAssociation)?;
+
+    std::fs::rename(work_dir.join("new"), work_dir.join("moved-again"))?;
+    assert_left_out(
+        rename,
+        RejectionReason::WorktreeFileMissingForObjectConversion,
+    )
+}
+
+#[test]
+fn a_folder_replaces_a_tracked_file_but_not_a_submodule() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("unborn-empty");
+    let blob = repo.write_blob("content\n")?.detach();
+    let mut base = repo.empty_tree().edit()?;
+    base.upsert("file", EntryKind::Blob, blob)?;
+    base.upsert("link", EntryKind::Link, blob)?;
+    base.upsert("staged-submodule", EntryKind::Blob, blob)?;
+    base.upsert("submodule", EntryKind::Commit, blob)?;
+    let base = base.write()?.detach();
+
+    let work_dir = repo.workdir().expect("non-bare repo");
+    for dir in ["file", "link", "staged-submodule", "submodule"] {
+        std::fs::create_dir(work_dir.join(dir))?;
+    }
+    std::fs::write(work_dir.join("file/inner"), "content\n")?;
+    git(&repo).args(["init", "without-commit"]).run();
+    let staged = format!("160000,{blob},staged-submodule");
+    git(&repo)
+        .args(["update-index", "--add", "--cacheinfo", &staged])
+        .run();
+
+    let paths = [
+        "file",
+        "file/inner",
+        "link",
+        "staged-submodule",
+        "submodule",
+        "without-commit",
+    ];
+    let mut changes = paths.map(|path| Ok(spec(None, path)));
+    let (tree, _) = but_core::tree::apply_worktree_changes(base, &repo, &mut changes, 0)?;
+
+    let rejected: Vec<_> = changes.into_iter().filter_map(Result::err).collect();
+    assert_eq!(
+        rejected,
+        ["staged-submodule", "submodule", "without-commit"]
+            .map(|path| (RejectionReason::UnsupportedDirectoryEntry, spec(None, path))),
+        "a submodule that isn't checked out is an empty folder, which doesn't delete it"
+    );
+    snapbox::assert_data_eq!(
+        visualize_tree(tree).to_string(),
+        snapbox::str![[r#"
+ebb1823
+├── file:b526c7b 
+│   └── inner:100644:d95f3ad "content/n"
+├── staged-submodule:100644:d95f3ad "content/n"
+└── submodule:160000:d95f3ad "content/n"
+
+"#]]
+    );
+    Ok(())
+}
+
+#[test]
+fn selected_lines_stay_separate_from_a_last_line_without_line_ending() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("unborn-empty");
+    let file = repo.workdir().expect("non-bare").join("file");
+    for (committed, worktree, selection, expected, reason) in [
+        (
+            "5\r\n6",
+            "5\r\n6\r\n7\r\n8\r\n9",
+            &[("-0,0", "+4,2")][..],
+            "5\r\n6\r\n8\r\n9",
+            "lines added after the last line stay after it",
+        ),
+        (
+            "6",
+            "6\r\n7\r\n8",
+            &[("-0,0", "+3,1")],
+            "6\r\n8",
+            "the worktree has the line ending if the only committed line has none",
+        ),
+        (
+            "a\nb\nc\nd\nx",
+            "A\nd\nx\ny\nz\n",
+            &[
+                ("-0,0", "+1,1"),
+                ("-2,2", "+0,0"),
+                ("-0,0", "+5,1"),
+                ("-5,1", "+0,0"),
+            ],
+            "A\na\nd\nz\n",
+            "selecting its removal after an addition leaves the order in other hunks alone",
+        ),
+        (
+            "a {\n}",
+            "a {\n}\nb {\n}\n",
+            &[("-0,0", "+3,2")],
+            "a {\n}\nb {\n}\n",
+            "also if a line added after it looks the same",
+        ),
+        (
+            "a\nb",
+            "a\nB\nc",
+            &[("-0,0", "+3,1")],
+            "a\nc\nb",
+            "additions go before a last line that was edited, like before any edited line",
+        ),
+        (
+            "a\nb\n",
+            "a\nB",
+            &[("-0,0", "+2,1")],
+            "a\nB\nb\n",
+            "the last line of the worktree can be the one without line ending",
+        ),
+    ] {
+        std::fs::write(&file, committed)?;
+        git(&repo).args(["add", "file"]).run();
+        git(&repo)
+            .args(["commit", "--allow-empty", "-m", "base"])
+            .run();
+        std::fs::write(&file, worktree)?;
+
+        let mut changes = vec![Ok(DiffSpec {
+            hunk_headers: (selection.iter())
+                .map(|(old, new)| hunk_header(old, new))
+                .collect(),
+            ..spec(None, "file")
+        })];
+        let base = repo.head_tree_id()?.detach();
+        let (tree, _) = but_core::tree::apply_worktree_changes(base, &repo, &mut changes, 3)?;
+        assert!(
+            changes.iter().all(Result::is_ok),
+            "the selection must be accepted: {changes:?}"
+        );
+        let tree = tree.object()?.into_tree();
+        let entry = tree.lookup_entry_by_path("file")?.expect("file exists");
+        assert_eq!(
+            entry.object()?.into_blob().data.as_bstr(),
+            expected,
+            "{reason}"
+        );
+    }
     Ok(())
 }
 

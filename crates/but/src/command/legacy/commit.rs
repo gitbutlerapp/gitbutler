@@ -1,7 +1,11 @@
-use std::path::Path;
+use std::{
+    collections::HashSet,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use anyhow::Context as _;
-use bstr::BString;
+use bstr::{BStr, BString};
 use but_api::{
     WorkspaceState,
     json::{ChangeIdString, HexHash},
@@ -16,7 +20,7 @@ use but_transaction::{IntermediateCommitCreateResult, Transaction};
 use but_workspace::{RefInfo, branch::create_reference::Anchor, commit::ChangeSource};
 use gitbutler_oplog::entry::{OperationKind, SnapshotDetails};
 use gitbutler_repo::hooks::{ErrorData, HookResult, MessageData, MessageHookResult};
-use gix::refs::{FullName, FullNameRef};
+use gix::refs::FullName;
 use nonempty::NonEmpty;
 use serde::Serialize;
 
@@ -39,7 +43,7 @@ use crate::{
         change_source::{ChangeSourceId, ChangeSourceRepo, InvokedFrom, UncommittedSelection},
         diff_specs::DiffSpecBuilder,
         merged_upstream::MergedUpstream,
-        name_new_branch, rejection,
+        rejection,
         targeting::Side,
         worktrees::{worktree_branch, worktree_tip_target},
     },
@@ -53,6 +57,8 @@ pub struct CommitOutcome {
     pub(crate) changed_path_count: usize,
     /// What the `post-commit` hook printed when it failed.
     pub(crate) post_commit_hook_failure: Option<String>,
+    /// How long the hooks took, including preparing the index they check. Zero if none ran.
+    pub(crate) hook_time: Duration,
 }
 
 /// `--json` should only include newly created things. So if the branch already existed, its
@@ -75,6 +81,7 @@ impl CliOutputHuman for CommitOutcome {
             branch_name,
             changed_path_count: _,
             post_commit_hook_failure,
+            hook_time: _,
         } = self;
 
         match branch_name {
@@ -126,6 +133,7 @@ impl CliOutput for CommitOutcome {
             branch_name,
             changed_path_count: _,
             post_commit_hook_failure: _,
+            hook_time: _,
         } = self;
 
         let branch_name = match branch_name {
@@ -176,7 +184,7 @@ pub fn commit(
         run_hooks,
     )?;
     if run_hooks {
-        outcome.post_commit_hook_failure = post_commit_hook(ctx);
+        outcome.post_commit_hook_failure = post_commit_hook(ctx, &mut outcome.hook_time);
     }
     Ok((outcome, ws))
 }
@@ -418,11 +426,11 @@ fn unresolved_change_error(change: &CliIdArg, repo: &gix::Repository, id_map: &I
 pub fn run(
     ctx: &mut Context,
     perm: &mut RepoExclusive,
-    mut commit_op: CommitOperation,
+    commit_op: CommitOperation,
     commit_selection: CommitSelection,
     reword_op: CommitMessageSource,
     run_hooks: bool,
-) -> anyhow::Result<(CommitOutcome, WorkspaceState)> {
+) -> CliResult<(CommitOutcome, WorkspaceState)> {
     // Owned for the whole operation: the `ChangeSource` handed to the transaction
     // below borrows from it.
     let source_repo = ChangeSourceRepo::open(ctx, &commit_selection.source())?;
@@ -436,6 +444,10 @@ pub fn run(
         let mut builder = DiffSpecBuilder::for_change_source(&source_repo, &repo, context_lines);
 
         match commit_selection {
+            // Each file is committed as the hooks leave it, whatever its hunks are now.
+            CommitSelection::AllChanges(_) if run_hooks => {
+                builder.push_whole_uncommitted_files()?;
+            }
             CommitSelection::AllChanges(_) => {
                 builder.push_changes_from_uncommitted_area()?;
             }
@@ -449,18 +461,22 @@ pub fn run(
             CommitSelection::Nothing => {}
         }
 
-        let whole_files = if run_hooks {
-            let mut all = DiffSpecBuilder::for_change_source(&source_repo, &repo, context_lines);
-            all.push_changes_from_uncommitted_area()?;
-            all.into_diff_specs()
-        } else {
-            Vec::new()
-        };
-        (builder.into_diff_specs(), whole_files)
+        let changes = builder.take_diff_specs();
+        // `builder` keeps the worktree changes it found, so this doesn't look for them again.
+        if run_hooks && !changes.is_empty() {
+            let has_hunks = |change: &&DiffSpec| !change.hunk_headers.is_empty();
+            let paths: HashSet<&BStr> = (changes.iter().filter(has_hunks))
+                .map(|change| change.path.as_ref())
+                .collect();
+            builder.push_hunks_of_uncommitted_files(|path| paths.contains(path))?;
+        }
+        let whole_files = builder.into_diff_specs();
+        (changes, whole_files)
     };
 
+    let mut hook_time = Duration::ZERO;
     if run_hooks {
-        pre_commit_hook(ctx, changes.clone())?;
+        pre_commit_hook(ctx, changes.clone(), &mut hook_time)?;
         // A hook that formats a file moves its hunks, so a file selected whole is committed as the
         // hook left it. A partly selected file keeps its hunks, which can't be widened safely.
         for change in &mut changes {
@@ -474,36 +490,21 @@ pub fn run(
         let repo = ctx.repo.get()?;
         if repo.head()?.is_unborn() {
             drop(repo);
-            return run_in_unborn_repo(ctx, perm, commit_op, changes, reword_op, run_hooks);
+            let (mut outcome, ws) =
+                run_in_unborn_repo(ctx, perm, commit_op, changes, reword_op, run_hooks)?;
+            outcome.hook_time += hook_time;
+            return Ok((outcome, ws));
         }
     }
 
-    // Before the new branch is named: a made-up name goes with the rollback, so a hint can't
-    // suggest it.
     let rejection_target = commit_op.rejection_target();
-    let new_branch = commit_op.name_new_branch(&*ctx.repo.get()?)?;
+    let retry = changes.clone();
     if commit_op.switch() {
         refuse_switch_with_detached_head(&*ctx.repo.get()?)?;
     }
 
     let changed_path_count = changes.len();
     let snapshot_details = SnapshotDetails::new(OperationKind::CreateCommit);
-    // Undo can't detach a linked worktree again, but naming the branch it now has checked out
-    // makes undo refuse instead of reporting a restore that left the commit in place.
-    let worktree_branch = match &commit_op {
-        CommitOperation::CommitAt(CommitAtOperation {
-            target:
-                CommitRelativeToTarget::DetachedWorktree {
-                    new_branch_name, ..
-                },
-        }) => Some(new_branch_name.clone()),
-        _ => None,
-    };
-    // Named so undo deletes the new branch again.
-    let snapshot_refs: Vec<&FullNameRef> = (new_branch.iter())
-        .chain(worktree_branch.iter())
-        .map(AsRef::as_ref)
-        .collect();
     // The transaction borrows `ctx`, so the commit-msg hook gets a context of its own.
     let hooks_ctx = run_hooks.then(|| ctx.to_sync().into_thread_local());
 
@@ -511,7 +512,7 @@ pub fn run(
         ctx,
         perm,
         snapshot_details,
-        &snapshot_refs,
+        &[],
         DryRun::No,
         |tx| {
             commit_with_transaction(
@@ -521,16 +522,29 @@ pub fn run(
                 source_repo.as_change_source(),
                 reword_op,
                 hooks_ctx.as_ref(),
+                &mut hook_time,
             )
+            .map_err(CliError::carry)
         },
     )
-    .map_err(|err| rejection::explain_after_rollback(ctx, perm, "commit", rejection_target, err))?;
+    .map_err(|err| {
+        rejection::explain_after_rollback(
+            ctx,
+            perm,
+            "commit",
+            rejection_target,
+            retry,
+            &source_repo,
+            err,
+        )
+    })?;
 
     let outcome = CommitOutcome {
         new_commit,
         branch_name,
         changed_path_count,
         post_commit_hook_failure: None,
+        hook_time,
     };
 
     Ok((outcome, ws))
@@ -543,7 +557,8 @@ fn commit_with_transaction(
     source: ChangeSource<'_>,
     reword_op: CommitMessageSource,
     hooks_ctx: Option<&Context>,
-) -> anyhow::Result<but_transaction::Commit<(CommitId, Option<BranchNameTarget>)>> {
+    hook_time: &mut Duration,
+) -> CliResult<but_transaction::Commit<(CommitId, Option<BranchNameTarget>)>> {
     let (
         IntermediateCommitCreateResult {
             new_commit,
@@ -567,7 +582,7 @@ fn commit_with_transaction(
             .find_commit(new_commit.commit_id)?
             .message_raw()?
             .to_string();
-        if let Some(message) = commit_msg_hook(ctx, message)? {
+        if let Some(message) = commit_msg_hook(ctx, message, hook_time)? {
             new_commit = tx
                 .reword_commit(new_commit.commit_id, BString::from(message).as_ref())?
                 .into();
@@ -967,25 +982,45 @@ pub enum CommitOperation {
 }
 
 impl CommitOperation {
-    /// Name the branch it makes, if it makes one, as [`name_new_branch`] does in `repo`.
-    pub fn name_new_branch(&mut self, repo: &gix::Repository) -> anyhow::Result<Option<FullName>> {
-        let name = match self {
-            CommitOperation::CommitToNewBranch(op) => &mut op.branch_name,
+    /// The name of the branch it makes, if it makes one, which is `None` until it's named.
+    pub fn new_branch_name(&mut self) -> Option<&mut Option<FullName>> {
+        match self {
+            CommitOperation::CommitToNewBranch(op) => Some(&mut op.branch_name),
             CommitOperation::CommitAt(CommitAtOperation {
                 target:
                     CommitRelativeToTarget::BranchBucket {
                         new_branch_name, ..
                     },
-            }) => new_branch_name,
+            }) => Some(new_branch_name),
             // A detached worktree's new branch is named already.
             CommitOperation::CommitAt(CommitAtOperation {
                 target:
                     CommitRelativeToTarget::Commit { .. }
                     | CommitRelativeToTarget::BranchTip { .. }
                     | CommitRelativeToTarget::DetachedWorktree { .. },
-            }) => return Ok(None),
-        };
-        name_new_branch(name, repo).map(Some)
+            }) => None,
+        }
+    }
+
+    /// Make the branch it needs, if any, and return where its commits go.
+    pub fn create_target(
+        self,
+        tx: &mut Transaction<'_, '_>,
+    ) -> anyhow::Result<(RelativeTo, InsertSide, Option<BranchNameTarget>)> {
+        match self {
+            CommitOperation::CommitToNewBranch(CommitToNewBranchOperation {
+                branch_name,
+                switch,
+            }) => {
+                let branch_name = tx.create_unstacked_reference(branch_name, switch)?;
+                Ok((
+                    RelativeTo::Reference(branch_name.clone()),
+                    InsertSide::Below,
+                    Some(BranchNameTarget::New(branch_name)),
+                ))
+            }
+            CommitOperation::CommitAt(op) => op.create_target(tx),
+        }
     }
 
     pub fn switch(&self) -> bool {
@@ -999,14 +1034,13 @@ impl CommitOperation {
     /// rollback.
     fn rejection_target(&self) -> rejection::Target {
         match self {
-            CommitOperation::CommitToNewBranch(op) => rejection::Target::NewBranch(
-                op.branch_name
-                    .as_ref()
-                    .map(|name| name.shorten().to_string()),
-            ),
+            CommitOperation::CommitToNewBranch(op) => rejection::Target::NewBranch {
+                name: (op.branch_name.as_ref()).map(|name| name.shorten().to_string()),
+                placed: false,
+            },
             CommitOperation::CommitAt(op) => match &op.target {
-                CommitRelativeToTarget::Commit { commit, .. } => {
-                    rejection::Target::Commit(commit.clone())
+                CommitRelativeToTarget::Commit { commit, side } => {
+                    rejection::Target::Commit(commit.clone(), (*side).into())
                 }
                 CommitRelativeToTarget::BranchTip { name, switch: _ } => {
                     rejection::Target::Branch(name.clone())
@@ -1016,14 +1050,16 @@ impl CommitOperation {
                     new_branch_name,
                     side: _,
                     switch: _,
-                } => rejection::Target::NewBranch(
-                    new_branch_name
-                        .as_ref()
-                        .map(|name| name.shorten().to_string()),
-                ),
+                } => rejection::Target::NewBranch {
+                    name: (new_branch_name.as_ref()).map(|name| name.shorten().to_string()),
+                    placed: true,
+                },
                 CommitRelativeToTarget::DetachedWorktree {
                     new_branch_name, ..
-                } => rejection::Target::NewBranch(Some(new_branch_name.shorten().to_string())),
+                } => rejection::Target::NewBranch {
+                    name: Some(new_branch_name.shorten().to_string()),
+                    placed: true,
+                },
             },
         }
     }
@@ -1033,11 +1069,17 @@ impl CommitOperation {
         tx: &mut Transaction<'_, '_>,
         changes: Vec<DiffSpec>,
         source: ChangeSource<'_>,
-    ) -> anyhow::Result<(IntermediateCommitCreateResult, Option<BranchNameTarget>)> {
-        match self {
-            CommitOperation::CommitToNewBranch(op) => op.execute(tx, changes, source),
-            CommitOperation::CommitAt(op) => op.execute(tx, changes, source),
-        }
+    ) -> CliResult<(IntermediateCommitCreateResult, Option<BranchNameTarget>)> {
+        let (relative_to, side, branch_name) = self.create_target(tx)?;
+        let commit_create_result = tx.create_commit(
+            relative_to,
+            side,
+            changes,
+            String::new(),
+            source,
+            but_workspace::commit::Conflicts::Reject,
+        )?;
+        Ok((commit_create_result, branch_name))
     }
 }
 
@@ -1058,63 +1100,12 @@ pub struct CommitToNewBranchOperation {
     pub switch: bool,
 }
 
-impl CommitToNewBranchOperation {
-    fn execute(
-        self,
-        tx: &mut Transaction<'_, '_>,
-        changes: Vec<DiffSpec>,
-        source: ChangeSource<'_>,
-    ) -> anyhow::Result<(IntermediateCommitCreateResult, Option<BranchNameTarget>)> {
-        let Self {
-            branch_name,
-            switch,
-        } = self;
-        let branch_name = tx.create_unstacked_reference(branch_name, switch)?;
-
-        let commit_create_result = tx
-            .create_commit(
-                RelativeTo::Reference(branch_name.clone()),
-                InsertSide::Below,
-                changes,
-                String::new(),
-                source,
-                but_workspace::commit::Conflicts::Reject,
-            )
-            .context("failed to create commit")?;
-
-        Ok((
-            commit_create_result,
-            Some(BranchNameTarget::New(branch_name)),
-        ))
-    }
-}
-
 #[derive(Debug)]
 pub struct CommitAtOperation {
     pub target: CommitRelativeToTarget,
 }
 
 impl CommitAtOperation {
-    fn execute(
-        self,
-        tx: &mut Transaction<'_, '_>,
-        changes: Vec<DiffSpec>,
-        source: ChangeSource<'_>,
-    ) -> anyhow::Result<(IntermediateCommitCreateResult, Option<BranchNameTarget>)> {
-        let (relative_to, side, branch_name_target) = self.create_target(tx)?;
-
-        let commit_create_result = tx.create_commit(
-            relative_to,
-            side,
-            changes,
-            String::new(),
-            source,
-            but_workspace::commit::Conflicts::Reject,
-        )?;
-
-        Ok((commit_create_result, branch_name_target))
-    }
-
     pub fn switch(&self) -> bool {
         match &self.target {
             CommitRelativeToTarget::Commit { .. }
@@ -1332,7 +1323,7 @@ pub fn run_in_unborn_repo(
     let but_workspace::commit_engine::CreateCommitOutcome {
         new_commit,
         rejected_specs,
-        consumed_specs: _,
+        consumed: _,
         references: _,
         rebase_output: _,
         index: _,
@@ -1370,10 +1361,12 @@ pub fn run_in_unborn_repo(
             new_commit = recreate_with_message(&repo, new_commit, message)?;
         }
     }
+    let mut hook_time = Duration::ZERO;
     if run_hooks
         && let Some(message) = commit_msg_hook(
             ctx,
             repo.find_commit(new_commit)?.message_raw()?.to_string(),
+            &mut hook_time,
         )?
     {
         new_commit = recreate_with_message(&repo, new_commit, message)?;
@@ -1401,6 +1394,7 @@ pub fn run_in_unborn_repo(
             branch_name: Some(BranchNameTarget::Existing(name)),
             changed_path_count,
             post_commit_hook_failure: None,
+            hook_time,
         },
         ws,
     ))
@@ -1423,8 +1417,28 @@ fn recreate_with_message(
     )
 }
 
-fn pre_commit_hook(ctx: &Context, changes: Vec<DiffSpec>) -> anyhow::Result<()> {
-    match but_api::legacy::repo::pre_commit_hook_diffspecs(ctx, changes)? {
+/// Run `hook` and add the time it took to `hook_time`, unless it returns `not_configured`.
+fn timed_hook<T: PartialEq>(
+    hook_time: &mut Duration,
+    not_configured: T,
+    hook: impl FnOnce() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let start = Instant::now();
+    let result = hook()?;
+    if result != not_configured {
+        *hook_time += start.elapsed();
+    }
+    Ok(result)
+}
+
+fn pre_commit_hook(
+    ctx: &Context,
+    changes: Vec<DiffSpec>,
+    hook_time: &mut Duration,
+) -> anyhow::Result<()> {
+    match timed_hook(hook_time, HookResult::NotConfigured, || {
+        but_api::legacy::repo::pre_commit_hook_diffspecs(ctx, changes)
+    })? {
         HookResult::Success | HookResult::NotConfigured => Ok(()),
         HookResult::Failure(ErrorData { error }) => {
             but_error::bail_precondition!("pre-commit hook failed:\n{}", error.trim_end())
@@ -1433,12 +1447,18 @@ fn pre_commit_hook(ctx: &Context, changes: Vec<DiffSpec>) -> anyhow::Result<()> 
 }
 
 /// Run the `commit-msg` hook on `message`, returning the message if the hook changed it.
-fn commit_msg_hook(ctx: &Context, mut message: String) -> anyhow::Result<Option<String>> {
+fn commit_msg_hook(
+    ctx: &Context,
+    mut message: String,
+    hook_time: &mut Duration,
+) -> anyhow::Result<Option<String>> {
     // Git ends the message file with a newline, which hooks that append trailers rely on.
     if !message.ends_with('\n') {
         message.push('\n');
     }
-    match but_api::legacy::repo::message_hook(ctx, message)? {
+    match timed_hook(hook_time, MessageHookResult::NotConfigured, || {
+        but_api::legacy::repo::message_hook(ctx, message)
+    })? {
         MessageHookResult::Success | MessageHookResult::NotConfigured => Ok(None),
         MessageHookResult::Message(MessageData { message }) => {
             Ok(Some(message.trim_end().to_owned()))
@@ -1451,8 +1471,10 @@ fn commit_msg_hook(ctx: &Context, mut message: String) -> anyhow::Result<Option<
 
 /// Run the `post-commit` hook, returning its output if it failed. The commit exists by then, so
 /// like with Git, a failure doesn't fail the command.
-fn post_commit_hook(ctx: &Context) -> Option<String> {
-    match but_api::legacy::repo::post_commit_hook(ctx) {
+fn post_commit_hook(ctx: &Context, hook_time: &mut Duration) -> Option<String> {
+    match timed_hook(hook_time, HookResult::NotConfigured, || {
+        but_api::legacy::repo::post_commit_hook(ctx)
+    }) {
         Ok(HookResult::Success | HookResult::NotConfigured) => None,
         Ok(HookResult::Failure(ErrorData { error })) => Some(error),
         Err(err) => Some(format!("{err:#}")),

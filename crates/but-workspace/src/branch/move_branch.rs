@@ -41,12 +41,16 @@ pub(super) mod function {
         let order = order.into();
         let successful_rebase = editor.rebase()?;
         let workspace = successful_rebase.overlayed_graph()?.into_workspace()?;
-        let Some((source_stack, _)) =
-            workspace.find_segment_and_stack_by_refname(subject_branch_name)
-        else {
-            bail!(
+        let source_stack = match workspace.find_segment_and_lane_by_refname(subject_branch_name) {
+            Some((Lane::Stack(stack), _)) => stack,
+            Some((Lane::Worktree(worktree), _)) => but_error::bail_precondition!(
+                "Cannot unstack '{}' because it is in worktree '{}'. If it has commits, unstack those instead",
+                subject_branch_name.shorten(),
+                worktree.name
+            ),
+            None => bail!(
                 "Couldn't find branch to move in workspace with reference name: {subject_branch_name}"
-            );
+            ),
         };
         if source_stack.segments.len() == 1 {
             // There's only one branch in the source stack, which is a stack of its own already:

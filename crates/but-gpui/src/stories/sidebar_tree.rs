@@ -106,7 +106,7 @@ fn count(kind: MetaCountType, value: &'static str, theme: &Theme) -> Div {
 /// A count's next step in its place, as the stories' `push` and `update`.
 fn step(id: &'static str, n: usize, style: ButtonStyle, glyph: Icon) -> AnyElement {
     button(id, n.to_string())
-        .small()
+        .in_sidebar_row()
         .style(style)
         .icon(glyph)
         .into_any_element()
@@ -439,7 +439,11 @@ fn repositories() -> Vec<Node> {
                 .fold(fold(folded.unwrap_or(false)))
                 .meta(count(MetaCountType::Commits, "27", theme))
                 .meta(age("5h", theme))
-                .action(button("create-pr", "Create PR").small().into_any_element())
+                .action(
+                    button("create-pr", "Create PR")
+                        .in_sidebar_row()
+                        .into_any_element(),
+                )
             },
             commits(
                 "daemon-idle-cpu",

@@ -1166,7 +1166,7 @@ impl Detail {
         if let Some(cursor_dir) = (self.page.files_mut()).and_then(|f| f.cursor_dir.as_mut()) {
             cursor_dir.file = path;
         }
-        crate::ui::reveal_row(&self.folder_rows, to as usize, false);
+        self.folder_rows.scroll_to_reveal_item(to as usize);
         cx.notify();
     }
 
@@ -1567,7 +1567,8 @@ impl Detail {
                 el.on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                        let (toggle, shift) = (event.modifiers.secondary(), event.modifiers.shift);
+                        let (toggle, shift) =
+                            (event.modifiers.secondary(cx), event.modifiers.shift);
                         if toggle || shift {
                             return this.pick_file(diff_ix, shift, cx);
                         }
@@ -1579,7 +1580,7 @@ impl Detail {
                 )
                 .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                     let held = event.modifiers();
-                    if picked && !held.secondary() && !held.shift {
+                    if picked && !held.secondary(cx) && !held.shift {
                         this.clear_file_picks(cx);
                     }
                 }))
@@ -1670,6 +1671,25 @@ impl Detail {
         Some(self.changes_items(payload, at, None, in_list, cx))
     }
 
+    /// What [`Self::focused_file_items`] act on: the file under the cursor by its name, or how
+    /// many are picked with it.
+    pub(super) fn focused_file_name(
+        &self,
+        window: &gpui::Window,
+        cx: &App,
+    ) -> Option<SharedString> {
+        if !(self.files_focus.is_focused(window) || self.focus.is_focused(window)) {
+            return None;
+        }
+        let path = self.shown_cursor_path(cx)?;
+        let picked = self.picked_paths();
+        if picked.len() > 1 && picked.contains(path.as_str()) {
+            return Some(plural(picked.len(), "file").into());
+        }
+        let name = path.rsplit('/').next().unwrap_or(&path);
+        Some(name.to_owned().into())
+    }
+
     /// The path of the file under the cursor while the file list or the diff has the keys,
     /// and the full path to it on disk.
     pub(crate) fn focused_file_paths(
@@ -1684,8 +1704,9 @@ impl Detail {
             Some(dir) => dir.to_owned(),
             None => self.shown_cursor_path(cx)?,
         };
-        let key = &self.diff.as_ref()?.key;
-        let root = self.checkout_root(&key.project, &key.files_checkout(), cx)?;
+        let diff = self.diff.as_ref()?;
+        let checkout = diff.files_checkout(self.store.read(cx));
+        let root = self.checkout_root(&diff.key.project, &checkout, cx)?;
         // Git's paths use `/`; Windows' own `\`.
         let full = root.join(path.replace('/', std::path::MAIN_SEPARATOR_STR));
         Some((path, full.display().to_string()))
@@ -1715,13 +1736,12 @@ impl Detail {
         in_list: bool,
         cx: &mut Context<Self>,
     ) -> Vec<MenuItem> {
-        let (project, worktree) = match &payload {
-            Some((project, changes)) => (project.clone(), changes.worktree.clone()),
-            None => match &self.diff {
-                Some(diff) => (diff.key.project.clone(), diff.key.files_checkout()),
-                None => return Vec::new(),
-            },
+        // Not the payload's checkout, which is the main one for any commit's changes.
+        let Some(diff) = &self.diff else {
+            return Vec::new();
         };
+        let project = diff.key.project.clone();
+        let worktree = diff.files_checkout(self.store.read(cx));
         let mut items =
             payload.map_or_else(Vec::new, |(_, changes)| self.change_items(changes, cx));
         if let (Some(blamed), At::File(path, _)) = (blamed, &at) {

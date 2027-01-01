@@ -37,6 +37,7 @@ pub(crate) fn worktree(name: &str, rests_on: Option<u8>, branches: Vec<Branch>) 
         branches,
         checkout: Checkout::Linked(name.into()),
         rests_on: rests_on.map(id),
+        publishes_onto: rests_on.map(id),
     }
 }
 
@@ -48,6 +49,7 @@ pub(crate) fn workspace(stacks: Vec<Vec<Branch>>, linked: Vec<Lane>) -> Workspac
             path: format!("/{name}").into(),
             branch: None,
             uncommitted: Vec::new(),
+            from_snapshot: None,
             git_operation: None,
             tree: None,
             updated_at: None,
@@ -57,6 +59,7 @@ pub(crate) fn workspace(stacks: Vec<Vec<Branch>>, linked: Vec<Lane>) -> Workspac
         branches,
         checkout: Checkout::Main,
         rests_on: None,
+        publishes_onto: None,
     });
     Workspace {
         lanes: stacks.chain(linked).collect(),
@@ -92,7 +95,7 @@ pub(crate) fn commit_name(workspace: &Workspace, id: CommitId) -> String {
 pub(crate) fn describe(workspace: &Workspace) -> String {
     let line = |checkout: &str, lane: Option<&Lane>| {
         let branches = lane.map_or(&[][..], |lane| &lane.branches);
-        let rests_on = (lane.and_then(|lane| lane.rests_on)).map_or(String::new(), |id| {
+        let rests_on = (lane.and_then(|lane| lane.publishes_onto)).map_or(String::new(), |id| {
             format!(" rests on {}", commit_name(workspace, id))
         });
         format!("{checkout}: [{}]{rests_on}\n", names(workspace, branches))

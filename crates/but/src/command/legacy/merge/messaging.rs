@@ -247,11 +247,8 @@ fn published_below(landing: &Landing) -> Option<String> {
             lower.segments.join(", "),
         ));
     }
-    if lower.unnamed_commits > 0 {
-        extras.push(format!(
-            "{} commit(s) on unnamed segments below it",
-            lower.unnamed_commits,
-        ));
+    if let Some(commits) = &lower.other_commits {
+        extras.push(commits.clone());
     }
     (!extras.is_empty()).then(|| extras.join(" and "))
 }
@@ -392,7 +389,7 @@ fn warnings_include_all_reviews_on_disclosed_ancestors_once() {
         branch: branch.into(),
         lower: but_api::land::LowerStack {
             segments: vec!["side".into()],
-            unnamed_commits: 0,
+            ..Default::default()
         },
     };
     let reviews = [

@@ -9,6 +9,7 @@ use but_core::{
     },
     tree::{MergedFile, create_tree::RejectionReason},
 };
+use gix::objs::tree::EntryKind;
 
 /// The trees committing changes merges: `head`, which the changes were made on, `changed`, which
 /// has them, and `onto`, where they're committed.
@@ -39,7 +40,8 @@ impl Merge {
     /// took them, where its `conflicted` paths say it might not have. A file whose whole change
     /// was asked for splits into the hunks it took and those it left out. A file with chosen
     /// hunks is left out whole if any of it is, as its hunks are numbered against the worktree,
-    /// not `changed`.
+    /// not `changed`. A file that was renamed or has no hunks, like one with only a new mode, is
+    /// always left out whole, as hunks can't say whether that went in.
     pub fn split(
         &self,
         repo: &gix::Repository,
@@ -57,29 +59,40 @@ impl Merge {
             let touched = (conflicted.iter())
                 .any(|path| *path == spec.path || Some(path) == spec.previous_path.as_ref());
             if !touched {
-                split.taken.push(spec);
+                // The files of a directory that replaced a conflicted file aren't listed as
+                // conflicted. They went in only if `merged` has a directory there.
+                let replaced = conflicted.iter().find(|path| {
+                    (spec.path.strip_prefix(path.as_slice()))
+                        .is_some_and(|rest| rest.starts_with(b"/"))
+                });
+                if let Some(path) = replaced
+                    && state_in(repo, merged, path.as_bstr())?
+                        .is_none_or(|state| state.kind != EntryKind::Tree)
+                {
+                    (split.left_out).push((RejectionReason::CherryPickMergeConflict, spec));
+                } else {
+                    split.taken.push(spec);
+                }
                 continue;
             }
-            let hunks = match spec.hunk_headers.is_empty() {
+            let hunks = match spec.hunk_headers.is_empty() && spec.previous_path.is_none() {
                 true => self.file(repo, merged, &spec)?.hunks(repo)?,
                 false => None,
             };
-            match hunks {
+            match hunks.filter(|hunks| !hunks.taken.is_empty()) {
                 Some(hunks) if hunks.left_out.is_empty() => split.taken.push(spec),
-                Some(hunks) if !hunks.taken.is_empty() => {
+                Some(hunks) => {
                     split.taken.push(selecting(&spec, &hunks.taken));
                     let left_out = selecting(&spec, &hunks.left_out);
                     (split.left_out).push((RejectionReason::CherryPickMergeConflict, left_out));
                 }
-                Some(_) | None => {
-                    (split.left_out).push((RejectionReason::CherryPickMergeConflict, spec))
-                }
+                None => (split.left_out).push((RejectionReason::CherryPickMergeConflict, spec)),
             }
         }
         Ok(split)
     }
 
-    /// The file `spec` changes, in each tree of the merge into `merged`.
+    /// The file `spec` changes without renaming it, in each tree of the merge into `merged`.
     fn file<'a>(
         &self,
         repo: &gix::Repository,
@@ -87,13 +100,9 @@ impl Merge {
         spec: &'a DiffSpec,
     ) -> anyhow::Result<MergedFile<'a>> {
         let path = spec.path.as_bstr();
-        let base_path = spec
-            .previous_path
-            .as_ref()
-            .map_or(path, |path| path.as_bstr());
         Ok(MergedFile {
             path,
-            base: state_in(repo, self.head, base_path)?,
+            base: state_in(repo, self.head, path)?,
             changed: state_in(repo, self.changed, path)?,
             destination: state_in(repo, self.onto, path)?,
             merged: state_in(repo, merged, path)?,

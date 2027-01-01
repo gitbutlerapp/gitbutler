@@ -11,6 +11,37 @@ use snapbox::prelude::*;
 use crate::worktree::utils::{build_commit, commit_files};
 
 #[test]
+fn checkout_refuses_a_file_directory_conflict_before_writing() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("worktree-modification-the-target-deletes");
+    let target = commit_files(
+        &repo,
+        "replace the locally modified file with a directory",
+        &[("x", None), ("x/child", Some("target\n"))],
+    )?;
+    let before = repo_state(&repo)?;
+    let error = safe_checkout_from_head(
+        target,
+        &repo,
+        checkout::Options {
+            allow_uncommitted_changes_to_conflict_with_new_head: true,
+            ..Default::default()
+        },
+    )
+    .expect_err("a file-directory conflict must be refused even if file conflicts are allowed");
+
+    assert!(
+        error.to_string().contains("file-directory conflict"),
+        "{error:#}"
+    );
+    assert_eq!(
+        repo_state(&repo)?,
+        before,
+        "checkout leaves the repository intact"
+    );
+    Ok(())
+}
+
+#[test]
 fn update_unborn_head() -> anyhow::Result<()> {
     let (repo, _tmp) = writable_scenario("unborn-empty");
     snapbox::assert_data_eq!(visualize_commit_graph_all(&repo)?, snapbox::str![""]);
@@ -2275,7 +2306,12 @@ fn record_index_stat_with_mtime(
         .expect("tracked");
     index.entries_mut()[position].stat =
         gix::index::entry::Stat::from_fs(&gix::index::fs::Metadata::from_path_no_follow(&path)?)?;
-    index.write(Default::default(), repo.refs.shared_repository_permissions)?;
+    index.write(
+        Default::default(),
+        repo.refs.shared_repository_permissions,
+        repo.fsync_settings()
+            .method_for(gix::config::fsync::Components::INDEX),
+    )?;
     Ok(())
 }
 
@@ -2904,6 +2940,22 @@ fn checkout_refuses_to_replace_an_untracked_directory_with_a_file() -> anyhow::R
     assert_file_directory_conflict_leaves_repo_intact(&repo, target)
 }
 
+#[test]
+fn checkout_refuses_to_replace_a_directory_of_ignored_files_with_a_file() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("worktree-modification-the-target-deletes");
+    let target = commit_files(&repo, "modify `x`", &[("x", Some("theirs\n"))])?;
+    let x = repo
+        .workdir()
+        .expect("the fixture has a worktree")
+        .join("x");
+    std::fs::remove_file(&x)?;
+    std::fs::create_dir(&x)?;
+    std::fs::write(x.join("ignored"), "worktree\n")?;
+    std::fs::write(repo.git_dir().join("info/exclude"), "ignored\n")?;
+
+    assert_file_directory_conflict_leaves_repo_intact(&repo, target)
+}
+
 fn assert_file_directory_conflict_leaves_repo_intact(
     repo: &gix::Repository,
     target: gix::ObjectId,
@@ -2995,6 +3047,33 @@ fn status_does_not_clean_filtered_files_written_by_checkout() -> anyhow::Result<
         !std::fs::read_to_string(&clean_calls)?.contains("a.secret"),
         "the index records the written file's stat, so status needs no clean filter run to compare it"
     );
+    Ok(())
+}
+
+#[test]
+#[cfg(unix)]
+fn checkout_puts_the_files_back_if_it_cannot_write_the_index() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("single-unsigned");
+    commit_in_worktree(&repo, &[("a.f", "one\n"), ("gone", "one\n")])?;
+    let new_head = commit_files(&repo, "change", &[("a.f", Some("two\n")), ("gone", None)])?;
+    std::fs::write(
+        repo.git_dir().join("info/attributes"),
+        "*.f filter=unlock\n",
+    )?;
+    // Something else takes the lock away while filters run, so the index can't be moved into place.
+    git(&repo)
+        .args([
+            "config",
+            "filter.unlock.smudge",
+            r#"sh -c 'rm -f "$GIT_DIR/index.lock"; cat'"#,
+        ])
+        .run();
+    let before = repo_state(&repo)?;
+
+    safe_checkout_from_head(new_head, &repo, Default::default())
+        .expect_err("the index lock is gone");
+
+    assert_eq!(repo_state(&repo)?, before);
     Ok(())
 }
 

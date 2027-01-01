@@ -46,6 +46,118 @@ pub(crate) struct WorkspaceGraph {
 
 const UNKNOWN_PARENT_NODE_INDEX: NodeIndex = usize::MAX;
 
+/// Order `tips` so that a worktree comes after the one whose checked-out branch it's stacked on along
+/// the first parent, and as they were otherwise. The first lane to reach a commit owns it, so
+/// each branch then has its own commits, whatever the names of the worktrees. Of the branches on the
+/// same commit, the first keeps it, unless it was [started on](was_started_on) another. The
+/// `target_ref` never takes a commit this way, as pushing the branch started on it would then push the
+/// target too.
+///
+/// A detached `HEAD` isn't moved ahead of the worktrees on top of it, as it would take commits
+/// from their branches.
+fn order_stacked_worktrees(
+    repo: &gix::Repository,
+    tips: &mut Vec<crate::init::WorktreeTip>,
+    walked: &HashMap<gix::ObjectId, Flags>,
+    target_ref: &FullNameRef,
+    target_commit_id: Option<gix::ObjectId>,
+) -> Result<()> {
+    if tips.len() < 2 {
+        return Ok(());
+    }
+    let is_in_range = |id: &gix::ObjectId| walked.contains_key(id) && Some(*id) != target_commit_id;
+    let mut branch_tips = HashMap::<gix::ObjectId, usize>::new();
+    for (position, tip) in tips.iter().enumerate() {
+        let Some(name) = tip.ref_name.as_ref().filter(|_| is_in_range(&tip.id)) else {
+            continue;
+        };
+        let first = branch_tips.entry(tip.id).or_insert(position);
+        if *first != position
+            && name.as_ref() != target_ref
+            && was_started_on(repo, &tips[*first], tip)
+        {
+            *first = position;
+        }
+    }
+
+    let first_parent = |id: gix::ObjectId| -> Result<Option<gix::ObjectId>> {
+        Ok(repo
+            .find_commit(id)?
+            .parent_ids()
+            .next()
+            .map(gix::Id::detach))
+    };
+    // The nearest branch tip at or below each commit seen, so shared history is walked once.
+    let mut nearest_by_commit = HashMap::<gix::ObjectId, Option<usize>>::new();
+    let mut below = Vec::with_capacity(tips.len());
+    for (position, tip) in tips.iter().enumerate() {
+        if !is_in_range(&tip.id) {
+            below.push(None);
+            continue;
+        }
+        let mut cursor = match branch_tips.get(&tip.id) {
+            Some(&other) if other != position => Some(tip.id),
+            _ => first_parent(tip.id)?,
+        };
+        let mut seen = Vec::new();
+        let nearest = loop {
+            let Some(id) = cursor.filter(is_in_range) else {
+                break None;
+            };
+            if let Some(&branch_tip) = branch_tips.get(&id) {
+                break Some(branch_tip);
+            }
+            if let Some(&nearest) = nearest_by_commit.get(&id) {
+                break nearest;
+            }
+            seen.push(id);
+            cursor = first_parent(id)?;
+        };
+        nearest_by_commit.extend(seen.into_iter().map(|id| (id, nearest)));
+        below.push(nearest);
+    }
+
+    let mut unplaced: Vec<_> = std::mem::take(tips).into_iter().map(Some).collect();
+    for position in 0..unplaced.len() {
+        let stacked: Vec<_> = std::iter::successors(Some(position), |&position| below[position])
+            .map_while(|position| unplaced[position].take())
+            .collect();
+        tips.extend(stacked.into_iter().rev());
+    }
+    Ok(())
+}
+
+/// Whether `but worktree new` created the branch of `tip` and each commit it was ever on was made on
+/// the one of `other` first, going by their reflogs. None of the commits are its own then.
+fn was_started_on(
+    repo: &gix::Repository,
+    tip: &crate::init::WorktreeTip,
+    other: &crate::init::WorktreeTip,
+) -> bool {
+    let log = |tip: &crate::init::WorktreeTip| -> Option<Vec<gix::refs::log::Line>> {
+        let branch = repo.try_find_reference(tip.ref_name.as_ref()?).ok()??;
+        let mut log = branch.log_iter();
+        let lines = log.all().ok()??;
+        lines.map(|line| Some(line.ok()?.to_owned())).collect()
+    };
+    let (Some(log), Some(other)) = (log(tip), log(other)) else {
+        return false;
+    };
+    // Creating a branch has no previous commit, nor does renaming it with `but`. Git says how else a
+    // branch got to a commit, like by a reset, and `but` leaves the message empty.
+    let made_on_other = |line: &gix::refs::log::Line| {
+        let made = other.iter().find(|other| other.new_oid == line.new_oid);
+        made.is_some_and(|made| {
+            !made.previous_oid.is_null()
+                && (made.message.is_empty() || made.message.starts_with(b"commit"))
+                && made.signature.time.seconds <= line.signature.time.seconds
+        })
+    };
+    log.first()
+        .is_some_and(|line| line.message == "branch: Created for linked worktree")
+        && log.iter().all(made_on_other)
+}
+
 #[expect(clippy::too_many_arguments)]
 pub(crate) fn graph(
     repo: &gix::Repository,
@@ -55,7 +167,7 @@ pub(crate) fn graph(
     forked_branches: &BTreeSet<FullName>,
     head_ref: Option<&FullNameRef>,
     head_commit: Option<gix::ObjectId>,
-    worktree_tips: &[crate::init::WorktreeTip],
+    worktree_tips: &mut Vec<crate::init::WorktreeTip>,
     collect_tags: bool,
     mut heads: Vec<gix::ObjectId>,
     target_ref: &FullNameRef,
@@ -107,6 +219,10 @@ pub(crate) fn graph(
                 )
                 .then_some(commit);
             }
+            // Left out like one that can't be read, or walking it would fail.
+            if !repo.has_object(id)? && !needed_branches()?.contains(&full_name) {
+                continue;
+            }
             ref_to_oid.insert(full_name.clone(), id.detach());
             oid_to_refs.entry(id.detach()).or_default().push(full_name);
         }
@@ -127,6 +243,10 @@ pub(crate) fn graph(
                 && !is_workspace_ref_name(local_name.as_ref())
                 && let Some(local_id) = ref_to_oid.get(&local_name)
             {
+                // A needed branch would lose the remote that it's pushed to.
+                if !repo.has_object(id)? && !needed_branches()?.contains(&local_name) {
+                    continue;
+                }
                 local_tip_to_remote_tips
                     .entry(*local_id)
                     .or_default()
@@ -134,6 +254,15 @@ pub(crate) fn graph(
             }
             ref_to_oid.insert(full_name.clone(), id.detach());
             oid_to_refs.entry(id.detach()).or_default().push(full_name);
+        }
+        // The target's upstream may be named differently than the target branch.
+        if let Some(upstream_id) = target_upstream_ref.and_then(|name| ref_to_oid.get(name))
+            && let Some(target_id) = ref_to_oid.get(target_ref)
+        {
+            local_tip_to_remote_tips
+                .entry(*target_id)
+                .or_default()
+                .push(*upstream_id);
         }
         if collect_tags {
             for mut reference in
@@ -265,6 +394,13 @@ pub(crate) fn graph(
     )?;
     let flags_by_commit: HashMap<gix::ObjectId, Flags> = commits.iter().copied().collect();
     let flags_of = |id| flags_by_commit.get(&id).copied().unwrap_or_default();
+    order_stacked_worktrees(
+        repo,
+        worktree_tips,
+        &flags_by_commit,
+        target_ref,
+        target_commit_id,
+    )?;
 
     if let Some(workspace_ref_target_oid) = ref_to_oid.get(workspace_ref_name) {
         let effective_workspace_parent_ids = match workspace_commit.as_ref() {
@@ -808,21 +944,13 @@ pub(crate) fn graph(
         let covered_parent_ids: Vec<gix::ObjectId> =
             stack_edges.iter().map(|(tip, _)| *tip).collect();
         let mut stack_edges = stack_edges.into_iter();
-        let mut lanes_of_parents = Vec::<(gix::ObjectId, StackLineage)>::new();
         let mut parent_edges: Vec<_> = parent_ids
             .into_iter()
             .filter_map(|parent_id| {
                 if covered_parent_ids.contains(&parent_id) {
-                    // Like after a traversal, a parent the workspace commit has more often than
-                    // stacks have a lane on it is one more lane into the same commit.
-                    let edge = stack_edges.next().or_else(|| {
-                        lanes_of_parents
-                            .iter()
-                            .find(|(tip, _)| *tip == parent_id)
-                            .cloned()
-                    });
-                    lanes_of_parents.extend(edge.clone());
-                    edge
+                    // Each stack has one lane. A parent that is still left after the last stack is a
+                    // repeat, and not a lane of its own.
+                    stack_edges.next()
                 } else {
                     Some((parent_id, stack_lineage.clone()))
                 }
@@ -1704,10 +1832,13 @@ impl WorkspaceGraph {
         let configured_remote_tracking_branches =
             crate::init::remotes::configured_remote_tracking_branches(overlay_repo)?;
         for (segment_index, full_name) in local_branches {
+            let is_target = (project_meta.target_ref.as_ref())
+                .is_some_and(|target| target.as_local_full_name_ref() == full_name.as_ref());
             if let Some(remote_tracking_branch_name) =
                 crate::init::remotes::lookup_remote_tracking_branch_or_deduce_it(
                     overlay_repo,
                     full_name.as_ref(),
+                    target_upstream_ref.as_ref().filter(|_| !is_target),
                     &symbolic_remote_names,
                     &configured_remote_tracking_branches,
                 )?
@@ -2020,7 +2151,7 @@ pub fn segment_graph(
     seen_from_ref: Option<&FullNameRef>,
     seen_from_commit: Option<gix::ObjectId>,
     mut heads: Vec<gix::ObjectId>,
-    worktree_tips: Vec<crate::init::WorktreeTip>,
+    mut worktree_tips: Vec<crate::init::WorktreeTip>,
     target_commit_id: Option<gix::ObjectId>,
     collect_tags: bool,
     commits_limit: Option<usize>,
@@ -2069,7 +2200,7 @@ pub fn segment_graph(
         &forked_branches,
         seen_from_ref,
         seen_from_commit,
-        &worktree_tips,
+        &mut worktree_tips,
         collect_tags,
         heads,
         target_ref,

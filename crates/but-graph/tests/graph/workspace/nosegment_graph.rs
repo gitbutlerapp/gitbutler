@@ -188,6 +188,32 @@ fn worktree_lane_lands_on_the_target_commit_beside_another_worktree() -> anyhow:
 }
 
 #[test]
+fn a_repeated_parent_of_the_workspace_commit_is_no_lane_of_its_own() -> anyhow::Result<()> {
+    let (repo, mut meta, mut db) =
+        read_only_in_memory_scenario("ws/workspace-with-repeated-parents")?;
+    add_stack(&mut meta, 0, "empty", StackState::InWorkspace);
+    add_stack(&mut meta, 1, "A", StackState::InWorkspace);
+
+    let ws = but_testsupport::graph_from_head(
+        &repo,
+        &*meta,
+        target_meta(&repo),
+        &mut db,
+        standard_options(),
+    )?
+    .validated()?
+    .into_workspace()?;
+    assert_eq!(
+        (ws.stacks.iter())
+            .map(|stack| stack.ref_name().map(|name| name.shorten().to_string()))
+            .collect::<Vec<_>>(),
+        [Some("empty".to_owned()), Some("A".to_owned())],
+        "each stack is there once"
+    );
+    Ok(())
+}
+
+#[test]
 fn damaged_references_are_skipped() -> anyhow::Result<()> {
     let tmp = but_testsupport::gix_testtools::scripted_fixture_writable("scenarios.sh")
         .map_err(anyhow::Error::from_boxed)?;
@@ -234,6 +260,41 @@ fn open(repo: &gix::Repository, meta: &impl RefMetadata) -> Result<(), String> {
     )
     .map(drop)
     .map_err(|err| err.to_string())
+}
+
+#[test]
+fn a_reference_whose_commit_is_missing_is_an_error_only_if_needed() -> anyhow::Result<()> {
+    let tmp = but_testsupport::gix_testtools::scripted_fixture_writable("scenarios.sh")
+        .map_err(anyhow::Error::from_boxed)?;
+    let repo = but_testsupport::open_repo(&tmp.path().join("ws/reproduce-11483"))?;
+    invoke_bash("git branch unapplied A", &repo);
+    let mut meta = in_memory_meta(repo.git_dir())?;
+    add_stack(&mut meta, 0, "A", StackState::InWorkspace);
+    add_stack(&mut meta, 1, "unapplied", StackState::Inactive);
+
+    let open_without_commit_of = |name: &str| -> anyhow::Result<_> {
+        let path = repo.git_dir().join(name);
+        let content = std::fs::read(&path).ok();
+        std::fs::write(&path, "1111111111111111111111111111111111111111\n")?;
+        let res = open(&repo, &*meta);
+        match content {
+            Some(content) => std::fs::write(&path, content)?,
+            None => std::fs::remove_file(&path)?,
+        }
+        Ok(res)
+    };
+    for name in ["refs/heads/unapplied", "refs/remotes/origin/unapplied"] {
+        assert_eq!(open_without_commit_of(name)?, Ok(()), "{name} is left out");
+    }
+    for name in [
+        "refs/heads/A",
+        "refs/remotes/origin/A",
+        "refs/heads/main",
+        "refs/remotes/origin/main",
+    ] {
+        open_without_commit_of(name)?.expect_err("commands that need it would stop halfway");
+    }
+    Ok(())
 }
 
 #[test]

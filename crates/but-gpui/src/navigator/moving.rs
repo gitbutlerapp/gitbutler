@@ -18,6 +18,7 @@ use crate::app::{
     MoveHere, MoveSelection, SquashIntoSelection, SquashSelection, StartAmend, UseTargetMessage,
 };
 use crate::backend::{Checkout, Commit, CommitId, Destination, FullName, Messages, Workspace};
+use crate::detail::takes_commits;
 use crate::state::{Overlay, ProjectCheckout, ProjectId, Section, Selection, Store, snack};
 use crate::terminal::TerminalId;
 use crate::theme::{Hue, Theme};
@@ -36,9 +37,9 @@ use crate::ui::{
 /// shows where it went. A project's card, a linked worktree and a terminal go where they'd land
 /// themselves (see [`Navigator::watched`] and the rows' worktrees and terminals), the last two
 /// held while they move ([`Mark::Held`]).
-fn shown<'a>(store: &'a Store, project: &ProjectId) -> Option<&'a Move> {
+fn shown<'a>(store: &'a Store, project: Option<&ProjectId>) -> Option<&'a Move> {
     (store.moving.as_ref().or_else(|| store.landing())).filter(|moving| {
-        moving.project == *project
+        Some(&moving.project) == project
             && matches!(
                 moving.what,
                 Moving::Commits(_) | Moving::Branch(_) | Moving::Files(_) | Moving::Copies(_)
@@ -54,7 +55,7 @@ pub(super) fn landing_at<'a>(
     project: &ProjectId,
     at: impl Fn(&Stop) -> bool,
 ) -> Option<&'a Move> {
-    shown(store, project)
+    shown(store, Some(project))
         .filter(|moving| !moving.dragged(store) && at(&moving.at) && moving.shows_landing(store))
 }
 
@@ -115,7 +116,7 @@ pub(super) fn mark(store: &Store, item: &Selection) -> Option<Mark> {
 
 /// The hue of the outline over what the squash shown in `project` goes into: a move's, or a
 /// conflict's where it leaves that conflicted.
-pub(super) fn outline_hue(store: &Store, project: &ProjectId) -> Hue {
+pub(super) fn outline_hue(store: &Store, project: Option<&ProjectId>) -> Hue {
     let conflicts = shown(store, project)
         .and_then(|moving| moving.squashed(store))
         .is_some_and(|transfer| !transfer.lands_cleanly());
@@ -252,7 +253,7 @@ pub(super) fn stack_label(store: &Store, item: &Selection) -> Option<&'static st
         return None;
     };
     let stacks = lands_on(store, item)
-        && shown(store, project).is_some_and(|moving| stacks_with(moving, store, item));
+        && shown(store, Some(project)).is_some_and(|moving| stacks_with(moving, store, item));
     let (lane, _) = store.workspace(project)?.lane_of(Some(name))?;
     stacks.then_some(match lane.branches.len() {
         1 => "New stack",
@@ -489,7 +490,7 @@ pub(super) fn stops<'a>(
         match row {
             // The main checkout's heading, or the project's row standing in for it.
             Row::Item(heading)
-                if heading.project() == project
+                if heading.project() == Some(project)
                     && heads(row, rows.peek().copied()) == Some(Checkout::Main) =>
             {
                 end_stack(&mut stops, &mut bottom);
@@ -971,7 +972,7 @@ impl Navigator {
                 (project, Moving::Worktree { name, order })
             }
             // Among the terminals of the watched projects' worktrees as they're listed now.
-            Some(Selection::Terminal(project, id)) => {
+            Some(Selection::Terminal(Some(project), id)) => {
                 let lists = self.listed_terminals(store);
                 (project, Moving::Terminal { id, lists })
             }
@@ -1120,7 +1121,7 @@ impl Navigator {
     /// mode does: the keys step through where it can go until Return commits it there, its
     /// message written first, or Escape lets go. The composer shows what goes in, and the
     /// message. So c and Return commit on top of the branch below the changes. The keys come
-    /// here to place it. Whether it started.
+    /// here to place it, till the caller gives them to the message. Whether it started.
     pub(crate) fn start_committing(
         &mut self,
         project: ProjectId,
@@ -1138,17 +1139,18 @@ impl Navigator {
         let stops = (self.stops_for(&project, &what, Op::Commit, cx))
             .map(|(stops, _)| stops)
             .unwrap_or_default();
-        // Its own checkout's topmost branch, else a new branch of its own: another checkout's
-        // branches take it only when stepped to.
-        let workspace = self.store.read(cx).workspace(&project);
-        let own = |branch: &FullName| {
-            (workspace.and_then(|ws| ws.lane_of(Some(branch))))
-                .is_some_and(|(lane, _)| lane.checkout == worktree)
-        };
-        let topmost = (stops.iter())
-            .position(|stop| matches!(stop, Stop::In(Destination::Branch(b)) if own(b)))
-            .or_else(|| (stops.iter()).position(|stop| matches!(stop, Stop::NewStack { .. })))
-            .unwrap_or_default();
+        // Its own checkout's topmost branch that takes commits, else a new branch of its own:
+        // another checkout's branches, and merged ones, take it only when stepped to.
+        let store = self.store.read(cx);
+        let workspace = store.workspace(&project);
+        let topmost = first_commit_stop(&stops, |branch| {
+            let Some(workspace) = workspace else {
+                return false;
+            };
+            (workspace.lane_of(Some(branch))).is_some_and(|(lane, _)| lane.checkout == worktree)
+                && (workspace.find_branch(Some(branch)))
+                    .is_some_and(|branch| takes_commits(store, &project, branch))
+        });
         // The branch being made too, which takes it once it's made.
         let making = |stop: &Stop| match stop {
             Stop::In(Destination::Branch(b)) => (self.store.read(cx).new_branch(&project))
@@ -1339,16 +1341,21 @@ impl Navigator {
         true
     }
 
-    /// Start cherry-picking the selected commit, with those picked with it, or the commit a
+    /// Start cherry-picking `row`'s commit, with those picked with it, or the commit a
     /// branch's remote has that it lists, as the TUI's p does: the keys step through where
     /// copies of them can go until Return puts them there or Escape lets go. While commits are
     /// being moved or squashed, cherry-pick them instead.
-    pub(crate) fn start_cherry_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn start_cherry_pick(
+        &mut self,
+        row: Option<Selection>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let store = self.store.read(cx);
         if let Some(moving) = store.moving.clone() {
             return self.switch(moving, Op::CherryPick, cx);
         }
-        let (project, what) = match store.selection.clone() {
+        let (project, what) = match row {
             Some(Selection::Commit(project, id)) => {
                 let ids = store.with_picks(&project, id);
                 (project, Moving::Commits(ids))
@@ -1768,14 +1775,15 @@ fn terminal_lists<'a>(
         if let Selection::Terminal(p, id) = item {
             if under
                 && let Some((on, list)) = lists.last_mut()
-                && on.project == *p
+                && Some(&on.project) == p.as_ref()
             {
                 list.push(*id);
             }
-        } else if let Some(checkout) = heads(row, rows.peek().copied()) {
+        } else if let Some(checkout) = heads(row, rows.peek().copied())
+            && let Some(project) = item.project().cloned()
+        {
             under = open(item);
             if under {
-                let project = item.project().clone();
                 lists.push((ProjectCheckout { project, checkout }, Vec::new()));
             }
         }
@@ -1815,7 +1823,7 @@ fn clicked_stop(
     let find = |stop: Stop| stops.iter().position(|other| *other == stop);
     // Before the one clicked coming from below it, after it coming from above.
     let instead_of = |stop: Stop| find(stop).map(|ix| if ix < at { ix } else { ix + 1 });
-    let project = item.project();
+    let project = item.project()?;
     match &moving.what {
         Moving::Project(_) if *project == moving.project => Some(at),
         Moving::Project(_) => instead_of(Stop::Card(Slot::Before(project.clone()))),
@@ -1868,6 +1876,15 @@ fn clicked_stop(
     }
 }
 
+/// Which of `stops` a commit goes to first: the topmost branch that `takes` it, else a new branch
+/// of its own.
+fn first_commit_stop(stops: &[Stop], takes: impl Fn(&FullName) -> bool) -> usize {
+    (stops.iter())
+        .position(|stop| matches!(stop, Stop::In(Destination::Branch(b)) if takes(b)))
+        .or_else(|| (stops.iter()).position(|stop| matches!(stop, Stop::NewStack { .. })))
+        .unwrap_or_default()
+}
+
 /// The stops of `all` a branch lands at, between branches, as a new branch would, and where it
 /// is: the place above it, and the place below it, just as where it is, no stop. `lands` says
 /// whether landing at a stop moves it, as it doesn't where it already is.
@@ -1898,7 +1915,7 @@ fn branch_stops(
 /// The title of commit `id` that the cherry-pick shown in `project` copies from outside the
 /// workspace, if it's one of those.
 fn copied_title(store: &Store, project: &ProjectId, id: CommitId) -> Option<SharedString> {
-    let Moving::Copies(copies) = &shown(store, project)?.what else {
+    let Moving::Copies(copies) = &shown(store, Some(project))?.what else {
         return None;
     };
     let (_, title) = copies.iter().find(|(copy, _)| *copy == id)?;
@@ -1954,7 +1971,7 @@ pub(super) fn new_commit_row(
     store: &Store,
     theme: &Theme,
 ) -> AnyElement {
-    let moving = shown(store, project);
+    let moving = shown(store, Some(project));
     let conflicts = moving.is_some_and(|moving| moving.conflicts(store));
     let style = RowStyle {
         held: true,
@@ -1991,19 +2008,19 @@ pub(super) fn squash_outline(
     theme: &Theme,
 ) -> Div {
     let (top, bottom) = edges;
-    let (shape, colour) = (theme.shape, theme.hue(hue));
+    let (radius, colour) = (theme.sidebar_row_radius(), theme.hue(hue));
     div()
         .absolute()
         .top(dp(top))
         .bottom(dp(-bottom))
         .left(dp(super::rows::ROW_MARGIN))
         .right(dp(super::rows::ROW_MARGIN))
-        .rounded(dp(shape.control))
+        .rounded(dp(radius))
         .border_1()
         .border_color(colour)
         .bg(theme.wash(hue))
         .when_some(blink, |el, n| {
-            let shape = div().absolute().inset_0().rounded(dp(shape.control));
+            let shape = div().absolute().inset_0().rounded(dp(radius));
             el.child(blink_once(("blink", n), shape, colour))
         })
 }
@@ -2112,13 +2129,16 @@ pub(super) fn ghost_branch_row(
         .pl(dp(8. + GHOST_INDENT + inset))
         .pr(dp(12.))
         .gap(dp(8.))
-        .rounded(dp(theme.shape.control))
+        .rounded(dp(theme.sidebar_row_radius()))
         .border_1()
         .border_dashed()
         .border_color(mark)
         .text_color(mark)
         .when_some(blink, |el, n| {
-            let shape = div().absolute().inset_0().rounded(dp(theme.shape.control));
+            let shape = div()
+                .absolute()
+                .inset_0()
+                .rounded(dp(theme.sidebar_row_radius()));
             el.relative().child(blink_once(("blink", n), shape, mark))
         })
         .child(icon(Icon::Branch).text_color(mark))
@@ -2145,13 +2165,16 @@ pub(super) fn ghost_stack_row(
         .pl(dp(8. + GHOST_INDENT + inset))
         .pr(dp(12.))
         .gap(dp(8.))
-        .rounded(dp(theme.shape.control))
+        .rounded(dp(theme.sidebar_row_radius()))
         .border_1()
         .border_dashed()
         .border_color(mark)
         .text_color(mark)
         .when_some(blink, |el, n| {
-            let shape = div().absolute().inset_0().rounded(dp(theme.shape.control));
+            let shape = div()
+                .absolute()
+                .inset_0()
+                .rounded(dp(theme.sidebar_row_radius()));
             el.relative().child(blink_once(("blink", n), shape, mark))
         })
         .child(icon(Icon::Stack).text_color(mark))
@@ -2169,8 +2192,8 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        Row, RowKey, branch_stops, clicked_stop, squash_stops, stops, taken_away, terminal_lists,
-        under_commit_at,
+        Row, RowKey, branch_stops, clicked_stop, first_commit_stop, squash_stops, stops,
+        taken_away, terminal_lists, under_commit_at,
     };
     use crate::backend::model::build::{branch, full, id, workspace, worktree};
     use crate::backend::{Checkout, CommitId, Destination, Messages, Workspace, short_ref};
@@ -2258,7 +2281,7 @@ mod tests {
             Row::Item(Selection::Checkout(p(), Checkout::Main)),
             Row::Item(Selection::Uncommitted(p(), Checkout::Main)),
             // Listed above the stacks, which it doesn't part from the heading either.
-            Row::Item(Selection::Terminal(p(), TerminalId(1))),
+            Row::Item(Selection::Terminal(Some(p()), TerminalId(1))),
             // The caption over ui and api, which a new stack goes above.
             Row::Item(Selection::Stack(p(), named("api"))),
             Row::Item(Selection::Branch(p(), named("ui"))),
@@ -2772,7 +2795,7 @@ new stack
     fn a_terminal_stops_among_the_terminals_of_every_open_worktree() {
         let project = ProjectId::from("p");
         let p = || project.clone();
-        let terminal = |n| Row::Item(Selection::Terminal(p(), TerminalId(n)));
+        let terminal = |n| Row::Item(Selection::Terminal(Some(p()), TerminalId(n)));
         let rows = [
             Row::Item(Selection::Project(p())),
             Row::Item(Selection::Checkout(p(), Checkout::Main)),
@@ -2927,6 +2950,27 @@ last on p/empty
     }
 
     #[test]
+    fn a_commit_passes_over_merged_branches_for_a_new_one() {
+        let on = |name| Stop::In(Destination::Branch(full(name)));
+        let stops = [
+            on("refs/heads/merged"),
+            on("refs/heads/open"),
+            Stop::NewStack { before: None },
+        ];
+        let open = |branch: &crate::backend::FullName| *branch == full("refs/heads/open");
+        assert_eq!(
+            first_commit_stop(&stops, open),
+            1,
+            "the topmost branch that takes commits"
+        );
+        assert_eq!(
+            first_commit_stop(&stops, |_| false),
+            2,
+            "with every branch merged, a new one"
+        );
+    }
+
+    #[test]
     fn a_click_on_the_changes_being_committed_leaves_the_new_commit_where_it_is() {
         let project = ProjectId::from("p");
         let (moving, stops, start) = moving_commit(&project, Op::Commit);
@@ -2957,7 +3001,7 @@ last on p/empty
     fn a_click_on_a_row_commits_cant_land_at_leaves_them_where_they_are() {
         let project = ProjectId::from("p");
         let (moving, stops, start) = moving_commit(&project, Op::Move);
-        let terminal = Selection::Terminal(project, TerminalId(1));
+        let terminal = Selection::Terminal(Some(project), TerminalId(1));
         let clicked = clicked_stop(&stops, (start, start), &moving, &terminal, false, None);
         assert_eq!(clicked, None, "a terminal takes no commits");
     }
@@ -3052,7 +3096,7 @@ last on p/empty
             at: stops[start].clone(),
             op: Op::Squash(Messages::Both),
         };
-        let terminal = Selection::Terminal(project, TerminalId(1));
+        let terminal = Selection::Terminal(Some(project), TerminalId(1));
         let clicked = clicked_stop(&stops, (start, start), &moving, &terminal, false, None);
         assert_eq!(clicked, None, "a terminal is nothing to squash into");
     }
@@ -3199,7 +3243,7 @@ last on p/empty
             at: stops[start].clone(),
             op: Op::Move,
         };
-        let two = Selection::Terminal(project.clone(), TerminalId(2));
+        let two = Selection::Terminal(Some(project.clone()), TerminalId(2));
         let clicked = clicked_stop(
             &stops,
             (start, start),

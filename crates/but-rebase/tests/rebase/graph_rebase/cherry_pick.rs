@@ -836,12 +836,21 @@ fn pick_file(
     target: &str,
     ontos: &[gix::ObjectId],
 ) -> Result<(gix::ObjectId, String)> {
+    pick_file_with(repo, target, ontos, TreeMergeMode::WithRenames)
+}
+
+fn pick_file_with(
+    repo: &gix::Repository,
+    target: &str,
+    ontos: &[gix::ObjectId],
+    tree_merge_mode: TreeMergeMode,
+) -> Result<(gix::ObjectId, String)> {
     let outcome = cherry_pick(
         repo,
         repo.rev_parse_single(target)?.detach(),
         ontos,
         PickMode::IfChanged,
-        TreeMergeMode::WithRenames,
+        tree_merge_mode,
         SignCommit::No,
     )?;
     let (CherryPickOutcome::Commit { id, conflicted, .. }
@@ -1037,6 +1046,111 @@ fn commit_file(
         ..repo.find_commit(repo.head_id()?)?.decode()?.try_into()?
     };
     Ok(repo.write_object(&commit)?.detach())
+}
+
+/// Commit `union`, which has the `union` merge driver, and `other`, which doesn't.
+fn commit_with_union(
+    repo: &gix::Repository,
+    parents: &[gix::ObjectId],
+    union: &str,
+    other: &str,
+) -> Result<gix::ObjectId> {
+    std::fs::write(repo.git_dir().join("info/attributes"), "file merge=union")?;
+    let id = commit_file(repo, parents, ("file", EntryKind::Blob), union)?;
+    let mut commit: gix::objs::Commit = repo.find_commit(id)?.decode()?.try_into()?;
+    let mut tree = repo.find_tree(commit.tree)?.edit()?;
+    tree.upsert("other", EntryKind::Blob, repo.write_blob(other)?)?;
+    commit.tree = tree.write()?.detach();
+    Ok(repo.write_object(&commit)?.detach())
+}
+
+/// Pick `target` with and without regard to the `union` merge driver.
+fn pick_with_and_without_union(
+    repo: &gix::Repository,
+    target: gix::ObjectId,
+    ontos: &[gix::ObjectId],
+) -> Result<[(gix::ObjectId, String); 2]> {
+    let target = target.to_string();
+    let pick = |mode| {
+        let (id, files) = pick_file_with(repo, &target, ontos, mode)?;
+        anyhow::Ok((repo.find_commit(id)?.tree_id()?.detach(), files))
+    };
+    Ok([
+        pick(TreeMergeMode::WithRenamesAndUnion)?,
+        pick(TreeMergeMode::WithRenames)?,
+    ])
+}
+
+#[test]
+fn file_with_the_union_merge_driver_conflicts_only_if_asked_to() -> Result<()> {
+    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick-resolved-merge")?;
+    let commit = |parents: &[_], union, other| commit_with_union(&repo, parents, union, other);
+    let base = commit(&[], "base", "base")?;
+    let mine = commit(&[base], "mine", "base")?;
+    let upstream = commit(&[base], "upstream", "upstream")?;
+
+    let [(_, with), (_, without)] = pick_with_and_without_union(&repo, mine, &[upstream])?;
+    let lines = "unchanged\n".repeat(10);
+    assert_eq!(
+        with,
+        format!("{lines}upstream\nmine, upstream"),
+        "it has the lines of both sides, as in Git"
+    );
+    assert!(
+        without.ends_with(" (conflicted)"),
+        "both sides changed the same lines: {without}"
+    );
+    Ok(())
+}
+
+/// Anything but a clean merge gives the same commit as without regard to the `union` merge driver.
+#[test]
+fn union_merge_driver_does_not_affect_other_conflicts() -> Result<()> {
+    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick-resolved-merge")?;
+    let commit = |parents: &[_], union, other| commit_with_union(&repo, parents, union, other);
+    let base = commit(&[], "base", "base")?;
+    let mine = commit(&[base], "mine", "base")?;
+    let upstream = commit(&[base], "upstream", "base")?;
+    let other_mine = commit(&[base], "mine", "mine")?;
+    let other_upstream = commit(&[base], "upstream", "upstream")?;
+    let (conflicted, _) = pick_file(&repo, &mine.to_string(), &[upstream])?;
+    let renamed = commit_file(&repo, &[base], ("renamed", EntryKind::Blob), "mine")?;
+    let deleted = commit(&[base], "", "base")?;
+    let merge = commit(&[mine, deleted], "mine\nmerge", "base")?;
+    let rebased = commit(&[upstream], "upstream\nmine", "base")?;
+
+    for (what, target, ontos) in [
+        ("another file conflicts", other_mine, vec![other_upstream]),
+        ("already conflicted", conflicted, vec![other_upstream]),
+        ("the new path has no merge driver", renamed, vec![upstream]),
+        ("the parents conflict", merge, vec![rebased, deleted]),
+    ] {
+        let [with, without] = pick_with_and_without_union(&repo, target, &ontos)?;
+        assert_eq!(with, without, "{what}");
+        assert!(with.1.ends_with(" (conflicted)"), "{what}: {}", with.1);
+    }
+    Ok(())
+}
+
+#[test]
+fn merge_of_a_file_with_the_union_merge_driver_has_each_line_once() -> Result<()> {
+    let (repo, _tmpdir, _meta, _db) = fixture_writable("cherry-pick-resolved-merge")?;
+    let commit = |parents: &[_], union| commit_with_union(&repo, parents, union, "other");
+    let base = commit(&[], "base")?;
+    let mine = commit(&[base], "mine")?;
+    let side = commit(&[base], "side")?;
+    let merge = commit(&[mine, side], "mine\nside")?;
+    let upstream = commit(&[base], "upstream")?;
+    let rebased = commit(&[upstream], "upstream\nmine")?;
+
+    let [(_, files), _] = pick_with_and_without_union(&repo, merge, &[rebased, side])?;
+    let lines = "unchanged\n".repeat(10);
+    assert_eq!(
+        files,
+        format!("{lines}upstream\nmine\nside, other"),
+        "merging the parents in both orders would repeat lines"
+    );
+    Ok(())
 }
 
 #[test]

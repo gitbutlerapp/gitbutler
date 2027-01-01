@@ -21,7 +21,7 @@ use crate::{
     theme::{self, Theme},
     utils::{
         CliOutput, CliOutputHuman, IntermediateChannel, WriteWithUtils, change_source::InvokedFrom,
-        merged_upstream::MergedUpstream, name_new_branch, targeting::Side,
+        merged_upstream::MergedUpstream, targeting::Side,
     },
 };
 
@@ -181,19 +181,21 @@ pub fn run(
 
 impl NewUnstackedBranchOperation {
     fn execute(self, ctx: &mut Context, perm: &mut RepoExclusive) -> anyhow::Result<NewOutcome> {
-        let NewUnstackedBranchOperation { mut name, switch } = self;
+        let NewUnstackedBranchOperation { name, switch } = self;
         if switch {
             refuse_switch_with_detached_head(&*ctx.repo.get()?)?;
         }
         let snapshot_details = SnapshotDetails::new(OperationKind::CreateBranch);
-        let new_ref = name_new_branch(&mut name, &*ctx.repo.get()?)?;
+        let new_ref = match name {
+            Some(name) => name,
+            None => but_core::branch::unique_canned_refname(&*ctx.repo.get()?)?,
+        };
 
-        // Named so undo deletes it again.
         but_transaction::with_transaction_with_perm(
             ctx,
             perm,
             snapshot_details,
-            &[new_ref.as_ref()],
+            &[],
             DryRun::No,
             |mut tx| {
                 tx.create_unstacked_reference(Some(new_ref.clone()), switch)?;
@@ -211,7 +213,7 @@ impl NewUnstackedBranchOperation {
 impl NewStackedBranchOperation {
     fn execute(self, ctx: &mut Context, perm: &mut RepoExclusive) -> anyhow::Result<NewOutcome> {
         let NewStackedBranchOperation {
-            mut name,
+            name,
             target,
             side,
             switch,
@@ -221,14 +223,16 @@ impl NewStackedBranchOperation {
             refuse_switch_with_detached_head(&*ctx.repo.get()?)?;
         }
         let snapshot_details = SnapshotDetails::new(OperationKind::CreateBranch);
-        let new_ref = name_new_branch(&mut name, &*ctx.repo.get()?)?;
+        let new_ref = match name {
+            Some(name) => name,
+            None => but_core::branch::unique_canned_refname(&*ctx.repo.get()?)?,
+        };
 
-        // Named so undo deletes it again.
         but_transaction::with_transaction_with_perm(
             ctx,
             perm,
             snapshot_details,
-            &[new_ref.as_ref()],
+            &[],
             DryRun::No,
             |mut tx| {
                 match &target {

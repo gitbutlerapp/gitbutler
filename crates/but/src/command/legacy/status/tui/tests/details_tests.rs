@@ -106,7 +106,7 @@ fn watcher_refreshes_the_selected_file_diff_on_broad_changes() {
     let rendered = tui.input(KeyCode::Down);
     assert!(matches!(
         rendered.app().details.selection(),
-        Some(CliId::UncommittedHunkOrFile(file)) if file.hunks.head.hunk.path == "dir/file.txt"
+        Some(CliId::UncommittedHunkOrFile(file)) if file.path() == "dir/file.txt"
     ));
     rendered.assert_rendered_contains("initial-content");
 
@@ -554,6 +554,92 @@ fn details_view_resize_clamps_to_max_and_min_width() {
         .assert_rendered_term_svg_eq(file![
             "snapshots/details_view_resize_clamps_to_max_and_min_width_001.svg"
         ]);
+}
+
+#[test]
+fn details_view_wraps_long_lines_and_z_toggles_it() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+
+    env.file(
+        "README.md",
+        "# Title\n\nA whole markdown paragraph lives on one line, so without wrapping the end of it is cut off at the edge of the pane.\nshort line\n",
+    );
+
+    let mut tui = test_status_tui_with_options(
+        env,
+        TestTuiOptions {
+            width: 100,
+            height: 20,
+            ..Default::default()
+        },
+    );
+
+    // long lines wrap by default, with the line numbers only on the first row
+    tui.input('l').assert_rendered_term_svg_eq(file![
+        "snapshots/details_view_wraps_long_lines_and_z_toggles_it_001.svg"
+    ]);
+
+    // `z` turns wrapping off, so the paragraph is cut off at the edge again
+    tui.input('z').assert_rendered_term_svg_eq(file![
+        "snapshots/details_view_wraps_long_lines_and_z_toggles_it_002.svg"
+    ]);
+}
+
+#[test]
+fn toggling_wrap_keeps_the_selected_hunk_in_place() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+
+    for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
+        env.file(name, format!("{name} {}\n", "word ".repeat(100)));
+    }
+
+    let mut tui = test_status_tui_with_options(
+        env,
+        TestTuiOptions {
+            width: 60,
+            height: 20,
+            ..Default::default()
+        },
+    );
+
+    tui.input((KeyModifiers::SHIFT, 'D'));
+    tui.input("jj").assert_rendered_term_svg_eq(file![
+        "snapshots/toggling_wrap_keeps_the_selected_hunk_in_place_001.svg"
+    ]);
+    tui.input('z').assert_rendered_term_svg_eq(file![
+        "snapshots/toggling_wrap_keeps_the_selected_hunk_in_place_002.svg"
+    ]);
+}
+
+#[test]
+fn resizing_inside_a_wrapped_line_does_not_jump_to_its_start() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+
+    let paragraph = (1..=200)
+        .map(|word| format!("word-{word:03} "))
+        .collect::<String>();
+    env.file("paragraph.md", format!("{paragraph}\n"));
+
+    let mut tui = test_status_tui_with_options(
+        env,
+        TestTuiOptions {
+            width: 100,
+            height: 12,
+            ..Default::default()
+        },
+    );
+
+    tui.input("dl");
+    tui.input([binds::NEXT_HUNK; 30])
+        .assert_rendered_term_svg_eq(file![
+            "snapshots/resizing_inside_a_wrapped_line_does_not_jump_to_its_start_001.svg"
+        ]);
+    tui.input('+').assert_rendered_term_svg_eq(file![
+        "snapshots/resizing_inside_a_wrapped_line_does_not_jump_to_its_start_002.svg"
+    ]);
 }
 
 #[test]

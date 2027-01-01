@@ -883,6 +883,48 @@ fn no_worktree_is_checked_out_if_a_partial_clone_lacks_files_for_one() -> Result
 }
 
 #[test]
+fn no_worktree_is_checked_out_if_the_index_of_a_later_one_is_not_ready() -> Result<()> {
+    let locked = (
+        "touch \"$(git rev-parse --git-dir)/index.lock\"",
+        "locked by another process",
+    );
+    let unresolved = (
+        "blob=$(git hash-object -w --stdin </dev/null)
+        printf \"100644 $blob %s\\tfile\\n\" 1 2 3 | git update-index --index-info",
+        "Unresolved conflicts",
+    );
+    for (linked, (obstacle, expected)) in [
+        (None, locked),
+        (None, unresolved),
+        (Some("wt-detached"), locked),
+        (Some("wt-detached"), unresolved),
+    ] {
+        let (repo, _tmpdir, mut meta, mut db) = worktree_fixture("worktree-checkout-heads")?;
+        let not_ready = match linked {
+            Some(name) => linked_repo(&repo, name)?,
+            None => repo.clone(),
+        };
+        but_testsupport::invoke_bash(obstacle, &not_ready);
+        let base = repo.rev_parse_single("middle~1")?.detach();
+        let tip = repo.rev_parse_single("HEAD")?.detach();
+        let graph = graph_with_worktrees(&repo, &*meta, &mut db)?.validated()?;
+        let mut ws = graph.into_workspace()?;
+        let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+        editor.set_worktree_checkout(gix::bstr::BStr::new("wt"), base)?;
+        editor.set_worktree_checkout(gix::bstr::BStr::new("wt-detached"), tip)?;
+        editor.switch_head(base)?;
+        let err = editor
+            .rebase()?
+            .materialize(Default::default())
+            .expect_err("one of the worktrees can't be checked out");
+
+        assert!(format!("{err:#}").contains(expected), "{err:#}");
+        snapbox::assert_data_eq!(git_status(&linked_repo(&repo, "wt")?)?, snapbox::str![""]);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_worktree_head_follows_its_checkout() -> Result<()> {
     let (repo, _tmpdir, mut meta, mut db) = worktree_fixture("worktree-checkout-heads")?;
     let base = repo.rev_parse_single("middle~1")?.detach();
@@ -1106,6 +1148,74 @@ fn an_attached_worktree_checks_out_a_reference_inserted_above_its_branch() -> Re
         "the branch it left stays where it was"
     );
     snapbox::assert_data_eq!(git_status(&attached)?, snapbox::str![""]);
+    Ok(())
+}
+
+#[test]
+fn a_detached_worktree_stays_detached_when_its_commit_is_dropped() -> Result<()> {
+    let (repo, _tmpdir, mut meta, mut db) = worktree_fixture("worktree-checkout-heads")?;
+    let middle = repo.rev_parse_single("middle")?.detach();
+    let base = repo.rev_parse_single("middle~1")?.detach();
+    repo.reference(
+        "refs/heads/below",
+        base,
+        gix::refs::transaction::PreviousValue::MustNotExist,
+        "a branch right below the dropped commit",
+    )?;
+    let graph = graph_with_worktrees(&repo, &*meta, &mut db)?.validated()?;
+    let mut ws = graph.into_workspace()?;
+    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+
+    editor.replace_with_none(editor.select_commit(middle)?)?;
+    editor.rebase()?.materialize(Default::default())?;
+
+    let detached = linked_repo(&repo, "wt-detached")?;
+    assert_eq!(
+        detached.head_name()?,
+        None,
+        "it doesn't check out the branch below, which would move with its next commit"
+    );
+    assert_eq!(
+        detached.head_id()?,
+        base,
+        "the commit below the dropped one takes its place"
+    );
+    // The worktree's files match that commit.
+    snapbox::assert_data_eq!(git_status(&detached)?, snapbox::str![""]);
+    Ok(())
+}
+
+#[test]
+fn a_worktree_on_a_remote_tracking_branch_is_detached() -> Result<()> {
+    let (repo, _tmpdir, mut meta, mut db) = worktree_fixture("worktree-checkout-heads")?;
+    let middle = repo.rev_parse_single("middle")?.detach();
+    repo.reference(
+        "refs/remotes/origin/main",
+        middle,
+        gix::refs::transaction::PreviousValue::MustNotExist,
+        "",
+    )?;
+    std::fs::write(
+        linked_repo(&repo, "wt-detached")?.git_dir().join("HEAD"),
+        "ref: refs/remotes/origin/main\n",
+    )?;
+    let graph = graph_with_worktrees(&repo, &*meta, &mut db)?.validated()?;
+    let mut ws = graph.into_workspace()?;
+    let editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+
+    editor.rebase()?.materialize(Default::default())?;
+
+    let worktree = linked_repo(&repo, "wt-detached")?;
+    assert_eq!(
+        worktree.head_name()?,
+        None,
+        "Git doesn't fetch into a ref that a worktree has checked out"
+    );
+    assert_eq!(
+        worktree.head_id()?,
+        middle,
+        "detaching keeps the same commit checked out"
+    );
     Ok(())
 }
 
@@ -1444,5 +1554,61 @@ fn materialize_moves_a_detached_head_along_with_its_rewritten_commit() -> Result
 "#]]
     );
 
+    Ok(())
+}
+
+/// Drop the commit at `HEAD` and materialize that.
+fn drop_head_commit(
+    repo: &gix::Repository,
+    meta: &mut but_meta::VirtualBranchesMetadata,
+    db: &mut but_db::DbHandle,
+) -> Result<()> {
+    let mut ws =
+        but_testsupport::graph_from_head(repo, &*meta, Default::default(), db, standard_options())?
+            .validated()?
+            .into_workspace()?;
+    let mut editor = Editor::create(&mut ws, meta, repo, db)?;
+    let head = editor.select_commit(repo.head_id()?.detach())?;
+    editor.replace_with_none(head)?;
+    editor.rebase()?.materialize(Default::default())?;
+    Ok(())
+}
+
+#[test]
+fn a_locked_branch_leaves_the_worktree_as_it_was() -> Result<()> {
+    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("four-commits")?;
+    let head = repo.head_id()?.detach();
+    std::fs::write(repo.git_dir().join("refs/heads/main.lock"), "")?;
+
+    drop_head_commit(&repo, &mut meta, &mut db)
+        .expect_err("the branch can't move while it's locked");
+
+    assert_eq!(repo.head_id()?, head);
+    assert!(
+        repo.workdir().unwrap().join("c").is_file(),
+        "the dropped commit's file"
+    );
+    assert_eq!(git_status(&repo)?, "");
+    Ok(())
+}
+
+#[test]
+#[cfg(unix)]
+fn an_index_that_cannot_be_replaced_leaves_references_as_they_were() -> Result<()> {
+    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("four-commits")?;
+    // Dropping this commit writes `a` again. The filter that runs for it takes the lock away, so
+    // the new index can't be moved into place.
+    but_testsupport::invoke_bash(
+        r#"git rm -q a && git commit -qm "remove a"
+        echo "a filter=unlock" >.git/info/attributes
+        git config filter.unlock.smudge 'rm "$GIT_DIR/index.lock"; cat'"#,
+        &repo,
+    );
+    let head = repo.head_id()?.detach();
+
+    drop_head_commit(&repo, &mut meta, &mut db).expect_err("the index lock is gone");
+
+    assert_eq!(repo.head_id()?, head);
+    assert_eq!(git_status(&repo)?, "");
     Ok(())
 }

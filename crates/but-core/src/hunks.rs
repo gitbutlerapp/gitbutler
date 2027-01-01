@@ -1,5 +1,6 @@
 use anyhow::Context as _;
 use bstr::{BStr, BString, ByteSlice};
+use gix::object::tree::EntryKind;
 use nonempty::NonEmpty;
 use serde::{Deserialize, Serialize};
 
@@ -171,58 +172,62 @@ pub fn hunks_from_changes(
     changes: impl IntoIterator<Item = impl Into<TreeChange>>,
     context_lines: u32,
 ) -> Vec<SingleHunk> {
-    changes_with_hunks(repo, changes, context_lines)
-        .flat_map(|(_, hunks)| hunks)
+    let mut differ = HunkDiffer::new(repo.clone(), context_lines);
+    (changes.into_iter())
+        .flat_map(|change| differ.hunks(&change.into()))
         .collect()
 }
 
-/// Extracts hunks for the provided `changes`, retaining the association between each change and its
-/// constituent hunks.
-pub fn changes_with_hunks<'a, I>(
-    repo: &'a gix::Repository,
-    changes: I,
+/// Splits one change at a time into its hunks, sharing the filters that are costly to set up.
+pub struct HunkDiffer {
+    repo: gix::Repository,
     context_lines: u32,
-) -> impl Iterator<Item = (TreeChange, NonEmpty<SingleHunk>)> + 'a
-where
-    I: IntoIterator,
-    I::Item: Into<TreeChange>,
-    I::IntoIter: 'a,
-{
     // Object-backed changes use index attributes; worktree-backed changes also read
     // worktree attributes. Keep their pipelines separate to preserve that distinction.
-    let mut object_filter = None;
-    let mut worktree_filter = None;
-    changes.into_iter().map(move |change| {
-        let change = change.into();
+    object_filter: Option<anyhow::Result<gix::diff::blob::Platform>>,
+    worktree_filter: Option<anyhow::Result<gix::diff::blob::Platform>>,
+}
+
+impl HunkDiffer {
+    /// Diff changes in `repo`, with `context_lines` of context in each patch.
+    pub fn new(repo: gix::Repository, context_lines: u32) -> Self {
+        Self {
+            repo,
+            context_lines,
+            object_filter: None,
+            worktree_filter: None,
+        }
+    }
+
+    /// The hunks of `change`, which are read from the worktree if that's where it was found.
+    pub fn hunks(&mut self, change: &TreeChange) -> NonEmpty<SingleHunk> {
         let state = change.status.state();
         let filter = if state.is_some_and(|state| state.id.is_null()) {
-            &mut worktree_filter
+            &mut self.worktree_filter
         } else {
-            &mut object_filter
+            &mut self.object_filter
         };
         let patch = match filter.get_or_insert_with(|| {
-            crate::unified_diff::filter_from_state(repo, state, UnifiedPatch::CONVERSION_MODE)
+            crate::unified_diff::filter_from_state(&self.repo, state, UnifiedPatch::CONVERSION_MODE)
         }) {
             Ok(filter) => {
                 let patch = change
-                    .unified_patch_with_filter(repo, context_lines, filter)
+                    .unified_patch_with_filter(&self.repo, self.context_lines, filter)
                     .ok()
                     .flatten();
                 // Retain long-running filters (e.g. Git LFS), not every file's contents.
                 filter.clear_resource_cache_keep_allocation();
                 patch
             }
-            // As before, failed diffs fall back to whole-file hunks.
+            // A change that can't be diffed is a single hunk, the whole file.
             Err(_) => None,
         };
-
-        let hunks = SingleHunk::from_tree_change(&change, patch);
-        (change, hunks)
-    })
+        SingleHunk::from_tree_change(change, patch)
+    }
 }
 
-/// Convert `hunk` into a diff spec, completing it with the rename, addition and deletion
-/// metadata of the matching entry in `changes`.
+/// Convert `hunk` into a diff spec, completing it with the metadata of the matching entry in
+/// `changes`. Additions, deletions and changes from or to a symlink are always whole files.
 pub fn diff_spec_with_changes(hunk: SingleHunk, changes: &[crate::ui::TreeChange]) -> DiffSpec {
     let path = hunk.path.clone();
     let mut spec = DiffSpec::from(hunk);
@@ -240,7 +245,15 @@ pub fn diff_spec_with_changes(hunk: SingleHunk, changes: &[crate::ui::TreeChange
             crate::ui::TreeStatus::Addition { .. } | crate::ui::TreeStatus::Deletion { .. } => {
                 spec.hunk_headers.clear();
             }
-            crate::ui::TreeStatus::Modification { .. } => {}
+            crate::ui::TreeStatus::Modification {
+                previous_state,
+                state,
+                ..
+            } => {
+                if previous_state.kind == EntryKind::Link || state.kind == EntryKind::Link {
+                    spec.hunk_headers.clear();
+                }
+            }
         }
         break;
     }
@@ -266,6 +279,8 @@ pub fn diff_specs_with_changes(
 /// Note that we assume that both images are human-readable because we assume lines to be present,
 /// either with Windows or Unix newlines, and we assume that the hunks match up with these lines.
 /// This constraint means that the tokens used for diffing are the same lines.
+///
+/// The last line of either image may lack a line ending. It gets one if another line follows it in the result.
 pub fn apply_hunks(
     old_image: &BStr,
     new_image: &BStr,
@@ -276,6 +291,16 @@ pub fn apply_hunks(
     let mut new_cursor = 1; /* 1-based counting */
     let mut new_iter = new_image.lines_with_terminator();
     let mut result_image: BString = Vec::with_capacity(old_image.len().max(new_image.len())).into();
+    let line_ending = match new_image.rfind_byte(b'\n') {
+        Some(pos) if new_image[..pos].ends_with(b"\r") => "\r\n",
+        _ => "\n",
+    };
+    let mut push_line = |line: &[u8]| {
+        if !result_image.is_empty() && !result_image.ends_with(b"\n") {
+            result_image.extend_from_slice(line_ending.as_bytes());
+        }
+        result_image.extend_from_slice(line);
+    };
 
     // To each selected hunk, put the old-lines into a buffer.
     // Skip over the old hunk in old hunk in old lines.
@@ -293,7 +318,7 @@ pub fn apply_hunks(
             })?;
         let catchup_base_lines = old_iter.by_ref().take(old_skips);
         for old_line in catchup_base_lines {
-            result_image.extend_from_slice(old_line);
+            push_line(old_line);
         }
         let _consume_old_hunk_to_replace_with_new = old_iter
             .by_ref()
@@ -312,16 +337,47 @@ pub fn apply_hunks(
                 .skip(new_skips)
                 .take(selected_hunk.new_lines as usize);
             for new_line in new_hunk_lines {
-                result_image.extend_from_slice(new_line);
+                push_line(new_line);
             }
         }
         new_cursor += new_skips + selected_hunk.new_lines as usize;
     }
 
     for line in old_iter {
-        result_image.extend_from_slice(line);
+        push_line(line);
     }
     Ok(result_image)
+}
+
+/// Make the additions in `hunks` that were made after the last line of `old_image` go after it.
+///
+/// If that line has no line ending, adding lines after it changes it, and the diff shows it as replaced by itself and
+/// these additions. When it's kept, they would go before it, like all additions that replace a line.
+///
+/// `last_diff_hunk` is the last hunk of the diff between `old_image` and `new_image`, without context lines.
+pub fn append_after_last_line(
+    hunks: &mut [HunkHeader],
+    last_diff_hunk: HunkHeader,
+    old_image: &BStr,
+    new_image: &BStr,
+) {
+    let HunkHeader {
+        old_start: last_line,
+        new_start,
+        ..
+    } = last_diff_hunk;
+    let line_index = |line_number: u32| (line_number as usize).saturating_sub(1);
+    let only_lines_were_added = (old_image.lines().skip(line_index(last_line)))
+        .eq(new_image.lines().skip(line_index(new_start)).take(1));
+    let removes_last_line =
+        (hunks.iter()).any(|hunk| hunk.old_lines != 0 && hunk.old_range().end() > last_line);
+    if old_image.ends_with(b"\n") || !only_lines_were_added || removes_last_line {
+        return;
+    }
+    let added_after_it = |hunk: &&mut HunkHeader| hunk.old_lines == 0 && hunk.new_start > new_start;
+    for hunk in hunks.iter_mut().filter(added_after_it) {
+        hunk.old_start = last_line + 1;
+    }
 }
 
 /// The range of a hunk as denoted by a 1-based starting line, and the amount of lines from there.

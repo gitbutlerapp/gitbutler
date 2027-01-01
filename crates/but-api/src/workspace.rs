@@ -272,13 +272,15 @@ impl TryFrom<but_db::FetchStatus> for WorkspaceFetchStatus {
     }
 }
 
-/// Fetch all configured remotes and persist the outcome for [`workspace_fetch_status()`].
+/// Fetch the configured remotes and persist the outcome for [`workspace_fetch_status()`]. With the
+/// `"auto"` action, for a fetch that nobody asked for, only the ones in use: the target branch's
+/// remote, the push remote and those that local branches track.
 ///
-/// Fetching continues after an individual remote fails so every configured remote gets an attempt.
+/// Fetching continues after an individual remote fails so every one of them gets an attempt.
 /// Failures of remotes the workspace does not depend on are tolerated: the call fails only when
 /// the target branch's remote or the configured push remote failed (or when no target is
 /// configured to judge by), so an unreachable unrelated remote (an old fork, a deleted mirror)
-/// does not block syncing. Every remote's error is still persisted on the fetch status.
+/// does not block syncing. Every fetched remote's error is still persisted on the fetch status.
 /// Credential prompts are associated with `action`, which defaults to `"unknown"`.
 ///
 /// The network fetch runs without any repository lock so other operations stay responsive while
@@ -300,40 +302,10 @@ pub fn workspace_fetch_from_remotes(
         let repo_path = ctx.workdir_or_gitdir()?;
         let (remotes, depended_remotes) = {
             let repo = ctx.repo.get()?;
-            let remote_names = repo.remote_names();
-            let remotes = remote_names
-                .iter()
-                .map(|name| name.to_str().map(str::to_owned))
-                .collect::<Result<Vec<_>, _>>()?;
-            // The remotes the workspace depends on: the target branch's remote plus, when it
-            // differs, the configured push remote (its remote-tracking refs drive push status).
-            // A remote that isn't configured (stale metadata) is treated like no target at all:
-            // it was never fetched and cannot vouch for anything.
-            // The same policy lives in `legacy::virtual_branches::fetch_from_remotes` (which
-            // does not consider the push remote); keep them aligned until the legacy path dies.
-            let depended_remotes = but_core::ref_metadata::ProjectMeta::resolve(&repo)
-                .ok()
-                .and_then(|meta| {
-                    let target = meta
-                        .remote_target_ref(&repo)
-                        .ok()
-                        .flatten()
-                        .as_ref()
-                        .and_then(|target_ref| {
-                            extract_remote_name_and_short_name(target_ref.as_ref(), &remote_names)
-                        })
-                        .map(|(remote, _branch)| remote)
-                        .filter(|target| remotes.contains(target))?;
-                    let mut depended = vec![target];
-                    if let Some(push) = meta
-                        .push_remote
-                        .filter(|push| remotes.contains(push) && !depended.contains(push))
-                    {
-                        depended.push(push);
-                    }
-                    Some(depended)
-                });
-            (remotes, depended_remotes)
+            (
+                remotes_to_contact(&repo, askpass_action.as_deref())?,
+                depended_remotes(&repo),
+            )
         };
         // Overlapping `git fetch` runs of the same repository can fail on Git's per-ref locks,
         // so fetches wait for each other while other operations stay unblocked.
@@ -415,11 +387,12 @@ pub fn workspace_fetch_from_remotes(
 
     // A partial failure may still have updated some remote refs.
     ctx.invalidate_workspace_cache()?;
+    move_unrelated_cutoff_to_upstream(ctx);
     prune_missing_branch_stack_order(ctx)?;
     fetch_result.map(|_| ())
 }
 
-/// Delete the remote-tracking refs whose branches every remote no longer has, as an update does
+/// Delete the remote-tracking refs whose branches the remotes no longer have, as an update does
 /// once it has rebased, so branches merged and deleted on the forge stop showing as pushed.
 /// Every remote gets an attempt, and the first failure is returned. Like
 /// [`workspace_fetch_from_remotes()`], it holds no repository lock while the remotes are contacted.
@@ -428,9 +401,7 @@ pub fn workspace_prune_remotes(
     action: Option<String>,
 ) -> anyhow::Result<()> {
     let repo_path = ctx.workdir_or_gitdir()?;
-    let remotes = (ctx.repo.get()?.remote_names().iter())
-        .map(|name| name.to_str().map(str::to_owned))
-        .collect::<Result<Vec<_>, _>>()?;
+    let remotes = remotes_to_contact(&*ctx.repo.get()?, action.as_deref())?;
     let repo_fetch_lock = fetch_lock(&ctx.gitdir);
     let pruned = {
         let _fetch_guard = repo_fetch_lock
@@ -449,6 +420,69 @@ pub fn workspace_prune_remotes(
     pruned.into_iter().collect()
 }
 
+/// The configured remotes the workspace depends on: the target branch's, plus the push remote when
+/// it differs, as its remote-tracking refs drive push status. `None` without a target, or if the
+/// target's remote isn't configured (stale metadata), as it was never fetched and can't vouch for
+/// anything.
+///
+/// The same policy lives in `legacy::virtual_branches::fetch_from_remotes`, which doesn't consider
+/// the push remote; keep them aligned until the legacy path dies.
+fn depended_remotes(repo: &gix::Repository) -> Option<Vec<String>> {
+    let remote_names = repo.remote_names();
+    let is_configured = |remote: &String| remote_names.iter().any(|name| *name == remote.as_str());
+    let meta = but_core::ref_metadata::ProjectMeta::resolve(repo).ok()?;
+    let target_ref = meta.remote_target_ref(repo).ok().flatten()?;
+    let (target, _branch) = extract_remote_name_and_short_name(target_ref.as_ref(), &remote_names)?;
+    let push = (meta.push_remote).filter(|push| is_configured(push) && *push != target);
+    is_configured(&target).then(|| std::iter::once(target).chain(push).collect())
+}
+
+/// The configured remotes to contact for `action`.
+///
+/// `"auto"`, which nobody asked for, stays with the ones in use: the target's, the push remote and
+/// those that local branches track. Another one, like a work machine or an old fork, could ask for
+/// credentials out of nowhere. With none in use, as before a first fetch, it's as for the others.
+///
+/// Any other action contacts them all. Those with `remote.<name>.skipFetchAll` set are left out as
+/// `git fetch --all` does, except for the target's and the push remote, and when asked for, those
+/// that local branches track, as a forced push relies on seeing what's there.
+pub(crate) fn remotes_to_contact(
+    repo: &gix::Repository,
+    action: Option<&str>,
+) -> anyhow::Result<Vec<String>> {
+    let push_remote = but_core::ref_metadata::ProjectMeta::resolve(repo)
+        .ok()
+        .and_then(|meta| meta.push_remote);
+    let needed: Vec<String> = (depended_remotes(repo).into_iter().flatten())
+        .chain(push_remote)
+        .collect();
+    let tracked: HashSet<BString> = (repo.references()?.local_branches()?)
+        .filter_map(Result::ok)
+        .filter_map(|branch| {
+            repo.branch_remote_name(branch.name().shorten(), gix::remote::Direction::Fetch)
+        })
+        .collect();
+    let is_tracked = |remote: &String| tracked.contains(remote.as_bytes().as_bstr());
+
+    let config = repo.config_snapshot();
+    let is_skipped = |remote: &String| {
+        config.boolean(format!("remote.{remote}.skipFetchAll").as_str()) == Some(true)
+    };
+    let mut remotes = (repo.remote_names().iter())
+        .map(|name| name.to_str().map(str::to_owned))
+        .collect::<Result<Vec<_>, _>>()?;
+    let only_used =
+        action == Some("auto") && (remotes.iter()).any(|r| needed.contains(r) || is_tracked(r));
+    remotes.retain(|remote| {
+        needed.contains(remote)
+            || match only_used {
+                true => is_tracked(remote) && !is_skipped(remote),
+                false => is_tracked(remote) || !is_skipped(remote),
+            }
+    });
+    Ok(remotes)
+}
+
 /// Return the in-process lock that serializes network fetches for the repository at `gitdir`,
 /// so overlapping fetches wait for each other without blocking other repository operations.
 fn fetch_lock(gitdir: &std::path::Path) -> std::sync::Arc<std::sync::Mutex<()>> {
@@ -459,6 +493,36 @@ fn fetch_lock(gitdir: &std::path::Path) -> std::sync::Arc<std::sync::Mutex<()>> 
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     std::sync::Arc::clone(map.entry(gitdir.to_owned()).or_default())
+}
+
+/// Move the cutoff to the tip of the target's upstream if the two never shared a commit, so that
+/// the local commits beneath it are in the workspace's lanes, and an update rebases them.
+///
+/// The first commit in a clone of an empty repository is its cutoff while nothing is upstream, but
+/// someone else's first commit can get there instead. An update refuses such a cutoff, so failing
+/// to move it doesn't have to fail the fetch.
+pub(crate) fn move_unrelated_cutoff_to_upstream(ctx: &but_ctx::Context) {
+    let moved = (|| {
+        let mut project_meta = ctx.project_meta()?;
+        {
+            let repo = ctx.repo.get()?;
+            let upstream = project_meta.remote_target_ref(&repo)?;
+            let (Some(cutoff), Some(upstream)) = (project_meta.target_commit_id, upstream) else {
+                return Ok(());
+            };
+            let Some(mut upstream) = repo.try_find_reference(upstream.as_ref())? else {
+                return Ok(());
+            };
+            if !but_workspace::never_shared_history(&repo, cutoff, upstream.name())? {
+                return Ok(());
+            }
+            project_meta.target_commit_id = Some(upstream.peel_to_commit()?.id);
+        }
+        ctx.set_project_meta(project_meta)
+    })();
+    if let Err(err) = moved {
+        warn!(?err, "could not move the cutoff to the target's upstream");
+    }
 }
 
 /// Reconcile branch-order metadata against the current local branch refs, unless one of them can't
@@ -1008,6 +1072,7 @@ pub(crate) fn workspace_integrate_upstream_with_details_and_perm(
             &repo,
             target_ref.as_local_full_name_ref(),
             upstream_reference.peel_to_id()?.detach(),
+            project_meta.target_commit_id,
         )
     })();
     let local_target_ref = match local_target_ref {
@@ -1116,6 +1181,7 @@ pub fn workspace_integrate_upstream_only_with_perm(
             &repo,
             project_meta.target_ref_or_err()?.as_local_full_name_ref(),
             project_meta.target_commit_id_or_err()?,
+            cached_target,
         ) {
             warn!(?err, "failed to fast-forward local target branch");
         }
@@ -1230,6 +1296,38 @@ mod tests {
     }
 
     #[test]
+    fn unused_remotes_are_left_alone_unless_asked_for() -> anyhow::Result<()> {
+        disable_askpass();
+        let (repo, _tmp) = repo_with_healthy_and_broken_remotes()?;
+        let work = repo.workdir().expect("not bare").to_owned();
+        let git = |args: &[&str]| git_at_dir(&work).args(args).run();
+        // Fetching `broken` fails, which the status keeps.
+        let contacts_broken = |action: &str| -> anyhow::Result<bool> {
+            let mut ctx =
+                but_ctx::Context::from_repo_for_testing(open_repo(&work)?)?.with_memory_app_cache();
+            let target_ref = gix::refs::FullName::try_from("refs/heads/main")?;
+            super::set_target_ref_and_init_project(&mut ctx, target_ref.as_ref(), None)?;
+            workspace_fetch_from_remotes(&mut ctx, Some(action.into()))?;
+            Ok(super::workspace_fetch_status(&ctx)?.last_error.is_some())
+        };
+
+        assert!(!contacts_broken("auto")?, "nothing uses it");
+        assert!(contacts_broken("modal")?, "a fetch asked for gets them all");
+
+        git(&["config", "remote.broken.skipFetchAll", "true"]);
+        assert!(!contacts_broken("modal")?, "Git is told to leave it out");
+
+        git(&["branch", "feature"]);
+        git(&["config", "branch.feature.remote", "broken"]);
+        assert!(!contacts_broken("auto")?, "Git is told to leave it out");
+        assert!(contacts_broken("modal")?, "a branch tracks it");
+
+        git(&["config", "remote.broken.skipFetchAll", "false"]);
+        assert!(contacts_broken("auto")?, "a branch tracks it");
+        Ok(())
+    }
+
+    #[test]
     fn fetch_tolerates_failing_remote_unrelated_to_the_target() -> anyhow::Result<()> {
         disable_askpass();
         let (repo, _tmp) = repo_with_healthy_and_broken_remotes()?;
@@ -1318,6 +1416,54 @@ mod tests {
 
         workspace_fetch_from_remotes(&mut ctx, None).expect_err(
             "the push remote's remote-tracking refs drive push status, so its failure counts",
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_update_after_a_fetch_keeps_commits_unrelated_to_the_upstream() -> anyhow::Result<()> {
+        disable_askpass();
+        let (repo, tmp) = repo_with_healthy_and_broken_remotes()?;
+        let project_meta = but_core::ref_metadata::ProjectMeta {
+            target_ref: Some(but_core::ref_metadata::LocalRefName::new(
+                "refs/heads/main".try_into()?,
+            )?),
+            target_commit_id: Some(repo.head_id()?.detach()),
+            ..Default::default()
+        };
+        let work = tmp.path().join("repo");
+        let git = |args: &[&str]| git_at_dir(&work).args(args).run();
+        // Someone else's first commit got to the empty remote before the one here.
+        git(&["switch", "-q", "--orphan", "theirs"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "theirs"]);
+        git(&["push", "-q", "--force", "origin", "theirs:main"]);
+        git(&["update-ref", "-d", "refs/remotes/origin/main"]);
+        git(&["switch", "-q", "main"]);
+        git(&["branch", "-D", "theirs"]);
+        let mut ctx =
+            but_ctx::Context::from_repo_for_testing(open_repo(&work)?)?.with_memory_app_cache();
+        ctx.set_project_meta(project_meta)?;
+        let update = |ctx: &mut but_ctx::Context| {
+            let info = crate::legacy::workspace::head_info(ctx)?;
+            let mut guard = ctx.exclusive_worktree_access();
+            super::workspace_integrate_upstream_scoped_with_perm(
+                ctx,
+                &info,
+                super::UpdateScope::All,
+                but_core::DryRun::No,
+                guard.write_permission(),
+            )
+        };
+
+        git(&["fetch", "-q", "origin"]);
+        update(&mut ctx).expect_err("only our fetch moves the cutoff, so nothing is lost");
+
+        workspace_fetch_from_remotes(&mut ctx, None)?;
+        update(&mut ctx)?;
+        assert_eq!(
+            open_repo(&work)?.rev_parse_single("main~1")?,
+            open_repo(&work)?.rev_parse_single("origin/main")?,
+            "the local commit is on top of the upstream's"
         );
         Ok(())
     }

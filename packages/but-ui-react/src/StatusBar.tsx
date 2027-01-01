@@ -9,7 +9,7 @@ import styles from "./StatusBar.module.css";
 type StatusBarProps = {
 	/** What needs attention: notes, a {@link StatusAlert}, a {@link StatusLocation}, a {@link StatusText}; or, while something is under way, one {@link StatusOperation}. */
 	start?: ReactNode;
-	/** What you can do: {@link StatusHint}s for the selection, then a note that opens the commands, then at most one small outline `Button` the window offers on its own, as "Build and restart" in a dev build. */
+	/** What you can do: {@link StatusHint}s for the selection, then a note that opens the commands, then at most one small outline `Button` the window offers on its own, as "Rebuild" in a dev build. */
 	end?: ReactNode;
 } & Omit<ComponentProps<"footer">, "children">;
 
@@ -19,7 +19,7 @@ type StatusBarProps = {
  * conflicts, then the other notes (1 unread, CI failed), then a {@link StatusLocation} or a
  * {@link StatusText}. While a drag, a cut or an operation is under way it holds a
  * {@link StatusOperation} instead. The end holds the keys, then ⌘K Commands, then, only when the
- * window has one of its own, a small outline `Button` (Build and restart in a dev build).
+ * window has one of its own, a small outline `Button` (Rebuild in a dev build).
  *
  * A note that doesn't fit drops whole from the end of the start, so put them in the order they
  * matter. An operation doesn't drop: its subject and place are ellipsed instead.

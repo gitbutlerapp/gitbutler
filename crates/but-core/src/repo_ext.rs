@@ -298,7 +298,10 @@ impl RepositoryExt for gix::Repository {
                     let unreadable_dir = Operation::ReadDirectory {
                         relative_path: Default::default(),
                     };
-                    if entry.entry_index.is_none() && entry.operation != unreadable_dir.as_str() {
+                    if entry.entry_index.is_none()
+                        && entry.operation != unreadable_dir.as_str()
+                        && !crate::diff::is_inaccessible(&entry.path)
+                    {
                         // It's untracked, and unclear if it's ignored. A checkout could delete it.
                         return Err(err.into());
                     }
@@ -312,7 +315,7 @@ impl RepositoryExt for gix::Repository {
                                 worktreepaths_changed.insert(rela_path.clone());
                             }
                         }
-                        // A directory that can't be read, or a broken submodule.
+                        // What can't be accessed, or a broken submodule.
                         _ => tracing::warn!(?err, "keeping the version in HEAD or the index"),
                     }
                     continue;

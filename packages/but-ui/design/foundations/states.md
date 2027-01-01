@@ -49,3 +49,9 @@ duration by hand.
 **List rows snap.** A row's hover and its selection share one ground, and the
 selection moves with the arrow keys, so a transition would trail the cursor
 down the list. Rows change their ground at once, hover included.
+
+**A resizer is the seam itself.** What parts two panes, a hairline or a gap,
+shows along its whole length that it can be dragged: a 3px line with round ends,
+`--but-border-hover` under the pointer, `--but-muted-foreground` for as long as
+it's dragged. No grips. `ResizeHandle` draws it, and a double-click puts the
+pane back to its default size.

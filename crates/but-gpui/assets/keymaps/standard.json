@@ -163,6 +163,16 @@
       "cmd-ctrl-i": "tiling::NewTerminalWithBelow"
     }
   },
+  // Ctrl+C and Ctrl+V are a terminal's program's, so these copy and paste there, as in most
+  // terminals. On macOS ⌘C and ⌘V do.
+  {
+    "os": ["windows", "linux"],
+    "context": "Terminal",
+    "bindings": {
+      "ctrl-shift-c": "terminal::CopyFromTerminal",
+      "ctrl-shift-v": "terminal::PasteIntoTerminal"
+    }
+  },
   // ⇧⌘H, ⇧⌘J, ⇧⌘K and ⇧⌘L go straight to the tile on that side, past the panes and rows of the
   // one with the keys, with the navigator a tile left of the rest, and in it ⇧⌘J and ⇧⌘K go to the
   // project on that side. From a terminal or a text field too, which take the letters. Ctrl+Shift
@@ -207,8 +217,8 @@
   // branch. m moves the selected commit, as the TUI's m does, and ⇧S squashes the uncommitted
   // changes into it, as the TUI's ⇧R does. Return folds or unfolds what the selected row heads:
   // a card, a section, a worktree, a stack, a branch or a merge. z does too, as vim's za does,
-  // before Return so Return is the key shown. o opens the selected project or linked worktree in
-  // the editor, as it opens the file under the cursor in the diff.
+  // before Return so Return is the key shown. o opens the selected project or worktree in the
+  // editor, as it opens the file under the cursor in the diff.
   {
     "context": "Navigator && !TextInput",
     "bindings": {
@@ -415,8 +425,9 @@
     "context": "Diff && Amending && !TextInput",
     "bindings": { "enter": "app::StartAmend" }
   },
-  // c commits the uncommitted changes, as the TUI's c does: the keys above step through where
-  // the commit goes, and Return writes its message, or commits once it's written. ⌘↩ does too,
+  // c commits the uncommitted changes, as the TUI's c does: its message has the keys as it
+  // opens, and after Escape the keys above step through where the commit goes, and Return goes
+  // back to the message, or commits once it's written. ⌘↩ does too,
   // from the file filter and a terminal as well. After Return's,
   // above, so c is the key shown.
   {
@@ -480,12 +491,6 @@
     "bindings": {
       "enter": "message_editor::ToBody"
     }
-  },
-  // A commit's title commits on Return, written or not, as a body is seldom wanted: Tab goes
-  // to it. A pull request's title goes on to its body.
-  {
-    "context": "Composer > MessageTitle > TextInput",
-    "bindings": { "enter": "text_input::Submit" }
   },
   {
     "context": "MessageBody > TextInput",

@@ -989,14 +989,12 @@ pub fn branch_create_with_perm(
         }
     };
 
-    // The snapshot lists `new_ref` so that undo deletes it again: left behind, it would join
-    // a stack on the next change.
     let workspace = but_transaction::with_transaction_with_perm(
         ctx,
         perm,
         SnapshotDetails::new(OperationKind::CreateBranch)
             .with_trailers([Trailer::Name(new_ref.to_string())]),
-        &[new_ref.as_ref()],
+        &[],
         DryRun::No,
         |mut tx| tx.create_reference(new_ref.as_ref(), anchor, order),
     )?;
@@ -1011,7 +1009,7 @@ pub fn branch_create_with_perm(
 /// worktree access from `ctx` and records an oplog snapshot on success. For
 /// lower-level implementation details, see
 /// [`but_workspace::branch::name_segment()`].
-#[but_api(try_from = json::BranchCreateResult, refreshes)]
+#[but_api(try_from = json::BranchCreateResult)]
 #[instrument(err(Debug))]
 pub fn branch_name_segment(
     ctx: &mut but_ctx::Context,
@@ -1040,15 +1038,12 @@ pub fn branch_name_segment_with_perm(
         None => unique_canned_refname(&*ctx.repo.get()?)?,
     };
 
-    // The snapshot lists `new_ref` so that undo deletes it again. Not when a linked worktree
-    // gets it checked out: undo can't restore that worktree, and won't delete a ref it has.
-    let undone_ref = matches!(checkout, but_graph::WorktreeKind::Main).then_some(new_ref.as_ref());
     let workspace = but_transaction::with_transaction_with_perm(
         ctx,
         perm,
         SnapshotDetails::new(OperationKind::CreateBranch)
             .with_trailers([Trailer::Name(new_ref.to_string())]),
-        undone_ref.as_slice(),
+        &[],
         DryRun::No,
         |mut tx| tx.name_segment(&checkout, commit_id, new_ref.as_ref()),
     )?;
@@ -1067,7 +1062,7 @@ pub fn branch_name_segment_with_perm(
 /// workspace with one lane checks out that lane, or with none the local target
 /// branch, and deletes the workspace reference. See
 /// [`but_transaction::Transaction::remove_reference()`].
-#[but_api(try_from = json::BranchRemoveResult, refreshes)]
+#[but_api(try_from = json::BranchRemoveResult)]
 #[instrument(err(Debug))]
 pub fn branch_remove(
     ctx: &mut but_ctx::Context,
@@ -1085,7 +1080,6 @@ pub fn branch_remove_with_perm(
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<BranchRemoveResult> {
     but_workspace::worktrees::prune_gone(&*ctx.repo.get()?, ref_name.as_ref())?;
-    let recreated_on_undo = [ref_name.as_ref()];
     let workspace = but_transaction::with_transaction_options(
         ctx,
         perm,
@@ -1094,7 +1088,6 @@ pub fn branch_remove_with_perm(
                 SnapshotDetails::new(OperationKind::DeleteBranch)
                     .with_trailers([Trailer::Name(ref_name.to_string())]),
             ),
-            snapshot_refs: &recreated_on_undo,
             extra_mutable_refs: vec![ref_name.clone()],
             ..Default::default()
         },
@@ -1113,7 +1106,7 @@ pub fn branch_remove_with_perm(
 /// an oplog snapshot on success, and returns the post-operation workspace view.
 /// It requires no stack id and works in both managed and ad-hoc/single-branch
 /// workspaces.
-#[but_api(try_from = json::BranchRenameResult, refreshes)]
+#[but_api(try_from = json::BranchRenameResult)]
 #[instrument(err(Debug))]
 pub fn branch_rename(
     ctx: &mut but_ctx::Context,
@@ -1168,29 +1161,6 @@ pub fn branch_rename_with_perm(
         return Ok(BranchRenameResult { workspace, new_ref });
     }
 
-    // The snapshot lists `new_ref` so that undo deletes it again, and `ref_name` so that undo
-    // brings it back even when no applied stack holds it, as with the target branch. Not when a
-    // linked worktree has the branch checked out: it follows the rename, and undo won't delete a
-    // ref it has. Nor when one name is the other's directory, as `foo` and `foo/bar`: undo
-    // recreates the old name before it deletes the new one, which git can't hold at once, and
-    // would lose both.
-    let nested = |inner: &gix::refs::FullName, outer: &gix::refs::FullName| {
-        let inner = inner.as_bstr();
-        inner.starts_with(outer.as_bstr()) && inner.get(outer.as_bstr().len()) == Some(&b'/')
-    };
-    let in_linked_worktree = {
-        let repo = ctx.repo.get()?;
-        let worktrees = but_core::branch::SafeDelete::new(&repo)?;
-        repo.try_find_reference(ref_name.as_ref())?
-            .and_then(|reference| worktrees.worktree_dirs_with_ref(&reference))
-            .is_some_and(|dirs| dirs.iter().any(|dir| Some(dir.as_path()) != repo.workdir()))
-    };
-    let names = [ref_name.as_ref(), new_ref.as_ref()];
-    let listed: &[&gix::refs::FullNameRef] =
-        match !in_linked_worktree && !nested(&new_ref, &ref_name) && !nested(&ref_name, &new_ref) {
-            true => &names,
-            false => &[],
-        };
     ctx.repo
         .get()?
         .find_reference(ref_name.as_ref())
@@ -1216,7 +1186,6 @@ pub fn branch_rename_with_perm(
                     Trailer::Name(new_ref.to_string()),
                 ]),
             ),
-            snapshot_refs: listed,
             extra_mutable_refs: vec![ref_name.clone()],
             ..Default::default()
         },
@@ -1232,7 +1201,7 @@ pub fn branch_rename_with_perm(
 /// symbolically at `branch`. The branch is either an existing full local branch
 /// name under `refs/heads/`, or a remote-tracking branch under `refs/remotes/`,
 /// in which case its local tracking branch is checked out, created at the
-/// remote-tracking commit first if it doesn't exist yet.
+/// remote-tracking commit if it doesn't exist yet.
 #[but_api(try_from = json::BranchCheckoutResult)]
 #[instrument(err(Debug))]
 pub fn branch_checkout(
@@ -1272,32 +1241,46 @@ pub fn branch_checkout_with_perm(
 /// See [`branch_checkout()`] for the accepted branch names.
 pub fn branch_checkout_with_perm_only(
     ctx: &mut but_ctx::Context,
-    reference_name: gix::refs::FullName,
+    branch: gix::refs::FullName,
     perm: &mut RepoExclusive,
 ) -> anyhow::Result<BranchCheckoutResult> {
-    {
+    let tracking_saved = {
         let repo = ctx.repo.get()?;
-        let reference_name = match reference_name.category() {
-            Some(gix::refs::Category::LocalBranch) => reference_name,
+        let reference_name = match branch.category() {
+            Some(gix::refs::Category::LocalBranch) => branch.clone(),
             Some(gix::refs::Category::RemoteBranch) => {
-                but_workspace::branch::local_tracking_branch(&repo, reference_name.as_ref())?
+                but_workspace::branch::local_tracking_branch_name(&repo, branch.as_ref())?
             }
             _ => bail!(
                 "Can only check out local branches under refs/heads or remote-tracking branches under refs/remotes, got '{}'",
-                reference_name.as_bstr()
+                branch.as_bstr()
             ),
+        };
+        let is_new =
+            reference_name != branch && repo.try_find_reference(&reference_name)?.is_none();
+        let (target, tracking_config) = if is_new {
+            but_core::branch::refuse_colliding_refname(&repo, reference_name.as_ref(), None)?;
+            // Lock before checkout and use the same remote tip for the files and the new branch.
+            let (config, target) = but_workspace::branch::setup_local_tracking_configuration(
+                &repo,
+                reference_name.as_ref(),
+                branch.as_ref(),
+            )?;
+            (target, Some(config))
+        } else {
+            let target = repo
+                .find_reference(&reference_name)
+                .with_context(|| format!("Could not find ref '{}'", reference_name.as_bstr()))?
+                .peel_to_id()
+                .with_context(|| format!("Could not resolve ref '{}'", reference_name.as_bstr()))?
+                .detach();
+            (target, None)
         };
         let current_head = repo
             .head_id()
             .context("Cannot check out a branch while HEAD is unborn")?
             .detach();
-        let mut reference = repo
-            .find_reference(reference_name.as_ref())
-            .with_context(|| format!("Could not find ref '{}'", reference_name.as_bstr()))?;
-        let target = reference
-            .peel_to_id()
-            .with_context(|| format!("Could not resolve ref '{}'", reference_name.as_bstr()))?
-            .detach();
+
         let target_commit = repo.find_commit(target).with_context(|| {
             format!(
                 "Ref '{}' does not point to a commit",
@@ -1319,6 +1302,15 @@ pub fn branch_checkout_with_perm_only(
                 reference_name.as_bstr()
             )
         })?;
+        // Like Git, only now, so that a refused checkout leaves no new branch behind.
+        if is_new {
+            repo.reference(
+                reference_name.as_ref(),
+                target,
+                gix::refs::transaction::PreviousValue::MustNotExist,
+                format!("GitButler creates local tracking for {}", branch.as_bstr()),
+            )?;
+        }
         update_head_reference(
             &repo,
             gix::refs::Target::Symbolic(reference_name.clone()),
@@ -1328,9 +1320,15 @@ pub fn branch_checkout_with_perm_only(
             target_commit.parent_ids().count(),
         )
         .with_context(|| format!("Could not update HEAD to '{}'", reference_name.as_bstr()))?;
-    }
 
+        // If saving the upstream fails, leave HEAD matching the index and worktree rather
+        // than leaving the target's changes staged on the previous branch.
+        tracking_config.map_or(Ok(()), but_core::git_config::commit_config)
+    };
+
+    // Before reporting that failure, as HEAD moved either way.
     ctx.reload_repo_and_invalidate_workspace(perm)?;
+    tracking_saved?;
     let mut meta = ctx.meta()?;
     let (repo, ws, mut db) = ctx.workspace_mut_and_db_mut_with_perm(perm)?;
     let workspace = WorkspaceState::from_workspace_with_db(

@@ -9,7 +9,7 @@
 
 use but_core::{DiffSpec, HunkHeader, ref_metadata::StackId, tree::create_tree::RejectionReason};
 use but_graph::Workspace;
-use gix::bstr::{BStr, BString, ByteSlice as _};
+use gix::bstr::{BString, ByteSlice as _};
 
 use crate::ui::{
     HunkDependencies, HunkLockTarget, hunk_dependencies_for_workspace_changes_by_worktree_dir,
@@ -26,9 +26,9 @@ pub struct RejectedChange {
     /// Empty when the rejection was not caused by a dependency, or when the
     /// dependency could not be pinpointed to a specific hunk.
     pub dependencies: Vec<HunkDependency>,
-    /// When a dependency rejection cannot be pinpointed to a hunk (adjacent
-    /// insertions, for example, do not intersect as ranges), the branches
+    /// When a dependency rejection cannot be pinpointed to a hunk, the branches
     /// whose workspace commits also touch this path — the likely dependency.
+    /// For a renamed file, those touching its previous path count as well.
     pub suspected_branches: Vec<gix::refs::FullName>,
 }
 
@@ -128,7 +128,8 @@ pub fn explain_rejections(
             // The branch being committed to never explains its own rejection,
             // so it is excluded from the suspects.
             let suspected_branches = if dependencies.is_empty() && is_dependency_reason(*reason) {
-                branches_touching_path(repo, ws, spec.path.as_bstr())
+                let paths = Vec::from_iter(spec.previous_path.iter().chain([&spec.path]).cloned());
+                branches_touching_paths(repo, ws, &paths)
                     .into_iter()
                     .filter(|branch| Some(branch.as_ref()) != target_branch)
                     .collect()
@@ -486,21 +487,28 @@ pub fn branch_of_commit(
     None
 }
 
-/// All branches whose workspace commits touch `path` — the dependency
+/// All branches whose workspace commits touch or rename any of `paths` — the dependency
 /// suspects when hunk-level locks cannot pinpoint one. Callers filter out the
 /// branch being committed to. Only runs on failure paths, so the per-commit
 /// tree diffs are acceptable.
-fn branches_touching_path(
+pub fn branches_touching_paths(
     repo: &gix::Repository,
     ws: &Workspace,
-    path: &BStr,
+    paths: &[BString],
 ) -> Vec<gix::refs::FullName> {
     let mut branches = Vec::new();
     for stack in &ws.stacks {
         for segment in &stack.segments {
             let touches = segment.commits.iter().any(|commit| {
                 but_core::diff::tree_changes(repo, commit.parent_ids.first().copied(), commit.id)
-                    .map(|changes| changes.iter().any(|change| change.path == path))
+                    .map(|changes| {
+                        changes.iter().any(|change| {
+                            (paths.iter()).any(|path| {
+                                *path == change.path
+                                    || Some(path.as_bstr()) == change.previous_path()
+                            })
+                        })
+                    })
                     .unwrap_or(false)
             });
             if touches

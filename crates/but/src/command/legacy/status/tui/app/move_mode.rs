@@ -8,7 +8,7 @@ use nonempty::NonEmpty;
 use ratatui::prelude::Span;
 
 use crate::{
-    CliId,
+    CliId, CliResultExt,
     command::legacy::{
         r#move::{
             self, MoveChangesRelativeToOperation, MoveChangesToNewBranchOperation,
@@ -368,6 +368,7 @@ impl App {
             | StatusOutputLineData::UpdateNotice
             | StatusOutputLineData::UncommittedChanges { .. }
             | StatusOutputLineData::Connector
+            | StatusOutputLineData::LaneJoin
             | StatusOutputLineData::BetweenStacks
             | StatusOutputLineData::StagedChanges { .. }
             | StatusOutputLineData::StagedFile { .. }
@@ -482,6 +483,7 @@ impl App {
             StatusOutputLineData::UpdateNotice
             | StatusOutputLineData::UncommittedChanges { .. }
             | StatusOutputLineData::Connector
+            | StatusOutputLineData::LaneJoin
             | StatusOutputLineData::BetweenStacks
             | StatusOutputLineData::StagedChanges { .. }
             | StatusOutputLineData::StagedFile { .. }
@@ -635,7 +637,8 @@ fn move_with(
     move_op: MoveOperation,
 ) -> anyhow::Result<Option<SelectAfterReload>> {
     let mut guard = ctx.exclusive_worktree_access();
-    let (outcome, _ws) = r#move::run(ctx, guard.write_permission(), move_op, false)?;
+    let (outcome, _ws) =
+        r#move::run(ctx, guard.write_permission(), move_op, false).into_internal_error()?;
 
     Ok(match outcome {
         MoveOperationOutcome::Commits { moved_commits, .. } => {

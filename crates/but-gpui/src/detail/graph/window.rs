@@ -59,12 +59,16 @@ pub(super) fn open(
         display,
         size(fixed(LEAST.0), fixed(LEAST.1)),
     );
-    let window = cx.open_window(options, |window, cx| {
-        cx.new(|cx| GraphWindow::new(store, project, name, left, window, cx))
-    });
-    if let Err(err) = window {
-        tracing::error!("couldn't open the graph's window: {err:#}");
-    }
+    crate::open_window(
+        options,
+        |window, cx| cx.new(|cx| GraphWindow::new(store, project, name, left, window, cx)),
+        |window, _| {
+            if let Err(err) = window {
+                tracing::error!("couldn't open the graph's window: {err:#}");
+            }
+        },
+        cx,
+    );
 }
 
 fn name_of(store: &Entity<Store>, project: &ProjectId, cx: &App) -> Option<SharedString> {

@@ -71,7 +71,7 @@ fn path(ctx: &Context) -> PathBuf {
 fn line_id(id: &CliId) -> Option<String> {
     Some(match id {
         CliId::UncommittedHunkOrFile(hunk) => {
-            format!("hunk:{}", hunk.hunks.head.hunk.path)
+            format!("hunk:{}", hunk.path())
         }
         CliId::Branch(branch) => format!("branch:{}", branch.name),
         CliId::AnonymousSegment(segment) => format!(

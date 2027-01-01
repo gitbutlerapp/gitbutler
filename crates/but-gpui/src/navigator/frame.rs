@@ -2,7 +2,7 @@
 //! card under a tab: going on to the frame, building the rows, following their folds, and
 //! bringing the list up to date.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -40,11 +40,11 @@ pub(super) struct Built {
     /// The rows of the card being moved, dragged by its heading or with the keys, as last
     /// drawn, which show it held.
     pub(super) held_card: Option<Range<usize>>,
-    /// The rows of the card the selection's in, while the navigator has the keys, which edge
-    /// it as the tile with them is: see [`Navigator::find_focused_card`].
+    /// The rows of the card edged as the tile with the keys is, while the navigator has them:
+    /// see [`Navigator::find_focused_card`].
     pub(super) focused_card: std::cell::RefCell<Option<Range<usize>>>,
-    /// The rows of the drawer's card the selection's in, edged as [`Self::focused_card`] is.
-    pub(super) focused_drawer_card: std::cell::RefCell<Option<Range<usize>>>,
+    /// Whether the drawer's card is the one edged so instead.
+    pub(super) drawer_focused: std::cell::Cell<bool>,
     /// The rows of the linked worktree being moved, dragged by its heading or with the keys, as
     /// last drawn, which go over the rows they pass.
     pub(super) held_worktree: Option<Range<usize>>,
@@ -96,6 +96,26 @@ pub(super) fn splice(
         list.splice(spliced.clone(), new.len() - tail);
         spliced
     })
+}
+
+/// Have `list` forget how tall the rows in the folds of `old` are, but for the folds `new` still
+/// has, saying whether there were any. It measured them only as far as their fold was open, and
+/// doesn't measure again those the fold pushed out of view.
+fn forget_folded(list: &ListState, old: &[Option<Moving>], new: &[Option<Moving>]) -> bool {
+    let under_way: HashSet<&Fold> = new.iter().flatten().map(|m| &m.fold).collect();
+    let top = list.logical_scroll_top();
+    let mut forgot = false;
+    for (ix, moving) in old.iter().enumerate() {
+        if (moving.as_ref()).is_some_and(|m| !under_way.contains(&m.fold)) {
+            list.splice(ix..ix + 1, 1);
+            forgot = true;
+        }
+    }
+    if forgot {
+        // A splice of the row at the list's top scrolls to that row's start.
+        list.scroll_to(top);
+    }
+    forgot
 }
 
 pub(super) fn at_top(list: &ListState) -> bool {
@@ -177,7 +197,7 @@ fn crossed_cards(old: &[Row], new: &[Row]) -> Option<TerminalId> {
     let terminals = |rows: &'_ [Row]| -> HashMap<TerminalId, ProjectId> {
         (rows.iter())
             .filter_map(|row| match row {
-                Row::Item(Selection::Terminal(project, id)) => Some((*id, project.clone())),
+                Row::Item(Selection::Terminal(project, id)) => Some((*id, project.clone()?)),
                 _ => None,
             })
             .collect()
@@ -263,14 +283,15 @@ impl Navigator {
     /// Which row a reveal goes to in the card: where what's moving lands, else the selection.
     fn card_reveal(&self, cx: &App) -> Option<usize> {
         let store = self.store.read(cx);
-        let selection = store.selection.as_ref()?;
+        let selection = store.selected_row()?;
         (self
             .built
             .rows
             .iter()
             .position(|row| shows_where_it_lands(store, row)))
         .or_else(|| {
-            (self.built.rows.iter()).position(|row| matches!(row, Row::Item(it) if it == selection))
+            (self.built.rows.iter())
+                .position(|row| matches!(row, Row::Item(it) if *it == selection))
         })
     }
 
@@ -399,7 +420,7 @@ impl Navigator {
         &mut self,
         rows: Vec<Row>,
         insets: Vec<f32>,
-        moving: Vec<Option<Moving>>,
+        mut moving: Vec<Option<Moving>>,
         drawer: Drawer,
         hovered: Option<(usize, Pixels)>,
         cx: &App,
@@ -413,7 +434,9 @@ impl Navigator {
         // added above the first one count as added above the top, which would leave it
         // scrolled to their end, as the drawer's rows are when it opens.
         let drawer_at_top = at_top(&self.drawer_list);
-        if splice(&self.drawer_list, &self.built.drawer.rows, &drawer.rows, 0).is_some() {
+        let settled = forget_folded(&self.drawer_list, &self.built.drawer.moving, &drawer.moving);
+        if splice(&self.drawer_list, &self.built.drawer.rows, &drawer.rows, 0).is_some() || settled
+        {
             self.drawer_list.clone().with_uniform_item_height(row);
             if drawer_at_top {
                 self.drawer_list.scroll_to(ListOffset::default());
@@ -437,6 +460,7 @@ impl Navigator {
             ))
         });
         let top = self.list.logical_scroll_top();
+        let settled = forget_folded(&self.list, &self.built.moving, &moving);
         let changed = match halves {
             // Below the hovered row first, so the indexes above it still hold.
             Some(((old_above, old_below), (new_above, new_below))) => {
@@ -540,25 +564,33 @@ impl Navigator {
             }
             self.built.row_keys = keys;
         }
+        // A fold goes on with the room it had, as the list can't say how much there is under a row
+        // it's to measure again.
+        for m in moving.iter_mut().flatten() {
+            let mut last = self.built.moving.iter().flatten();
+            if let Some(last) = last.find(|last| last.fold == m.fold) {
+                m.room = last.room;
+            }
+        }
         self.built.rows = rows;
         self.built.insets = insets;
         self.built.moving = moving;
         // The bar goes with the rows that made it a stop, or once something moves.
         if self.off_row == Some(OffRow::DrawerBar)
-            && !(self.drawer_toggles(cx) && self.store.read(cx).moving.is_none())
+            && !(self.drawer_bar_stops(cx) && self.store.read(cx).moving.is_none())
         {
             self.off_row = None;
         }
-        if changed {
+        if changed || settled {
             // The clone shares the list's state.
             self.list.clone().with_uniform_item_height(row);
-            if let Some((_, item_ix, offset)) = anchor {
-                self.list.scroll_to(ListOffset {
-                    item_ix,
-                    offset_in_item: Pixels::ZERO,
-                });
-                self.list.scroll_by(-offset);
-            }
+        }
+        if changed && let Some((_, item_ix, offset)) = anchor {
+            self.list.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item: Pixels::ZERO,
+            });
+            self.list.scroll_by(-offset);
         }
         let store = self.store.read(cx);
         let ghost = |row: &Row| shows_where_it_lands(store, row);
@@ -575,8 +607,8 @@ impl Navigator {
             }
             if !self.scroll_to_row(ghost, row) && !self.scroll_to_row(selected, row) {
                 // A project just added has its rows once it's loaded.
-                self.reveal_selection =
-                    (store.project(selection.project())).is_some_and(|entry| entry.is_loading())
+                let project = selection.project().and_then(|id| store.project(id));
+                self.reveal_selection = project.is_some_and(|entry| entry.is_loading())
             }
         }
         // Up from where Go to anything goes, as ⇧← steps, to the first row listed.
@@ -602,9 +634,53 @@ impl Navigator {
 mod tests {
     use std::collections::HashMap;
 
-    use super::{Fold, Row, folds_changed, headings_reordered, room_came_or_went};
+    use gpui::{ListAlignment, ListOffset, ListState};
+
+    use super::{
+        Fold, Moving, Row, folds_changed, forget_folded, headings_reordered, room_came_or_went,
+    };
     use crate::backend::Checkout;
     use crate::state::{ProjectId, Selection};
+    use crate::ui::fixed;
+
+    #[test]
+    fn rows_measured_partway_open_count_in_full_once_their_fold_is_over() {
+        let (partway, full) = (fixed(4.), fixed(28.));
+        let list =
+            ListState::new(4, ListAlignment::Top, fixed(0.)).with_uniform_item_height(partway);
+        let top = ListOffset {
+            item_ix: 1,
+            offset_in_item: fixed(2.),
+        };
+        list.scroll_to(top);
+        let came = |n| {
+            Some(Moving {
+                fold: Fold::Came(n),
+                top: 0.,
+                height: 28.,
+                extent: 28.,
+                above: None,
+                room: f32::INFINITY,
+            })
+        };
+        let was = [None, came(1), came(1), came(2)];
+        assert!(
+            forget_folded(&list, &was, &[None, None, None, came(2)]),
+            "a fold that's over has the list forget the heights it measured on the way"
+        );
+        let list = list.with_uniform_item_height(full);
+        assert_eq!(
+            list.max_offset_for_scrollbar().y,
+            partway + full + full + partway,
+            "only the rows of the fold that's over take a full row's height"
+        );
+        let now = list.logical_scroll_top();
+        assert_eq!(
+            (now.item_ix, now.offset_in_item),
+            (top.item_ix, top.offset_in_item),
+            "the list stays where it's scrolled to"
+        );
+    }
 
     #[test]
     fn a_fold_shut_between_builds_of_other_rows_is_a_change() {

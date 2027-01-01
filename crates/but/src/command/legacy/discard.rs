@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{Context as _, bail};
+use anyhow::Context as _;
 use bstr::{BString, ByteSlice as _};
 use but_api::{
     WorkspaceState,
@@ -23,7 +23,7 @@ use crate::{
     },
     bad_input,
     command::worktree::remove::{RemoveOperation, RemoveOutcome, run_with_hint},
-    id::{CommitId, CommittedFileId, CommittedHunk, IdAndHunk, UncommittedHunkOrFile},
+    id::{CommitId, CommittedFileId, CommittedHunk, UncommittedHunkOrFile},
     theme::{self, Theme},
     utils::{
         CliOutput, CliOutputHuman, CommitIdJson, IntermediateChannel, WriteWithUtils,
@@ -47,7 +47,7 @@ pub enum DiscardOperation {
 enum ClassifiedDiscardables {
     Commits(NonEmpty<CommitId>),
     Branches(NonEmpty<BranchArg>),
-    UncommittedChanges(NonEmpty<UncommittedDiscardSource>),
+    UncommittedChanges(NonEmpty<UncommittedHunkOrFile>),
     /// Every uncommitted change in this checkout.
     Uncommitted(ChangeSourceId),
     CommittedChanges(NonEmpty<CommittedDiscardSource>),
@@ -57,7 +57,7 @@ impl ClassifiedDiscardables {
     fn try_from_sources(
         commit_sources: Vec<CommitId>,
         branch_sources: Vec<BranchArg>,
-        uncommitted_change_sources: Vec<UncommittedDiscardSource>,
+        uncommitted_change_sources: Vec<UncommittedHunkOrFile>,
         uncommitted_sources: Vec<ChangeSourceId>,
         committed_file_sources: Vec<CommittedDiscardSource>,
         // The checkout to discard everything in when nothing was named.
@@ -109,7 +109,7 @@ impl ClassifiedDiscardables {
 pub enum UncommittedSelection {
     /// Every uncommitted change in this checkout.
     All(ChangeSourceId),
-    Changes(Box<NonEmpty<UncommittedDiscardSource>>),
+    Changes(Box<NonEmpty<UncommittedHunkOrFile>>),
 }
 
 impl UncommittedSelection {
@@ -118,26 +118,14 @@ impl UncommittedSelection {
         match self {
             UncommittedSelection::All(source) => Ok(source.clone()),
             UncommittedSelection::Changes(changes) => {
-                single_source(changes.iter().map(|change| match change {
-                    UncommittedDiscardSource::HunkOrFile(change) => change.source.clone(),
-                    UncommittedDiscardSource::PathPrefix { source, .. } => source.clone(),
-                }))
+                single_source(changes.iter().map(|change| change.source().clone()))
             }
         }
     }
 
     pub fn changes(changes: NonEmpty<UncommittedHunkOrFile>) -> Self {
-        Self::Changes(Box::new(changes.map(UncommittedDiscardSource::HunkOrFile)))
+        Self::Changes(Box::new(changes))
     }
-}
-
-#[derive(Debug)]
-pub enum UncommittedDiscardSource {
-    HunkOrFile(UncommittedHunkOrFile),
-    PathPrefix {
-        hunks: NonEmpty<IdAndHunk>,
-        source: ChangeSourceId,
-    },
 }
 
 #[derive(Clone, Debug)]
@@ -394,15 +382,10 @@ fn resolve(
                 committed_change_sources.push(CommittedDiscardSource::Hunk(*hunk))
             }
             ResolvedCliIdArg::UncommittedHunkOrFile(change) => {
-                uncommitted_change_sources.push(UncommittedDiscardSource::HunkOrFile(*change))
+                uncommitted_change_sources.push(*change)
             }
             ResolvedCliIdArg::Uncommitted(source) => uncommitted_sources.push(source),
-            ResolvedCliIdArg::PathPrefix {
-                id: _,
-                hunks,
-                source,
-            } => uncommitted_change_sources
-                .push(UncommittedDiscardSource::PathPrefix { hunks, source }),
+            ResolvedCliIdArg::PathPrefix { files, .. } => uncommitted_change_sources.extend(files),
             ResolvedCliIdArg::Stack { .. } => {
                 return Err(bad_input("Stacks cannot be discarded")
                     .arg_name("<CHANGES>")
@@ -587,15 +570,8 @@ pub fn run(
                 match selection {
                     UncommittedSelection::All(_) => builder.push_changes_from_uncommitted_area()?,
                     UncommittedSelection::Changes(changes) => {
-                        for change in *changes {
-                            match change {
-                                UncommittedDiscardSource::HunkOrFile(change) => {
-                                    builder.push_changes_from_uncommitted(&change)?;
-                                }
-                                UncommittedDiscardSource::PathPrefix { hunks, source: _ } => {
-                                    builder.push_changes_from_path_prefix(&hunks)?;
-                                }
-                            }
+                        for change in &*changes {
+                            builder.push_changes_from_uncommitted(change)?;
                         }
                     }
                 }
@@ -641,18 +617,25 @@ pub fn run(
                 }
             }
             ExecutableDiscardOperation::Uncommitted { paths, changes } => {
-                let refused = but_workspace::discard_workspace_changes(
+                but_workspace::discard_workspace_changes(
                     source_repo.repo(tx.repo()),
                     changes,
                     tx.context_lines(),
+                )
+                .and_then(|refused| {
+                    let refused_paths = refused.iter().map(|change| &change.path).join(", ");
+                    anyhow::ensure!(
+                        refused.is_empty(),
+                        "Could not discard all selected changes: {refused_paths}"
+                    );
+                    Ok(())
+                })
+                .context(
+                    "The discard failed, and some changes may already be gone. It wasn't \
+                     recorded, so `but undo` would undo the operation before it. Run `but status` \
+                     to see what's left, then retry with `but discard <id>...`, leaving out a file \
+                     that keeps failing. `but discard` alone discards everything",
                 )?;
-                if !refused.is_empty() {
-                    let refused_paths = refused
-                        .iter()
-                        .map(|change| change.path.as_bstr())
-                        .join(", ");
-                    bail!("Could not discard all selected changes: {refused_paths}");
-                }
                 DiscardOutcome::Uncommitted { paths }
             }
         };

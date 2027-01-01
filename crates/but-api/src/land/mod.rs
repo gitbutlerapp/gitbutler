@@ -12,8 +12,7 @@
 //!
 //! The input is the branches' names (refs, resolved by the caller from whatever identifier it
 //! uses) plus flags; no `StackId` crosses the boundary. The output is a `BranchLandResult`
-//! carrying the standard [`WorkspaceState`](crate::WorkspaceState), so clients reason over graph
-//! state.
+//! carrying the standard [`WorkspaceState`], so clients reason over graph state.
 //!
 //! ## Layering
 //!
@@ -919,7 +918,7 @@ fn validate_landing_scope(
             .iter()
             .find(|(name, _)| name == branch)
             .context("Missing landing disclosure")?;
-        if scan.unnamed_below_commits > disclosed.unnamed_commits
+        if scan.other_below_commits > disclosed.other_commit_count
             || scan
                 .lower_segments
                 .iter()
@@ -927,6 +926,14 @@ fn validate_landing_scope(
         {
             bail_precondition!("The branches below `{branch}` changed. Review the landing again.");
         }
+    }
+    if let Some(workspace_commit) = &scan.workspace_commit {
+        bail_precondition!(
+            "Refusing to land `{branch}`: it is built on GitButler's workspace commit, which would \
+             also be published to {target_display} with every branch applied in it. To land only \
+             the commits on top of it, first run `git rebase --onto {target_display} \
+             {workspace_commit}` where `{branch}` is checked out.",
+        );
     }
     let is_requested = |name: &String| requested.contains(name);
 
@@ -980,16 +987,14 @@ fn validate_landing_scope(
                 unrequested_lower.join(", "),
             );
         }
-        if scan.unnamed_below_commits > 0 {
+        if let Some(commits) = &scan.other_commits_below {
             bail_precondition!(
-                "Refusing to land `{branch}`: {} commit(s) on unnamed segment(s) below it would \
-                 also be published to {target_display}. Pass --whole-stack to land `{branch}` \
-                 together with everything below it.",
-                scan.unnamed_below_commits,
+                "Refusing to land `{branch}`: {commits} would also be published to \
+                 {target_display}. Pass --whole-stack to land `{branch}` together with \
+                 everything below it.",
             );
         }
     }
-
     if !scan.conflicted.is_empty() {
         bail_precondition!(
             "Cannot land `{branch}`: it would publish {} conflicted commit{} ({}). \
@@ -1010,7 +1015,16 @@ fn validate_landing_scope(
     ) {
         return Ok(Vec::new());
     }
-    Ok(scan.lower_segments)
+    // Branches a worktree was started from, in other lanes, keep their remote copies.
+    let StackScan {
+        lower_segments,
+        lane_below,
+        ..
+    } = scan;
+    Ok(lower_segments
+        .into_iter()
+        .filter(|name| lane_below.contains(name))
+        .collect())
 }
 
 /// Fetch the target's fetch remote and record the outcome on the project, mirroring the
@@ -1037,15 +1051,17 @@ fn fetch_target_remote(ctx: &Context, remote: &str) -> anyhow::Result<()> {
 }
 
 /// What landing `branch` would publish beyond the branch's own segment, for callers that must
-/// describe a whole-stack land before invoking [`branch_land`]. Empty when `branch` is the bottom
-/// of its stack or not an applied branch.
+/// describe a whole-stack land before invoking [`branch_land`]. Empty when nothing is below
+/// `branch` or it is in no lane.
 #[derive(Debug, Clone, Default)]
 pub struct LowerStack {
     /// Named segments below `branch`, top to bottom.
     pub segments: Vec<String>,
-    /// Commits on unnamed segments below `branch` (their branch refs no longer exist) — published
-    /// all the same, so confirmations must disclose them even without a name to show.
-    pub unnamed_commits: usize,
+    /// Describes the commits below `branch` outside `segments`, as their branch ref no longer exists
+    /// or has newer commits — published all the same, so confirmations must disclose them.
+    pub other_commits: Option<String>,
+    /// How many commits `other_commits` describes. A landing confirmed with fewer is refused.
+    pub other_commit_count: usize,
 }
 
 /// The [`LowerStack`] landing `branch` would publish along with it.
@@ -1056,12 +1072,14 @@ pub fn lower_stack(ctx: &mut Context, branch: &str) -> anyhow::Result<LowerStack
     Ok(scan_stack(&repo, &ws, branch)?
         .map(|scan| LowerStack {
             segments: scan.lower_segments,
-            unnamed_commits: scan.unnamed_below_commits,
+            other_commits: scan.other_commits_below,
+            other_commit_count: scan.other_below_commits,
         })
         .unwrap_or_default())
 }
 
 /// `branch`'s position in its stack as the landing guards see it.
+#[derive(Default)]
 struct StackScan {
     /// Named segments above `branch`, top of the stack first. Non-empty means landing `branch`
     /// would leave these stranded above a moved target.
@@ -1073,11 +1091,17 @@ struct StackScan {
     /// Every local branch whose tip landing `branch` publishes: the named segments below it, top to
     /// bottom, followed by any other branch the graph places on a published commit.
     lower_segments: Vec<String>,
-    /// Commits on unnamed segments below `branch` (their branch refs no longer exist), for
-    /// confirmations to disclose.
-    unnamed_below_commits: usize,
+    /// How many commits the tip publishes outside `branch` and the segments in `lower_segments`:
+    /// on unnamed segments, off their first-parent paths, or shared with another branch.
+    other_below_commits: usize,
+    /// See [`LowerStack::other_commits`].
+    other_commits_below: Option<String>,
+    /// The named segments below `branch` in its own lane.
+    lane_below: Vec<String>,
     /// Short hashes of the conflicted commits among everything the branch's tip publishes.
     conflicted: Vec<String>,
+    /// Short hash of the workspace commit `branch` is built on. It merges every applied branch.
+    workspace_commit: Option<String>,
 }
 
 /// Locate `branch` in the graph workspace, or `None` when no lane (an applied stack or a linked
@@ -1146,6 +1170,7 @@ fn scan_stack(
         // Follow the first-parent history of each named tip. Anything else
         // published (including deleted merge parents) has no disclosed name.
         // Anonymous worktree boundaries remain unnamed even on a named path.
+        let published_ids_all = published_ids.clone();
         let mut unnamed = published_ids;
         for tip in named_tips {
             let mut next = Some(tip);
@@ -1165,10 +1190,57 @@ fn scan_stack(
             .filter(|segment| segment_short_name(segment).is_none())
             .flat_map(|segment| segment.commits.iter().map(|commit| commit.id))
             .collect();
-        let unnamed_below_commits = published
+        let mut other: std::collections::HashSet<_> = published
             .iter()
-            .filter(|id| unnamed.contains(*id) || anonymous.contains(*id))
-            .count();
+            .copied()
+            .filter(|id| unnamed.contains(id) || anonymous.contains(id))
+            .collect();
+        // A worktree started from another branch publishes that branch's commits too, though its
+        // tip has newer ones. `branch` may also have no commits of its own and point into another
+        // segment, as after `git switch -c next <branch>` and a commit on `next`: those below its
+        // tip are its own.
+        let tip = published.first().copied();
+        let mut sharers = Vec::new();
+        for segment in ws.segments() {
+            let Some(name) = segment_short_name(segment) else {
+                continue;
+            };
+            if name == branch
+                || lower_segments.contains(&name)
+                || segment.commits.iter().any(|c| Some(c.id) == tip)
+            {
+                continue;
+            }
+            let mut shares = false;
+            for commit in &segment.commits {
+                if published_ids_all.contains(&commit.id) {
+                    other.insert(commit.id);
+                    shares = true;
+                }
+            }
+            if shares && !sharers.contains(&name) {
+                sharers.push(name);
+            }
+        }
+        let other_below_commits = other.len();
+        let other_commits_below = (other_below_commits > 0).then(|| {
+            if sharers.is_empty() {
+                format!("{other_below_commits} commit(s) on unnamed segment(s) below it")
+            } else {
+                format!(
+                    "{other_below_commits} commit(s) it shares with {}",
+                    sharers.join(", ")
+                )
+            }
+        });
+        let workspace_commit = published
+            .iter()
+            .copied()
+            .find(|id| {
+                but_workspace::WorkspaceCommit::from_id(id.attach(repo))
+                    .is_ok_and(|commit| commit.is_managed())
+            })
+            .map(|id| id.attach(repo).shorten_or_id().to_string());
         let mut conflicted = Vec::new();
         for id in &published {
             if but_core::Commit::from_id(id.attach(repo))?.is_conflicted() {
@@ -1182,9 +1254,15 @@ fn scan_stack(
             unnamed_upper: segments[..pos]
                 .iter()
                 .any(|s| segment_short_name(s).is_none()),
+            lane_below: segments[pos + 1..]
+                .iter()
+                .filter_map(segment_short_name)
+                .collect(),
             lower_segments,
-            unnamed_below_commits,
+            other_below_commits,
+            other_commits_below,
             conflicted,
+            workspace_commit,
         }));
     }
     Ok(None)
@@ -1446,8 +1524,10 @@ fn middle_selection_can_confirm_unnamed_ancestors_without_landing_the_top() {
         has_upper: true,
         unnamed_upper: false,
         lower_segments: vec!["bottom".into()],
-        unnamed_below_commits: 1,
-        conflicted: vec![],
+        lane_below: vec!["bottom".into()],
+        other_below_commits: 1,
+        other_commits_below: Some("1 commit(s) on unnamed segment(s) below it".into()),
+        ..Default::default()
     };
     let requested = ["middle".into()];
     let validate =
@@ -1456,7 +1536,8 @@ fn middle_selection_can_confirm_unnamed_ancestors_without_landing_the_top() {
         "middle".into(),
         LowerStack {
             segments: vec!["bottom".into()],
-            unnamed_commits: 1,
+            other_commits: Some("1 commit(s) on unnamed segment(s) below it".into()),
+            other_commit_count: 1,
         },
     )];
     let marked = std::collections::HashMap::new();
@@ -1477,7 +1558,7 @@ fn middle_selection_can_confirm_unnamed_ancestors_without_landing_the_top() {
         "middle".into(),
         LowerStack {
             segments: vec!["bottom".into()],
-            unnamed_commits: 0,
+            ..Default::default()
         },
     )];
     assert!(validate(LandScope::Selection(&stale, target, &marked)).is_err());

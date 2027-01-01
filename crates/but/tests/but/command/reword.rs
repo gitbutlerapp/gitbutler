@@ -43,6 +43,39 @@ Hint: run `but help` for all commands
 }
 
 #[test]
+fn undo_deletes_the_branch_that_named_an_anonymous_segment() {
+    let env =
+        Sandbox::init_scenario_with_target_and_default_settings("one-stack-anonymous-segment");
+    env.setup_metadata(&["A"]);
+    env.but("reword g0 -m named").assert().success();
+
+    env.but("undo").assert().success();
+
+    assert!(
+        env.open_repo()
+            .try_find_reference("refs/heads/named")
+            .expect("refs are readable")
+            .is_none(),
+        "the transaction lists the branch it created, so undo deletes it again"
+    );
+    env.but("status").assert().success().stdout_eq(str![[r#"
+╭┄ @ [uncommitted] (no changes)
+┊
+┊╭┄ g0
+┊●   sxu anonymous (no changes)
+┊│
+┊├┄ h0 [A]
+┊●   tpm add A
+├╯
+┊
+┴ 0dc3733 (common base, main, origin/main) 2000-01-02 add M
+
+Hint: run `but help` for all commands
+
+"#]]);
+}
+
+#[test]
 fn names_the_anonymous_segment_of_a_detached_worktree() {
     let env =
         Sandbox::init_scenario_with_target_and_default_settings("one-stack-anonymous-segment");
@@ -77,13 +110,12 @@ Named anonymous branch 'i0' as 'named'
 ┊
 ┊╭┄ g0
 ┊●   sxu anonymous (no changes)
-┊│
-┊├┄ h0 [A]
 ┊┊
 ┊┊╭┄ na:@ [uncommitted] {W} (no changes)
 ┊┊├┄ na [named]
 ┊┊●   nsn add W
 ┊├╯
+┊├┄ h0 [A]
 ┊●   tpm add A
 ├╯
 ┊

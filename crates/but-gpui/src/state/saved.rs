@@ -67,15 +67,18 @@ impl Store {
             })
             .collect();
         activity.sort_by(|a, b| (&a.project, &a.worktree).cmp(&(&b.project, &b.worktree)));
+        // A terminal in a folder doesn't outlive the app, so what's opened again is what was
+        // selected before it.
+        let last = self.last_in_project();
         Saved {
             // Those saved last time too until the projects are listed, which can fail.
             expanded: (self.projects.iter().filter(|entry| entry.expanded))
                 .map(|entry| entry.id.to_string())
                 .chain(self.restored.expanded.iter().cloned())
                 .collect(),
-            selection: (self.selection.as_ref().map(|s| s.project().to_string()))
+            selection: (last.and_then(Selection::project).map(ToString::to_string))
                 .or_else(|| self.restored.selection.clone()),
-            place: match &self.selection {
+            place: match last {
                 None => self.restored.place.clone(),
                 Some(selection) => {
                     let change = match selection {
@@ -175,6 +178,8 @@ impl Store {
 
     pub fn set_prefs(&mut self, update: impl FnOnce(&mut Prefs), cx: &mut Context<Self>) {
         update(&mut self.prefs);
+        // They say whether the drawer is open, and so the projects unfolded in it.
+        self.watch_open(cx);
         self.save_soon(cx);
         cx.notify();
     }
@@ -186,7 +191,7 @@ impl Store {
         cx: &mut Context<Self>,
     ) {
         self.set_prefs(|prefs| prefs.inactive_after = after, cx);
-        if let Some(project) = self.selection.as_ref().map(|s| s.project().clone()) {
+        if let Some(project) = self.selection.as_ref().and_then(|s| s.project().cloned()) {
             self.validate_selection(&project, cx);
         }
     }
@@ -408,7 +413,7 @@ fn place_to_save(
         change,
     };
     Some(SavedPlace {
-        project: selection.project().to_string(),
+        project: selection.project()?.to_string(),
         at: crate::links::write(&route)?,
     })
 }
@@ -923,7 +928,7 @@ mod tests {
             }),
             "a view of another row is left out, and a commit is kept with its change id"
         );
-        let terminal = Selection::Terminal("p".into(), crate::terminal::TerminalId(1));
+        let terminal = Selection::Terminal(Some("p".into()), crate::terminal::TerminalId(1));
         assert_eq!(
             place_to_save(&terminal, None, None),
             None,

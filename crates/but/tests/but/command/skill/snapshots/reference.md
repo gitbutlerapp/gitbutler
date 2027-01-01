@@ -16,9 +16,10 @@ Show an overview of the workspace state
 - `-v, --verbose` Show verbose output with commit author and timestamp
 - `-u, --upstream` Show detailed list of upstream commits that haven't been integrated yet
 
-### but diff [TARGETS]...
+### but diff [TARGETS]... [PATHS]...
 Show the diff of changes in the repo
-- `[TARGETS]...` What to diff, by CLI ID: a commit, branch, committed file or hunk, uncommitted file or hunk, path of an uncommitted file or directory, or a worktree's uncommitted area. A commit lists its files and hunks with their IDs. If omitted shows the diff of all uncommitted changes of the checkout but runs in, with file and hunk IDs. For more details about CLI IDs, see but help cli-ids.
+- `[TARGETS]...` What to diff, by CLI ID: a commit, branch, committed file or hunk, uncommitted file or hunk, path of an uncommitted file or directory, or a worktree's uncommitted area. A commit lists its files and hunks with their IDs. Or one Git revision or range, or two revisions. If omitted shows the diff of all uncommitted changes of the checkout but runs in, with file and hunk IDs. For more details about CLI IDs, see but help cli-ids.
+- `[PATHS]...` After --, show only what a commit, branch or comparison changes in these files, directories or patterns like *.rs, relative to the current directory
 - `--stat` Show the changed files and their line counts instead of the patches
 
 ### but show <COMMIT_OR_BRANCH>
@@ -26,6 +27,15 @@ Show details of a commit or branch
 - `<COMMIT_OR_BRANCH>` The commit ID (short or full SHA), branch name, or CLI ID to show details for
 - `-v, --verbose` Show full commit messages and files changed for each commit
 - `--stat` Show how many lines each changed file added and removed. For a branch, this is the same as --verbose
+
+### but log [TARGETS]... [PATHS]...
+Show the history of a branch, a range of commits, or a path
+- `[TARGETS]...` Where the history starts: a branch, applied or not, a remote branch like origin/main, or a commit by CLI ID or Git revision. <a>..<b> is only what <b> adds to <a>. Several targets show the history of all of them, without the commits in the <a> of any range. A file or directory that exists shows the commits that changed it, as if it was given after --.
+- `[PATHS]...` Show only the commits that changed one of these files, directories or patterns like *.rs, relative to the current directory. Renames are not followed
+- `-n, --limit <COUNT>` Show at most this many commits. -<COUNT> does the same, as in but log -5. Without it, a range shows all of its commits, and anything else the newest 20.
+- `--oneline` Show each commit on one line: its ID, the branches that point at it, and its title
+- `-v, --verbose` Show whole commit messages, and the changed files with their line counts. Merge commits are shown without files. but diff <commit> shows what one brought in.
+- `-p, --patch` Show whole commit messages, and the changes as a patch, except for merge commits
 
 ## Branching and Committing
 
@@ -104,7 +114,7 @@ Discard branches, commits, or changes
 
 ### but resolve [TARGETS]...
 Resolve conflicts in a commit or in uncommitted files
-- `[TARGETS]...` A commit to enter resolution mode for, or one or more conflicted uncommitted files (as listed by but status) to mark as resolved with their current worktree content. Resolution mode checks the commit out until finish or cancel, and is refused while a single branch is checked out or for a commit on a worktree's branch; the conflicts and apply subcommands resolve a commit without it, in either case
+- `[TARGETS]...` A commit to enter resolution mode for, or one or more conflicted uncommitted files (as listed by but status) to mark as resolved with their current worktree content. Resolution mode checks the commit out until finish or cancel, and is refused while a single branch is checked out or for a commit on a worktree's branch; the conflicts and apply subcommands resolve a commit without it, in either case. A commit that merges cleanly by now is resolved right away instead
 - `--ai` Resolve the conflicts with the configured AI model and apply the result. With a commit ID this resolves only that commit; without one it resolves all conflicted commits in the workspace, oldest first. Undo the result with but undo.
 
 ### but resolve conflicts [COMMIT]
@@ -150,6 +160,14 @@ Cherry-pick commits into an applied branch
 - `-b, --branch [<BRANCH>]` Place the picked commits on the branch BRANCH. With --above or --below, name the new branch created relative to the target branch. The name must not already exist; omit it for a generated name. Cannot be combined with commit or worktree targets. Otherwise, if BRANCH does not exist, it is created as an unstacked branch. If BRANCH is omitted, an unstacked branch with a generated name is created. Attempting to pick onto a branch that exists but is not applied is an error.
 - `-A, --above <BRANCH_OR_COMMIT>` Place the picked commits above BRANCH_OR_COMMIT. If BRANCH_OR_COMMIT is a commit, the picked commits are placed on the same branch as the targeted commit. If BRANCH_OR_COMMIT is a branch, the picked commits are placed on a new branch above the targeted branch. Use --branch <NAME> to name it; otherwise a name is generated.
 - `-B, --below <BRANCH_OR_COMMIT>` Place the picked commits below BRANCH_OR_COMMIT. If BRANCH_OR_COMMIT is a commit, the picked commits are placed on the same branch as the targeted commit. If BRANCH_OR_COMMIT is a branch, the picked commits are placed on a new branch below the targeted branch. Branches are treated as buckets, meaning that "below a branch" is treated as below the oldest ancestor on that branch. Use --branch <NAME> to name the new branch; otherwise a name is generated.
+- `-s, --switch` Switch to the target branch instead of remaining in the GitButler workspace
+
+### but revert <SOURCES>...
+Revert commits, each with a new commit that undoes its changes
+- `<SOURCES>...` The commits to revert, as SHAs or as CLI IDs of commits on applied branches. They are reverted in the order given, so pass the newest first when they build on each other
+- `-b, --branch [<BRANCH>]` Place the reverts on the branch BRANCH. With --above or --below, name the new branch created relative to the target branch. The name must not already exist; omit it for a generated name. Cannot be combined with commit or worktree targets. Otherwise, if BRANCH does not exist, it is created as an unstacked branch. If BRANCH is omitted, an unstacked branch named after the reverted commit is created. Attempting to revert onto a branch that exists but is not applied is an error.
+- `-A, --above <BRANCH_OR_COMMIT>` Place the reverts above BRANCH_OR_COMMIT. If BRANCH_OR_COMMIT is a commit, the reverts are placed on the same branch as the targeted commit. If BRANCH_OR_COMMIT is a branch, the reverts are placed on a new branch above the targeted branch. Use --branch <NAME> to name it; otherwise a name is generated.
+- `-B, --below <BRANCH_OR_COMMIT>` Place the reverts below BRANCH_OR_COMMIT. If BRANCH_OR_COMMIT is a commit, the reverts are placed on the same branch as the targeted commit. If BRANCH_OR_COMMIT is a branch, the reverts are placed on a new branch below the targeted branch. Branches are treated as buckets, meaning that "below a branch" is treated as below the oldest ancestor on that branch. Use --branch <NAME> to name the new branch; otherwise a name is generated.
 - `-s, --switch` Switch to the target branch instead of remaining in the GitButler workspace
 
 ## Editing Commits
@@ -235,7 +253,7 @@ Merge branches directly onto the target branch, bypassing review
 
 ### but push [BRANCH]
 Push changes in a branch to remote
-- `[BRANCH]` Branch name or CLI ID to push; the branches below it in its stack are pushed with it. If omitted, a terminal prompts for a selection and a non-interactive run pushes every stack with unpushed commits
+- `[BRANCH]` Branch name or CLI ID to push; the branches below it in its stack are pushed with it. If omitted, a terminal prompts for a selection and a non-interactive run pushes every stack with unpushed commits. While the remote is empty, both include the target branch
 - `-s, --skip-force-push-protection` Skip force push protection checks
 - `--no-hooks` Bypass pre-push hooks
 - `-d, --dry-run` Show what would be pushed without pushing, and exit non-zero if the push would be refused
@@ -253,7 +271,7 @@ Commands for creating and managing reviews on a forge, e.g. GitHub PRs or GitLab
 Create a new review for a branch, force-pushing it first
 - `[BRANCH]` The branch to create a review for. Without it, a terminal prompts for one (or confirms when only one branch lacks a review); a non-interactive run needs it
 - `-m, --message <MESSAGE>` Review title and description: the first line is the title, the rest is the description. Can be supplied any amount of times, each value being appended to the preceding ones with a blank line in between. A non-interactive run needs -m, -F, or -t
-- `-F, --file <FILE>` Read review title and description from FILE, or from stdin when FILE is -. The first line is the title, the rest is the description
+- `-F, --file <FILE>` Read review title and description from FILE, or from stdin when FILE is -. The first line is the title, the rest is the description. With -m, the content is appended to that message, so -m can be the title and FILE the description
 - `-s, --skip-force-push-protection` Skip force push protection checks
 - `--no-hooks` Bypass pre-push hooks
 - `-t, --default` Use the default content for the review title and description, skipping any prompts. If the branch contains only a single commit, the commit message will be used
@@ -282,8 +300,14 @@ Configure the template to use for review descriptions
 Create an empty Git repository in the current directory
 - `--commit` Also create an initial empty commit
 
+### but clone <REPOSITORY> [DIRECTORY]
+Clone a Git repository and set it up as a GitButler project
+- `<REPOSITORY>` The URL or local path of the repository to clone
+- `[DIRECTORY]` The directory to clone into, which must be empty or not exist yet. Named after the repository if omitted
+
 ### but update check
 Check if a new version of the GitButler CLI is available
 
 ### but config forge auth
 Authenticate with the forge (GitHub, GitLab, or Bitbucket)
+- `--with-token` Read a GitHub token from stdin and store it as a Personal Access Token, without prompts

@@ -683,16 +683,56 @@ fn every_agent_resolves_to_a_skill_path_for_both_scopes() {
 }
 
 #[test]
+fn claude_code_global_setup_uses_claude_config_dir() {
+    let home = tempfile::tempdir().expect("home");
+    std::fs::create_dir_all(home.path().join(".claude")).expect("create ~/.claude");
+    let config_dir = home.path().join("claude-config");
+    let agents = [AgentTarget::ClaudeCode];
+
+    temp_env::with_var("CLAUDE_CONFIG_DIR", Some(&config_dir), || {
+        let installs =
+            collect_skill_installs(&agents, Scope::Global, None).expect("collect skill installs");
+        let skill_paths: Vec<_> = installs.into_iter().map(|install| install.path).collect();
+        assert_eq!(
+            skill_paths,
+            [config_dir.join("skills").join("gitbutler")],
+            "the skill goes where Claude Code loads it"
+        );
+
+        let (writes, _) = collect_instruction_writes(&agents, Scope::Global, None)
+            .expect("collect instruction writes");
+        let rule_paths: Vec<_> = writes.into_iter().map(|write| write.path).collect();
+        assert_eq!(
+            rule_paths,
+            [config_dir.join("rules").join("gitbutler.md")],
+            "the rules go where Claude Code loads them"
+        );
+
+        assert!(
+            !AgentTarget::ClaudeCode.in_use(Some(home.path()), None),
+            "~/.claude is not used while the variable points elsewhere"
+        );
+        std::fs::create_dir(&config_dir).expect("create config dir");
+        assert!(
+            AgentTarget::ClaudeCode.in_use(Some(home.path()), None),
+            "an existing config dir should mark Claude Code as in use"
+        );
+    });
+}
+
+#[test]
 fn instruction_writes_global_emits_print_note_for_agents_without_global_target() {
-    let (writes, notes) = collect_instruction_writes(
-        &[
-            AgentTarget::ClaudeCode,
-            AgentTarget::Cursor,
-            AgentTarget::AgentSkills,
-        ],
-        Scope::Global,
-        None,
-    )
+    let (writes, notes) = temp_env::with_var_unset("CLAUDE_CONFIG_DIR", || {
+        collect_instruction_writes(
+            &[
+                AgentTarget::ClaudeCode,
+                AgentTarget::Cursor,
+                AgentTarget::AgentSkills,
+            ],
+            Scope::Global,
+            None,
+        )
+    })
     .expect("collect instruction writes");
 
     // Claude Code has a trusted global target; Cursor and Agent Skills do not.

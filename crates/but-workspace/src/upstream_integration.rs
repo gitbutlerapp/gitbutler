@@ -149,6 +149,7 @@ struct Stack {
 /// ### Performing rebases
 /// - We identify edges between commits that are not `historically_integrated`
 ///   and those that are. These edges get replaced with edges to `target.ref`
+/// - A root commit of the local target that `target.ref` never had gets an edge to it.
 /// - We replace all steps marked as `content_integrated` that are not
 ///   `historically_integrated` with `None` steps.
 /// - Commits that aren't integrated stay, also when an integrated one is on top of them. Only an
@@ -182,7 +183,10 @@ pub fn integrate_upstream<'ws, 'meta, M: RefMetadata>(
 ///
 /// With `follow_checked_out_target`, the target's own local branch, checked out with no
 /// commits of its own, moves to the target too, which no update in `updates` can do as it's
-/// in no stack. Without it, the branch stays where it is, as when only linked worktrees update.
+/// in no stack. Merged lanes that the workspace no longer lists can't be named either, and leave
+/// it once an updated lane has their files. Without it, the branch and those lanes stay, as when
+/// only linked worktrees update. Either way, a workspace that rests on just the stored target
+/// moves along with it.
 #[allow(clippy::too_many_arguments)]
 pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
     workspace: &'ws mut but_graph::Workspace,
@@ -215,23 +219,39 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
     let target_ref = project_meta
         .remote_target_ref(repo)?
         .unwrap_or_else(|| local_target.to_owned());
-    let target_ref_commit = repo.find_reference(target_ref.as_ref())?.peel_to_id()?;
+    let mut target_ref_commit = repo
+        .find_reference(target_ref.as_ref())?
+        .peel_to_id()?
+        .detach();
     let local_target_ref = Some(local_target.to_owned());
+    // The commits beneath such a cutoff are local, but in no lane, so they would be lost.
+    if target_ref.as_ref() != local_target
+        && never_shared_history(repo, target_sha, target_ref.as_ref())?
+    {
+        bail!(
+            "'{}' shares no history with the commits here. Fetch, then update again.",
+            target_ref.shorten()
+        );
+    }
 
     let entrypoint = workspace.graph.entrypoint()?;
     let head_commit = entrypoint
         .commit()
         .context("Cannot update workspace without head commit")?;
-    // The target reaches HEAD's commit, so its branch has no commits of its own.
+    // The target reaches HEAD's commit, or did, so its branch has no commits of its own.
     let head_is_integrated = head_commit
         .flags
-        .contains(but_graph::CommitFlags::Integrated);
+        .contains(but_graph::CommitFlags::Integrated)
+        || is_or_was_upstream(repo, head_commit.id, target_sha, target_ref.as_ref())?;
     // The editor leaves out padding commits.
     let head_commit = repo.find_commit(beneath_unchanged_padding(head_commit.id, repo)?)?;
     let head_commit_id = head_commit.id;
     let head_is_workspace_commit = is_managed_workspace_by_message(head_commit.message_raw()?);
     let workspace_ref_name = workspace.ref_name().map(ToOwned::to_owned);
     let worktree_tips = workspace.graph.worktree_tips.clone();
+    let listed_lanes = (workspace.stacks.iter())
+        .filter_map(|stack| stack.ref_name().map(ToOwned::to_owned))
+        .collect::<HashSet<_>>();
     let direct_checkout_head_ref_name = if head_is_workspace_commit {
         None
     } else {
@@ -318,6 +338,15 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
 
     let target_ref_selector = target_ref.to_selector(&editor)?;
     let target_sha_selector = target_sha.to_selector(&editor)?;
+    // A fetch can move the upstream once the graph is built. What it brought then waits for the
+    // next update. If a local target moved, the rebase would move it back, so look up the live
+    // commit instead, which fails as the graph lacks it.
+    let local_tip = repo.find_reference(local_target)?.peel_to_id()?.detach();
+    let local_target_moved = (editor.find_reference_target(local_target))
+        .is_ok_and(|(_, commit)| commit.id != local_tip);
+    if target_ref.category() != Some(gix::refs::Category::LocalBranch) && !local_target_moved {
+        target_ref_commit = editor.find_reference_target(target_ref.as_ref())?.1.id;
+    }
     let target_ref_commit_selector = target_ref_commit.to_selector(&editor)?;
 
     let from_target_ref = traverse_nodes(&editor, target_ref_selector)?;
@@ -347,7 +376,7 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
         from_target_ref,
         target_sha,
         target_ref.as_ref(),
-        target_ref_commit.detach(),
+        target_ref_commit,
         review_hints,
     )?;
 
@@ -440,14 +469,9 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
                     local_target_ref.as_ref().map(|name| name.as_ref()),
                 )?);
             }
-            // A fully integrated lane can be headed by the upstream reference itself.
+            // A fully integrated lane can be headed by the upstream reference itself, or by a commit.
             // Disconnecting its workspace edge must not be confused with deleting the ref.
-            for head in &stack.heads {
-                let Step::Reference { .. } = editor.lookup_step(*head)? else {
-                    continue;
-                };
-                fully_integrated_workspace_parents.insert(*head);
-            }
+            fully_integrated_workspace_parents.extend(stack.heads.iter().copied());
         }
 
         // Remove integrated refs from the workspace and from git, whether or not their stack is
@@ -497,28 +521,48 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
         for selector in &fully_integrated_workspace_parents {
             editor.remove_edges(workspace_commit_selector, *selector)?;
         }
-        let direct_parents = editor.direct_parents(workspace_commit_selector)?;
-        match direct_parents.as_slice() {
-            [(parent_selector, parent_order)]
-                if !selected_stack_nodes.contains(parent_selector)
-                    && selector_commit_id(&editor, *parent_selector)? == Some(target_sha)
-                    && target_sha != target_ref_commit =>
-            {
-                // Only parent is the old target sha, and that's not the latest tip of the target
-                // ref. This is a workspace with no stacks, or an unnamed empty lane at the base
-                // left behind after disconnecting fully integrated stacks — but never a selected
-                // stack (a selected empty branch is rebased onto the target instead, and the
-                // workspace commit must keep following it). We need to reparent it onto the
-                // latest target ref; leaving it would materialize the stale target's tree over
-                // the worktree.
-                editor.remove_edges(workspace_commit_selector, *parent_selector)?;
-                editor.add_edge(
-                    workspace_commit_selector,
-                    target_ref_selector,
-                    *parent_order,
-                )?;
+        // The workspace doesn't list a parent that the stored target has, such as a merged branch
+        // whose name is gone, so callers can't select it. Listed branches without commits can be
+        // there as well, and those stay.
+        let parents = editor.direct_parents(workspace_commit_selector)?;
+        let is_only_parent = parents.len() == 1;
+        let mut leftovers = Vec::new();
+        for (parent, order) in &parents {
+            let Some(commit) = selector_commit_id(&editor, *parent)? else {
+                continue;
+            };
+            // A workspace that is already on the target has nothing to update.
+            let is_current = is_only_parent && commit == target_ref_commit;
+            if is_current || selected_stack_nodes.contains(parent) {
+                continue;
             }
-            [] if !fully_integrated_workspace_parents.is_empty() => {
+            // Resting on just the stored target, the workspace moves along with it, listed or not,
+            // or its files would be those of the old target.
+            let rests_on_target = is_only_parent && commit == target_sha;
+            let is_listed = matches!(
+                editor.lookup_step(*parent)?,
+                Step::Reference { refname, .. } if listed_lanes.contains(&refname)
+            );
+            if rests_on_target
+                || (follow_checked_out_target
+                    && !is_listed
+                    && repo.is_ancestor(commit, target_sha)?)
+            {
+                leftovers.push((*parent, *order));
+            }
+        }
+        let has_lanes = leftovers.len() < parents.len();
+        let has_updated_lane = (parents.iter()).any(|(p, _)| selected_stack_nodes.contains(p));
+        // The files of leftovers are in the target, so something has to bring that in.
+        if has_updated_lane || !has_lanes {
+            for (parent, _) in &leftovers {
+                editor.remove_edges(workspace_commit_selector, *parent)?;
+            }
+        }
+        if !has_lanes {
+            if let Some((_, order)) = leftovers.first() {
+                editor.add_edge(workspace_commit_selector, target_ref_selector, *order)?;
+            } else if !fully_integrated_workspace_parents.is_empty() {
                 // A managed workspace must not become empty. Prefer the local target for its
                 // checkout, falling back to a uniquely named canned branch, just like a fully
                 // integrated direct checkout.
@@ -534,7 +578,6 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
                     local_target_ref.as_ref().map(|name| name.as_ref()),
                 )?;
             }
-            _ => {}
         }
     }
 
@@ -626,11 +669,22 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
                 if attrs.historically_integrated {
                     continue;
                 };
+                let step = editor.lookup_step(*node)?;
                 if attrs.is_integrated() && !merges_to_keep.contains(node) {
                     editor.replace_with_none(*node)?;
                 }
 
-                for (parent, _) in editor.direct_parents(*node)? {
+                let parents = editor.direct_parents(*node)?;
+                // A root has no edge to replace. One that isn't and wasn't in the local target is
+                // unrelated to the target on purpose, like that of a `gh-pages` branch.
+                if parents.is_empty()
+                    && let Step::Pick(Pick { id: root, .. }) = step
+                    && never_shared_history(repo, root, target_ref.as_ref())?
+                    && !never_shared_history(repo, root, local_target)?
+                {
+                    editor.add_edge(*node, target_ref_selector, 0)?;
+                }
+                for (parent, _) in parents {
                     let Some(p_attrs) = stack.nodes.get(&parent) else {
                         edges_to_replace.insert((*node, parent));
                         continue;
@@ -704,7 +758,8 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
     }
 
     let mut project_meta = project_meta;
-    project_meta.target_commit_id = Some(target_ref_commit.detach());
+    project_meta.target_commit_id = Some(target_ref_commit);
+    editor.use_union_merge_driver();
     let mut rebase = leave_unnecessary_workspace(editor.rebase()?.into_editor())?;
     // Materializing re-projects the workspace from the graph's own project meta, and the
     // dry-run overlay reads its target from there too. Without this the outcome is projected
@@ -714,6 +769,64 @@ pub fn integrate_upstream_with_hints<'ws, 'meta, M: RefMetadata>(
         project_meta,
         rebase,
     })
+}
+
+/// Whether `commit` has no commit in common with `upstream`, nor with where `upstream` was before,
+/// as far back as its reflog goes.
+///
+/// That's so for local commits if someone else's first commit got upstream before them. It isn't
+/// for history that was upstream until an unrelated one replaced it, as the reflog still has that.
+pub fn never_shared_history(
+    repo: &gix::Repository,
+    commit: gix::ObjectId,
+    upstream: &gix::refs::FullNameRef,
+) -> Result<bool> {
+    let tip = repo.find_reference(upstream)?.peel_to_id()?.detach();
+    // What a shallow clone leaves out can be what they share.
+    if repo.is_shallow()? || repo.merge_base(commit, tip)?.is_some() {
+        return Ok(false);
+    }
+    let tips = tips_so_far(repo, upstream)?;
+    Ok(repo.merge_bases_many(commit, &tips)?.is_empty())
+}
+
+/// Whether `commit` is or was in `upstream`, so that a branch pointing to it follows the upstream.
+///
+/// It has to be in `cutoff`, as what's above that is the user's own, even if it was pushed once.
+/// And the reflog must know the cutoff, as one from before there was an upstream is local.
+fn is_or_was_upstream(
+    repo: &gix::Repository,
+    commit: gix::ObjectId,
+    cutoff: gix::ObjectId,
+    upstream: &gix::refs::FullNameRef,
+) -> Result<bool> {
+    Ok(repo.is_ancestor(commit, cutoff)? && has_or_had(repo, upstream, cutoff)?)
+}
+
+/// Whether `commit` is in `reference`, or was as far back as its reflog goes.
+fn has_or_had(
+    repo: &gix::Repository,
+    reference: &gix::refs::FullNameRef,
+    commit: gix::ObjectId,
+) -> Result<bool> {
+    let bases = repo.merge_bases_many(commit, &tips_so_far(repo, reference)?)?;
+    Ok(bases.iter().any(|base| *base == commit))
+}
+
+/// Where `reference` is, and was before as far back as its reflog goes.
+pub(crate) fn tips_so_far(
+    repo: &gix::Repository,
+    reference: &gix::refs::FullNameRef,
+) -> Result<Vec<gix::ObjectId>> {
+    let mut reference = repo.find_reference(reference)?;
+    let mut tips = vec![reference.peel_to_id()?.detach()];
+    let mut log = reference.log_iter();
+    for line in log.rev()?.into_iter().flatten().flatten() {
+        if repo.try_find_header(line.previous_oid)?.is_some() {
+            tips.push(line.previous_oid);
+        }
+    }
+    Ok(tips)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -875,10 +988,14 @@ fn collect_stacks<'ws, 'meta, M: RefMetadata>(
         // considered historically integrated, we set the `reference_integrated`
         // flag which flags the reference for deletion, if it's a selected
         // target to be updated.
-        for (r_sel, r_name) in reference_nodes.iter() {
+        //
+        // A commit can head the stack instead, as when its branch was deleted, so start there too.
+        let commit_heads = (stack.heads.iter()).filter(|head| !reference_nodes.contains_key(head));
+        for r_sel in reference_nodes.keys().chain(commit_heads) {
+            let r_name = reference_nodes.get(r_sel);
             let mut tips = vec![*r_sel];
             let mut seen = tips.iter().cloned().collect::<HashSet<_>>();
-            let mut members = Vec::new();
+            let mut members = Vec::from_iter(r_name.is_none().then_some(*r_sel));
             let mut passed_through_references = Vec::new();
             let mut linear = true;
             let mut base = None;
@@ -918,9 +1035,11 @@ fn collect_stacks<'ws, 'meta, M: RefMetadata>(
                     .get(m)
                     .is_some_and(|attrs| attrs.is_integrated())
             });
-            let is_local_reference = r_name.category() == Some(gix::refs::Category::LocalBranch);
+            let is_local_reference = r_name
+                .is_some_and(|name| name.category() == Some(gix::refs::Category::LocalBranch));
+            let is_tip = is_local_reference || stack.heads.contains(r_sel);
 
-            if is_local_reference
+            if is_tip
                 && members.len() > 1
                 && !all_integrated
                 && linear
@@ -939,7 +1058,7 @@ fn collect_stacks<'ws, 'meta, M: RefMetadata>(
                 }
             }
 
-            if is_local_reference && traversed_commits && all_integrated {
+            if is_tip && traversed_commits && all_integrated {
                 for passed_sel in &passed_through_references {
                     if let (Some(node), Some(passed_name)) = (
                         stack.nodes.get_mut(passed_sel),
@@ -959,10 +1078,11 @@ fn collect_stacks<'ws, 'meta, M: RefMetadata>(
                 // the segment is integrated so local work ahead of its tracking
                 // branch is not discarded.
                 if all_integrated {
-                    node.reference_integrated = Some(r_name.clone());
+                    node.reference_integrated = r_name.cloned();
                 }
                 continue;
             }
+            let Some(r_name) = r_name else { continue };
 
             let remote_tip_integrated = empty_local_reference_remote_tip_integrated(
                 editor,
@@ -1082,7 +1202,9 @@ fn empty_local_reference_remote_tip_integrated<'ws, 'meta, M: RefMetadata>(
         return Ok(false);
     }
 
-    let Ok(remote_ref_name) = resolve_tracking_branch_ref_name(ref_name, editor.repo()) else {
+    let Ok(remote_ref_name) =
+        resolve_tracking_branch_ref_name(ref_name, editor.repo(), editor.project_meta())
+    else {
         return Ok(false);
     };
     if *remote_ref_name == *target_ref_name {
@@ -1390,13 +1512,17 @@ fn preserve_pick_parents<M: RefMetadata>(
 
 /// Fast-forward a local target, or a local branch tracking a remote target.
 ///
-/// Missing tracking branches, checked-out branches, and non-fast-forward updates are left unchanged.
+/// `cutoff` is the workspace's cutoff before this update. A local target at or beneath it follows a
+/// force push too. Missing tracking branches, checked-out branches, and other updates that aren't
+/// fast-forwards are left unchanged.
 pub fn fast_forward_local_tracking_branch(
     repo: &gix::Repository,
     target_ref: &gix::refs::FullNameRef,
     target_id: gix::ObjectId,
+    cutoff: Option<gix::ObjectId>,
 ) -> Result<()> {
-    let Some(local_ref_name) = local_tracking_branch_to_fast_forward(repo, target_ref, target_id)?
+    let Some(local_ref_name) =
+        local_tracking_branch_to_fast_forward(repo, target_ref, target_id, cutoff)?
     else {
         return Ok(());
     };
@@ -1408,16 +1534,18 @@ pub fn fast_forward_local_tracking_branch(
         gix::refs::transaction::PreviousValue::ExistingMustMatch(gix::refs::Target::Object(
             local_id,
         )),
-        "integrate upstream: fast-forward local target",
+        "integrate upstream: move local target",
     )?;
     Ok(())
 }
 
-/// Return the local tracking branch that can safely be fast-forwarded to `target_id`.
+/// Return the local tracking branch that can safely be moved to `target_id`, with `cutoff` as
+/// [`fast_forward_local_tracking_branch()`] takes it.
 pub fn local_tracking_branch_to_fast_forward(
     repo: &gix::Repository,
     target_ref: &gix::refs::FullNameRef,
     target_id: gix::ObjectId,
+    cutoff: Option<gix::ObjectId>,
 ) -> Result<Option<gix::refs::FullName>> {
     let local_ref_name = match target_ref.category() {
         Some(gix::refs::Category::LocalBranch) => Some(target_ref.to_owned()),
@@ -1467,8 +1595,19 @@ pub fn local_tracking_branch_to_fast_forward(
     };
     let mut local_ref = repo.find_reference(&local_ref_name)?;
     let local_id = local_ref.peel_to_id()?.detach();
-    if local_id == target_id || !repo.is_ancestor(local_id, target_id).unwrap_or(false) {
+    if local_id == target_id {
         return Ok(None);
+    }
+    if !repo.is_ancestor(local_id, target_id).unwrap_or(false) {
+        let upstream = repo
+            .branch_remote_tracking_ref_name(local_ref_name.as_ref(), gix::remote::Direction::Fetch)
+            .transpose()?;
+        let (Some(cutoff), Some(upstream)) = (cutoff, upstream) else {
+            return Ok(None);
+        };
+        if !is_or_was_upstream(repo, local_id, cutoff, upstream.as_ref()).unwrap_or(false) {
+            return Ok(None);
+        }
     }
     if but_core::branch::SafeDelete::new(repo)?
         .worktree_dirs_with_ref(&local_ref)

@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::Context as _;
 use bstr::ByteSlice;
 use but_api_macros::but_api;
-use but_core::{ref_metadata::StackId, sync::RepoExclusive};
+use but_core::{
+    DiffSpec, ref_metadata::StackId, sync::RepoExclusive, tree::create_tree::RejectionReason,
+};
 use but_ctx::Context;
 use but_hunk_assignment::{
     AbsorbCandidate, AbsorptionReason, AbsorptionTarget, CommitAbsorption, GroupedChanges,
@@ -17,8 +19,11 @@ use but_rebase::graph_rebase::{
     Editor,
     mutate::{InsertSide, RelativeTo},
 };
-use but_workspace::commit::{ChangeSource, amend_in_editor, cancel_consumed_changes};
 use but_workspace::{RefInfo, branch::Stack};
+use but_workspace::{
+    commit::{ChangeSource, amend_in_editor, cancel_consumed_changes},
+    commit_engine::Consumed,
+};
 use gitbutler_oplog::{
     OplogExt,
     entry::{OperationKind, SnapshotDetails},
@@ -36,6 +41,8 @@ use but_core::DryRun;
 /// snapshot and rewriting commits.
 ///
 /// Before applying the plan, this records an `Absorb` oplog snapshot.
+///
+/// Returns the total amount of rejected diff specs.
 #[but_api]
 #[instrument(err(Debug))]
 pub fn absorb(ctx: &mut Context, absorption_plan: Vec<CommitAbsorption>) -> anyhow::Result<usize> {
@@ -47,26 +54,33 @@ pub fn absorb(ctx: &mut Context, absorption_plan: Vec<CommitAbsorption>) -> anyh
         )
         .ok(); // Ignore errors for snapshot creation
 
-    absorb_with_perm(ctx, absorption_plan, guard.write_permission())
+    let outcome = absorb_with_perm(ctx, absorption_plan, guard.write_permission())?;
+    Ok(outcome.rejected.len())
+}
+
+/// What came of an absorption plan.
+pub struct AbsorbOutcome {
+    /// The part of the plan that went in.
+    pub absorbed: Vec<CommitAbsorption>,
+    /// The changes that didn't.
+    pub rejected: Vec<(RejectionReason, DiffSpec)>,
 }
 
 /// Absorb the changes described by `absorption_plan` using the exclusive repository
 /// access granted by `perm`.
-///
-/// Returns the total amount of rejected diff specs.
 pub fn absorb_with_perm(
     ctx: &mut Context,
     absorption_plan: Vec<CommitAbsorption>,
     perm: &mut RepoExclusive,
-) -> anyhow::Result<usize> {
+) -> anyhow::Result<AbsorbOutcome> {
     let context_lines = ctx.settings.context_lines;
     let mut meta = ctx.meta()?;
     let (repo, mut ws, mut db) = ctx.workspace_mut_and_db_mut_with_perm(perm)?;
     let mut editor = Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
 
-    let mut total_rejected = 0;
-    let mut consumed = Vec::new();
-    for absorption in absorption_plan {
+    let (mut absorbed, mut rejected) = (Vec::new(), Vec::new());
+    let mut consumed = Consumed::default();
+    for mut absorption in absorption_plan {
         let diff_specs = convert_hunks_to_diff_specs(&absorption.hunks)?;
         let outcome = amend_in_editor(
             &mut editor,
@@ -79,13 +93,19 @@ pub fn absorb_with_perm(
         if !outcome.rejected_specs.is_empty() {
             tracing::warn!(?outcome.rejected_specs, "Failed to commit at least one hunk");
         }
-        total_rejected += outcome.rejected_specs.len();
-        consumed.extend(outcome.consumed);
+        absorption
+            .hunks
+            .retain(|hunk| (outcome.consumed.specs.iter()).any(|spec| spec.path == hunk.path));
+        if !absorption.hunks.is_empty() {
+            absorbed.push(absorption);
+        }
+        rejected.extend(outcome.rejected_specs);
+        consumed.specs.extend(outcome.consumed.specs);
     }
 
     cancel_consumed_changes(&mut editor, &ChangeSource::Head, consumed, context_lines)?;
     editor.rebase()?.materialize(Default::default())?;
-    Ok(total_rejected)
+    Ok(AbsorbOutcome { absorbed, rejected })
 }
 
 /// Build an absorption plan for `target` using the behavior documented by
@@ -277,14 +297,6 @@ fn build_lock_index(dependencies: &HunkDependencies) -> LockIndex {
     index
 }
 
-/// Ranges are `[start, start + lines)` (1-based start, length in lines).
-/// A range with 0 lines (pure insertion/deletion) is treated as a point at `start`.
-fn ranges_overlap(start_a: u32, lines_a: u32, start_b: u32, lines_b: u32) -> bool {
-    let end_a = start_a + lines_a.max(1);
-    let end_b = start_b + lines_b.max(1);
-    start_a < end_b && start_b < end_a
-}
-
 /// Look up the dependency locks for a candidate by finding dependency hunks
 /// whose ranges overlap with the candidate's hunk header.
 ///
@@ -301,15 +313,7 @@ fn locks_for_candidate(index: &LockIndex, candidate: &AbsorbCandidate) -> Vec<Hu
         Some(hunk_header) => {
             let mut locks = Vec::new();
             for (dep_hunk, dep_locks) in file_entries {
-                // Match on the new-file side: candidate hunks describe worktree
-                // state (new), and dependency hunks record which committed ranges
-                // they depend on.
-                if ranges_overlap(
-                    dep_hunk.new_start,
-                    dep_hunk.new_lines,
-                    hunk_header.new_start,
-                    hunk_header.new_lines,
-                ) {
+                if hunk_header.overlaps(dep_hunk.into()) {
                     locks.extend(dep_locks.iter().cloned());
                 }
             }
@@ -325,7 +329,7 @@ fn locks_for_candidate(index: &LockIndex, candidate: &AbsorbCandidate) -> Vec<Hu
 // Find the lock that is highest in the application order (child-most commit)
 fn find_top_most_lock<'a>(locks: &'a [HunkLock], workspace: &RefInfo) -> Option<&'a HunkLock> {
     // These are all the stack IDs that the hunk is dependent on.
-    // If there are multiple, then the absorb will fail.
+    // If there are multiple, the first one wins, and the absorb can still fail.
     let all_stack_ids = locks
         .iter()
         .map(|lock| lock.target)

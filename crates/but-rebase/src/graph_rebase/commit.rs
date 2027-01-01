@@ -18,6 +18,11 @@ impl<M: RefMetadata> Editor<'_, '_, M> {
         &self.repo
     }
 
+    /// The metadata of the project whose workspace is edited.
+    pub fn project_meta(&self) -> &but_core::ref_metadata::ProjectMeta {
+        &self.workspace.graph.project_meta
+    }
+
     /// Set a merge-base override for checkout so that consumed worktree
     /// changes don't reappear as uncommitted after materialization.
     pub fn set_merge_base_override(&mut self, tree_id: gix::ObjectId) {

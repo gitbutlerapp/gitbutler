@@ -355,7 +355,7 @@ impl SettingsView {
         let credentials = Row::new(
             "Credentials",
             if remote {
-                "Fetches, then pushes an empty branch and deletes it."
+                "Fetches, then pushes a test branch and deletes it (can start CI)."
             } else {
                 "Needs a target branch with a remote to test against."
             },

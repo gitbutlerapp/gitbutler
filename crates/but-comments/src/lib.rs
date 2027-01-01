@@ -217,7 +217,7 @@ pub fn list_comments(
     store: &CommentStore,
     context_lines: u32,
     now_ms: i64,
-) -> anyhow::Result<Listing> {
+) -> anyhow::Result<Vec<DiffComment>> {
     let all = store.read();
     let purge_cutoff_ms = now_ms - PURGE_ARCHIVED_AFTER_MS;
     let purge_needed = all.iter().any(|comment| {
@@ -245,8 +245,8 @@ pub fn list_comments(
                 outcomes.push(Outcome::Archive { id: row.id });
                 continue;
             }
-            // Binary or too large: we cannot know whether the anchor survived, so the comment
-            // is hidden rather than destroyed — it comes back if the file becomes diffable.
+            // Binary, too large or inaccessible: we cannot know whether the anchor survived, so the
+            // comment is hidden rather than destroyed — it comes back if the file becomes diffable.
             FileAnchor::Unanchorable => continue,
         };
         let located = lines.locate(
@@ -271,7 +271,7 @@ pub fn list_comments(
             Outcome::Keep { drifted, .. } => *drifted,
             Outcome::Archive { .. } => true,
         });
-    let mut persisted_changes = false;
+
     let mut result = Vec::new();
     if needs_write {
         // Mutations are applied to the freshly re-read state inside the lock, field by field,
@@ -306,11 +306,8 @@ pub fn list_comments(
             comments.retain(|c| c.archived_at_ms.is_none_or(|at| at >= purge_cutoff_ms));
             Ok(())
         });
-        match persisted {
-            Ok(()) => persisted_changes = true,
-            Err(err) => {
-                tracing::warn!(%err, "could not persist re-anchored comments; returning them anyway");
-            }
+        if let Err(err) = persisted {
+            tracing::warn!(%err, "could not persist re-anchored comments; returning them anyway");
         }
     }
     for outcome in outcomes {
@@ -318,19 +315,7 @@ pub fn list_comments(
             result.push(comment);
         }
     }
-    Ok(Listing {
-        comments: result,
-        persisted_changes,
-    })
-}
-
-pub struct Listing {
-    /// The re-anchored, unarchived comments.
-    pub comments: Vec<DiffComment>,
-    /// Whether the listing wrote to the store (persisted drift, auto-archived comments, or
-    /// purged old archived rows). Callers that bridge processes can use this to notify other
-    /// consumers of the store.
-    pub persisted_changes: bool,
+    Ok(result)
 }
 
 /// Archive the comment with the given `id`, hiding it from all future listings.
@@ -364,7 +349,8 @@ enum FileAnchor {
     Lines(FileDiffLines),
     /// The file has no diff in this scope: anchors in it are genuinely gone.
     Gone,
-    /// The file's diff is binary or too large, so anchor survival cannot be judged.
+    /// The file's diff is binary or too large, or there is no permission to access the file, so
+    /// anchor survival cannot be judged.
     Unanchorable,
 }
 
@@ -414,7 +400,11 @@ impl<'a> ScopeDiffs<'a> {
         };
         let file_key = (scope_key, path.to_owned());
         if !self.files.contains_key(&file_key) {
-            let anchor = file_diff_lines(self.repo, changes, path, self.context_lines)?;
+            let file = scope.is_none().then(|| self.repo.workdir_path(path));
+            let anchor = match file.flatten() {
+                Some(file) if but_core::diff::is_inaccessible(&file) => FileAnchor::Unanchorable,
+                _ => file_diff_lines(self.repo, changes, path, self.context_lines)?,
+            };
             self.files.insert(file_key.clone(), anchor);
         }
         Ok(Some(&self.files[&file_key]))

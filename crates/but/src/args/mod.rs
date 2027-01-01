@@ -15,6 +15,7 @@ use crate::args::atoms::CliIdArg;
 use crate::utils::envs;
 
 pub mod atoms;
+pub mod clone;
 pub mod init;
 
 #[derive(Debug, clap::Parser)]
@@ -185,6 +186,9 @@ pub enum Subcommands {
     #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
     Init(init::Platform),
 
+    #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
+    Clone(clone::Platform),
+
     /// Show an overview of the workspace state.
     ///
     /// This shows uncommitted files, all applied branches (stacked or
@@ -283,6 +287,9 @@ pub enum Subcommands {
         #[clap(flatten)]
         json: atoms::JsonArg,
     },
+
+    #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
+    Log(log::Platform),
 
     #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
     Commit(commit::Platform),
@@ -472,7 +479,7 @@ pub enum Subcommands {
         /// worktree content. Resolution mode checks the commit out until `finish` or
         /// `cancel`, and is refused while a single branch is checked out or for a commit on a
         /// worktree's branch; the `conflicts` and `apply` subcommands resolve a commit without
-        /// it, in either case.
+        /// it, in either case. A commit that merges cleanly by now is resolved right away instead.
         targets: Vec<String>,
         /// Resolve the conflicts with the configured AI model and apply the result.
         ///
@@ -880,6 +887,9 @@ pub enum Subcommands {
     Pick(pick::Platform),
 
     #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
+    Revert(revert::Platform),
+
+    #[cfg_attr(feature = "raw-clap-docs", clap(verbatim_doc_comment))]
     #[clap(hide = true)]
     Switch(switch::Platform),
 
@@ -1069,10 +1079,12 @@ pub mod commit;
 pub mod config;
 pub mod diff;
 pub mod discard;
+pub mod log;
 pub mod mcp;
 pub mod r#move;
 pub mod pick;
 pub mod redo;
+pub mod revert;
 pub mod reword2;
 pub mod skill;
 pub mod split;
@@ -1156,10 +1168,13 @@ fn gui_places_help() -> String {
 /// commands whose grammar most often trips people up.
 pub(crate) fn error_examples(subcommand: &str) -> Option<&'static str> {
     Some(match subcommand {
+        "clone" => clone::ERROR_EXAMPLES,
         "commit" => commit::ERROR_EXAMPLES,
         "amend" => amend::ERROR_EXAMPLES,
         "diff" => diff::ERROR_EXAMPLES,
+        "log" => log::ERROR_EXAMPLES,
         "move" => r#move::ERROR_EXAMPLES,
+        "revert" => revert::ERROR_EXAMPLES,
         "squash" => squash::ERROR_EXAMPLES,
         #[cfg(feature = "nightly")]
         "_open" => OPEN_ERROR_EXAMPLES,

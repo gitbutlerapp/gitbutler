@@ -124,10 +124,26 @@ fn parse_invocation(args: Vec<OsString>, agent_detected: bool) -> Invocation {
                     }
                     utils::metrics::emit_parse_error(&args, &err, retired_hint.is_some());
                     // The examples say what to run instead of a Git flag. Clap's tips don't: they
-                    // read `--staged` as a typo of `--stat`, or pass `--name-only` after `--`.
-                    if args::find_subcommand(&args).is_some_and(|(_, name)| name == "diff") {
+                    // read `--staged` as a typo of `--stat` and `--no-commit` as one of `--no-edit`,
+                    // or pass `--name-only` after `--`.
+                    if let Some((_, name)) = args::find_subcommand(&args)
+                        .filter(|(_, name)| *name == "diff" || *name == "log" || *name == "revert")
+                    {
                         err.remove(clap::error::ContextKind::SuggestedArg);
                         err.remove(clap::error::ContextKind::Suggested);
+                        // The usage line is about the flag in the tip, unless it is a root-level one.
+                        let mut root = Args::command();
+                        root.build();
+                        if let Some(command) = root.find_subcommand_mut(name)
+                            && err
+                                .to_string()
+                                .contains(&format!("but {}", command.get_name()))
+                        {
+                            err.insert(
+                                clap::error::ContextKind::Usage,
+                                clap::error::ContextValue::StyledStr(command.render_usage()),
+                            );
+                        }
                     }
                     let _ = err.print();
                     // For the commands with the trickiest grammar, follow the
@@ -413,7 +429,7 @@ pub async fn handle_args(args: impl Iterator<Item = OsString>) -> Result<()> {
     }));
     if matches!(
         &args.cmd,
-        Some(Subcommands::Status { .. }) | Some(Subcommands::Diff(..))
+        Some(Subcommands::Status { .. } | Subcommands::Diff(..) | Subcommands::Log(..))
     ) {
         out.request_pager();
     }
@@ -721,7 +737,7 @@ async fn match_subcommand(
 
 async fn dispatch_subcommand(
     cmd: Subcommands,
-    args: Args,
+    mut args: Args,
     app_settings: AppSettings,
     output: &mut OutputChannel,
 ) -> CliResult<DispatchOutcome> {
@@ -909,6 +925,25 @@ async fn dispatch_subcommand(
             out.print_cli_output(outcome)?;
             return Ok(DispatchOutcome::Return);
         }
+        Subcommands::Clone(clone_args) => {
+            args.current_dir = command::clone::clone(
+                clone_args,
+                &args.current_dir,
+                utils::IntermediateChannel::new(out),
+            )
+            .await?;
+            let mut ctx = setup::init_ctx(
+                &args,
+                InitCtxOptions {
+                    target_requirement: TargetRequirement::Optional,
+                    workspace_check: setup::WorkspaceCheck::Disabled,
+                    ..Default::default()
+                },
+                out,
+            )?;
+            out.print_cli_output(command::clone::set_up(&mut ctx)?)?;
+            return Ok(DispatchOutcome::Return);
+        }
         Subcommands::Edit { file } => {
             let path = args.current_dir.join(&file);
             return Ok(DispatchOutcome::ExitWithoutDestructors(
@@ -985,6 +1020,7 @@ async fn dispatch_subcommand(
         | Subcommands::Uncommit(..)
         | Subcommands::Amend(..)
         | Subcommands::Pick(..)
+        | Subcommands::Revert(..)
         | Subcommands::Unapply(..)
         | Subcommands::Apply(..) => setup::init_ctx(
             &args,
@@ -998,6 +1034,16 @@ async fn dispatch_subcommand(
             &args,
             InitCtxOptions {
                 background_sync: BackgroundSync::Enabled { silent: true },
+                ..Default::default()
+            },
+            out,
+        ),
+        Subcommands::Log(..) => setup::init_ctx(
+            &args,
+            InitCtxOptions {
+                // Its output is often piped to tools that count or filter lines.
+                background_sync: BackgroundSync::Enabled { silent: true },
+                target_requirement: TargetRequirement::IfInferable,
                 ..Default::default()
             },
             out,
@@ -1030,9 +1076,11 @@ async fn dispatch_subcommand(
     // If `Some`, and if result is `Ok`, this is passed to
     // `run_status_after_if_requested()`.
     let mut status_after_data: Option<bool> = None;
+    // If `Some`, the command was refused, which is returned once the status is out.
+    let mut rejection = None;
     let mut command_outcome = None;
     let ws: Option<WorkspaceState> = match cmd {
-        Subcommands::Init(..) => unreachable!("handled above"),
+        Subcommands::Init(..) | Subcommands::Clone(..) => unreachable!("handled above"),
         Subcommands::Metrics { .. }
         | Subcommands::Gui { .. }
         | Subcommands::Completions { .. }
@@ -1363,6 +1411,12 @@ async fn dispatch_subcommand(
             out.print_cli_output(outcome)?;
             None
         }
+        Subcommands::Log(log_args) => {
+            let invoked_from = InvokedFrom::discover(&args.current_dir)?;
+            let outcome = command::legacy::log::log(&ctx, log_args, &invoked_from)?;
+            out.print_cli_output(outcome)?;
+            None
+        }
         Subcommands::Show {
             commit,
             verbose,
@@ -1581,7 +1635,8 @@ async fn dispatch_subcommand(
                 allow_merged,
                 &InvokedFrom::discover(&args.current_dir)?,
             )?;
-            out.print_cli_output(outcome)?;
+            // Unlike other refused commands, it can have absorbed the rest, so the status follows.
+            rejection = out.print_cli_output(outcome).err();
             None
         }
         Subcommands::Discard(discard_args) => {
@@ -1635,10 +1690,11 @@ async fn dispatch_subcommand(
                     json: _,
                 }) => {
                     let draft = top_level_draft || draft;
-                    let message_content = match &file {
-                        Some(file) => Some(file.read(&args.current_dir)?),
-                        None => message.map(|parts| parts.join("\n\n")),
-                    };
+                    let file = file.map(|file| file.read(&args.current_dir)).transpose()?;
+                    let message_content = command::legacy::forge::review::join_review_message(
+                        message.unwrap_or_default(),
+                        file,
+                    );
                     // Parse early to fail fast on invalid content
                     let review_message = match message_content {
                         Some(content) => Some(
@@ -1848,6 +1904,23 @@ async fn dispatch_subcommand(
             out.print_cli_output(outcome)?;
             Some(ws)
         }
+        Subcommands::Revert(revert_args) => {
+            use crate::utils::IntermediateChannel;
+
+            let status_after = args.status_after;
+            out.begin_status_after(status_after);
+            status_after_data = Some(status_after);
+
+            newly_conflicted_data = Some(command::legacy::conflict_notice::snapshot(&ctx));
+            let (outcome, ws) = command::legacy::revert::revert(
+                &mut ctx,
+                IntermediateChannel::new(out),
+                revert_args,
+                &InvokedFrom::discover(&args.current_dir)?,
+            )?;
+            out.print_cli_output(outcome)?;
+            Some(ws)
+        }
         Subcommands::Unapply(unapply_args) => {
             use crate::utils::IntermediateChannel;
 
@@ -1901,6 +1974,9 @@ async fn dispatch_subcommand(
             out,
             &args.current_dir,
         );
+    }
+    if let Some(err) = rejection {
+        return Err(err);
     }
 
     if let Some(outcome) = command_outcome {

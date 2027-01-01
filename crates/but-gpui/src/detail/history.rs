@@ -98,6 +98,7 @@ fn describe(kind: Option<OperationKind>) -> (Icon, Group) {
         | K::CleanWorkspace
         | K::DeleteBranch
         | K::RemoveDependentBranch => (Icon::Bin, Group::Discards),
+        K::RevertCommit => (Icon::Undo, Group::Commits),
         K::UndoCommit => (Icon::Undo, Group::Discards),
         K::UpdateBranchName
         | K::UpdateBranchNotes
@@ -259,6 +260,7 @@ fn subject(operation: &Operation) -> Option<String> {
                 | K::UpdateCommitMessage
                 | K::SquashCommit
                 | K::CherryPick
+                | K::RevertCommit
                 | K::MoveCommit
                 | K::MoveCommitFile
                 | K::UndoCommit

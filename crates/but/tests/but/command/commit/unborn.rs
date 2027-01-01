@@ -115,6 +115,78 @@ Hint: run `but branch new` to create a new branch to work on
 }
 
 #[test]
+fn initial_commit_after_others_pushed_a_different_branch_initializes_target() {
+    let env = Sandbox::empty();
+    env.invoke_bash(
+        "git init --bare --initial-branch=main remote.git\n\
+         git clone remote.git repo\n\
+         git clone remote.git other\n\
+         git -C other commit --allow-empty -m other\n\
+         git -C other push origin main:other\n\
+         git -C repo config gitbutler.testing.changeId content-hash\n\
+         git -C repo fetch",
+    );
+
+    env.but("-C repo commit -m initial").assert().success();
+    env.but("-C repo status")
+        .assert()
+        .success()
+        .stderr_eq(snapbox::str![])
+        .stdout_eq(snapbox::str![[r#"
+╭┄ @ [uncommitted] (no changes)
+┊
+┴ aa4c8c7 (common base, main, HEAD) 2000-01-02 initial
+
+Hint: run `but branch new` to create a new branch to work on
+
+"#]]);
+}
+
+#[test]
+fn first_commits_by_git_in_an_empty_clone_initialize_target() {
+    let env = Sandbox::empty();
+    env.invoke_bash(
+        "git init --bare --initial-branch=main remote.git\n\
+         git clone remote.git repo\n\
+         git -C repo commit --allow-empty -m first\n\
+         git -C repo commit --allow-empty -m second",
+    );
+
+    // The first commit is the common base, as when `but commit` makes it.
+    env.but("-C repo status")
+        .assert()
+        .success()
+        .stderr_eq(snapbox::str![])
+        .stdout_eq(snapbox::str![[r#"
+╭┄ @ [uncommitted] (no changes)
+┊
+┊╭┄ ma [main] [HEAD]
+┊●   oov second (no changes)
+├╯
+┊
+┴ 2b4dbef (common base) 2000-01-02 first
+
+Hint: run `but help` for all commands
+
+"#]]);
+    env.but("-C repo push")
+        .assert()
+        .success()
+        .stdout_eq(snapbox::str![[r#"
+
+✓ Successfully pushed 1 commit
+
+  main -> origin/main ((new branch) -> 1e2e051)
+
+"#]]);
+    assert_eq!(
+        env.invoke_git("-C remote.git rev-parse main"),
+        env.invoke_git("-C repo rev-parse main"),
+        "both commits are on the remote"
+    );
+}
+
+#[test]
 fn first_commit_on_an_orphan_branch_stands_without_a_target() {
     let env = Sandbox::empty();
     env.invoke_bash(

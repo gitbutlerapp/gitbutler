@@ -113,6 +113,45 @@ fn all_file_types_deleted_in_worktree() -> anyhow::Result<()> {
 
 #[test]
 #[cfg(unix)]
+fn link_and_submodule_deleted_along_with_their_folder() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("replace-dir-with-submodule-with-file");
+    let dir = repo.workdir_path("dir").unwrap();
+    std::fs::remove_file(&dir)?;
+
+    for path in ["dir/link", "dir/submodule"] {
+        let dropped = discard_workspace_changes(&repo, [file_to_spec(path)], CONTEXT_LINES)?;
+        assert!(
+            dropped.is_empty(),
+            "{path} is deleted, so it can be discarded"
+        );
+        assert!(!git_status(&repo)?.contains(path), "{path} is restored");
+        // Each has to bring the folder back by itself.
+        std::fs::remove_dir_all(&dir)?;
+    }
+    Ok(())
+}
+
+#[test]
+#[cfg(unix)]
+fn edited_link_without_symlink_support() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario_slow("all-file-types-modified");
+    // The default of Git for Windows, which checks out links as regular files.
+    git(&repo).args(["config", "core.symlinks", "false"]).run();
+    let repo = but_testsupport::open_repo(repo.path())?;
+    let link = repo.workdir_path("link").unwrap();
+    std::fs::remove_file(&link)?;
+    std::fs::write(&link, "edited")?;
+
+    let dropped = discard_workspace_changes(&repo, [file_to_spec("link")], CONTEXT_LINES)?;
+    assert!(dropped.is_empty());
+
+    assert_eq!(std::fs::read_to_string(&link)?, "nonexisting-target");
+    assert!(!git_status(&repo)?.contains("link"));
+    Ok(())
+}
+
+#[test]
+#[cfg(unix)]
 fn replace_dir_with_file_discard_all_in_order_in_worktree() -> anyhow::Result<()> {
     let (repo, _tmp) = writable_scenario("replace-dir-with-submodule-with-file");
     snapbox::assert_data_eq!(

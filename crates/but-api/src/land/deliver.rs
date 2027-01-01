@@ -191,9 +191,11 @@ fn delete_landed_remote_branch(
         // Resolve the same association the merged-upstream classification uses — the configured
         // upstream when set, otherwise a unique name match — rather than assuming
         // `<push remote>/<short name>`. A branch with no remote copy resolves to an error.
-        let Ok(tracking_ref) =
-            but_core::branch::resolve_tracking_branch_ref_name(local_ref.as_ref(), &repo)
-        else {
+        let Ok(tracking_ref) = but_core::branch::resolve_tracking_branch_ref_name(
+            local_ref.as_ref(),
+            &repo,
+            &ctx.project_meta()?,
+        ) else {
             return Ok(false);
         };
         let Some((remote_name, remote_branch_name)) = but_core::extract_remote_name_and_short_name(

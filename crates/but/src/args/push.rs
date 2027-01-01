@@ -2,13 +2,14 @@
 pub struct Command {
     /// Branch name or CLI ID to push; the branches below it in its stack are pushed with it.
     /// If omitted, a terminal prompts for a selection and a non-interactive run pushes every
-    /// stack with unpushed commits.
+    /// stack with unpushed commits. While the remote is empty, both include the target branch.
     #[clap(value_name = "BRANCH")]
     pub branch_id: Option<String>,
     /// Force push even if it's not fast-forward. Always on; the flag is kept for
     /// compatibility.
     // Not an alias for `--force-with-lease`, which in Git refuses to overwrite commits that
-    // weren't fetched yet. A push here only does with the project's force push protection on.
+    // weren't fetched yet. A push here only does on the target's upstream, or with the project's
+    // force push protection on.
     #[clap(
         long,
         short = 'f',

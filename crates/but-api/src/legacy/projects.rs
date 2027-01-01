@@ -100,9 +100,13 @@ pub fn get_project(
 }
 
 /// List all stored projects, skipping those that fail to migrate.
+/// Deleted temporary repositories are removed from the stored projects first.
 #[but_api]
 #[instrument(err(Debug))]
 pub fn list_projects() -> Result<Vec<gitbutler_project::api::Project>> {
+    if let Err(err) = gitbutler_project::forget_deleted_temp_projects() {
+        tracing::warn!(?err, "Failed to remove deleted temporary repositories");
+    }
     gitbutler_project::assure_app_can_startup_or_fix_it(
         gitbutler_project::dangerously_list_projects_without_migration(),
     )
@@ -238,6 +242,49 @@ mod tests {
             delete_project_at_app_data_dir(&app_data_dir, project_id.clone())?;
 
             assert!(gitbutler_project::get(project_id).is_err());
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn list_projects_removes_deleted_temp_repos_only() -> Result<()> {
+        but_testsupport::isolated_app_data_dir(|| -> Result<()> {
+            let add = |repo: &gix::Repository| -> Result<_> {
+                let worktree_dir = repo.workdir().expect("non-bare");
+                Ok(gitbutler_project::add(worktree_dir)?.unwrap_project())
+            };
+            let (deleted, deleted_dir) = but_testsupport::writable_scenario("checkout-head-info");
+            add(&deleted)?;
+            deleted_dir.close()?;
+            let (present, _present_dir) = but_testsupport::writable_scenario("checkout-head-info");
+            let present = add(&present)?;
+
+            let unplugged = "00000000-0000-0000-0000-000000000001";
+            let projects_file = but_path::app_data_dir()?.join("projects.json");
+            let mut projects: Vec<serde_json::Value> =
+                serde_json::from_slice(&std::fs::read(&projects_file)?)?;
+            projects.push(serde_json::json!({
+                "id": unplugged,
+                "title": "unplugged",
+                "path": "/unplugged-drive/repo",
+                "git_dir": "/unplugged-drive/repo/.git",
+            }));
+            std::fs::write(&projects_file, serde_json::to_vec(&projects)?)?;
+
+            let listed: Vec<_> = list_projects()?
+                .into_iter()
+                .map(|project| gitbutler_project::Project::from(project).id.to_string())
+                .collect();
+            assert_eq!(
+                listed,
+                [present.id.to_string(), unplugged.into()],
+                "a repository missing outside of temporary directories may come back"
+            );
+            let stored: Vec<_> = gitbutler_project::dangerously_list_projects_without_migration()?
+                .into_iter()
+                .map(|project| project.id.to_string())
+                .collect();
+            assert_eq!(stored, listed, "what isn't listed isn't stored anymore");
             Ok(())
         })
     }

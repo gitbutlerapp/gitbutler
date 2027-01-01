@@ -316,11 +316,11 @@ export type BranchIntegrationStrategy = "pullRebase" | "merge" | "pickRemote" | 
 export type BranchLandKind = {
   type: "alreadyIntegrated";
 } | {
+  type: "updated";
   /** The commit the target now points at. */
   newTargetOid: string;
   /** The commit the target pointed at before landing. */
   prevTargetOid: string;
-  type: "updated";
 };
 
 /** JSON transport type returned by [`branch_land`](super::branch_land). */
@@ -947,14 +947,6 @@ export type ExtraCsp = {
 };
 
 export type FeatureFlags = {
-  /**
-   * Control how the filesystem watch should be established.
-   * Possible values: "auto", "legacy", "modern".
-   * "auto" automatically picks based on platform heuristics (default).
-   * "legacy" uses recursive watching.
-   * "modern" uses ignore-aware non-recursive watching.
-   */
-  watchMode: string;
   /** Experimental. */
   writeCommitEvolution: boolean;
   /** Show the experimental file browser in the TUI. */
@@ -1615,7 +1607,7 @@ export type IgnoredWorktreeChange = {
 };
 
 /** The status we can't handle, which always originated in the worktree. */
-export type IgnoredWorktreeTreeChangeStatus = "Conflict" | "TreeIndex" | "TreeIndexWorktreeChangeIneffective";
+export type IgnoredWorktreeTreeChangeStatus = "Conflict" | "TreeIndex" | "TreeIndexWorktreeChangeIneffective" | "Inaccessible";
 
 /** JSON transport type for the initial branch integration proposal. */
 export type InitialBranchIntegration = {
@@ -1670,9 +1662,9 @@ export type IntegrationDivergenceDisplay = {
 export type IntegrationDivergenceTargetRelation = {
   kind: "notIntegrated";
 } | {
+  kind: "historicallyIntegrated";
   /** The target branch commit that establishes the relation. */
   targetCommitId: HexHashString;
-  kind: "historicallyIntegrated";
 };
 
 /** JSON transport type describing an interactive branch integration plan. */
@@ -1687,19 +1679,19 @@ export type InteractiveIntegration = {
 
 /** JSON transport type for a branch integration step. */
 export type InteractiveIntegrationStep = {
+  kind: "pick";
   /** The local commit to keep in the rewritten branch. */
   commitId: HexHashString;
-  kind: "pick";
 } | {
+  kind: "squash";
   /** The ordered commits to squash together. */
   commits: Array<HexHashString>;
   /** Optional replacement message for the squash commit. */
   message: string | null;
-  kind: "squash";
 } | {
+  kind: "merge";
   /** The commit whose change range should be merged. */
   commitId: HexHashString;
-  kind: "merge";
 };
 
 /** Line statistics obtained from diffing the blobs of one or more [TreeChange](crate::TreeChange). */
@@ -1960,7 +1952,7 @@ export type OperatingMode = {
   subject: EditModeMetadata;
 };
 
-export type OperationKind = "CreateCommit" | "CreateBranch" | "StashIntoBranch" | "SetBaseBranch" | "MergeUpstream" | "MergeBranch" | "UpdateWorkspaceBase" | "MoveHunk" | "UpdateBranchName" | "UpdateBranchNotes" | "ReorderBranches" | "UpdateBranchRemoteName" | "GenericBranchUpdate" | "DeleteBranch" | "ApplyBranch" | "SwitchBranch" | "SwitchToWorkspace" | "DiscardLines" | "DiscardHunk" | "DiscardFile" | "DiscardChanges" | "Discard" | "AmendCommit" | "Absorb" | "AutoCommit" | "UndoCommit" | "DiscardCommit" | "UnapplyBranch" | "CherryPick" | "SquashCommit" | "UpdateCommitMessage" | "MoveCommit" | "MoveBranch" | "TearOffBranch" | "ReorderCommit" | "InsertBlankCommit" | "MoveCommitFile" | "FileChanges" | "EnterEditMode" | "ResolveConflicts" | "ResolveConflictsAi" | "SyncWorkspace" | "CreateDependentBranch" | "RemoveDependentBranch" | "UpdateDependentBranchName" | "UpdateDependentBranchDescription" | "UpdateDependentBranchPrNumber" | "AutoHandleChangesBefore" | "AutoHandleChangesAfter" | "SplitBranch" | "CleanWorkspace" | "OnDemandSnapshot" | "Unknown" | "RestoreFromSnapshotViaUndo" | "RestoreFromSnapshotViaRedo" | "RestoreFromSnapshot";
+export type OperationKind = "CreateCommit" | "CreateBranch" | "StashIntoBranch" | "SetBaseBranch" | "MergeUpstream" | "MergeBranch" | "UpdateWorkspaceBase" | "MoveHunk" | "UpdateBranchName" | "UpdateBranchNotes" | "ReorderBranches" | "UpdateBranchRemoteName" | "GenericBranchUpdate" | "DeleteBranch" | "ApplyBranch" | "SwitchBranch" | "SwitchToWorkspace" | "DiscardLines" | "DiscardHunk" | "DiscardFile" | "DiscardChanges" | "Discard" | "AmendCommit" | "Absorb" | "AutoCommit" | "UndoCommit" | "DiscardCommit" | "UnapplyBranch" | "CherryPick" | "RevertCommit" | "SquashCommit" | "UpdateCommitMessage" | "MoveCommit" | "MoveBranch" | "TearOffBranch" | "ReorderCommit" | "InsertBlankCommit" | "MoveCommitFile" | "FileChanges" | "EnterEditMode" | "ResolveConflicts" | "ResolveConflictsAi" | "SyncWorkspace" | "CreateDependentBranch" | "RemoveDependentBranch" | "UpdateDependentBranchName" | "UpdateDependentBranchDescription" | "UpdateDependentBranchPrNumber" | "AutoHandleChangesBefore" | "AutoHandleChangesAfter" | "SplitBranch" | "CleanWorkspace" | "OnDemandSnapshot" | "Unknown" | "RestoreFromSnapshotViaUndo" | "RestoreFromSnapshotViaRedo" | "RestoreFromSnapshot";
 
 /** What kind of apply operation completed. */
 export type OutcomeStatus = "alreadyApplied" | "applied" | "conflictAborted";
@@ -2294,8 +2286,8 @@ export type ReviewSyncOutcome = {
 } | {
   status: "succeeded";
 } | {
-  message: string;
   status: "failed";
+  message: string;
 };
 
 /** Information about the project's review template. */

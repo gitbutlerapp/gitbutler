@@ -240,16 +240,11 @@ fn resolve(
 ) -> CliResult<ApplyOperation> {
     let Platform { branch, json: _ } = args;
 
-    let branch = branch
-        .resolve_legacy_top_level_apply_branch_name(repo)
-        .context("Failed to apply branch")?;
-    let reference = repo
-        .find_reference(&*branch)
-        .context("Failed to apply branch")?;
-    if ws.is_target_or_upstream(reference.name(), repo)? {
+    let branch = branch.resolve_local_or_remote_branch(repo)?;
+    if ws.is_target_or_upstream(branch.as_ref(), repo)? {
         return Err(bad_input(format!(
             "Cannot apply '{}': it is the workspace target branch.",
-            reference.name().shorten()
+            branch.shorten()
         ))
         .hint("Apply a feature branch instead.")
         .into());
@@ -265,32 +260,27 @@ pub fn run(
 ) -> anyhow::Result<ApplyOutcome> {
     let ApplyOperation { branch } = operation;
 
-    let reference = {
-        let repo = ctx.repo.get()?;
-        repo.find_reference(&*branch)?.detach()
-    };
-
-    let outcome = but_api::branch::apply_with_perm(ctx, reference.name.as_ref(), perm)?;
+    let outcome = but_api::branch::apply_with_perm(ctx, branch.as_ref(), perm)?;
 
     if !outcome.conflicting_stacks.is_empty() {
         return Ok(ApplyOutcome::ConflictAborted(ConflictAbortedOutcome {
-            requested_branch: reference.name,
+            requested_branch: branch,
             outcome,
         }));
     }
 
     match outcome.status {
         OutcomeStatus::Applied => Ok(ApplyOutcome::Applied {
-            requested_branch: reference.name,
+            requested_branch: branch,
             outcome,
         }),
         OutcomeStatus::AlreadyApplied => Ok(ApplyOutcome::AlreadyApplied {
-            requested_branch: reference.name,
+            requested_branch: branch,
             outcome,
         }),
         OutcomeStatus::ConflictAborted => {
             Ok(ApplyOutcome::ConflictAborted(ConflictAbortedOutcome {
-                requested_branch: reference.name,
+                requested_branch: branch,
                 outcome,
             }))
         }
@@ -298,5 +288,5 @@ pub fn run(
 }
 
 pub struct ApplyOperation {
-    pub branch: String,
+    pub branch: FullName,
 }

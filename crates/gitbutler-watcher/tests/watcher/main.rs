@@ -4,7 +4,7 @@ use but_ctx::Context;
 use but_project_handle::{ProjectHandle, ProjectHandleOrLegacyProjectId};
 use but_settings::AppSettingsWithDiskSync;
 use but_testsupport::invoke_bash_at_dir;
-use gitbutler_watcher::{Change, Handler, WatchMode, WatcherHandle};
+use gitbutler_watcher::{Change, Handler, WatcherHandle};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 const QUIET: Duration = Duration::from_millis(1500);
@@ -14,7 +14,7 @@ struct Watched {
     project_id: ProjectHandleOrLegacyProjectId,
     app_settings: AppSettingsWithDiskSync,
     changes: UnboundedReceiver<Change>,
-    watcher: WatcherHandle,
+    _watcher: WatcherHandle,
 }
 
 impl Watched {
@@ -25,7 +25,6 @@ impl Watched {
     }
 
     async fn change_before_quiet(&mut self) -> anyhow::Result<Option<Change>> {
-        self.watcher.flush()?;
         Ok(tokio::time::timeout(QUIET, self.changes.recv())
             .await
             .ok()
@@ -38,7 +37,6 @@ impl Watched {
     }
 
     async fn expect(&mut self, matches: impl Fn(&Change) -> bool) -> anyhow::Result<()> {
-        self.watcher.flush()?;
         let matching_change = async {
             while let Some(change) = self.changes.recv().await {
                 if matches(&change) {
@@ -65,16 +63,14 @@ fn watch(main: &Path, config_dir: &Path) -> anyhow::Result<Watched> {
             tx.send(change).ok();
             Ok(())
         }),
-        main,
         project_id.clone(),
         app_settings.clone(),
-        WatchMode::Legacy,
     )?;
     Ok(Watched {
         project_id,
         app_settings,
         changes,
-        watcher,
+        _watcher: watcher,
     })
 }
 
@@ -93,6 +89,41 @@ fn head_branch_commits_are_git_activity() -> anyhow::Result<()> {
         invoke_bash_at_dir("git commit --allow-empty -m second", &main);
         watched
             .expect(|change| matches!(change, Change::GitActivity { .. }))
+            .await
+    })
+}
+
+#[test]
+fn a_project_whose_database_cannot_be_read_is_still_watched() -> anyhow::Result<()> {
+    isolated(async {
+        let tmp = tempfile::tempdir()?;
+        invoke_bash_at_dir(
+            "git init main && cd main && git commit --allow-empty -m init && git worktree add ../linked",
+            tmp.path(),
+        );
+        let main = tmp.path().join("main");
+        let ctx = Context::open(&main)?;
+        ctx.set_worktree_archived("linked".into(), false)?;
+        let db = but_db::DbHandle::db_file_path(ctx.project_data_dir());
+        drop(ctx);
+        let readable = tmp.path().join("readable");
+        std::fs::rename(&db, &readable)?;
+        std::fs::write(&db, "not a database")?;
+
+        let mut watched = watch(&main, &tmp.path().join("config"))?;
+        watched.settle().await?;
+        invoke_bash_at_dir("git commit --allow-empty -m second", &main);
+        watched
+            .expect(|change| matches!(change, Change::GitActivity { .. }))
+            .await?;
+        watched.settle().await?;
+
+        // Once the database can be read, the linked worktree is watched with nothing else changing.
+        std::fs::rename(&readable, &db)?;
+        watched
+            .expect(|change| {
+                matches!(change, Change::LinkedWorktreeChanges { worktree, .. } if worktree == "linked")
+            })
             .await
     })
 }
@@ -168,7 +199,6 @@ fn linked_worktrees_archived_while_watching_are_not_watched() -> anyhow::Result<
         watched.settle().await?;
 
         ctx.set_worktree_archived("linked".into(), true)?;
-        but_project_handle::write_refresh_sentinel(&ctx.project_data_dir);
         watched.settle().await?;
 
         invoke_bash_at_dir("git switch --detach", &tmp.path().join("linked"));
@@ -260,10 +290,15 @@ fn moved_linked_worktrees_are_followed() -> anyhow::Result<()> {
         watched
             .expect(|change| match change {
                 Change::LinkedWorktreeChanges {
-                    worktree,
-                    changed_paths,
-                    ..
-                } => worktree == "linked" && changed_paths.iter().eq([Path::new("file")]),
+                    worktree, changes, ..
+                } => {
+                    worktree == "linked"
+                        && changes
+                            .worktree_changes
+                            .changes
+                            .iter()
+                            .any(|change| change.path_bytes == "file")
+                }
                 _ => false,
             })
             .await

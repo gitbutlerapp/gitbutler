@@ -102,3 +102,20 @@ fn local_only_initialization_uses_local_tip() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn local_upstream_supplies_the_cutoff() -> anyhow::Result<()> {
+    let (mut repo, _tmp) = but_testsupport::writable_scenario("set-local-target-cutoff");
+    let mut config = repo.config_snapshot_mut();
+    config.set_raw_value("branch.main.remote", ".")?;
+    config.set_raw_value("branch.main.merge", "refs/heads/inactive")?;
+    drop(config);
+    let upstream = repo.rev_parse_single("inactive")?.detach();
+    but_workspace::init::set_target_ref_and_init_project(&repo, &main_ref()?, None)?;
+    assert_eq!(
+        ProjectMeta::resolve(&repo)?.target_commit_id,
+        Some(upstream),
+        "a branch of this repository isn't taken for one that an empty remote lacks"
+    );
+    Ok(())
+}

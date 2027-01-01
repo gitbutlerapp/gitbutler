@@ -14,7 +14,7 @@ use crate::state::{ProjectId, Section, Selection};
 use crate::theme::Theme;
 
 /// Where a step of the keys lands.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Step {
     /// The item at this index of those listed.
     Item(usize),
@@ -102,6 +102,8 @@ pub(super) struct Stops {
     pub(super) on_bar: bool,
     /// Across the top, the tab the rows hang from, above them.
     pub(super) tab: bool,
+    /// What heads the box outlined for a selection whose row is hidden.
+    pub(super) head: Option<Step>,
 }
 
 /// Where a step of `delta` goes from item `at` of `items`, or from what else `stops` has the keys
@@ -110,12 +112,21 @@ pub(super) struct Stops {
 /// than picking the row again, which would take its page back to how it opens on every repeat
 /// of a held key. Under a tab, off the list is on the tab, the top, so from there it's down
 /// into the rows only, and a step up from the first row goes back to it, though not one to the
-/// first row, which is there already.
+/// first row, which is there already. With the selection's row hidden, a step either way goes to
+/// what heads its box first.
 pub(super) fn step_to(at: Option<usize>, items: usize, stops: Stops, delta: isize) -> Option<Step> {
-    let Stops { bar, on_bar, tab } = stops;
+    let Stops {
+        bar,
+        on_bar,
+        tab,
+        head,
+    } = stops;
     let count = (items + usize::from(bar.is_some())) as isize;
     if count == 0 {
         return None;
+    }
+    if at.is_none() && head.is_some() && delta.abs() == 1 {
+        return head;
     }
     let from = match (bar.filter(|_| on_bar), at) {
         (Some(bar), _) => bar as isize,
@@ -174,18 +185,29 @@ impl Navigator {
         if items.is_empty() {
             return;
         }
-        let current = self.store.read(cx).selection.clone();
+        let current = self.store.read(cx).selected_row();
         // On the tab, the keys are off the list, above it.
         let at = (current.as_ref())
             .filter(|_| !self.stepped_up())
             .and_then(|s| items.iter().position(|item| *item == s));
-        let bar = self.drawer_toggles(cx).then(|| match &built {
+        let bar = self.drawer_bar_stops(cx).then(|| match &built {
             Some(built) => self.staying(&built.rows, &built.moving, &[]).len(),
             None => self
                 .staying(&self.built.rows, &self.built.moving, &[])
                 .len(),
         });
         let tab = self.scope.is_some();
+        // What heads the box outlined for a hidden row: its project's, or the folded drawer's bar.
+        let hidden = (current.as_ref()).filter(|_| at.is_none() && !self.off_rows());
+        let head = hidden.and_then(|selection| {
+            let project = selection.project().cloned().map(Selection::Project);
+            let row = items
+                .iter()
+                .position(|item| Some(*item) == project.as_ref());
+            let on_drawer = || bar.is_some() && self.card_with_keys(cx).is_none();
+            row.map(Step::Item)
+                .or_else(|| on_drawer().then_some(Step::Bar))
+        });
         let next = match step_to(
             at,
             items.len(),
@@ -193,6 +215,7 @@ impl Navigator {
                 bar,
                 on_bar: self.off_row == Some(OffRow::DrawerBar),
                 tab,
+                head,
             },
             delta,
         ) {
@@ -219,12 +242,17 @@ impl Navigator {
         self.select(next, window, cx);
     }
 
-    /// Whether the drawer's bar opens and closes it, and so is a stop for the keys: with no
-    /// cards it's always open, and while the filter lists what it finds, they show as they
-    /// are, as cards don't fold.
+    /// Whether the drawer's bar opens and closes it: with no cards it's always open, and while
+    /// the filter lists what it finds, they show as they are, as cards don't fold.
     pub(super) fn drawer_toggles(&self, cx: &App) -> bool {
         // Under its tab the card shows it whole, with nothing to fold.
         self.scope.is_none() && (!self.built.rows.is_empty() && !self.filtering(cx))
+    }
+
+    /// Whether the drawer's bar is a stop for the keys: it folds the drawer, and it's drawn, as
+    /// it isn't with no projects hidden.
+    pub(super) fn drawer_bar_stops(&self, cx: &App) -> bool {
+        self.built.drawer.total > 0 && self.drawer_toggles(cx)
     }
 
     /// Whether the keys were stepped up off the rows onto the tab the card being worked on hangs
@@ -320,8 +348,11 @@ impl Navigator {
         if projects.is_empty() {
             return false;
         }
-        let at = (store.selection.as_ref())
-            .and_then(|s| projects.iter().position(|project| *project == s.project()));
+        let at = (store.selection.as_ref()).and_then(|s| {
+            projects
+                .iter()
+                .position(|project| Some(*project) == s.project())
+        });
         let delta = if forward { 1 } else { -1 };
         let Some(Step::Item(next)) = step_to(at, projects.len(), Stops::default(), delta) else {
             return false;
@@ -378,7 +409,7 @@ impl Navigator {
             return self.set_drawer_folded(false, cx);
         }
         let store = self.store.read(cx);
-        match store.selection.clone() {
+        match store.selected_row() {
             // A folded card opens; an unwatched project is watched.
             Some(Selection::Project(id)) => self.store.update(cx, |store, cx| {
                 let folded = store.project(&id).is_some_and(|p| p.expanded)
@@ -503,8 +534,10 @@ impl Navigator {
             // Jump up, like closing a folder in a tree.
             Some(selection) => {
                 let up = parent(store, &selection)
-                    .unwrap_or_else(|| Selection::Project(selection.project().clone()));
-                self.select(up, window, cx)
+                    .or_else(|| selection.project().cloned().map(Selection::Project));
+                if let Some(up) = up {
+                    self.select(up, window, cx)
+                }
             }
             None => {}
         }
@@ -543,7 +576,7 @@ impl Navigator {
         if self.off_row == Some(OffRow::DrawerBar) {
             return self.toggle_drawer(cx);
         }
-        let Some(selection) = self.store.read(cx).selection.clone() else {
+        let Some(selection) = self.store.read(cx).selected_row() else {
             return;
         };
         if let Selection::Terminal(..) = selection {
@@ -594,6 +627,7 @@ mod tests {
         bar: None,
         on_bar: false,
         tab: false,
+        head: None,
     };
     const UNDER_TAB: Stops = Stops { tab: true, ..PLAIN };
 
@@ -711,6 +745,33 @@ mod tests {
             "and forward, at the top"
         );
         assert_eq!(step_to(None, 3, PLAIN, 1), Some(Step::Item(0)));
+    }
+
+    #[test]
+    fn a_step_from_a_hidden_row_goes_to_what_heads_its_box() {
+        for head in [Step::Item(2), Step::Bar] {
+            let stops = Stops {
+                head: Some(head),
+                ..bar(4)
+            };
+            for delta in [1, -1] {
+                assert_eq!(
+                    step_to(None, 4, stops, delta),
+                    Some(head),
+                    "the outline's on that box, not at the list's ends"
+                );
+            }
+            assert_eq!(
+                step_to(None, 4, stops, isize::MIN / 2),
+                Some(Step::Item(0)),
+                "selecting the first still goes to the top"
+            );
+            assert_eq!(
+                step_to(Some(0), 4, stops, 1),
+                Some(Step::Item(1)),
+                "a row that's listed is stepped from itself"
+            );
+        }
     }
 
     #[test]

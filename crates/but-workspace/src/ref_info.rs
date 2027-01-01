@@ -320,7 +320,8 @@ impl Segment {
 pub struct Lane<'a> {
     /// The segments from tip to base, never empty.
     pub segments: &'a [Segment],
-    /// The commit in another lane that the last segment rests on.
+    /// The commit in another lane that the last segment rests on and moves with. What a push or
+    /// a review builds on is [`RefInfo::publishes_onto()`].
     pub rests_on: Option<gix::ObjectId>,
     /// The stable name of the worktree this lane is, or `None` for a stack.
     pub worktree: Option<&'a BStr>,
@@ -656,7 +657,7 @@ pub fn graph_to_ref_info(
             let local = local.as_local_full_name_ref();
             repo.try_find_reference(local)?.is_some()
                 && crate::upstream_integration::local_tracking_branch_to_fast_forward(
-                    repo, local, tip,
+                    repo, local, tip, None,
                 )?
                 .is_some()
         }
@@ -772,7 +773,8 @@ impl RefInfo {
     }
 
     /// Whether updating the workspace onto `target_tip` would change anything: `target_commit`,
-    /// the stored one, isn't the tip, the local target can fast-forward to it, or `HEAD` lacks it.
+    /// the stored one, isn't the tip, the local target can fast-forward to it, `HEAD` lacks it, or
+    /// the local target is in a stack but has a history of its own.
     pub fn workspace_behind(
         &self,
         repo: &Repository,
@@ -784,7 +786,23 @@ impl RefInfo {
             || match repo.head_id() {
                 Ok(head) => !repo.is_ancestor(target_tip, head.detach())?,
                 Err(_) => false,
-            })
+            }
+            || self.has_unrelated_local_target(repo)?)
+    }
+
+    fn has_unrelated_local_target(&self, repo: &Repository) -> anyhow::Result<bool> {
+        let Some(upstream) = self.target_upstream.as_ref().map(|it| &it.ref_name) else {
+            return Ok(false);
+        };
+        let tracks_upstream =
+            |segment: &Segment| segment.remote_tracking_ref_name.as_ref() == Some(upstream);
+        let stack = (self.stacks.iter()).find(|stack| stack.segments.iter().any(tracks_upstream));
+        // The commits above can be related to the upstream, once it was merged into them.
+        let bottom =
+            stack.and_then(|stack| stack.segments.iter().rev().find_map(|s| s.commits.last()));
+        bottom.map_or(Ok(false), |commit| {
+            crate::upstream_integration::never_shared_history(repo, commit.id, upstream.as_ref())
+        })
     }
 
     /// The worktrees an update rebases onto `target_tip` that lack it.
@@ -825,7 +843,8 @@ impl RefInfo {
     }
 
     /// The lane holding `branch` along with the index of the branch's segment, followed by each
-    /// lane it rests on along with the index of the segment owning the commit rested on.
+    /// lane it [publishes onto](Self::publishes_onto) along with the index of the segment owning
+    /// the commit rested on.
     ///
     /// The commit rested on may sit in the middle of that segment. The chain is empty if `branch`
     /// names no segment of any lane.
@@ -836,20 +855,44 @@ impl RefInfo {
             return Vec::new();
         };
         let mut chain = vec![(lane, index)];
-        chain.extend(self.lanes_beneath(lane));
+        chain.extend(self.lanes_to_publish_beneath(lane));
         chain
     }
 
-    /// The lanes `lane` rests on, nearest first, each along with the index of the segment owning
-    /// the commit rested on.
+    /// The commit in another lane that publishing `lane` builds on: the one it
+    /// [rests on](Lane::rests_on), unless the target has that commit already. Then nothing below
+    /// is left to publish, though the lanes still move together until an update.
+    pub fn publishes_onto(&self, lane: Lane<'_>) -> Option<gix::ObjectId> {
+        lane.rests_on.filter(|id| {
+            !(self.lanes().flat_map(|lane| lane.segments))
+                .flat_map(|segment| &segment.commits)
+                .any(|c| c.id == *id && c.flags.contains(StackCommitFlags::Integrated))
+        })
+    }
+
+    /// Those of [`Self::lanes_beneath()`] that `lane` [publishes onto](Self::publishes_onto).
+    pub fn lanes_to_publish_beneath(&self, lane: Lane<'_>) -> Vec<(Lane<'_>, usize)> {
+        self.lanes_down(lane, |lane| self.publishes_onto(lane))
+    }
+
+    /// The lanes `lane` rests on and moves with, nearest first, each along with the index of the
+    /// segment owning the commit rested on.
     pub fn lanes_beneath(&self, lane: Lane<'_>) -> Vec<(Lane<'_>, usize)> {
+        self.lanes_down(lane, |lane| lane.rests_on)
+    }
+
+    fn lanes_down(
+        &self,
+        lane: Lane<'_>,
+        next: impl Fn(Lane<'_>) -> Option<gix::ObjectId>,
+    ) -> Vec<(Lane<'_>, usize)> {
         let mut beneath = Vec::new();
-        let mut rests_on = lane.rests_on;
-        while let Some((lane, index)) = rests_on.and_then(|id| {
+        let mut below = next(lane);
+        while let Some((lane, index)) = below.and_then(|id| {
             self.lane_and_segment(|segment| segment.commits.iter().any(|c| c.id == id))
         }) {
             beneath.push((lane, index));
-            rests_on = lane.rests_on;
+            below = next(lane);
         }
         beneath
     }

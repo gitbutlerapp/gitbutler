@@ -100,6 +100,7 @@ pub(crate) fn grouped_subcommands(cmd: &clap::Command) -> IndexMap<Group, Vec<&c
                 SubcommandDiscriminant::Status => Group::Inspection,
                 SubcommandDiscriminant::Diff => Group::Inspection,
                 SubcommandDiscriminant::Show => Group::Inspection,
+                SubcommandDiscriminant::Log => Group::Inspection,
                 SubcommandDiscriminant::_Comment => Group::Inspection,
 
                 SubcommandDiscriminant::Commit => Group::BranchingAndCommitting,
@@ -110,6 +111,7 @@ pub(crate) fn grouped_subcommands(cmd: &clap::Command) -> IndexMap<Group, Vec<&c
                 SubcommandDiscriminant::Apply => Group::BranchingAndCommitting,
                 SubcommandDiscriminant::Clean => Group::BranchingAndCommitting,
                 SubcommandDiscriminant::Pick => Group::BranchingAndCommitting,
+                SubcommandDiscriminant::Revert => Group::BranchingAndCommitting,
                 SubcommandDiscriminant::Switch => Group::BranchingAndCommitting,
                 SubcommandDiscriminant::Resolve => Group::BranchingAndCommitting,
 
@@ -133,6 +135,7 @@ pub(crate) fn grouped_subcommands(cmd: &clap::Command) -> IndexMap<Group, Vec<&c
                 SubcommandDiscriminant::Redo => Group::OperationHistory,
 
                 SubcommandDiscriminant::Init => Group::OtherCommands,
+                SubcommandDiscriminant::Clone => Group::OtherCommands,
                 SubcommandDiscriminant::Gui => Group::OtherCommands,
                 SubcommandDiscriminant::Update => Group::OtherCommands,
                 SubcommandDiscriminant::Alias => Group::OtherCommands,
@@ -208,7 +211,7 @@ fn print_grouped_with_truncation(
     )?;
     writeln!(
         out,
-        "commands (blame, log, etc) can also be used, as GitButler is fully Git compatible."
+        "commands (blame, bisect, etc) can also be used, as GitButler is fully Git compatible."
     )?;
     writeln!(out)?;
     writeln!(
@@ -330,7 +333,7 @@ Usage: but [OPTIONS] [COMMAND]
 
 The GitButler CLI can be used to do nearly anything the desktop client can do (and more).
 It is a drop in replacement for most of the Git workflows you would normally use, but Git
-commands (blame, log, etc) can also be used, as GitButler is fully Git compatible.
+commands (blame, bisect, etc) can also be used, as GitButler is fully Git compatible.
 
 Checkout the full docs here: https://docs.gitbutler.com/cli-overview
 
@@ -338,6 +341,7 @@ Inspection:
   status       Show an overview of the workspace state
   diff         Show the diff of changes in the repo
   show         Show details of a commit or branch
+  log          Show the history of a branch, a range of commits, or a path
 
 Branching and Committing:
   commit       Create a commit
@@ -349,6 +353,7 @@ Branching and Committing:
   apply        Apply a branch
   clean        Remove empty branches from the workspace
   pick         Cherry-pick commits into an applied branch
+  revert       Revert commits, each with a new commit that undoes its changes
 
 Editing Commits:
   squash       Squash commits, branches, or changes
@@ -372,6 +377,7 @@ Server Interactions:
 
 Other Commands:
   init         Create an empty Git repository in the current directory
+  clone        Clone a Git repository and set it up as a GitButler project
   teardown     Exit GitButler mode and return to normal Git workflow
   gui          Open the GitButler GUI for the current project
   tui          Open a live terminal workspace for branches, commits, changes, …

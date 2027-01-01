@@ -416,6 +416,43 @@ fn force_push_protection_is_observed_when_pushing_bottom_branch() -> anyhow::Res
 }
 
 #[test]
+fn a_refusal_by_the_remote_is_not_force_push_protection() -> anyhow::Result<()> {
+    let (tmp, repo, meta) = fixture("push")?;
+    but_testsupport::invoke_bash_at_dir(
+        "mkdir -p hooks \
+         && printf '#!/bin/sh\\nprintf \"GH006: Protected branch update failed\\\\n\\\\n\" >&2; exit 1\\n' > hooks/pre-receive \
+         && chmod +x hooks/pre-receive",
+        &tmp.path().join("remote.git"),
+    );
+
+    let err = push(&repo, &meta, r("refs/heads/bottom"), true, false, true)
+        .expect_err("the remote's hook refuses every push");
+    assert!(
+        gitbutler_git::is_remote_rejection(&err),
+        "callers can tell it from protection, which pushing without it gets past: {err:#}"
+    );
+    let refusal = err
+        .downcast_ref::<but_error::Context>()
+        .expect("clients show a message rather than the error chain");
+    assert_eq!(
+        refusal.code,
+        but_error::Code::PreconditionFailed,
+        "the remote saying no isn't a fault of ours"
+    );
+    // Only what the remote said is left of Git's output, without its blank line.
+    snapbox::assert_data_eq!(
+        refusal.to_string(),
+        snapbox::str![[r#"
+The remote refused the push:
+remote: GH006: Protected branch update failed
+! [remote rejected] [..] -> bottom (pre-receive hook declined)
+"#]]
+    );
+
+    Ok(())
+}
+
+#[test]
 fn force_push_protection_is_observed_when_pushing_top_branch() -> anyhow::Result<()> {
     let (_tmp, repo, meta) = fixture("push-requiring-force")?;
 

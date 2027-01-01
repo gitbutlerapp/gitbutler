@@ -20,20 +20,15 @@ impl GitLabProjectId {
         }
     }
 
-    pub fn username(&self) -> &str {
-        &self.username
-    }
-
-    pub fn project_name(&self) -> &str {
-        &self.project_name
+    /// The path of the project on its instance, such as `group/subgroup/project`.
+    pub fn full_path(&self) -> String {
+        format!("{}/{}", self.username, self.project_name)
     }
 }
 
 impl Display for GitLabProjectId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let project_id = format!("{}/{}", self.username, self.project_name);
-        let encoded = urlencoding::encode(&project_id);
-        write!(f, "{encoded}")
+        write!(f, "{}", urlencoding::encode(&self.full_path()))
     }
 }
 

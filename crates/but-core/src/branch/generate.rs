@@ -104,6 +104,18 @@ pub fn unique_canned_refname(repo: &gix::Repository) -> anyhow::Result<gix::refs
     find_unique_refname(repo, name.as_ref())
 }
 
+/// Find a new unique name for a branch that reverts `commit`, one that doesn't exist in `repo` yet.
+///
+/// See caveats of [`find_unique_refname()`].
+pub fn unique_revert_refname(
+    repo: &gix::Repository,
+    commit: gix::ObjectId,
+) -> anyhow::Result<gix::refs::FullName> {
+    let short_name = format!("revert-{}", commit.to_hex_with_len(7));
+    let name = refs::Category::LocalBranch.to_full_name(short_name.as_str())?;
+    find_unique_refname(repo, name.as_ref())
+}
+
 /// Refuse `name` when another reference in `repo` keeps it from being created, as Git can't
 /// hold both `a` and `a/b`: one named like a directory `name` would be in, or one in the
 /// directory `name` would replace. `renamed`, the reference becoming `name`, is no obstacle.

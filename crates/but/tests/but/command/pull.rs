@@ -1,7 +1,10 @@
 use snapbox::str;
 
 use crate::{
-    command::util::add_worktree_with_commit,
+    command::{
+        push::{clone_of_empty_repo_with_commit, put_unrelated_main_on_remote},
+        util::add_worktree_with_commit,
+    },
     utils::{CommandExt, Sandbox},
 };
 
@@ -141,6 +144,13 @@ fn pull_fast_forwards_local_target_while_work_remains() {
         upstream,
         "redo advances the local target again"
     );
+}
+
+#[test]
+fn pull_goes_ahead_with_a_repository_without_a_commit() {
+    let env = target_branch_pull_scenario(false);
+    env.invoke_git("init without-commit");
+    assert_pull_fast_forwards_local_target(env);
 }
 
 fn local_target_only_pull_scenario() -> Sandbox {
@@ -1142,6 +1152,44 @@ fn pull_ignores_unreachable_unrelated_remote() {
     env.invoke_git("remote add broken /nonexistent/path/broken.git");
 
     env.but("pull").assert().success();
+}
+
+#[test]
+fn pull_follows_a_target_named_differently_than_its_upstream() {
+    let env = Sandbox::open_with_default_settings("repo-with-remote-and-head");
+    let remote = env.app_data_dir().join("origin.git");
+    let remote = shell_words::quote(&remote.display().to_string()).into_owned();
+    env.invoke_bash(format!(
+        "git clone -q --bare . {remote} && git remote set-url origin {remote}
+         git branch -m main trunk"
+    ));
+    env.but("config target trunk").assert().success();
+    env.but("branch new work").assert().success();
+    commit_file(&env, "work");
+    env.invoke_bash(
+        "git push -q origin $(git commit-tree -p trunk -m more trunk^{tree}):refs/heads/main",
+    );
+
+    env.but("pull").assert().success();
+
+    assert_eq!(
+        env.invoke_git("log --format=%s -2 work"),
+        "add work\nmore",
+        "work moves on to what landed on origin/main"
+    );
+}
+
+/// `but pull --check` stands in for `git fetch`, so it also gets what no branch tracks yet.
+#[test]
+fn pull_check_fetches_a_remote_added_just_now() {
+    let env = single_branch_integration_scenario();
+    env.invoke_bash(
+        "git clone -q --bare . .git/alice.git && git remote add alice \"$PWD/.git/alice.git\"",
+    );
+
+    env.but("pull --check").assert().success();
+
+    env.invoke_git("rev-parse --verify refs/remotes/alice/main");
 }
 
 /// With the network down every remote fails, and only the target's failure stops the pull, so
@@ -2243,12 +2291,11 @@ To undo this operation:
     env.but("status").assert().success().stdout_eq(str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ wt [wt-inside]
-┊┊●   nsn add W
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ wt [wt-inside]
+┊ ●   nsn add W
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
@@ -2326,12 +2373,11 @@ To undo this operation:
     env.but("status").assert().success().stdout_eq(str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ wt [wt-inside]
-┊┊●   nsn add W
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ wt [wt-inside]
+┊ ●   nsn add W
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
@@ -2435,12 +2481,11 @@ To undo this operation:
     env.but("status").assert().success().stdout_eq(str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ wt [wt-inside]
-┊┊●   nsn add W
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ wt [wt-inside]
+┊ ●   nsn add W
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
@@ -2457,7 +2502,7 @@ To undo this operation:
 ┊●   swk add W
 ├╯ 526bb83 (origin/main)
 ┊
-┊● 526bb83 (main, upstream: origin/main) 1 new commit[..]
+┊● 526bb83 (main, upstream: origin/main) 1 new commit (checked 0 seconds ago)
 ├╯ 0dc3733 (common base) 2000-01-02 add M
 
 Hint: origin/main moved ahead; run `but pull` to update the workspace
@@ -2575,6 +2620,50 @@ Run `but pull` to update your branches
 }
 
 #[test]
+fn pull_leaves_a_worktree_detached_when_its_commit_landed() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+    env.setup_metadata(&["A", "B"]);
+    // The first read archives every worktree already on disk.
+    env.but("status").assert().success();
+    let wt = env.app_data_dir().join("worktrees/wt-detached");
+    env.invoke_bash(format!(
+        r#"
+        git worktree add -q --detach "{wt}" main
+        cd "{wt}" && echo landed >landed.txt && git add landed.txt && git commit -q -m "add landed"
+        "#,
+        wt = wt.display()
+    ));
+    add_upstream_commit(&env);
+    env.invoke_bash(format!(
+        r#"
+        git checkout -q main
+        git cherry-pick "$(git -C "{wt}" rev-parse HEAD)"
+        git checkout -q gitbutler/workspace
+        "#,
+        wt = wt.display()
+    ));
+
+    env.but("pull").assert().success();
+
+    let worktree = gix::open(&wt).unwrap();
+    assert!(
+        worktree.head().unwrap().is_detached(),
+        "it had no branch checked out before, so it has none after"
+    );
+    assert_eq!(
+        worktree.head_id().unwrap().to_string(),
+        rev_parse(&env, "origin/main"),
+        "its only commit landed, so nothing is left on top of the upstream"
+    );
+
+    env.invoke_bash(
+        "git update-ref refs/heads/main $(git commit-tree main^{tree} -p main -m next)",
+    );
+    // Git refuses to fetch into `origin/main` if a worktree has it checked out.
+    env.but("pull").assert().success();
+}
+
+#[test]
 fn pull_reports_conflicts_in_a_detached_worktree() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
     env.setup_metadata(&["A", "B"]);
@@ -2681,6 +2770,256 @@ fn rev_parse_all(env: &Sandbox, spec: &str) -> std::vec::Vec<std::string::String
         .lines()
         .map(str::to_owned)
         .collect()
+}
+
+/// Merging a PR with `gh pr merge --delete-branch` deletes the local branch as well, so `but pull`
+/// finds the merged commits in a lane without a name.
+fn merged_and_deleted_branch_scenario() -> Sandbox {
+    let env = Sandbox::init_scenario_with_target_and_default_settings(
+        "pull-one-of-two-stacks-integrated",
+    );
+    env.setup_metadata_at_target(&["A", "B"], "origin/main");
+    env
+}
+
+#[test]
+fn pull_drops_a_merged_stack_whose_branch_was_deleted() {
+    let env = merged_and_deleted_branch_scenario();
+    commit_file(&env, "C");
+    env.invoke_git("branch -D A");
+
+    env.but("pull").assert().success();
+
+    assert_eq!(
+        rev_parse_all(&env, "gitbutler/workspace^@"),
+        rev_parse_all(&env, "C B"),
+        "only the remaining stacks are in the workspace"
+    );
+    env.but("status").assert().success().stdout_eq(str![[r#"
+╭┄ @ [uncommitted] (no changes)
+┊
+┊╭┄ g0 [C]
+┊◐   tyk add C
+├╯
+┊
+┊╭┄ h0 [B]
+┊◐   lrm add B
+├╯
+┊
+┴ 26ecc90 (common base, main, origin/main) 2000-01-02 add upstream
+
+Hint: run `but help` for all commands
+
+"#]]);
+}
+
+#[test]
+fn pull_update_worktrees_keeps_a_merged_stack_whose_branch_was_deleted_for_later() {
+    let env = merged_and_deleted_branch_scenario();
+    commit_file(&env, "C");
+    // The first read archives every worktree already on disk.
+    env.but("status").assert().success();
+    add_worktree_with_commit(&env, "wt-feature", "B^");
+    env.invoke_git("branch -D A");
+    let parents_before = rev_parse_all(&env, "gitbutler/workspace^@");
+
+    env.but("pull --update worktrees").assert().success();
+
+    assert_eq!(
+        rev_parse_all(&env, "gitbutler/workspace^@"),
+        parents_before,
+        "no stack has the target yet, so dropping the lane would remove its files"
+    );
+    assert!(env.projects_root().join("A").exists());
+    assert_eq!(
+        rev_parse(&env, "wt-feature^"),
+        rev_parse(&env, "origin/main"),
+        "the worktree is updated"
+    );
+}
+
+#[test]
+fn pull_checks_out_the_only_stack_left_after_a_merged_branch_was_deleted() {
+    let env = merged_and_deleted_branch_scenario();
+    env.invoke_git("branch -D A");
+
+    env.but("pull").assert().success();
+
+    assert_eq!(env.invoke_git("symbolic-ref --short HEAD"), "B");
+    assert_eq!(
+        rev_parse(&env, "B^"),
+        rev_parse(&env, "origin/main"),
+        "the stack is rebased onto the target"
+    );
+}
+
+/// Point `gitbutler/workspace` to a workspace commit with the tree of `tree` and the given `parents`.
+fn recreate_workspace_commit(env: &Sandbox, tree: &str, parents: &str) {
+    let message = env.invoke_git("log -1 --format=%B gitbutler/workspace");
+    let commit = env.invoke_git(&format!(
+        "commit-tree {tree}^{{tree}} {parents} -m '{message}'"
+    ));
+    env.invoke_git(&format!("reset --hard {commit}"));
+}
+
+#[test]
+fn pull_drops_a_workspace_parent_the_target_already_has() {
+    let env = merged_and_deleted_branch_scenario();
+    commit_file(&env, "C");
+    let old_target = rev_parse(&env, "B^");
+    env.invoke_git("branch -D A");
+    recreate_workspace_commit(&env, "HEAD", &format!("-p {old_target} -p B -p C"));
+
+    env.but("pull").assert().success();
+
+    assert_eq!(
+        rev_parse_all(&env, "gitbutler/workspace^@"),
+        rev_parse_all(&env, "C B"),
+        "the old target is no stack, so it doesn't stay in the workspace"
+    );
+}
+
+#[test]
+fn pull_moves_a_workspace_with_nothing_but_a_deleted_merged_branch_to_the_target() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings(
+        "pull-one-of-two-stacks-integrated",
+    );
+    env.setup_metadata_at_target(&["A"], "origin/main");
+    recreate_workspace_commit(&env, "A", "-p A");
+    env.invoke_git("branch -D A B");
+
+    env.but("pull").assert().success();
+
+    assert_eq!(
+        rev_parse_all(&env, "HEAD^@"),
+        rev_parse_all(&env, "origin/main"),
+        "the workspace rests on the updated target"
+    );
+}
+
+#[test]
+fn pull_drops_a_merged_stack_that_only_other_refs_point_to() {
+    // Neither ref is a branch in the workspace.
+    for other_ref in ["refs/remotes/origin/A", "refs/heads/gitbutler/target"] {
+        let env = merged_and_deleted_branch_scenario();
+        commit_file(&env, "C");
+        env.invoke_git(&format!("update-ref {other_ref} A"));
+        env.invoke_git("branch -D A");
+
+        env.but("pull").assert().success();
+
+        assert_eq!(
+            rev_parse_all(&env, "gitbutler/workspace^@"),
+            rev_parse_all(&env, "C B"),
+            "{other_ref} doesn't keep the merged stack in the workspace"
+        );
+    }
+}
+
+#[test]
+fn pull_keeps_merged_files_when_a_deleted_merged_branch_is_all_that_is_left() {
+    let env = merged_and_deleted_branch_scenario();
+    env.invoke_git("branch -D A");
+    env.invoke_git("checkout -q --detach origin/main");
+    env.invoke_git("merge -q --no-ff -m 'merge B' B");
+    env.invoke_git("update-ref refs/remotes/origin/main HEAD");
+    env.invoke_git("checkout -q gitbutler/workspace");
+
+    env.but("pull").assert().success();
+
+    assert_eq!(
+        rev_parse_all(&env, "HEAD^@"),
+        rev_parse_all(&env, "origin/main"),
+        "the workspace rests on the updated target"
+    );
+    assert!(
+        env.projects_root().join("B").exists(),
+        "the file of the branch that was just merged stays"
+    );
+}
+
+#[test]
+fn pull_updates_the_files_when_only_stacked_empty_branches_are_left() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings(
+        "pull-one-of-two-stacks-integrated",
+    );
+    env.setup_metadata_at_target(&["A", "B"], "B^");
+    env.but("unapply B").assert().success();
+    env.but("branch new lower").assert().success();
+    env.but("branch new upper --above lower").assert().success();
+
+    env.but("pull").assert().success();
+
+    assert!(
+        env.projects_root().join("upstream").exists(),
+        "the files of the updated target are checked out"
+    );
+}
+
+#[test]
+fn pull_keeps_stacked_empty_branches_that_are_up_to_date() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings(
+        "pull-one-of-two-stacks-integrated",
+    );
+    env.setup_metadata_at_target(&["A", "B"], "B^");
+    env.but("unapply B").assert().success();
+    env.but("branch new old-lower").assert().success();
+    env.but("branch new old-upper --above old-lower")
+        .assert()
+        .success();
+    env.but("pull").assert().success();
+    env.but("branch new lower").assert().success();
+    env.but("branch new upper --above lower").assert().success();
+
+    env.but("pull").assert().success();
+
+    assert_eq!(
+        status_stack_count(&env),
+        1,
+        "new branches at the target aren't merged ones"
+    );
+}
+
+#[test]
+fn pull_keeps_stacked_empty_branches_next_to_another_stack() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings(
+        "pull-one-of-two-stacks-integrated",
+    );
+    env.setup_metadata_at_target(&["A", "B"], "B^");
+    env.but("branch new lower").assert().success();
+    env.but("branch new upper --above lower").assert().success();
+
+    env.but("pull").assert().success();
+
+    assert_eq!(
+        status_stack_count(&env),
+        2,
+        "B and the empty stack stay, only the merged A goes"
+    );
+}
+
+#[test]
+fn pull_update_worktrees_leaves_a_workspace_with_nothing_but_a_deleted_merged_branch() {
+    let env = merged_and_deleted_branch_scenario();
+    // The first read archives every worktree already on disk.
+    env.but("status").assert().success();
+    add_worktree_with_commit(&env, "wt-feature", "B^");
+    env.invoke_git("branch -D A");
+    env.but("unapply B").assert().success();
+    let head = rev_parse(&env, "HEAD");
+
+    env.but("pull --update worktrees").assert().success();
+
+    assert_eq!(
+        rev_parse(&env, "wt-feature^"),
+        rev_parse(&env, "origin/main"),
+        "the worktree is updated"
+    );
+    assert_eq!(
+        rev_parse(&env, "HEAD"),
+        head,
+        "the workspace waits for an update of its own"
+    );
 }
 
 fn status_stack_count(env: &Sandbox) -> usize {
@@ -3003,4 +3342,336 @@ To undo this operation:
             "{branch} catches up although the stored target already advanced"
         );
     }
+}
+
+#[test]
+fn pull_without_the_target_on_the_remote_names_the_next_command() {
+    let env = Sandbox::empty();
+    env.invoke_bash(
+        "git init --bare --initial-branch=main remote.git\n\
+         git clone remote.git repo\n\
+         git -C repo commit --allow-empty -m first",
+    );
+
+    for command in ["pull", "pull --check", "pull --json"] {
+        env.but(format!("-C repo {command}"))
+            .assert()
+            .failure()
+            .stdout_eq(str![""])
+            .stderr_eq(str![[r#"
+Error: There is nothing to pull, as 'origin/main' doesn't exist.
+
+Hint: Run `but push` to publish your commits
+
+"#]]);
+    }
+
+    // With other branches there, the remote may have renamed the target.
+    env.invoke_git("-C repo push origin main:other");
+    env.but("-C repo pull")
+        .assert()
+        .failure()
+        .stderr_eq(str![[r#"
+Error: There is nothing to pull, as 'origin/main' doesn't exist.
+
+Hint: Run `but config target <remote>/<branch>` to choose a branch that the remote has, or `but push main` to publish 'main'
+
+"#]]);
+}
+
+#[test]
+fn pull_puts_local_commits_on_an_unrelated_upstream() {
+    // Someone else was first to push to the empty repository this is a clone of.
+    let on_main = clone_of_empty_repo_with_commit();
+    put_unrelated_main_on_remote(&on_main, "theirs.txt");
+
+    let on_branches = clone_of_empty_repo_with_commit();
+    on_branches.file("second.txt", "content\n");
+    on_branches
+        .but("commit -b feature -m second")
+        .assert()
+        .success();
+    on_branches.file("third.txt", "content\n");
+    on_branches
+        .but("commit -b other -m third")
+        .assert()
+        .success();
+    put_unrelated_main_on_remote(&on_branches, "theirs.txt");
+
+    // The remote was only added once there were commits, and there is a branch on it already.
+    let linked = Sandbox::empty();
+    linked.file("first.txt", "content\n");
+    linked.invoke_bash(
+        "git init -q -b main . && git add . && git commit -q -m first
+        git init -q --bare -b main .git/remote.git
+        git remote add origin \"$PWD/.git/remote.git\"",
+    );
+    put_unrelated_main_on_remote(&linked, "theirs.txt");
+    linked.invoke_bash(
+        "git fetch -q origin && git branch -q -u origin/main
+        git switch -q -c feature && git commit -q --allow-empty -m second",
+    );
+    linked
+        .but("commit --empty -b other -m third")
+        .assert()
+        .success();
+
+    for (env, branch, expected) in [
+        (on_main, "main", "first\ntheirs"),
+        (on_branches, "feature", "second\nfirst\ntheirs"),
+        (linked, "feature", "second\nfirst\ntheirs"),
+    ] {
+        let branches = "for-each-ref refs/heads/main refs/heads/feature refs/heads/other";
+        let before = env.invoke_git(branches);
+        env.but("pull").assert().success();
+        env.but("undo").assert().success();
+        assert_eq!(env.invoke_git(branches), before, "undo covers every branch");
+
+        env.but("pull").assert().success();
+        assert_eq!(
+            env.invoke_git(&format!("log --format=%s {branch}")),
+            expected,
+            "no commit is lost"
+        );
+        assert_eq!(
+            env.invoke_git("ls-files first.txt theirs.txt"),
+            "first.txt\ntheirs.txt",
+            "and neither are their files"
+        );
+
+        env.but("push").assert().success();
+        assert_eq!(
+            env.invoke_git("log --format=%s origin/main"),
+            "first\ntheirs",
+            "the commit that was on the remote stays there"
+        );
+    }
+}
+
+#[test]
+fn pull_keeps_local_commits_if_an_unrelated_upstream_was_merged_by_hand() {
+    let env = clone_of_empty_repo_with_commit();
+    put_unrelated_main_on_remote(&env, "theirs.txt");
+    env.invoke_git("pull -q --no-rebase --no-edit --allow-unrelated-histories origin main");
+
+    env.but("pull").assert().success();
+    env.but("push").assert().success();
+    assert_eq!(
+        env.invoke_git("log --format=%s origin/main"),
+        "first\ntheirs"
+    );
+}
+
+#[test]
+fn pull_keeps_the_first_commit_of_a_branch_if_main_moved_to_an_unrelated_upstream() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("commit --empty -b feature -m second")
+        .assert()
+        .success();
+    put_unrelated_main_on_remote(&env, "theirs.txt");
+    env.invoke_bash("git fetch -q && git branch -q -f main origin/main");
+
+    env.but("pull").assert().success();
+    assert_eq!(
+        env.invoke_git("log --format=%s feature"),
+        "second\nfirst\ntheirs"
+    );
+}
+
+#[test]
+fn pull_works_without_upstream_after_the_history_was_restarted() {
+    let env = Sandbox::empty();
+    env.invoke_bash("git init -q -b main . && git commit -q --allow-empty -m first");
+    env.but("status").assert().success();
+    env.invoke_bash(
+        "git switch -q --orphan fresh && git commit -q --allow-empty -m restarted
+        git branch -q -D main && git branch -m main",
+    );
+
+    env.but("pull").assert().success();
+    assert_eq!(env.invoke_git("log --format=%s"), "restarted");
+}
+
+#[test]
+fn pull_reports_conflicts_with_an_unrelated_upstream() {
+    let env = clone_of_empty_repo_with_commit();
+    put_unrelated_main_on_remote(&env, "first.txt");
+
+    env.but("pull").assert().success().stdout_eq(str![[r#"
+
+Found 1 upstream commits on origin/main
+   9e3980b theirs
+
+Updating 1 active branches...
+
+Rebase resulted in some conflicts
+
+Summary
+────────
+  main - conflicted
+      [..] [conflict] first
+
+To resolve conflicts:
+  1. Run `but resolve conflicts` to show the conflicts of the oldest conflicted commit
+  2. Resolve each conflict with `but resolve apply`, as that output describes
+
+To undo this operation:
+  Run `but undo`
+
+"#]]);
+}
+
+#[test]
+fn pull_leaves_out_history_that_an_unrelated_one_replaced_upstream() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    env.file("second.txt", "content\n");
+    env.but("commit -b feature -m second").assert().success();
+    put_unrelated_main_on_remote(&env, "theirs.txt");
+
+    env.but("pull").assert().success();
+    assert_eq!(
+        env.invoke_git("log --format=%s"),
+        "second\ntheirs",
+        "the first commit was upstream, and was removed there"
+    );
+}
+
+#[test]
+fn pull_works_after_a_rewrite_that_pruned_the_old_history() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    env.but("commit --empty -b feature -m second")
+        .assert()
+        .success();
+    // As `git filter-repo` and a force push do.
+    env.invoke_bash(
+        r#"git update-ref refs/heads/main "$(git commit-tree -m rewritten main^{tree})"
+        git update-ref refs/heads/gitbutler/target main
+        git reset -q --hard "$(git commit-tree -m second -p main main^{tree})"
+        git push -q -f origin main
+        git for-each-ref --format='delete %(refname)' refs/gitbutler | git update-ref --stdin
+        git reflog expire --expire=now --all && git gc -q --prune=now
+        ! git cat-file -e "$(git config gitbutler.project.targetCommitId)""#,
+    );
+    env.but("status").assert().success();
+
+    env.invoke_bash(
+        r#"cd "$(git remote get-url origin)"
+        git update-ref refs/heads/main "$(git commit-tree -m theirs -p main main^{tree})""#,
+    );
+    env.but("pull").assert().success();
+    assert_eq!(
+        env.invoke_git("log --format=%s"),
+        "second\ntheirs\nrewritten"
+    );
+}
+
+#[test]
+fn pull_leaves_a_branch_with_a_history_of_its_own_alone() {
+    let env = clone_of_empty_repo_with_commit();
+    env.invoke_bash("git switch -q --orphan gh-pages && git commit -q --allow-empty -m pages");
+    put_unrelated_main_on_remote(&env, "theirs.txt");
+
+    env.but("pull").assert().success();
+    assert_eq!(env.invoke_git("log --format=%s"), "pages");
+}
+
+#[test]
+fn pull_follows_a_force_push_to_the_target() {
+    let rewritten = "$(git commit-tree -m rewritten -p main~1 main^{tree})";
+    for (branch, replacement, upstream) in [
+        ("main", rewritten, "rewritten\nfirst"),
+        ("main", "main~1", "first"),
+        ("feature", rewritten, "rewritten\nfirst"),
+        ("gitbutler/workspace", rewritten, "rewritten\nfirst"),
+    ] {
+        let env = clone_of_empty_repo_with_commit();
+        env.invoke_git("commit -q --allow-empty -m second");
+        env.but("push").assert().success();
+        env.but("pull").assert().success();
+        if branch != "main" {
+            env.but("commit --empty -b feature -m own")
+                .assert()
+                .success();
+        }
+        if branch == "gitbutler/workspace" {
+            env.but("branch new other").assert().success();
+        }
+        assert_eq!(env.invoke_git("branch --show-current"), branch);
+        env.invoke_bash(format!(
+            r#"cd "$(git remote get-url origin)" && git update-ref refs/heads/main {replacement}"#
+        ));
+
+        env.but("pull").assert().success().stdout_eq(str![[r#"
+...
+origin/main doesn't have all commits you were based on, as after a force push
+...
+"#]]);
+        env.but("undo").assert().success();
+        assert_eq!(
+            env.invoke_git("log --format=%s main"),
+            "second\nfirst",
+            "undo brings the local target back, with {branch} checked out"
+        );
+        env.but("pull").assert().success();
+        env.but("push").assert().success();
+
+        for target in ["main", "origin/main"] {
+            assert_eq!(
+                env.invoke_git(&format!("log --format=%s {target}")),
+                upstream,
+                "{target} has what was force-pushed, with {branch} checked out"
+            );
+        }
+        if branch != "main" {
+            assert_eq!(
+                env.invoke_git("log --format=%s feature"),
+                format!("own\n{upstream}")
+            );
+        }
+    }
+}
+
+#[test]
+fn pull_keeps_a_local_target_with_its_own_commits_after_a_force_push() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    env.but("commit --empty -b feature -m second")
+        .assert()
+        .success();
+    // It was upstream for a moment, but the workspace never took it from there.
+    env.invoke_bash(
+        r#"git update-ref refs/heads/main "$(git commit-tree -m own -p main main^{tree})"
+        git push -q origin main
+        git push -q -f origin "$(git commit-tree -m theirs -p main~1 main^{tree}):main""#,
+    );
+
+    env.but("pull").assert().success();
+    assert_eq!(env.invoke_git("log --format=%s main"), "own\nfirst");
+    assert_eq!(
+        env.invoke_git("log --format=%s feature"),
+        "second\ntheirs\nfirst"
+    );
+}
+
+#[test]
+fn pull_keeps_a_local_target_from_before_it_had_an_upstream() {
+    let env = Sandbox::empty();
+    env.invoke_bash(
+        r#"git init -q -b main . && git commit -q --allow-empty -m first
+        git init -q --bare -b main .git/remote.git
+        git push -q .git/remote.git "$(git commit-tree -m theirs -p main main^{tree}):refs/heads/main"
+        git commit -q --allow-empty -m own"#,
+    );
+    env.but("commit --empty -b feature -m second")
+        .assert()
+        .success();
+    env.invoke_bash(
+        r#"git remote add origin "$PWD/.git/remote.git"
+        git fetch -q origin && git branch -q -u origin/main main"#,
+    );
+
+    env.but("pull").assert().success();
+    assert_eq!(env.invoke_git("log --format=%s main"), "own\nfirst");
 }

@@ -72,6 +72,7 @@ members = [
     # 👉No documentation; some tests. Uses one legacy crate.
     "crates/but-gerrit", # 📄Interaction with Gerrit
     # 👉Might be exemplary if it was fully documented.
+    "crates/but-filemonitor", # 📄Live Git repository notifications for the UI clients.
     "crates/but-secret", # 📄Retrieve and store secrets in the platform keychain.
     # 👉Might be exemplary if it was fully documented.
     "crates/but-settings", # 📄Store and retrieve layered application settings, react to changes in realtime.
@@ -130,6 +131,8 @@ members = [
     # Crates that are from the first version of GitButler, using old data structures.
     # To be removed and ported.
     "crates/gitbutler-*",
+    # The external test-debouncer lane still runs from this directory.
+    "crates/gitbutler-filemonitor/vendor/debouncer",
 ]
 resolver = "2"
 
@@ -140,12 +143,10 @@ edition = "2024"
 rust-version = "1.95"
 
 [workspace.dependencies]
-but-debug = { path = "crates/but-debug" }
 but = { path = "crates/but" }
-but-debugging = { path = "crates/but-debugging" }
+but-filemonitor = { path = "crates/but-filemonitor" }
 but-testsupport = { path = "crates/but-testsupport" }
 but-rebase = { path = "crates/but-rebase" }
-but-evo = { path = "crates/but-evo" }
 but-core = { path = "crates/but-core" }
 but-ctx = { path = "crates/but-ctx" }
 but-workspace = { path = "crates/but-workspace" }
@@ -183,16 +184,14 @@ but-utils = { path = "crates/but-utils" }
 but-forge = { path = "crates/but-forge" }
 but-oplog = { path = "crates/but-oplog" }
 but-llm = { path = "crates/but-llm" }
-but-server = { path = "crates/but-server" }
 but-agentlog = { path = "crates/but-agentlog" }
 but-transaction = { path = "crates/but-transaction" }
 but-tty = { path = "crates/but-tty", default-features = false }
 but-ui-gpui = { path = "crates/but-ui-gpui" }
-gpui = { git = "https://github.com/zed-industries/zed", rev = "28d0a3547f16b9609b301b48ab363bfca649c864" }
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "ae352876787d0f3ec39592b7ba8fc6186eb4700e" }
 
 gitbutler-git = { path = "crates/gitbutler-git" }
 gitbutler-watcher = { path = "crates/gitbutler-watcher" }
-gitbutler-filemonitor = { path = "crates/gitbutler-filemonitor" }
 gitbutler-branch-actions = { path = "crates/gitbutler-branch-actions" }
 gitbutler-oplog = { path = "crates/gitbutler-oplog" }
 gitbutler-repo = { path = "crates/gitbutler-repo" }
@@ -207,10 +206,10 @@ rusqlite = { version = "0.39.0", features = ["bundled"] }
 backoff = "0.4.0"
 bstr = "1.12.1"
 # Version must match the one in `tauri plugin updater` to avoid duplication.
-zip = { version = "4", default-features = false, features = ["bzip2"] }
+zip = { version = "9", default-features = false, features = ["bzip2"] }
 # Add the `tracing` or `tracing-detail` features to see more of gitoxide in the logs. Useful to see which programs it invokes.
 # When adjusting this, update `gix-testtools` as well!
-gix = { version = "0.91.0", default-features = false, features = [
+gix = { version = "0.91.1", default-features = false, features = [
     "sha1",
     "sha256",
     "anyhow",
@@ -255,7 +254,7 @@ libc = "0.2.189"
 git2-hooks = { version = "0.7.0" }
 itertools = "0.14.0"
 dirs = "6.0.0"
-rmcp = { version = "0.16.0", default-features = false, features = [
+rmcp = { version = "3.15.0", default-features = false, features = [
     "base64",
     "server",
     "macros",
@@ -269,8 +268,6 @@ reqwest = { version = "0.13.3", default-features = false, features = [
 ] }
 rustls-native-certs = "0.8.4"
 rustls = { version = "0.23.41", default-features = false, features = ["std"] }
-rust-embed = { version = "8", features = ["axum"] }
-mime_guess = "2"
 chrono = { version = "0.4.42", default-features = false, features = ["std"] }
 hex = "0.4.3"
 indexmap = "2"
@@ -327,8 +324,9 @@ sapling-renderdag = "0.1.0"
 
 [patch.crates-io]
 # Keep the Gitoxide crates on one revision until the next release.
-gix = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "ca495a31e0f6bfbe76c3c31666058513c972d248" }
-gix-testtools = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "ca495a31e0f6bfbe76c3c31666058513c972d248" }
+gix = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "5ead4faade3c943e502dd6b61a30fb5b1c90949d" }
+gix-imara-diff = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "5ead4faade3c943e502dd6b61a30fb5b1c90949d" }
+gix-testtools = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "5ead4faade3c943e502dd6b61a30fb5b1c90949d" }
 git2 = { git = "https://github.com/gitbutlerapp/git2-rs", rev = "a87a7bb3f6843504339fe7434ee0732a3e968f3e" }
 # GPUI's Linux event loop, as Zed patches it: each turn runs queued tasks for about 10ms, then
 # lets input and frames through, rather than run them all. Only GPUI uses it.
@@ -397,9 +395,10 @@ serde = { opt-level = 3 }
 serde_json = { opt-level = 3 }
 # The GPUI client's layout, drawing, images and diff highlighting are slow unoptimised.
 gpui = { opt-level = 3 }
-gpui_macos = { opt-level = 3 }
-gpui_apple = { opt-level = 3 }
-sum_tree = { opt-level = 3 }
+gpui_platform_macos = { opt-level = 3 }
+gpui_platform_apple = { opt-level = 3 }
+gpui_renderer_metal = { opt-level = 3 }
+gpui_sum_tree = { opt-level = 3 }
 taffy = { opt-level = 3 }
 resvg = { opt-level = 3 }
 usvg = { opt-level = 3 }
@@ -433,18 +432,20 @@ but-gpui = { opt-level = 3 }
 but-ui-gpui = { opt-level = 3 }
 libghostty-vt-sys = { opt-level = 3, debug = false }
 gpui = { opt-level = 3 }
-gpui_apple = { opt-level = 3 }
-gpui_macos = { opt-level = 3 }
 gpui_platform = { opt-level = 3 }
+gpui_platform_apple = { opt-level = 3 }
+gpui_platform_macos = { opt-level = 3 }
+gpui_refineable = { opt-level = 3 }
+gpui_renderer_metal = { opt-level = 3 }
+gpui_scheduler = { opt-level = 3 }
 gpui_shared_string = { opt-level = 3 }
+gpui_sum_tree = { opt-level = 3 }
 gpui_util = { opt-level = 3 }
-scheduler = { opt-level = 3 }
-sum_tree = { opt-level = 3 }
-collections = { opt-level = 3 }
-refineable = { opt-level = 3 }
 taffy = { opt-level = 3 }
 etagere = { opt-level = 3 }
-rustybuzz = { opt-level = 3 }
+harfrust = { opt-level = 3 }
+read-fonts = { opt-level = 3 }
+skrifa = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }
 zed-font-kit = { opt-level = 3 }
 resvg = { opt-level = 3 }

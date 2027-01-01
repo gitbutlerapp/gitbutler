@@ -30,11 +30,17 @@ pub mod pr {
             /// description. Can be supplied any amount of times, each value being appended to the
             /// preceding ones with a blank line in between. A non-interactive run needs `-m`, `-F`,
             /// or `-t`.
-            #[clap(short = 'm', long = "message", conflicts_with_all = &["file", "default"])]
+            #[clap(short = 'm', long = "message", conflicts_with = "default")]
             message: Option<Vec<String>>,
             /// Read review title and description from `FILE`, or from stdin when `FILE` is `-`.
-            /// The first line is the title, the rest is the description.
-            #[clap(short = 'F', long = "file", value_name = "FILE", conflicts_with_all = &["message", "default"])]
+            /// The first line is the title, the rest is the description. With `-m`, the content is
+            /// appended to that message, so `-m` can be the title and `FILE` the description.
+            #[clap(
+                short = 'F',
+                long = "file",
+                value_name = "FILE",
+                conflicts_with = "default"
+            )]
             file: Option<crate::args::atoms::MessageFileArg>,
             /// Force push even if it's not fast-forward. Always on; the flag is kept for
             /// compatibility.

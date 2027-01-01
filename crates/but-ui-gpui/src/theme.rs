@@ -3,7 +3,7 @@
 
 use but_tty::{Colors, Ghostty, RgbColor};
 use gpui::{
-    App, Font, FontFeatures, FontWeight, Global, Hsla, Pixels, Rgba, SharedString,
+    App, Font, FontFeatureTag, FontFeatures, FontWeight, Global, Hsla, Pixels, Rgba, SharedString,
     WindowAppearance, rgb, rgba,
 };
 use serde::{Deserialize, Serialize};
@@ -77,6 +77,8 @@ pub struct Derived {
     pub primary_checked_hover: Hsla,
     /// `foreground` at 60%: a key's letter, as but-ui-react's `Kbd`.
     pub kbd_foreground: Hsla,
+    /// `foreground` at 30%: a menu row's shortcut, as but-ui-react's `PopupItem`.
+    pub menu_shortcut: Hsla,
     /// `subtle-foreground` at 10%: a key's ground, as `Kbd`.
     pub kbd_ground: Hsla,
     /// `foreground` at 16%: the ring round a key, as `Kbd`.
@@ -96,6 +98,9 @@ pub struct Derived {
     /// dark fill only, as a faint light edge on it reads fainter than a dark edge on a light one;
     /// 35% reads as the coloured outlines' edges do there.
     pub inverse_input: Hsla,
+    /// `secondary` in light, `selected-inactive` in dark: a segmented control's track, as
+    /// `SegmentedControl`'s.
+    pub segment_track: Hsla,
     /// `muted-foreground` at 20%: a tree's guide, as but-ui-react's `--guide-color`, faint so
     /// the glyphs and names read first.
     pub guide: Hsla,
@@ -188,6 +193,7 @@ impl Derived {
             muted_hover: color(mix(rgb_hex(c.muted), rgb_hex(c.muted_nested), 0.5)),
             primary_checked_hover: primary_checked_hover(c),
             kbd_foreground: c.foreground.opacity(0.6),
+            menu_shortcut: c.foreground.opacity(0.3),
             kbd_ground: c.subtle_foreground.opacity(0.1),
             kbd_ring: c.foreground.opacity(0.16),
             crumb_hover: color(mix(rgb_hex(c.muted_foreground), rgb_hex(c.foreground), 0.5)),
@@ -198,6 +204,10 @@ impl Derived {
                 true => 0.35,
                 false => 0.26,
             }),
+            segment_track: match dark {
+                true => c.selected_inactive,
+                false => c.secondary,
+            },
             guide: c.muted_foreground.opacity(0.2),
             inverse_guide: c.inverse_muted_foreground.opacity(0.4),
             inverse_node: c.inverse_muted_foreground.opacity(0.7),
@@ -259,6 +269,8 @@ pub enum Highlight {
     Picked,
     /// The words that changed on a commit's side of a conflict.
     Incoming,
+    /// [`Self::Words`] among [`Self::Incoming`] ones, which are the same blue.
+    WordsIncoming,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -539,8 +551,10 @@ impl Theme {
     }
 
     pub fn with_ligatures(mut self, on: bool) -> Self {
-        let off = [("liga".to_owned(), 0), ("calt".to_owned(), 0)];
-        self.diff_features = FontFeatures(if on { vec![] } else { off.to_vec() }.into());
+        self.diff_features = match on {
+            true => FontFeatures::default(),
+            false => FontFeatures::new([(LIGA, 0), (FontFeatureTag::CALT, 0)]),
+        };
         self
     }
 
@@ -555,7 +569,9 @@ impl Theme {
             self.terminal_font = gpui::font(found.to_owned());
         }
         if family.is_none() {
-            self.terminal_font.features = FontFeatures(ghostty.font_features.clone().into());
+            let features = (ghostty.font_features.iter())
+                .filter_map(|(tag, value)| Some((tag.parse().ok()?, *value)));
+            self.terminal_font.features = FontFeatures::new(features);
             if ghostty.bold_disabled {
                 self.terminal_bold = self.terminal_font.weight;
             }
@@ -954,6 +970,22 @@ impl Theme {
         self.hue(hue).opacity(0.4)
     }
 
+    /// A sidebar row's corners: its card's, as but-ui-react's SidebarRow.
+    pub fn sidebar_row_radius(&self) -> f32 {
+        self.shape.card
+    }
+
+    /// A small button's corners on a sidebar row, concentric with the row's.
+    pub fn sidebar_row_button_radius(&self) -> f32 {
+        (self.sidebar_row_radius() - self.sidebar_row_end()).max(0.)
+    }
+
+    /// How far a sidebar row's end sits in from its edge: as far as a small button in it does
+    /// from its top and bottom.
+    pub fn sidebar_row_end(&self) -> f32 {
+        (self.sizes.control - self.sizes.control_sm) / 2.
+    }
+
     /// A coloured outline button's text, edge and hover on a solid selection: its hue in the
     /// other scheme's values, as but-ui-react's Button flips its scheme there. On a dark fill
     /// the edge is 55% rather than 40%, as `inverse_input` is stronger there, and blue's 70%,
@@ -1041,6 +1073,11 @@ impl Theme {
             Highlight::SelectedUnfocused | Highlight::Picked => self.primary_wash,
             Highlight::Words | Highlight::SayingDraft | Highlight::Incoming => {
                 self.info_wash_strong
+            }
+            // Two layers of it.
+            Highlight::WordsIncoming => {
+                let one = self.info_wash_strong;
+                one.alpha(one.a * (2. - one.a))
             }
             Highlight::Draft => self.info_wash,
             Highlight::Found | Highlight::Saying => self.warning_wash_strong,
@@ -1324,6 +1361,9 @@ fn palette_colors(bg: u32, fg: u32, palette: &Colors) -> (ColorTokens, Derived) 
     (colors, derived)
 }
 
+/// The ligatures most fonts have on: `fi`, `ffl`.
+pub const LIGA: FontFeatureTag = FontFeatureTag::expect_valid(*b"liga");
+
 /// but-ui's `--but-opacity-wash(-strong)`, read from its primary washes' alpha.
 const WASHES: [f32; 2] = [
     alpha(tokens::PRIMARY_WASH),
@@ -1527,7 +1567,7 @@ fn rgb_hex(color: Hsla) -> u32 {
 #[cfg(test)]
 mod tests {
     use but_tty::{Colors, Ghostty, RgbColor};
-    use gpui::{FontWeight, WindowAppearance};
+    use gpui::{FontFeatureTag, FontWeight, WindowAppearance};
 
     use super::{
         Accent, Appearance, CodeSize, ColorScheme, Hue, Shade, Theme, WASHES, channels, chroma,
@@ -2004,7 +2044,7 @@ mod tests {
                 followed.terminal_font.family.as_ref(),
                 followed.terminal_font.features.tag_value_list()
             ),
-            ("Menlo", &[("calt".to_owned(), 0)][..]),
+            ("Menlo", &[(FontFeatureTag::CALT, 0)][..]),
             "the first family the machine has, with Ghostty's features"
         );
 

@@ -61,6 +61,16 @@ pub fn dangerously_list_projects_without_migration() -> anyhow::Result<Vec<Proje
     controller.list()
 }
 
+/// Remove projects whose repository was in a temporary directory and is gone, like the throwaway
+/// repositories of scripts and agents. Missing elsewhere, it may have moved or be on an unplugged
+/// drive.
+///
+/// Unlike [`delete()`], this never touches a repository, as a new one may be at the same path by now.
+pub fn forget_deleted_temp_projects() -> anyhow::Result<()> {
+    let controller = Controller::from_path(but_path::app_data_dir()?);
+    controller.forget_deleted_temp_projects()
+}
+
 pub fn delete(id: ProjectHandleOrLegacyProjectId) -> anyhow::Result<()> {
     let controller = Controller::from_path(but_path::app_data_dir()?);
     controller.delete(id)

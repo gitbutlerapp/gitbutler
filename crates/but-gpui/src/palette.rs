@@ -1,20 +1,24 @@
 //! The command palette (⌘K): every action that applies where focus was, with its keys,
 //! filtered as you type. It doubles as the list of shortcuts, as in Zed. With nothing
 //! typed, the command run last comes first while it still applies, then what right-clicking
-//! the selection offers, worded as there.
+//! the selection offers, worded as there, under what it acts on and where.
 
+use std::cell::Cell;
+use std::cmp::Reverse;
 use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use but_tty::Status;
 use strum::IntoEnumIterator as _;
 
 use gpui::{
-    Action, AnyElement, ClickEvent, Context, Div, Entity, FocusHandle, Focusable as _,
-    ListSizingBehavior, Role, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle,
-    Window, actions, div, prelude::*, relative, uniform_list,
+    Action, AnyElement, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Focusable as _,
+    ListSizingBehavior, Pixels, Role, ScrollStrategy, SharedString, Subscription,
+    UniformListScrollHandle, Window, actions, div, point, prelude::*, relative, uniform_list,
 };
 
-use crate::app::AppView;
+use crate::app::{AppView, tile_label};
 use crate::backend::{
     Branch, Checkout, Commit, CommitId, FullName, RemoteCommit, Workspace, Worktree, short_ref,
 };
@@ -24,19 +28,20 @@ use crate::edits::Discard;
 use crate::navigator::{
     RowStyle, lists_changes, mesh_choices, mesh_heading_choice, status_mark, worktrees_listed,
 };
-use crate::overlays::backdrop;
+use crate::overlays::{backdrop, floating, overlay};
+use crate::projects::pick_folder;
 use crate::state::{
-    Axis, Notice, ProjectEntry, ProjectId, ProjectTab, RowKey, Section, SectionKind, Selection,
-    SelectionKind, Side, Store, Tile, snack,
+    Axis, ListedTerminal, Notice, ProjectCheckout, ProjectEntry, ProjectId, ProjectTab, RowKey,
+    Section, SectionKind, Selection, SelectionKind, Side, Store, TerminalPlace, Tile, snack,
 };
-use crate::terminal::{NewTerminalWith, TerminalId};
-use crate::theme::{ColorScheme, Shade, Theme};
+use crate::terminal::{NewTerminalIn, NewTerminalWith};
+use crate::theme::{ColorScheme, Shade, Theme, tokens};
 use crate::ui::Text;
 use crate::ui::scrollbar::{Scroll, scrollbar};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{
-    Icon, commit_title, dp, h_flex, icon_at, kbd, list_row, matched, muted, popover, shortcut_here,
-    small_icon, tab_after, tab_stop, v_flex,
+    Icon, commit_title, dp, fixed, h_flex, icon_at, kbd, list_row, matched, muted, plural, popover,
+    popup_search, popup_section_label, short_path, shortcut_here, tab_after, tab_stop, v_flex,
 };
 
 actions!(
@@ -284,6 +289,91 @@ impl Groups {
     }
 }
 
+/// Where a field that opens a combobox is drawn, which it keeps as it draws, and whether its list
+/// is open.
+#[derive(Default)]
+pub(crate) struct FieldAnchor {
+    bounds: Cell<Bounds<Pixels>>,
+    open: Cell<bool>,
+}
+
+impl FieldAnchor {
+    pub(crate) fn place(&self, bounds: Bounds<Pixels>) {
+        self.bounds.set(bounds);
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
+        self.open.get()
+    }
+}
+
+/// The field a palette is the list of, open until this drops.
+struct OpenField(Rc<FieldAnchor>);
+
+impl OpenField {
+    fn new(field: Rc<FieldAnchor>) -> Self {
+        field.open.set(true);
+        Self(field)
+    }
+}
+
+impl Drop for OpenField {
+    fn drop(&mut self) {
+        self.0.open.set(false);
+    }
+}
+
+/// Where a combobox's list goes for a field at `field` in a window `window` tall: its top, and how
+/// tall it is, up to `full`. Above the field, `gap` away, unless it only fits, or fits better,
+/// below. The top holds as typing shortens the list, so the search never moves.
+fn combobox_place(field: (f32, f32), window: f32, full: f32, gap: f32) -> (f32, f32) {
+    let (top, bottom) = field;
+    let margin = 8.;
+    let above = top - gap - margin;
+    let below = window - bottom - gap - margin;
+    if full <= above || above >= below {
+        let height = full.min(above.max(0.));
+        (top - gap - height, height)
+    } else {
+        (bottom + gap, full.min(below))
+    }
+}
+
+/// What stands over a section of the command palette's choices while nothing's typed.
+#[derive(Debug, Clone, PartialEq)]
+enum Heading {
+    /// What the selection's commands act on, unless its place names it already, and where that
+    /// is, as [`Store::place`] says: "README.md in shop › agent-x".
+    Selected(Option<SharedString>, SharedString),
+    Recent,
+    All,
+}
+
+/// A row of the list as drawn: one of [`Palette::sections`]' headings, which the keys pass over,
+/// or one of [`Palette::found`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ListRow {
+    Heading(usize),
+    Found(usize),
+}
+
+/// The list's rows with `found` choices, those of each section, by how many it has, under its
+/// heading. An empty section has none.
+fn list_rows(sections: impl IntoIterator<Item = usize>, found: usize) -> Vec<ListRow> {
+    let mut rows = Vec::new();
+    let mut listed = 0;
+    for (ix, len) in sections.into_iter().enumerate() {
+        let end = (listed + len).min(found);
+        if listed < end {
+            rows.push(ListRow::Heading(ix));
+            rows.extend((listed..end).map(ListRow::Found));
+        }
+        listed = end;
+    }
+    rows.extend((listed..found).map(ListRow::Found));
+    rows
+}
+
 /// The command palette, or another list to pick from the same way.
 pub struct Palette {
     input: Entity<TextInput>,
@@ -295,6 +385,11 @@ pub struct Palette {
     /// What the query finds in the group shown, best first, worked out as either changes:
     /// nothing else changes it.
     found: Vec<Found>,
+    /// The command palette's: its choices in order, by how many are under each heading. Typing
+    /// ranks them together, so the headings go.
+    sections: Vec<(Heading, usize)>,
+    rows: Vec<ListRow>,
+    /// The choice selected, by its place in `found`.
     selected: usize,
     /// The rows' scroll, which follows the selection.
     scroll: UniformListScrollHandle,
@@ -311,14 +406,31 @@ pub struct Palette {
     previewed_from: Option<(Option<Selection>, bool)>,
     /// The terminal picker's, which lists its rows by status.
     groups: Option<Groups>,
+    /// A combobox's: the field its list hangs from, rather than the middle of the window.
+    field: Option<OpenField>,
     _subscription: Subscription,
 }
 
 impl Palette {
-    /// Select the row at `row`, scrolling it into view.
-    fn select(&mut self, row: usize) {
-        self.selected = row;
-        self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+    /// Select the choice at `at` in `found`, scrolling its row into view, the first with the
+    /// heading over it.
+    fn select(&mut self, at: usize) {
+        self.selected = at;
+        let row = match at {
+            0 => 0,
+            at => (self.rows.iter())
+                .position(|row| *row == ListRow::Found(at))
+                .unwrap_or(0),
+        };
+        match self.headed() {
+            true => self.scroll.0.borrow().base_handle.scroll_to_item(row),
+            false => self.scroll.scroll_to_item(row, ScrollStrategy::Nearest),
+        }
+    }
+
+    /// Whether its rows are under headings, which are taller than a choice's row.
+    fn headed(&self) -> bool {
+        matches!(self.rows.first(), Some(ListRow::Heading(_)))
     }
 
     /// Select the first row, or while nothing's typed the one in use, else the first that doesn't
@@ -347,6 +459,10 @@ impl Palette {
             }
             None => found,
         };
+        let sections = (self.sections.iter())
+            .filter(|_| query.is_empty())
+            .map(|(_, len)| *len);
+        self.rows = list_rows(sections, self.found.len());
     }
 }
 
@@ -685,6 +801,7 @@ fn kind_choices(
             .collect(),
         SelectionKind::Terminal => unedited()
             .flat_map(|(entry, workspace)| terminal_choices(store, entry, workspace, several))
+            .chain(folder_terminal_choices(store))
             .collect(),
         SelectionKind::Branch => (open.iter())
             .flat_map(|(entry, workspace)| {
@@ -747,9 +864,10 @@ fn page_choice(
     several: bool,
 ) -> Choice {
     let gone = format!("{} was removed meanwhile", entry.project.name);
+    let id = entry.id.clone();
     let goes_to = page.clone();
     let choice = Choice::new(label, move |this, window, cx| {
-        if this.store.read(cx).project(page.project()).is_none() {
+        if this.store.read(cx).project(&id).is_none() {
             return snack(&this.store, gone, cx);
         }
         this.select(page, window, cx)
@@ -922,7 +1040,7 @@ fn uncommitted_choice(
         ),
         false => (
             "Uncommitted changes",
-            Icon::FileDiff,
+            Icon::DiffCopy,
             format!("No uncommitted changes in {worktree} anymore"),
         ),
     };
@@ -1028,19 +1146,23 @@ pub(crate) fn go_to_row(store: &Store, query: &str) -> Option<Selection> {
 
 /// The worktree Go to anything lists as `name` in full, ignoring case, as "Main worktree" for a
 /// project's main checkout: the selected project's before the others'.
-pub(crate) fn go_to_checkout(store: &Store, name: &str) -> Option<(ProjectId, Checkout)> {
+pub(crate) fn go_to_checkout(store: &Store, name: &str) -> Option<ProjectCheckout> {
     let name = name.to_lowercase();
     (go_to_choices(store).into_iter())
         .filter(|choice| choice.label.to_lowercase() == name)
         .find_map(|choice| match choice.goes_to? {
-            Selection::Checkout(project, checkout) => Some((project, checkout)),
+            Selection::Checkout(project, checkout) => Some(ProjectCheckout { project, checkout }),
             _ => None,
         })
 }
 
 /// What Go to anything finds as `query`, typed in full or in part, as a tile would show it: a
 /// row, or a project's page. Those called `query` in full first, then those in `project`.
-pub(crate) fn go_to_tile(store: &Store, query: &str, project: &ProjectId) -> Option<RowKey> {
+pub(crate) fn go_to_tile(
+    store: &Store,
+    query: &str,
+    project: Option<&ProjectId>,
+) -> Option<RowKey> {
     let query = query.to_lowercase();
     let mut rows: Vec<(bool, bool, RowKey)> = (go_to_choices(store).into_iter())
         .filter_map(|choice| {
@@ -1065,31 +1187,49 @@ fn terminal_choices(
 ) -> Vec<Choice> {
     let linked = (worktrees_listed(store, &entry.id, workspace).into_iter())
         .map(|wt| Checkout::Linked(wt.name.clone()));
-    let mut choices = Vec::new();
-    for checkout in std::iter::once(Checkout::Main).chain(linked) {
-        for (id, _) in store.terminals.on(&entry.id, &checkout) {
-            if let Some(title) = store.terminals.title(id) {
-                choices.push(terminal_choice(entry, &checkout, id, title, several));
-            }
-        }
-    }
-    choices
+    std::iter::once(Checkout::Main)
+        .chain(linked)
+        .flat_map(|checkout| {
+            let project = entry.id.clone();
+            let on = TerminalPlace::Checkout(ProjectCheckout { project, checkout });
+            (store.terminals.all())
+                .filter(move |terminal| !terminal.tiled && *terminal.place == on)
+                .map(|terminal| terminal_choice(store, &terminal, several))
+        })
+        .collect()
 }
 
-/// Go to anything's row for a terminal, by its title, the worktree it's open on beside it.
-fn terminal_choice(
-    entry: &ProjectEntry,
-    checkout: &Checkout,
-    id: TerminalId,
-    title: &SharedString,
-    several: bool,
-) -> Choice {
-    let goes_to = Selection::Terminal(entry.id.clone(), id);
+/// Go to anything's rows for the terminals open in folders, which it lists after those on
+/// worktrees.
+fn folder_terminal_choices(store: &Store) -> impl Iterator<Item = Choice> {
+    (store.terminals.all())
+        .filter(|terminal| !terminal.tiled && terminal.place.project().is_none())
+        .map(|terminal| terminal_choice(store, &terminal, false))
+}
+
+/// Where `place` is, as a terminal's row says it: its worktree, and its project among `several`;
+/// or its folder.
+fn terminal_details(store: &Store, place: &TerminalPlace, several: bool) -> Vec<String> {
+    match place {
+        TerminalPlace::Checkout(on) => {
+            let worktree =
+                (on.checkout.linked()).map_or("Main worktree".to_owned(), |name| name.to_string());
+            let project = store.project(&on.project).filter(|_| several);
+            std::iter::once(worktree)
+                .chain(project.map(|entry| entry.project.name.clone()))
+                .collect()
+        }
+        TerminalPlace::Folder(folder) => vec![short_path(folder)],
+    }
+}
+
+/// Go to anything's row for a terminal, by its title, where it's open beside it.
+fn terminal_choice(store: &Store, terminal: &ListedTerminal, several: bool) -> Choice {
+    let id = terminal.id;
+    let goes_to = Selection::Terminal(terminal.place.project().cloned(), id);
     let selection = goes_to.clone();
-    let gone = format!("{title} was closed meanwhile");
-    let worktree = (checkout.linked()).map_or("Main worktree".to_owned(), |name| name.to_string());
-    let project = several.then_some(entry.project.name.as_str());
-    let choice = Choice::new(title.clone(), move |this, window, cx| {
+    let gone = format!("{} was closed meanwhile", terminal.title);
+    let choice = Choice::new(terminal.title.clone(), move |this, window, cx| {
         // Closed since the picker opened, as when its shell exited.
         if this.store.read(cx).terminals.get(id).is_none() {
             return snack(&this.store, gone, cx);
@@ -1098,10 +1238,10 @@ fn terminal_choice(
         this.select(selection, window, cx);
         this.enter_terminal(window, cx);
     });
-    let details = std::iter::once(worktree.as_str()).chain(project);
+    let details = terminal_details(store, terminal.place, several);
     choice
         .icon(Icon::Terminal)
-        .details(details)
+        .details(details.iter().map(String::as_str))
         .status_of(goes_to.clone())
         .goes_to(goes_to)
 }
@@ -1147,24 +1287,62 @@ fn terminal_place_choice(
         if !there {
             return snack(&this.store, gone, cx);
         }
-        (this.store).update(cx, |store, cx| store.open_terminal(id, checkout, cx));
+        let place = TerminalPlace::Checkout(ProjectCheckout {
+            project: id,
+            checkout,
+        });
+        (this.store).update(cx, |store, cx| store.open_terminal(place, cx));
     });
     let details = branch.as_deref().into_iter().chain(project);
     choice.icon(icon).details(details).goes_to(goes_to)
 }
 
-/// The terminal picker's rows for the terminals living in a tile on a loaded project, which the
-/// navigator doesn't list: each goes to the row whose tiling it's in, and into its tile.
-fn tiled_terminal_choices(store: &Store, entry: &ProjectEntry, several: bool) -> Vec<Choice> {
+/// Another of its rows: `folder`, which holds `projects` of the user's projects, to work across
+/// them.
+fn terminal_folder_choice(folder: PathBuf, projects: usize) -> Choice {
+    let choice = Choice::new(short_path(&folder), move |this, _, cx| {
+        (this.store).update(cx, |store, cx| open_terminal_in_folder(store, folder, cx));
+    });
+    (choice.icon(Icon::Folder)).detail(plural(projects, "project"))
+}
+
+/// Open a terminal in `folder`, and show the terminal overview, as nothing else lists it.
+fn open_terminal_in_folder(store: &mut Store, folder: PathBuf, cx: &mut Context<Store>) {
+    store.set_prefs(|prefs| prefs.hide_terminal_overview = false, cx);
+    store.open_terminal(TerminalPlace::Folder(folder), cx);
+}
+
+/// The folders `projects` are side by side in, and how many each holds, those with the most
+/// first. Not one that's a project itself, whose own worktree a terminal opens on.
+fn folders_holding<'a>(projects: impl IntoIterator<Item = &'a Path>) -> Vec<(PathBuf, usize)> {
+    let projects: Vec<&Path> = projects.into_iter().collect();
+    let mut folders: Vec<(PathBuf, usize)> = Vec::new();
+    for folder in projects.iter().filter_map(|project| project.parent()) {
+        match folders.iter_mut().find(|(listed, _)| listed == folder) {
+            Some((_, held)) => *held += 1,
+            None if projects.contains(&folder) => {}
+            None => folders.push((folder.to_owned(), 1)),
+        }
+    }
+    // Stable, so those with as many keep their projects' order.
+    folders.sort_by_key(|(_, held)| Reverse(*held));
+    folders
+}
+
+/// The terminal picker's rows for the terminals living in a tile on `project`, or in folders
+/// without one, which the navigator doesn't list: each goes to the row whose tiling it's in, and
+/// into its tile.
+fn tiled_terminal_choices(
+    store: &Store,
+    project: Option<&ProjectId>,
+    several: bool,
+) -> Vec<Choice> {
     (store.terminals.all())
-        .filter(|terminal| terminal.tiled && *terminal.project == entry.id)
+        .filter(|terminal| terminal.tiled && terminal.place.project() == project)
         .filter_map(|terminal| {
             let (row, _) = store.terminal_tile(terminal.id)?;
             let id = terminal.id;
             let gone = format!("{} was closed meanwhile", terminal.title);
-            let worktree = (terminal.checkout.linked())
-                .map_or("Main worktree".to_owned(), |name| name.to_string());
-            let project = several.then_some(entry.project.name.as_str());
             let choice = Choice::new(terminal.title.clone(), move |this, window, cx| {
                 if this.store.read(cx).terminals.get(id).is_none() {
                     return snack(&this.store, gone, cx);
@@ -1174,11 +1352,11 @@ fn tiled_terminal_choices(store: &Store, entry: &ProjectEntry, several: bool) ->
                 );
                 this.show_terminal(id, true, window, cx);
             });
-            let details = std::iter::once(worktree.as_str()).chain(project);
+            let details = terminal_details(store, terminal.place, several);
             let choice = choice
                 .icon(Icon::Terminal)
-                .details(details)
-                .status_of(Selection::Terminal(entry.id.clone(), id))
+                .details(details.iter().map(String::as_str))
+                .status_of(Selection::Terminal(project.cloned(), id))
                 .goes_to(row);
             Some(choice)
         })
@@ -1257,7 +1435,6 @@ impl AppView {
             .filter_map(|item| item.command.map(type_of))
             .collect();
         // Commands the app handles everywhere, as the Help menu's, count too.
-        // `is_action_available` only looks at the focused element's.
         let available: Vec<std::any::TypeId> = (window.available_actions(cx).iter())
             .map(|action| action.as_any().type_id())
             .collect();
@@ -1269,7 +1446,7 @@ impl AppView {
                 ty != type_of(&Discard)
                     && available.contains(&ty)
                     && !in_menu.contains(&ty)
-                    && command.listed(self, cx)
+                    && command.listed(self, window, cx)
             })
             .collect();
         // Recently run commands first, as in Zed.
@@ -1299,12 +1476,10 @@ impl AppView {
         };
         // An item that isn't a command holds what it acts on, as the menu's do.
         let holds_ids = items.iter().any(|item| item.command.is_none());
-        // Of the page with the keys, a pinned one's rather than the selected row's.
-        let place = (self.detail_with_keys(window, cx))
-            .and_then(|detail| detail.read(cx).selection())
-            .or_else(|| self.store.read(cx).selection.clone())
-            .filter(|_| !items.is_empty())
-            .map(|row| self.store.read(cx).place(&row));
+        let heading = match items.is_empty() {
+            true => None,
+            false => self.selected_heading(window, cx),
+        };
         // What right-clicking the selection offers, worded as there until something's typed,
         // which finds a command by its title.
         let selected = items.into_iter().map(|item| match item.command {
@@ -1340,13 +1515,20 @@ impl AppView {
             let key = shortcut_here(command, window, cx);
             (Some(command.title()), command_choice(command, key))
         });
-        let mut choices: Vec<(Option<&str>, Choice)> = selected.chain(rest).collect();
+        let mut choices: Vec<(Option<&str>, Choice)> = selected.collect();
+        let of_selection = choices.len();
+        choices.extend(rest);
         // The command run last before them, while it's offered.
+        let mut recent = 0;
         if let Some(&last) = self.recent_commands.first()
             && let Some(at) = choices.iter().position(|(title, _)| *title == Some(last))
         {
             let choice = choices.remove(at);
             choices.insert(0, choice);
+            // The selection's own stays under what it acts on.
+            if at >= of_selection {
+                recent = 1;
+            }
         }
         let mut choices: Vec<Choice> = choices.into_iter().map(|(_, choice)| choice).collect();
         // What an error card offers to try instead, as Pull anyway, found by typing: last,
@@ -1373,7 +1555,7 @@ impl AppView {
         ));
         // For the metrics: what a choice here starts was started from ⌘K, which other pickers'
         // choices weren't.
-        let choices = (choices.into_iter())
+        let choices: Vec<Choice> = (choices.into_iter())
             .map(|mut choice| {
                 let run = choice.run;
                 choice.run = Box::new(move |this, typed, window, cx| {
@@ -1383,10 +1565,42 @@ impl AppView {
                 choice
             })
             .collect();
-        self.open_picker(place, "Search commands", "Run", choices, window, cx);
+        let sections = heading.map(|heading| {
+            let rest = choices.len() - recent - of_selection;
+            Vec::from([
+                (Heading::Recent, recent),
+                (heading, of_selection),
+                (Heading::All, rest),
+            ])
+        });
+        self.open_picker(None, "Search commands", "Run", choices, window, cx);
         if let Some(palette) = &mut self.palette {
             palette.holds_ids = holds_ids;
+            palette.sections = sections.unwrap_or_default();
+            palette.find(self.store.read(cx), cx);
+            palette.select_first(cx);
         }
+    }
+
+    /// What the commands of [`Self::selection_menu`] act on, and where.
+    fn selected_heading(&self, window: &Window, cx: &gpui::App) -> Option<Heading> {
+        let store = self.store.read(cx);
+        let detail = (self.detail_with_keys(window, cx)).map(|detail| detail.read(cx));
+        let row = self.row_with_keys(window, cx)?;
+        let name = detail
+            .and_then(|detail| detail.selected_name(window, cx))
+            .or_else(|| match &row {
+                // Where they are is what they are.
+                Selection::Project(_)
+                | Selection::Checkout(..)
+                | Selection::Section(..)
+                | Selection::Mesh(..) => None,
+                Selection::Commit(project, id) if store.among_picks(project, *id) => {
+                    Some(plural(store.with_picks(project, *id).len(), "commit").into())
+                }
+                _ => Some(tile_label(store, &store.row_key(&row)).1),
+            });
+        Some(Heading::Selected(name, store.place(&row)))
     }
 
     /// Pick any row of the navigator's, a loaded project's by name, pull request title or
@@ -1456,13 +1670,19 @@ impl AppView {
         }
     }
 
-    /// Pick the worktree a new terminal opens on, of every loaded project's, on the selection's
-    /// to start with, as the terminal overview's + asks.
-    pub(crate) fn new_terminal_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Pick where a new terminal opens, as the terminal overview's + asks: on a worktree of every
+    /// loaded project's, in a folder holding some of the projects, or in any other. On the
+    /// selection's to start with.
+    pub(crate) fn new_terminal_in(
+        &mut self,
+        _: &NewTerminalIn,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let store = self.store.read(cx);
         let open = open_workspaces(store);
         let several = open.len() > 1;
-        let choices: Vec<Choice> = (open.iter())
+        let mut choices: Vec<Choice> = (open.iter())
             .filter(|(_, workspace)| workspace.editing.is_none())
             .flat_map(|(entry, workspace)| {
                 let linked = (worktrees_listed(store, &entry.id, workspace).into_iter())
@@ -1472,22 +1692,26 @@ impl AppView {
                 })
             })
             .collect();
-        if choices.is_empty() {
-            return snack(&self.store, "No worktrees to open a terminal in", cx);
-        }
+        let folders = folders_holding((store.projects.iter()).map(|p| p.project.path.as_path()));
         let here = (store.selection.as_ref()).and_then(|selection| {
+            if let Some(TerminalPlace::Folder(folder)) = store.terminals.place_of(selection) {
+                let at = folders.iter().position(|(listed, _)| listed == folder)?;
+                return Some(choices.len() + at);
+            }
             let checkout = terminal_checkout(store, selection)?;
-            Some(Selection::Checkout(selection.project().clone(), checkout))
+            let here = Selection::Checkout(selection.project()?.clone(), checkout);
+            (choices.iter()).position(|choice| choice.goes_to.as_ref() == Some(&here))
         });
+        choices.extend((folders.into_iter()).map(|(at, held)| terminal_folder_choice(at, held)));
+        choices.push(
+            Choice::new("Other folder…", |this, _, cx| {
+                this.open_terminal_in_other(cx)
+            })
+            .icon(Icon::Folder),
+        );
         self.open_picker(None, "Open a terminal in", "Open", choices, window, cx);
         if let Some(palette) = &mut self.palette {
-            let at = (palette.found.iter()).position(|found| {
-                let goes_to = palette
-                    .choices
-                    .get(found.ix)
-                    .and_then(|c| c.goes_to.as_ref());
-                goes_to.is_some() && goes_to == here.as_ref()
-            });
+            let at = (palette.found.iter()).position(|found| Some(found.ix) == here);
             if let Some(row) = at {
                 palette.select(row);
             }
@@ -1495,8 +1719,20 @@ impl AppView {
         self.outline_choice(window, cx);
     }
 
-    /// Pick a command, as Settings lists them, for a new terminal to run on the checkout the
-    /// selection is in, the main one when it's in none. Last, the way to change them.
+    /// Open a terminal in a folder picked with the system's picker.
+    fn open_terminal_in_other(&self, cx: &mut Context<Self>) {
+        let store = self.store.clone();
+        let folder = pick_folder("Open terminal", "Open", store.clone(), cx);
+        cx.spawn(async move |_, cx| {
+            if let Some(folder) = folder.await {
+                store.update(cx, |store, cx| open_terminal_in_folder(store, folder, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Pick a command, as Settings lists them, for a new terminal to run where one opened from the
+    /// row with the keys goes. Last, the way to change them.
     pub fn new_terminal_with(
         &mut self,
         _: &NewTerminalWith,
@@ -1525,17 +1761,16 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         let store = self.store.read(cx);
-        let Some(selection) = store.selection.as_ref() else {
+        let row = self.row_with_keys(window, cx);
+        let Some(place) = row.and_then(|row| store.terminal_place(&row)) else {
             return;
         };
-        let project = selection.project().clone();
-        let checkout = store.checkout_of(selection).unwrap_or(Checkout::Main);
         let commands = store.prefs.terminal_launchers().into_iter().map(|command| {
-            let (project, checkout, beside) = (project.clone(), checkout.clone(), beside.clone());
+            let (place, beside) = (place.clone(), beside.clone());
             Choice::new(command.clone(), move |this, _, cx| {
                 (this.store).update(cx, |store, cx| match beside {
                     Some((at, axis)) => store.pin_terminal_running(at, axis.into(), command, cx),
-                    None => store.open_terminal_running(project, checkout, command, cx),
+                    None => store.open_terminal_running(place, command, cx),
                 })
             })
             .icon(Icon::Terminal)
@@ -1565,8 +1800,10 @@ impl AppView {
                 let listed = terminal_choices(store, entry, workspace, several);
                 listed
                     .into_iter()
-                    .chain(tiled_terminal_choices(store, entry, several))
+                    .chain(tiled_terminal_choices(store, Some(&entry.id), several))
             })
+            .chain(folder_terminal_choices(store))
+            .chain(tiled_terminal_choices(store, None, several))
             .collect();
         if choices.is_empty() {
             return snack(&self.store, "No terminals open", cx);
@@ -1666,6 +1903,8 @@ impl AppView {
             choices,
             verb,
             found: Vec::new(),
+            sections: Vec::new(),
+            rows: Vec::new(),
             selected: 0,
             scroll: UniformListScrollHandle::new(),
             restore_focus,
@@ -1674,6 +1913,7 @@ impl AppView {
             wide: false,
             previewed_from: None,
             groups: None,
+            field: None,
             _subscription: subscription,
         };
         palette.find(self.store.read(cx), cx);
@@ -1681,6 +1921,22 @@ impl AppView {
         self.palette = Some(palette);
         self.outline_choice(window, cx);
         cx.notify();
+    }
+
+    /// Show `choices` as [`Self::open_picker`] does, in a list hanging from `field`, as
+    /// but-ui-react's searchable `Select`.
+    pub(crate) fn open_combobox(
+        &mut self,
+        field: Rc<FieldAnchor>,
+        placeholder: &'static str,
+        choices: Vec<Choice>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_picker(None, placeholder, "Pick", choices, window, cx);
+        if let Some(palette) = &mut self.palette {
+            palette.field = Some(OpenField::new(field));
+        }
     }
 
     pub fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1832,12 +2088,7 @@ impl AppView {
     }
 
     /// The palette's rows in `range`, those in view.
-    fn palette_rows(
-        &mut self,
-        range: Range<usize>,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<Div> {
+    fn palette_rows(&self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
         let Some(palette) = self.palette.as_ref() else {
             return Vec::new();
         };
@@ -1848,10 +2099,17 @@ impl AppView {
         let ticks = palette.choices.iter().any(|choice| choice.in_use);
         range
             .filter_map(|row| {
-                let found = palette.found.get(row)?;
+                let at = match *palette.rows.get(row)? {
+                    ListRow::Found(at) => at,
+                    ListRow::Heading(section) => {
+                        let (heading, _) = palette.sections.get(section)?;
+                        return Some(heading_row(heading, row > 0, &theme));
+                    }
+                };
+                let found = palette.found.get(at)?;
                 let ix = found.ix;
                 let choice = palette.choices.get(ix)?;
-                let selected = row == palette.selected;
+                let selected = at == palette.selected;
                 let label: SharedString = match (&choice.phrase, typed.is_empty()) {
                     (Some(phrase), true) => phrase.clone(),
                     _ if choice.names && !typed.is_empty() => {
@@ -1870,10 +2128,13 @@ impl AppView {
                     true => &[][..],
                     false => &found.label[..],
                 };
+                let in_field = palette.field.is_some();
+                let (gap, glyph) = if in_field { (8., 14.) } else { (12., 12.) };
                 let el = list_row(("command", ix), selected, &theme)
-                    .gap(dp(12.))
+                    .mx(dp(tokens::PADDING_MENU))
+                    .gap(dp(gap))
                     .when_some(choice.icon, |el, icon| {
-                        el.child(small_icon(icon).text_color(theme.muted_foreground))
+                        el.child(icon_at(icon, glyph).text_color(theme.muted_foreground))
                     })
                     .child(
                         div()
@@ -1883,14 +2144,16 @@ impl AppView {
                     )
                     .when_some(choice.detail.clone(), |el, detail| {
                         let detail = muted(matched(detail, found.detail.iter().cloned()), &theme);
-                        el.child(detail.when(palette.wide, |detail| {
+                        el.child(detail.when(palette.wide || in_field, |detail| {
                             detail.min_w_0().max_w(relative(0.4)).truncate()
                         }))
                     })
                     .children(status)
                     .when_some(choice.key.clone(), |el, key| el.child(kbd(&key, &theme)))
                     .when(ticks, |el| {
-                        el.child(div().flex_none().w(dp(14.)).when(choice.in_use, |el| {
+                        // What's named as typed isn't what's set now.
+                        let ticked = choice.in_use && (typed.is_empty() || !choice.names);
+                        el.child(div().flex_none().w(dp(14.)).when(ticked, |el| {
                             el.child(icon_at(Icon::Tick, 14.).text_color(theme.muted_foreground))
                         }))
                     })
@@ -1904,10 +2167,12 @@ impl AppView {
     }
 
     /// As but-ui-react's `PickerDialog`: near the top, a search row, 28px rows, and a footer of hints.
-    pub fn render_palette(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn render_palette(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let palette = self.palette.as_ref()?;
         let theme = Theme::get(cx).clone();
-        let empty = palette.found.is_empty();
+        if let Some(field) = &palette.field {
+            return Some(self.render_combobox(palette, field.0.bounds.get(), &theme, window, cx));
+        }
         let group_tabs = palette.groups.as_ref().map(|groups| {
             let every = (None, "All", groups.total);
             let counted =
@@ -1981,41 +2246,7 @@ impl AppView {
                     .children((palette.place.clone()).map(|place| muted(place, &theme))),
             )
             .children(group_tabs)
-            .child(
-                v_flex()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        // Only the rows in view are drawn, as Go to anything can have hundreds.
-                        uniform_list(
-                            "palette-rows",
-                            palette.found.len(),
-                            cx.processor(Self::palette_rows),
-                        )
-                        .with_sizing_behavior(ListSizingBehavior::Infer)
-                        .flex_1()
-                        .min_h_0()
-                        .py(dp(4.))
-                        .track_scroll(&palette.scroll),
-                    )
-                    .when(empty, |el| {
-                        // Under the empty list, whose padding is above it.
-                        el.child(
-                            div()
-                                .px(dp(12.))
-                                .pt(dp(2.))
-                                .pb(dp(10.))
-                                .text_color(theme.muted_foreground)
-                                .child("Nothing matches"),
-                        )
-                    })
-                    .children(scrollbar(
-                        "palette-scrollbar",
-                        Scroll::Div(palette.scroll.0.borrow().base_handle.clone()),
-                        &theme,
-                    )),
-            )
+            .child(self.palette_list(palette, &theme, cx))
             .child(
                 h_flex()
                     .flex_none()
@@ -2048,16 +2279,138 @@ impl AppView {
         // fit the window, zoomed in or small, its rows scrolling.
         let backdrop = backdrop("palette-backdrop", card, cx, Self::close_palette);
         let backdrop = backdrop.flex_col().justify_start().items_center();
-        Some(backdrop.pt(dp(72.)).pb(dp(16.)).into_any_element())
+        Some(overlay(backdrop.pt(dp(72.)).pb(dp(16.))))
     }
+
+    /// The rows found, scrolling, or that there are none.
+    fn palette_list(&self, palette: &Palette, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let rows = match palette.headed() {
+            // All of them, as a `uniform_list`'s rows are one height: only ever the commands.
+            true => v_flex()
+                .id("palette-sections")
+                .flex_1()
+                .min_h_0()
+                .pb(dp(tokens::PADDING_MENU))
+                .overflow_y_scroll()
+                .track_scroll(&palette.scroll.0.borrow().base_handle)
+                .children(
+                    (self.palette_rows(0..palette.rows.len(), cx).into_iter())
+                        .map(|row| row.flex_none()),
+                )
+                .into_any_element(),
+            // Only the rows in view are drawn, as Go to anything can have hundreds.
+            false => uniform_list(
+                "palette-rows",
+                palette.rows.len(),
+                cx.processor(|this, range, _, cx| this.palette_rows(range, cx)),
+            )
+            .with_sizing_behavior(ListSizingBehavior::Infer)
+            .flex_1()
+            .min_h_0()
+            .py(dp(tokens::PADDING_MENU))
+            .track_scroll(&palette.scroll)
+            .into_any_element(),
+        };
+        v_flex()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(rows)
+            .when(palette.found.is_empty(), |el| {
+                // Under the empty list, whose padding is above it.
+                el.child(
+                    div()
+                        .px(dp(12.))
+                        .pt(dp(2.))
+                        .pb(dp(10.))
+                        .text_color(theme.muted_foreground)
+                        .child("Nothing matches"),
+                )
+            })
+            .children(scrollbar(
+                "palette-scrollbar",
+                Scroll::Div(palette.scroll.0.borrow().base_handle.clone()),
+                theme,
+            ))
+    }
+
+    /// The list of the field at `field`, as wide as it: a search row over the rows.
+    fn render_combobox(
+        &self,
+        palette: &Palette,
+        field: Bounds<Pixels>,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // The rows with their padding, up to 300px as `Select`'s, the search and the edges.
+        let rows = palette.choices.len() as f32 * theme.sizes.control + 8.;
+        let full = theme.scaled(rows.min(300.) + theme.sizes.bar) + fixed(2.);
+        let (top, height) = combobox_place(
+            (f32::from(field.top()), f32::from(field.bottom())),
+            f32::from(window.viewport_size().height),
+            f32::from(full),
+            f32::from(theme.scaled(4.)),
+        );
+        let card = popover(theme)
+            .id("combobox")
+            .key_context("Palette")
+            .on_action(cx.listener(Self::palette_up))
+            .on_action(cx.listener(Self::palette_down))
+            .w(field.size.width)
+            .h(fixed(height))
+            .overflow_hidden()
+            .child(popup_search(palette.input.clone(), theme))
+            .child(self.palette_list(palette, theme, cx));
+        floating(
+            point(field.left(), fixed(top)),
+            card,
+            cx,
+            Self::close_palette,
+        )
+    }
+}
+
+/// `heading` over its section, `divided` from one before it.
+fn heading_row(heading: &Heading, divided: bool, theme: &Theme) -> Div {
+    let label = match heading {
+        Heading::Selected(Some(name), place) => h_flex()
+            .min_w_0()
+            // The name is cut first, so where it is still shows.
+            .child(div().min_w_0().truncate().child(name.clone()))
+            .child(
+                div()
+                    .flex_none()
+                    .max_w(relative(0.6))
+                    .truncate()
+                    .child(format!("\u{a0}in {place}")),
+            ),
+        Heading::Selected(None, place) => div().truncate().child(place.clone()),
+        Heading::Recent => div().child("Recent"),
+        Heading::All => div().child("All commands"),
+    };
+    popup_section_label(label, divided, theme).w_full()
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::{
-        Choice, Found, Groups, ProjectTab, RowKey, Selection, StatusGroup, alias_score,
-        detail_score, find_in, id_starts, rank_selected_project, score, shared_start,
+        Choice, Found, Groups, ListRow, ProjectTab, RowKey, Selection, StatusGroup, alias_score,
+        combobox_place, detail_score, find_in, folders_holding, id_starts, list_rows,
+        rank_selected_project, score, shared_start,
     };
+
+    #[test]
+    fn a_new_terminal_can_open_in_the_folders_the_projects_are_in() {
+        let projects = ["/work/solo", "/src/api", "/src/web", "/src/api/plugin"];
+        assert_eq!(
+            folders_holding(projects.map(Path::new)),
+            [("/src".into(), 2), ("/work".into(), 1)],
+            "the folder with most leads, and a project another one is in isn't one of them"
+        );
+    }
 
     const ID: &str = "3a79334c0b5e8f1d2a6b7c9e0f1a2b3c4d5e6f70";
 
@@ -2276,6 +2629,38 @@ mod tests {
             underlined("Über-Änderung", "üänd"),
             Some(vec!["Ü", "Änd"]),
             "ranges are bytes of the label as shown, so a letter two bytes long stays whole"
+        );
+    }
+
+    #[test]
+    fn each_section_is_listed_under_its_heading() {
+        use ListRow::{Found, Heading};
+        assert_eq!(
+            list_rows([1, 2, 1], 4),
+            [
+                Heading(0),
+                Found(0),
+                Heading(1),
+                Found(1),
+                Found(2),
+                Heading(2),
+                Found(3)
+            ],
+            "the choices keep their places in what's found, so the keys pass over headings"
+        );
+        assert_eq!(
+            list_rows([0, 1, 1], 2),
+            [Heading(1), Found(0), Heading(2), Found(1)],
+            "with no recent command there's no heading for one"
+        );
+    }
+
+    #[test]
+    fn without_sections_every_choice_is_a_row() {
+        assert_eq!(
+            list_rows([], 2),
+            [ListRow::Found(0), ListRow::Found(1)],
+            "as other pickers list them, and the palette once something's typed"
         );
     }
 
@@ -2564,6 +2949,25 @@ mod tests {
         let rows = [Some(StatusGroup::Blocked), Some(StatusGroup::Idle)];
         let (groups, _) = groups_of(&rows, None);
         assert_eq!(groups.step(false), Some(StatusGroup::Idle), "it goes round");
+    }
+
+    #[test]
+    fn a_combobox_opens_above_its_field_where_it_fits() {
+        assert_eq!(
+            combobox_place((560., 588.), 860., 200., 4.),
+            (356., 200.),
+            "above, ending 4px over the field"
+        );
+        assert_eq!(
+            combobox_place((100., 128.), 860., 200., 4.),
+            (132., 200.),
+            "below, with no room above"
+        );
+        assert_eq!(
+            combobox_place((250., 278.), 480., 340., 4.),
+            (8., 238.),
+            "cut to the larger side when it fits neither"
+        );
     }
 
     #[test]

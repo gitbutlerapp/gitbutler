@@ -3,7 +3,12 @@ use std::ffi::OsString;
 use std::fmt::Display;
 use std::panic::Location;
 
-use crate::theme::{self, Paint};
+use gix::bstr::ByteSlice as _;
+
+use crate::{
+    theme::{self, Paint},
+    utils::rejection::shell_quote,
+};
 
 /// Signifies that a command could not complete its intended action due to the user providing input
 /// that is somehow invalid.
@@ -159,7 +164,10 @@ where
     /// call. Passing `CliError::from` or `Into::into` to `map_err` records a line in `core`.
     #[track_caller]
     fn from(value: E) -> Self {
-        let error = value.into();
+        let error = match value.into().downcast::<Carried>() {
+            Ok(Carried(error)) => return error,
+            Err(error) => error,
+        };
         if error.downcast_ref::<but_error::Code>()
             == Some(&but_error::Code::ConflictedCommitCheckout)
         {
@@ -187,14 +195,65 @@ where
                     .hint("Run `but commit -b <branch> <file>` to keep those files or `but discard <file>` to drop them, then retry"),
             );
         }
+        if let Some(denied) = error.downcast_ref::<but_core::git_config::WriteDenied>() {
+            return CliError::BadInput(
+                bad_input(denied.to_string())
+                    .code("GitConfigWriteDenied")
+                    .hint(
+                        "If a sandbox protects that file, run this command outside of it (an agent \
+                        may have to ask the user to). GitButler has to write it when first used in \
+                        a repository and for `but pull`, while most other commands work without",
+                    ),
+            );
+        }
         if let Some(refusal) = error.downcast_ref::<gitbutler_oplog::BranchInOtherWorktree>() {
             return CliError::BadInput(bad_input(refusal.to_string()).hint(REVERSE_OPERATION_HINT));
+        }
+        if let Some(refusal) = error.downcast_ref::<gitbutler_oplog::OtherWorktreeSwitched>() {
+            return CliError::BadInput(bad_input(refusal.to_string()).hint(format!(
+                "Run `git -C {} switch {}`, then retry",
+                crate::utils::rejection::shell_quote(&refusal.dir.to_string_lossy()),
+                crate::utils::rejection::shell_quote(&refusal.before.shorten().to_string())
+            )));
+        }
+        if error.is::<but_workspace::legacy::push::PrePushHookFailed>()
+            && let Some(refusal) = error.downcast_ref::<but_error::Context>()
+        {
+            return CliError::BadInput(
+                bad_input(refusal.to_string())
+                    .code("PrePushHookFailed")
+                    .hint(
+                        "Fix what the hook reports, then retry, or skip the hook with `--no-hooks`",
+                    ),
+            );
+        }
+        if gitbutler_git::is_remote_rejection(&error)
+            && let Some(refusal) = error.downcast_ref::<but_error::Context>()
+        {
+            return CliError::BadInput(bad_input(refusal.to_string()).code("RemoteRejected").hint(
+                "Fix what the remote reports, then retry. After a race with another push or \
+                        a server error, retrying may be enough",
+            ));
         }
         if let Some(reason) = gitbutler_git::remote_failure_reason(&error) {
             return CliError::BadInput(bad_input(reason).code("RemoteUnavailable").hint(
                 "Check the remote's URL with `git remote -v`, your network connection and your \
                 credentials, then retry",
             ));
+        }
+        if let Some(missing) = error.downcast_ref::<but_workspace::init::MissingUpstreamError>() {
+            let hint = match &missing.replacement {
+                Some(branch) => format!(
+                    "The remote may have renamed that branch. Run `but config target {}` to use the \
+                     one it has now",
+                    shell_quote(&branch.shorten().to_str_lossy())
+                ),
+                None => "If the remote renamed that branch, run `but config target <remote>/<branch>` \
+                         with the `HEAD branch` that `git remote show <remote>` prints. If it never \
+                         had the branch, publish yours with `git push`"
+                    .to_owned(),
+            };
+            return CliError::BadInput(bad_input(missing.to_string()).hint(hint));
         }
         if let Some(unresolved) =
             error.downcast_ref::<but_core::ref_metadata::UnresolvedLegacyTargetRefError>()
@@ -218,14 +277,15 @@ where
             };
             return CliError::BadInput(bad_input(message).hint(hint));
         }
-        // A GitHub organization's policy turned these credentials down. Its message says what to
-        // change on GitHub, and the hint how to connect other credentials here.
+        // GitHub turned these credentials down, by an organization's policy or for lack of access.
+        // The message says why, and the hint how to connect other credentials here.
         if let Some(refusal) = error.downcast_ref::<but_error::Context>()
             && matches!(
                 refusal.code,
                 but_error::Code::GitHubOrgOAuthRestricted
                     | but_error::Code::GitHubOrgSamlRestricted
                     | but_error::Code::GitHubTokenLifetimeRestricted
+                    | but_error::Code::GitHubInsufficientPermissions
             )
         {
             return CliError::BadInput(
@@ -245,7 +305,26 @@ where
     }
 }
 
+/// A [`CliError`] inside an [`anyhow::Error`], see [`CliError::carry()`].
+#[derive(Debug)]
+struct Carried(CliError);
+
+impl Display for Carried {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for Carried {}
+
 impl CliError {
+    /// Pass this through a callback that has to return [`anyhow::Error`], such as a transaction's.
+    ///
+    /// Converting the callback's error into a `CliError` returns this one, with its location.
+    pub(crate) fn carry(self) -> anyhow::Error {
+        anyhow::Error::new(Carried(self))
+    }
+
     /// The `file:line` that raised this, with `/` separators on every platform, if it's known.
     ///
     /// Lines move between builds, so sites only compare within one version. A failure that
@@ -391,12 +470,13 @@ mod tests {
     use super::CliError;
 
     #[test]
-    fn github_org_policy_refusals_are_bad_input_with_their_message() {
+    fn github_credential_refusals_are_bad_input_with_their_message() {
         use but_error::Code;
         for code in [
             Code::GitHubOrgOAuthRestricted,
             Code::GitHubOrgSamlRestricted,
             Code::GitHubTokenLifetimeRestricted,
+            Code::GitHubInsufficientPermissions,
         ] {
             let error = anyhow::anyhow!("403 Forbidden")
                 .context(but_error::Context::new_static(

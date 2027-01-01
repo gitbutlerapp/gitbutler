@@ -8,17 +8,21 @@ use but_api::branch::{
     },
 };
 use but_api::json as api_json;
-use but_core::DryRun;
+use but_core::{DryRun, ref_metadata::StackKind};
+use but_workspace::branch::integrate_branch_upstream::BranchNotApplied;
 use gix::refs::{Category, FullName, FullNameRef};
 #[cfg(not(feature = "graph-workspace"))]
 use std::collections::HashSet;
 
 use crate::{
+    CliError, CliResult,
     args::branch::IntegrationStrategy,
+    bad_input,
+    legacy::workspace::is_edit_mode,
     theme::{self, Paint},
     tui::get_text,
     tui::text::strip_ansi_codes,
-    utils::{CliOutput, CliOutputHuman, WriteWithUtils},
+    utils::{CliOutput, CliOutputHuman, WriteWithUtils, rejection::shell_quote},
 };
 
 pub fn update(
@@ -28,10 +32,41 @@ pub fn update(
     dry_run: bool,
     verbose: bool,
     interactive: bool,
-) -> anyhow::Result<UpdateOutcome> {
+) -> CliResult<UpdateOutcome> {
     let branch_ref = resolve_local_branch(ctx, branch)?;
-    let initial =
-        branch::get_initial_branch_integration(ctx, branch_ref.as_ref(), Some(strategy.into()))?;
+    let (upstream_ref, relation) = compare_with_upstream(ctx, &branch_ref)?;
+    // An editor or `pick-remote` can still change the commits that only the branch has.
+    let keeps_own_commits = !interactive && strategy != IntegrationStrategy::PickRemote;
+    if relation == Relation::Level || (relation == Relation::Ahead && keeps_own_commits) {
+        return Ok(up_to_date(ctx, branch_ref, upstream_ref)?);
+    }
+    let initial = match branch::get_initial_branch_integration(
+        ctx,
+        branch_ref.as_ref(),
+        Some(strategy.into()),
+    ) {
+        Err(err) if err.is::<BranchNotApplied>() => {
+            if is_edit_mode(&*ctx.repo.get()?) {
+                return Err(bad_input(format!(
+                    "Cannot update '{branch}' in conflict resolution mode"
+                ))
+                .hint("Run `but resolve finish` or `but resolve cancel`, then this command again")
+                .into());
+            }
+            return Err(CliError::from(err).hint(not_applied_hint(ctx, &branch_ref)?));
+        }
+        initial => initial?,
+    };
+    if relation == Relation::Ahead && !interactive && initial.integration.steps.is_empty() {
+        return Err(bad_input(format!(
+            "Nothing to pick: '{branch}' already has every commit of '{}'",
+            upstream_ref.shorten()
+        ))
+        .hint(format!(
+            "To drop commits that only '{branch}' has, run `but discard <commit>` while the branch is applied"
+        ))
+        .into());
+    }
     let integration = if interactive {
         integration_from_editor(&initial)?
     } else {
@@ -44,21 +79,161 @@ pub fn update(
         if dry_run { DryRun::Yes } else { DryRun::No },
     )?;
 
-    let dry_run_summary =
-        dry_run.then(|| format_dry_run(&initial.divergence, branch_ref.as_ref(), &result, verbose));
+    let report = if dry_run {
+        UpdateReport::DryRun(format_dry_run(
+            &initial.divergence,
+            branch_ref.as_ref(),
+            &result,
+            verbose,
+        ))
+    } else {
+        UpdateReport::Updated
+    };
     Ok(UpdateOutcome {
         branch_ref,
-        dry_run_summary,
-        result: json::IntegrateBranchResult::try_from(result)?,
+        report,
+        workspace: result.workspace.try_into()?,
+    })
+}
+
+/// How a branch relates to its upstream.
+#[derive(PartialEq)]
+enum Relation {
+    Level,
+    /// It has everything the upstream has, and commits of its own.
+    Ahead,
+    /// The upstream has commits that the branch doesn't have.
+    Behind,
+}
+
+/// Find the upstream of `branch_ref` and compare the two refs in Git.
+///
+/// The integration plan can't tell, as it can take a commit of a branch above this one for
+/// the tip of this one.
+fn compare_with_upstream(
+    ctx: &but_ctx::Context,
+    branch_ref: &FullName,
+) -> anyhow::Result<(FullName, Relation)> {
+    let repo = ctx.repo.get()?;
+    let upstream_ref = but_core::branch::resolve_tracking_branch_ref_name(
+        branch_ref.as_ref(),
+        &repo,
+        &ctx.project_meta()?,
+    )?
+    .into_owned();
+    let upstream_tip = repo.find_reference(upstream_ref.as_ref())?.peel_to_id()?;
+    let tip = repo.find_reference(branch_ref.as_ref())?.peel_to_id()?;
+    let relation = if tip == upstream_tip {
+        Relation::Level
+    } else if repo.merge_base(tip, upstream_tip)? == Some(upstream_tip) {
+        Relation::Ahead
+    } else {
+        Relation::Behind
+    };
+    Ok((upstream_ref, relation))
+}
+
+/// What to run so that an update can move `branch_ref`, which isn't applied.
+fn not_applied_hint(ctx: &but_ctx::Context, branch_ref: &FullName) -> anyhow::Result<String> {
+    let (_guard, repo, ws, _db) = ctx.workspace_and_db()?;
+    let branch = branch_ref.shorten().to_string();
+    let branch = shell_quote(&branch);
+    // Applied and updated from here, a branch that another worktree has checked out would move
+    // without the files there following.
+    let checkouts = but_core::branch::SafeDelete::new(&repo)?;
+    let checkout = checkouts
+        .worktree_dirs_with_ref(&repo.find_reference(branch_ref.as_ref())?)
+        .and_then(|dirs| dirs.iter().find(|dir| dir.is_dir()));
+    if let Some(dir) = checkout {
+        return Ok(format!(
+            "Run `but -C {} branch update {branch}` to update it in the worktree that has it checked out",
+            shell_quote(&dir.display().to_string())
+        ));
+    }
+    // `but apply` fails for the target, and for a branch that others are stacked on.
+    let is_below_another = ws.metadata.as_ref().is_some_and(|meta| {
+        meta.find_owner_indexes_by_name(branch_ref.as_ref(), StackKind::Applied)
+            .is_some_and(|(_, at)| at > 0)
+    });
+    let command = if is_below_another || ws.is_target_or_upstream(branch_ref.as_ref(), &repo)? {
+        "switch"
+    } else {
+        "apply"
+    };
+    Ok(format!(
+        "Run `but {command} {branch}`, then this command again"
+    ))
+}
+
+/// The outcome when the branch already has everything `upstream_ref` has.
+fn up_to_date(
+    ctx: &but_ctx::Context,
+    branch_ref: FullName,
+    upstream_ref: FullName,
+) -> anyhow::Result<UpdateOutcome> {
+    let mut meta = ctx.meta()?;
+    let (_guard, repo, ws, mut db) = ctx.workspace_and_db_mut()?;
+    let branch = branch_ref.shorten().to_string();
+    let branch = shell_quote(&branch);
+    let upstream = upstream_ref.shorten();
+    let hint = if ws.is_target_or_upstream(branch_ref.as_ref(), &repo)? {
+        format!("run `but pull` to get new commits from {upstream}")
+    } else if ws.refname_is_segment(branch_ref.as_ref()) {
+        format!(
+            "if someone pushed to {upstream} since the last fetch, run `but pull --check` to fetch, then this command again"
+        )
+    } else {
+        // An applied branch leaves the workspace when something other than GitButler moves it,
+        // for example `git fetch origin <branch>:<branch>`.
+        let applied_at = ws.metadata.as_ref().and_then(|meta| {
+            meta.find_owner_indexes_by_name(branch_ref.as_ref(), StackKind::Applied)
+        });
+        match applied_at {
+            Some((_, 0)) => format!(
+                "something other than `but` moved the branch, so its latest commits are not in the workspace; run `but apply {branch}` to add them"
+            ),
+            // `but apply` fails for a branch that others are stacked on.
+            Some(_) => {
+                "something other than `but` moved the branch, so its latest commits are not in the workspace"
+                    .to_owned()
+            }
+            // An update of a branch that isn't applied doesn't move it.
+            None => format!(
+                "the branch is not applied; if someone pushed to {upstream} since the last fetch, run `but pull --check` to fetch, then `but apply {branch}` and this command again"
+            ),
+        }
+    };
+    let workspace = but_api::WorkspaceState::from_workspace_with_db(
+        &ws,
+        &mut meta,
+        &repo,
+        Default::default(),
+        Vec::new(),
+        &mut db,
+    )?;
+    Ok(UpdateOutcome {
+        branch_ref,
+        report: UpdateReport::UpToDate { upstream_ref, hint },
+        workspace: workspace.try_into()?,
     })
 }
 
 #[must_use]
 pub struct UpdateOutcome {
     branch_ref: FullName,
-    /// The rendered preview of the integration, set for dry runs.
-    dry_run_summary: Option<String>,
-    result: json::IntegrateBranchResult,
+    report: UpdateReport,
+    workspace: api_json::WorkspaceState,
+}
+
+enum UpdateReport {
+    Updated,
+    /// The rendered preview of the integration.
+    DryRun(String),
+    /// The branch has everything `upstream_ref` has, so nothing changed.
+    UpToDate {
+        upstream_ref: FullName,
+        hint: String,
+    },
 }
 
 impl CliOutputHuman for UpdateOutcome {
@@ -68,24 +243,44 @@ impl CliOutputHuman for UpdateOutcome {
         _agent: bool,
         t: &'static theme::Theme,
     ) -> anyhow::Result<()> {
-        if let Some(summary) = self.dry_run_summary {
-            write!(out, "{summary}")?;
-        } else {
-            writeln!(
-                out,
-                "Updated branch {}.",
-                t.local_branch.paint(self.branch_ref.shorten().to_string())
-            )?;
+        let branch = self.branch_ref.shorten().to_string();
+        match self.report {
+            UpdateReport::DryRun(summary) => write!(out, "{summary}")?,
+            UpdateReport::Updated => {
+                writeln!(out, "Updated branch {}.", t.local_branch.paint(branch))?;
+            }
+            UpdateReport::UpToDate { upstream_ref, hint } => {
+                writeln!(
+                    out,
+                    "Branch {} is already up to date with {}; nothing changed.",
+                    t.local_branch.paint(branch),
+                    t.remote_branch.paint(upstream_ref.shorten().to_string())
+                )?;
+                writeln!(out, "\n{} {hint}", t.hint.paint("Hint:"))?;
+            }
         }
         Ok(())
     }
 }
 
-impl CliOutput for UpdateOutcome {
-    type Json = json::IntegrateBranchResult;
+/// The output of `but branch update --json`.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateJson {
+    /// Whether the branch already had everything its remote has, so nothing changed.
+    up_to_date: bool,
+    /// Workspace state after applying or previewing the integration.
+    workspace: api_json::WorkspaceState,
+}
 
-    fn on_json(self) -> json::IntegrateBranchResult {
-        self.result
+impl CliOutput for UpdateOutcome {
+    type Json = UpdateJson;
+
+    fn on_json(self) -> UpdateJson {
+        UpdateJson {
+            up_to_date: matches!(self.report, UpdateReport::UpToDate { .. }),
+            workspace: self.workspace,
+        }
     }
 }
 

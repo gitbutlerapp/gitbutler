@@ -3,7 +3,7 @@ use bstr::BStr;
 use but_core::DiffSpec;
 
 use crate::{
-    id::{CommittedHunk, IdAndHunk, UncommittedHunkOrFile},
+    id::{CommittedHunk, UncommittedHunkOrFile},
     utils::change_source::{ChangeSourceId, ChangeSourceRepo},
 };
 
@@ -59,25 +59,22 @@ impl<'a> DiffSpecBuilder<'a> {
         // worktree sources validate the selection and construct the builder via
         // [`Self::for_change_source`]; the rest read the main worktree and refuse
         // worktree hunks here.
-        if uncommitted.source != self.source {
-            if let Some(name) = uncommitted.source.worktree_name() {
+        if *uncommitted.source() != self.source {
+            if let Some(name) = uncommitted.source().worktree_name() {
                 anyhow::bail!("Cannot operate on uncommitted changes in worktree {name} yet");
             }
             anyhow::bail!(
                 "BUG: a change from {} was pushed into a builder reading {}",
-                uncommitted.source.describe(),
+                uncommitted.source().describe(),
                 self.source.describe()
             );
         }
-        let hunks = uncommitted.hunks.iter().cloned();
-        self.push_hunks(hunks.map(|id_and_hunk| id_and_hunk.hunk))
-    }
-
-    pub fn push_changes_from_path_prefix(
-        &mut self,
-        hunks: &nonempty::NonEmpty<IdAndHunk>,
-    ) -> anyhow::Result<()> {
-        self.push_hunks(hunks.iter().map(|id_and_hunk| id_and_hunk.hunk.clone()))
+        self.worktree_changes()?;
+        let changes = self.worktree_changes.as_deref().unwrap_or_default();
+        let hunks = uncommitted.hunks().map(|hunk| hunk.hunk.clone());
+        self.diff_specs
+            .extend(but_core::diff_specs_with_changes(hunks, changes));
+        Ok(())
     }
 
     pub fn push_changes_from_committed_file(
@@ -130,23 +127,39 @@ impl<'a> DiffSpecBuilder<'a> {
     }
 
     pub fn push_changes_from_uncommitted_area(&mut self) -> anyhow::Result<()> {
-        let changes = self.worktree_changes()?.to_vec();
+        self.push_hunks_of_uncommitted_files(|_| true)
+    }
+
+    /// Pushes every hunk that the uncommitted files whose path is `included` have now.
+    pub fn push_hunks_of_uncommitted_files(
+        &mut self,
+        included: impl Fn(&BStr) -> bool,
+    ) -> anyhow::Result<()> {
+        let changes: Vec<_> = (self.worktree_changes()?.iter())
+            .filter(|change| included(change.path_bytes.as_ref()))
+            .cloned()
+            .collect();
         let hunks = but_core::hunks_from_changes(self.repo, changes.clone(), self.context_lines);
         self.push_hunks_with_changes(hunks, &changes);
         Ok(())
     }
 
-    pub fn push_hunks(
-        &mut self,
-        hunks: impl IntoIterator<Item = but_core::SingleHunk>,
-    ) -> anyhow::Result<()> {
-        let changes = self.worktree_changes()?.to_vec();
-        self.push_hunks_with_changes(hunks, &changes);
+    /// Pushes every uncommitted file as a whole, for which none has to be read.
+    pub fn push_whole_uncommitted_files(&mut self) -> anyhow::Result<()> {
+        let changes = self.worktree_changes()?.to_vec().into_iter();
+        let files = changes.map(|change| DiffSpec::from(&but_core::TreeChange::from(change)));
+        self.diff_specs.extend(files);
         Ok(())
     }
 
-    pub fn into_diff_specs(self) -> Vec<DiffSpec> {
-        but_workspace::flatten_diff_specs(self.diff_specs)
+    pub fn into_diff_specs(mut self) -> Vec<DiffSpec> {
+        self.take_diff_specs()
+    }
+
+    /// Take the specs pushed so far, leaving a builder without any that still knows the worktree
+    /// changes it has read.
+    pub fn take_diff_specs(&mut self) -> Vec<DiffSpec> {
+        but_workspace::flatten_diff_specs(std::mem::take(&mut self.diff_specs))
     }
 
     /// Reconciles the builder's [`DiffSpec`]s by sorting, coalescing and deduplicating all of the

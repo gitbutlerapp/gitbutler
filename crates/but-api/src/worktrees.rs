@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use anyhow::{Context as _, Result, bail};
 use but_api_macros::but_api;
 use but_core::{
+    IgnoredWorktreeTreeChangeStatus,
     branch::unique_canned_refname,
     sync::{RepoExclusive, RepoShared},
 };
@@ -208,7 +209,7 @@ pub fn worktrees_list_with_perm(
 /// Archived worktrees are hidden from graph traversal and only minimally listed,
 /// which is how projects that predate GitButler's worktree support avoid showing
 /// every worktree ever created.
-#[but_api(refreshes)]
+#[but_api]
 #[instrument(err(Debug))]
 pub fn worktree_set_archived(
     ctx: &mut but_ctx::Context,
@@ -246,7 +247,7 @@ pub fn worktree_set_archived_with_perm(
 /// This works on archived worktrees as well, and on those whose checkout is gone, which aren't
 /// listed but which Git keeps until they are removed. An unlocked worktree whose checkout lost its
 /// `.git` file to an interrupted removal is forgotten, and what is left of its checkout is kept.
-#[but_api(refreshes)]
+#[but_api]
 #[instrument(err(Debug))]
 pub fn worktree_remove(ctx: &mut but_ctx::Context, name: String, force: bool) -> Result<()> {
     let mut guard = ctx.exclusive_worktree_access();
@@ -313,7 +314,7 @@ but_schemars::register_sdk_type!(NewWorktree);
 /// If the directory is taken, creation retries up to five times with a random ASCII suffix.
 /// This fails without a target to base the worktree on, and refuses an existing branch, see
 /// [`worktree_new_on_branch_with_perm()`] for that.
-#[but_api(refreshes)]
+#[but_api]
 #[instrument(err(Debug))]
 pub fn worktree_new(
     ctx: &mut but_ctx::Context,
@@ -522,13 +523,17 @@ fn recyclable(
 }
 
 /// Whether `checkout` has nothing uncommitted, conflicts included, and no Git command partway
-/// through. One that can't be read isn't.
+/// through. One that can't be read, or only in part, isn't.
 fn is_clean(checkout: &gix::Repository) -> bool {
     let idle = checkout
         .state()
         .is_none_or(|state| state == gix::state::InProgress::Bisect);
-    idle && but_core::diff::worktree_changes(checkout)
-        .is_ok_and(|changes| changes.changes.is_empty() && changes.index_conflicts.is_empty())
+    idle && but_core::diff::worktree_changes(checkout).is_ok_and(|changes| {
+        changes.changes.is_empty()
+            && changes.index_conflicts.is_empty()
+            && !(changes.ignored_changes.iter())
+                .any(|change| change.status == IgnoredWorktreeTreeChangeStatus::Inaccessible)
+    })
 }
 
 /// The commit `name` points at, if it's there.

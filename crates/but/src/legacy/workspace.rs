@@ -20,6 +20,7 @@ pub struct HeadInfoStack {
 pub struct HeadInfoBranch {
     pub name: String,
     pub reference: gix::refs::FullName,
+    pub remote_tracking_ref_name: Option<gix::refs::FullName>,
     pub tip: gix::ObjectId,
     pub base_commit: gix::ObjectId,
     pub review_id: Option<usize>,
@@ -101,13 +102,17 @@ fn head_info(
     Ok((info, object_hash))
 }
 
-fn edit_mode_workspace_ref(repo: &gix::Repository) -> anyhow::Result<Option<gix::refs::FullName>> {
-    let is_edit_mode = repo.head().ok().is_some_and(|head| {
+/// Whether `but resolve` has a commit checked out in place of the workspace.
+pub(crate) fn is_edit_mode(repo: &gix::Repository) -> bool {
+    repo.head().ok().is_some_and(|head| {
         head.referent_name().is_some_and(|head_ref| {
             head_ref.as_bstr() == gitbutler_operating_modes::EDIT_BRANCH_REF
         })
-    });
-    if !is_edit_mode {
+    })
+}
+
+fn edit_mode_workspace_ref(repo: &gix::Repository) -> anyhow::Result<Option<gix::refs::FullName>> {
+    if !is_edit_mode(repo) {
         return Ok(None);
     }
     let ref_name: gix::refs::FullName =
@@ -282,6 +287,7 @@ fn head_info_stack(
 fn head_info_branch(segment: &Segment, null_id: gix::ObjectId) -> anyhow::Result<HeadInfoBranch> {
     let Segment {
         ref_info,
+        remote_tracking_ref_name,
         commits: local_commits,
         commits_on_remote,
         metadata,
@@ -300,6 +306,7 @@ fn head_info_branch(segment: &Segment, null_id: gix::ObjectId) -> anyhow::Result
     Ok(HeadInfoBranch {
         name: ref_info.ref_name.shorten().to_string(),
         reference: ref_info.ref_name,
+        remote_tracking_ref_name: remote_tracking_ref_name.clone(),
         tip,
         base_commit,
         review_id: metadata.as_ref().and_then(|meta| meta.review.pull_request),

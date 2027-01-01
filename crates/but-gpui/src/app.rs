@@ -31,7 +31,7 @@ use crate::state::{
     StoreEvent, Tile, Tiling, Zones, along_edge, snack, tile_beside, up_to_date,
 };
 use crate::terminal::{NewTerminal, TerminalId};
-use crate::theme::{ColorScheme, Hue, Shade, Theme, UiScale};
+use crate::theme::{ColorScheme, Hue, LIGA, Shade, Theme, UiScale};
 use crate::transfer::{
     Changes, Dragged, Move, Moving, Op, Place, ProjectDrag, TerminalDrag, Transfer,
     terminal_preview,
@@ -39,9 +39,9 @@ use crate::transfer::{
 use crate::ui::Text;
 use crate::ui::fold::{OnTop, REORDER, Slide, edge, inert, on_top};
 use crate::ui::{
-    Button, HEADER_HEIGHT, Icon, TILE_BAR, TILE_MARGIN, commit_title, dp, fixed, gap_divider,
-    gap_junction, h_flex, icon, icon_button, mark_dragged, placed, resize_pane, tile_card,
-    tile_content, v_flex,
+    Button, HEADER_HEIGHT, Icon, TILE_BAR, TILE_MARGIN, commit_title, dp, fixed, gap_junction,
+    h_flex, icon, icon_button, line_on_top, mark_dragged, pane_edge, placed, resize_pane,
+    resize_strip, tile_card, tile_content, v_flex,
 };
 use crate::{clipboard, clock};
 
@@ -244,6 +244,9 @@ pub struct AppView {
     resizing: Option<Task<()>>,
     /// The navigator out over the detail while it's closed.
     peek: Peek,
+    /// Where the pointer was as the navigator was hidden, until it moves off: the layout
+    /// control's glyph lands under it, which isn't the pointer coming to rest on it.
+    hidden_at: Option<Point<Pixels>>,
     /// Where a commit or an amend being placed was started from, and the changes selected for
     /// it, so Esc goes back there, as it does from a move, which leaves the selection alone.
     placing_from: Option<(Selection, Selection)>,
@@ -292,6 +295,9 @@ const PEEK_SHADOW: f32 = 16.;
 /// How long the pointer can stray past the navigator out over the detail before it goes back,
 /// so overshooting its edge a little leaves it out.
 const PEEK_GRACE: Duration = Duration::from_millis(300);
+/// How far the pointer goes from where it hid the navigator before resting on the layout
+/// control's glyph brings it out: the glyph's button's width.
+const HIDDEN_AT_REACH: f32 = 28.;
 
 /// The closed navigator out over the detail, as the pointer at the window's left edge brings
 /// it, until the pointer strays from it, or as ⌘1 brings it, until the keys leave it.
@@ -474,7 +480,7 @@ impl AppView {
                 }
                 RowKey::Commit(of, _) => store.project(of).is_some(),
                 RowKey::Row(selection) | RowKey::Changes(selection) => {
-                    store.project(selection.project()).is_some()
+                    (selection.project()).is_none_or(|project| store.project(project).is_some())
                 }
                 RowKey::Tab(of, _) => store.project(of).is_some(),
             });
@@ -517,7 +523,7 @@ impl AppView {
             // when an agent's change moves them off what they opened on, they go rather than
             // act on something else. Menu items can hold the commit they opened on, so a menu
             // goes when an agent only rewrote it too, as ⌘K does while it lists such items;
-            // commands read the selection when run.
+            // commands read the row with the keys when run.
             cx.observe_in(&store, window, |this, store, window, cx| {
                 let store = store.read(cx);
                 let menu_gone =
@@ -567,8 +573,15 @@ impl AppView {
                     this.drop_stale_zoom(cx);
                     this.drop_stale_arranging(cx);
                     this.move_tiles(cx);
+                    let had_keys = (this.pages.iter())
+                        .find(|(_, page)| page.detail.read(cx).is_focused(window, cx))
+                        .map(|(row, _)| row.clone());
                     this.sync_pages(window, cx);
-                    this.forget_closed_tiles(cx)
+                    this.forget_closed_tiles(cx);
+                    // A renamed branch's tile has a new page, which the keys go on in.
+                    if had_keys.is_some_and(|row| !this.pages.contains_key(&row)) {
+                        this.focus_last_tile(window, cx);
+                    }
                 }
                 StoreEvent::TilingMoved { from, to } => this.move_pages(from, to, cx),
                 StoreEvent::Loaded(project) => this.forget_gone_rows(project, cx),
@@ -653,7 +666,7 @@ impl AppView {
                     show_cursor_again(window);
                     this.store.update(cx, |store, cx| {
                         store.load_projects(cx);
-                        store.recheck_folders(cx);
+                        store.recover_projects(cx);
                     });
                     crate::keymap::reload(cx);
                 } else {
@@ -726,6 +739,7 @@ impl AppView {
             narrowing: None,
             resizing: None,
             peek: Peek::default(),
+            hidden_at: None,
             placing_from: None,
             palette: None,
             previewed_scheme: None,
@@ -877,10 +891,6 @@ impl AppView {
         self.store.read(cx).selection.clone()
     }
 
-    pub(crate) fn selected_project(&self, cx: &App) -> Option<ProjectId> {
-        Some(self.store.read(cx).selection.as_ref()?.project().clone())
-    }
-
     pub fn quit(&mut self, _: &Quit, window: &mut Window, cx: &mut Context<Self>) {
         if self.can_quit(window, cx) {
             cx.quit();
@@ -996,9 +1006,56 @@ impl AppView {
         .detach();
     }
 
-    /// Fetch the selected project, and ask its forge about pull requests and CI again.
-    fn fetch(&mut self, _: &Fetch, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(project) = self.selected_project(cx) {
+    /// Register what acts on the project of the row with the keys. A terminal in a folder is in
+    /// none, so with the keys on one the menus and the command palette don't offer these, but
+    /// while something is being placed, as a commit, which Return makes with its own.
+    fn project_actions(
+        &self,
+        el: gpui::Stateful<Div>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        if self.store.read(cx).moving.is_none()
+            && (self.row_with_keys(window, cx)).is_some_and(|row| row.project().is_none())
+        {
+            return el;
+        }
+        el.on_action(cx.listener(Self::fetch))
+            .on_action(cx.listener(Self::pull))
+            .on_action(cx.listener(Self::new_branch))
+            .on_action(cx.listener(Self::new_worktree))
+            .on_action(cx.listener(Self::new_worktree_with_name))
+            .on_action(cx.listener(Self::recycle_worktree))
+            .on_action(cx.listener(Self::push_with_keys))
+            .on_action(cx.listener(Self::operations_history))
+            .on_action(cx.listener(Self::start_commit))
+            .on_action(cx.listener(Self::start_amend))
+            .on_action(cx.listener(|this, _: &UpdateFromTarget, window, cx| {
+                this.update_project_with_keys(UpdateScope::All, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &UpdateWorkspace, window, cx| {
+                this.update_project_with_keys(UpdateScope::Workspace, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &UpdateWorktrees, window, cx| {
+                this.update_project_with_keys(UpdateScope::Worktrees, window, cx)
+            }))
+            // The whole project's, from wherever in it the row with the keys is.
+            .on_action(cx.listener(|this, _: &MarkAllRead, window, cx| {
+                if let Some(project) = this.project_with_keys(window, cx) {
+                    let project = Selection::Project(project);
+                    (this.store).update(cx, |store, cx| store.toggle_read(&project, cx))
+                }
+            }))
+    }
+
+    /// The project of the row with the keys, as [`Self::row_with_keys`].
+    fn project_with_keys(&self, window: &Window, cx: &App) -> Option<ProjectId> {
+        self.row_with_keys(window, cx)?.project().cloned()
+    }
+
+    /// Fetch the project with the keys, and ask its forge about pull requests and CI again.
+    fn fetch(&mut self, _: &Fetch, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(project) = self.project_with_keys(window, cx) {
             self.store.update(cx, |store, cx| {
                 store.fetch(&project, None, cx);
                 store.refresh_forge(&project);
@@ -1006,9 +1063,10 @@ impl AppView {
         }
     }
 
-    /// Fetch the selected project, then update its workspace and worktrees, as `but pull` does.
-    fn pull(&mut self, _: &Pull, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(project) = self.selected_project(cx) {
+    /// Fetch the project with the keys, then update its workspace and worktrees, as `but pull`
+    /// does.
+    fn pull(&mut self, _: &Pull, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(project) = self.project_with_keys(window, cx) {
             self.store.update(cx, |store, cx| {
                 store.fetch(&project, Some(UpdateScope::All), cx);
                 store.refresh_forge(&project);
@@ -1016,13 +1074,13 @@ impl AppView {
         }
     }
 
-    /// The selected project, else the first watched one, to start a branch or worktree in. None
-    /// while a prompt or picker is open: it would be made out of sight behind it.
-    fn project_to_start_in(&self, cx: &App) -> Option<ProjectId> {
+    /// The project with the keys, else the first watched one, to start a branch or worktree in.
+    /// None while a prompt or picker is open: it would be made out of sight behind it.
+    fn project_to_start_in(&self, window: &Window, cx: &App) -> Option<ProjectId> {
         if self.covered() {
             return None;
         }
-        self.selected_project(cx).or_else(|| {
+        self.project_with_keys(window, cx).or_else(|| {
             let store = self.store.read(cx);
             (store.projects.iter())
                 .find(|p| p.expanded)
@@ -1031,23 +1089,28 @@ impl AppView {
     }
 
     fn new_branch(&mut self, _: &NewBranch, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.project_to_start_in(cx) else {
+        let Some(project) = self.project_to_start_in(window, cx) else {
             return;
         };
         let create = backend::CreateBranch { name: None };
         self.new_branch_at(project, true, None, BranchAt::Stack, window, cx, create);
     }
 
-    fn new_worktree(&mut self, _: &NewWorktree, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.project_to_start_in(cx) else {
+    fn new_worktree(&mut self, _: &NewWorktree, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.project_to_start_in(window, cx) else {
             return;
         };
         let create = backend::worktrees::CreateWorktree::New(None);
         (self.store).update(cx, |store, cx| store.create_worktree(&project, create, cx))
     }
 
-    fn recycle_worktree(&mut self, _: &RecycleWorktree, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.project_to_start_in(cx) else {
+    fn recycle_worktree(
+        &mut self,
+        _: &RecycleWorktree,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(project) = self.project_to_start_in(window, cx) else {
             return;
         };
         (self.store).update(cx, |store, cx| store.recycle_worktree(&project, cx))
@@ -1059,7 +1122,7 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(project) = self.project_to_start_in(cx) else {
+        let Some(project) = self.project_to_start_in(window, cx) else {
             return;
         };
         let Some(path) = self.store.read(cx).path(&project) else {
@@ -1267,23 +1330,26 @@ impl AppView {
     }
 
     /// Squash what's picked in the diff or the file list, with the keys in the navigator, from
-    /// the selection's row, which holds it. The navigator squashes what's selected there itself.
+    /// the row that holds it. The navigator squashes what's selected there itself.
     fn squash_from_detail(
         &mut self,
         _: &SquashSelection,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.detail.read(cx).is_focused(window, cx) {
+        let Some(detail) = (self
+            .detail_with_keys(window, cx)
+            .map(|detail| detail.read(cx)))
+        .filter(|detail| detail.is_focused(window, cx)) else {
             return;
-        }
-        let Some((project, changes)) = (self.detail_changes(cx))
+        };
+        let Some((project, changes)) = Self::detail_changes(detail, cx)
             .and_then(|(project, changes)| Some((project, changes.movable()?)))
         else {
             return;
         };
         // The composer's checks say what goes in, as it amends with them.
-        if changes.from.is_none() && self.detail.read(cx).composing() {
+        if changes.from.is_none() && detail.composing() {
             return window.dispatch_action(Box::new(StartAmend), cx);
         }
         self.catch_up_navigator(window, cx);
@@ -1294,9 +1360,8 @@ impl AppView {
 
     /// What the detail, which has the keys, squashes: the lines, hunk or file under the cursor
     /// of a diff, or what the composer has checked.
-    fn detail_changes(&self, cx: &App) -> Option<(ProjectId, Changes)> {
-        let detail = self.detail.read(cx);
-        match self.selection(cx) {
+    fn detail_changes(detail: &Detail, cx: &App) -> Option<(ProjectId, Changes)> {
+        match detail.selection() {
             // A branch's or a stack's diff has them of the commits that made them.
             Some(Selection::Commit(..) | Selection::Branch(..) | Selection::Stack(..)) => {
                 detail.cursor_changes(cx)
@@ -1362,7 +1427,9 @@ impl AppView {
             snack(&self.store, "That can't go there", cx);
             return;
         };
-        let project = target.project().clone();
+        let Some(project) = target.project().cloned() else {
+            return;
+        };
         let staged =
             (self.store).update(cx, |store, cx| transfer.perform(&project, lands, store, cx));
         if let Some((branch, files)) = staged {
@@ -1509,14 +1576,16 @@ impl AppView {
         }
     }
 
-    /// Open a terminal on the checkout the selection is in, the main one when it's in none.
-    fn new_terminal(&mut self, _: &NewTerminal, _: &mut Window, cx: &mut Context<Self>) {
+    /// Open a terminal on the checkout the row with the keys is in, the main one when it's in
+    /// none, or in the folder of a terminal in one.
+    fn new_terminal(&mut self, _: &NewTerminal, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = self.row_with_keys(window, cx) else {
+            return;
+        };
         self.store.update(cx, |store, cx| {
-            let Some(selection) = store.selection.clone() else {
-                return;
-            };
-            let checkout = store.checkout_of(&selection).unwrap_or(Checkout::Main);
-            store.open_terminal(selection.project().clone(), checkout, cx);
+            if let Some(place) = store.terminal_place(&row) {
+                store.open_terminal(place, cx);
+            }
         });
     }
 
@@ -1617,7 +1686,12 @@ impl AppView {
     /// Give the terminal overview the keys, bringing the navigator it's under back beside the
     /// panes and the overview into it, as Settings would. Across the top, the card under its tab
     /// comes down with them.
-    fn focus_terminals(&mut self, _: &FocusTerminals, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn focus_terminals(
+        &mut self,
+        _: &FocusTerminals,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.covered() {
             return;
         }
@@ -1742,6 +1816,11 @@ impl AppView {
     /// tabs are, with the card under them.
     pub(crate) fn rows_in_sight(&self) -> bool {
         self.navigator_shown() || self.strip_is_navigator()
+    }
+
+    /// Whether the uncommitted changes' composer is on screen, folded or open.
+    fn composer_in_sight(&self, cx: &App) -> bool {
+        self.detail_open && self.detail.read(cx).shows_footer(cx)
     }
 
     /// Whether the keys are on the navigator's tabs.
@@ -1967,8 +2046,8 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(selection) = self.selection(cx) {
-            self.open_project_tab(selection.project().clone(), ProjectTab::History, window, cx);
+        if let Some(project) = self.selection(cx).and_then(|s| s.project().cloned()) {
+            self.open_project_tab(project, ProjectTab::History, window, cx);
         }
     }
 
@@ -2053,12 +2132,12 @@ impl AppView {
         self.navigator_open || self.peek.open
     }
 
-    /// Place a commit of the uncommitted changes of the selection's checkout with the keys,
-    /// from the selection: the navigator steps through where it can go, and the composer shows
-    /// what goes in and the message. While one's being placed, as Return does there. With the
-    /// navigator out of sight, only the status bar says where it goes, the composer stays
-    /// closed and what's shown stays as it is: Return, or this again, commits it all there
-    /// without a message.
+    /// Commit the uncommitted changes of the checkout with the keys, from the row with them: the
+    /// composer opens with the keys in its message, and Escape gives them to the navigator, to
+    /// step through where it can go. While one's being placed, as Return does there. With the
+    /// navigator out of sight, the composer picks the branch itself. From a page without one,
+    /// what's shown stays as it is and the navigator comes out to place it: Return, or this
+    /// again, commits it all there without a message.
     fn start_commit(&mut self, _: &StartCommit, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(moving) = (self.store.read(cx).moving.clone()).filter(|m| m.op == Op::Commit) {
             // From the composer, with its message, written first; without it, as where the
@@ -2066,6 +2145,10 @@ impl AppView {
             // made.
             if self.detail.read(cx).composing() {
                 return (self.detail).update(cx, |detail, cx| detail.commit_here(window, cx));
+            }
+            // With the composer there to open, its message is asked for first.
+            if self.composer_in_sight(cx) {
+                return (self.detail).update(cx, |detail, cx| detail.focus_message(window, cx));
             }
             (self.detail).update(cx, |detail, cx| detail.commit_now(moving, cx));
             if self.peek.committing && self.store.read(cx).moving.is_none() {
@@ -2076,8 +2159,8 @@ impl AppView {
         self.place_changes(false, window, cx)
     }
 
-    /// Amend a commit with the uncommitted changes of the selection's checkout, from the
-    /// selection: the navigator steps through what they can go into, and the composer shows
+    /// Amend a commit with the uncommitted changes of the checkout with the keys, from the row
+    /// with them: the navigator steps through what they can go into, and the composer shows
     /// what goes in and the commit's message. While one's being placed, as Return does there:
     /// the keys go to the message, to keep or rewrite, and from there amend. With the navigator
     /// out of sight, the composer stays closed: Return, or this again, amends it with all of
@@ -2098,19 +2181,22 @@ impl AppView {
         }
     }
 
-    /// Start placing the uncommitted changes of the selection's checkout, as a new commit or
-    /// with `amend`, into one.
+    /// Start placing the uncommitted changes of the checkout the row with the keys is in, as a
+    /// new commit or with `amend`, into one.
     fn place_changes(&mut self, amend: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(selection) = self.selection(cx) else {
+        let (Some(row), Some(selection)) = (self.row_with_keys(window, cx), self.selection(cx))
+        else {
             return;
         };
         // Only what's on screen gets committed: from another page, ⌘↩ shows the changes
         // first, a linked worktree's from its branches and commits.
-        let project = selection.project().clone();
-        let checkout = match &selection {
-            Selection::Uncommitted(..) => selection.clone(),
+        let Some(project) = row.project().cloned() else {
+            return;
+        };
+        let checkout = match &row {
+            Selection::Uncommitted(..) => row.clone(),
             _ => {
-                let checkout = self.store.read(cx).checkout_of(&selection);
+                let checkout = self.store.read(cx).checkout_of(&row);
                 Selection::Uncommitted(project.clone(), checkout.unwrap_or_default())
             }
         };
@@ -2120,7 +2206,7 @@ impl AppView {
         self.catch_up_navigator(window, cx);
         // Refused here, what's shown stays as it is.
         let navigator = self.navigator.read(cx);
-        if amend && let Some(why) = navigator.amend_refused(&project, &worktree, &selection, cx) {
+        if amend && let Some(why) = navigator.amend_refused(&project, &worktree, &row, cx) {
             return snack(&self.store, why, cx);
         }
         // Esc goes back to it.
@@ -2132,9 +2218,13 @@ impl AppView {
         }
         // From where it's started, before the selection is the changes'.
         let start = (self.navigator).update(cx, |navigator, cx| match amend {
-            true => navigator.amend_start(&project, &selection, cx),
-            false => navigator.commit_start(&project, &selection, cx),
+            true => navigator.amend_start(&project, &row, cx),
+            false => navigator.commit_start(&project, &row, cx),
         });
+        // The composer picks the branch itself, so the hidden navigator stays hidden.
+        if !shown && !amend && selection == checkout && self.composer_in_sight(cx) {
+            return (self.detail).update(cx, |detail, cx| detail.focus_message(window, cx));
+        }
         // The hidden navigator comes out over the detail to place it in, as ⌘1 brings it,
         // what's shown staying as it is, without the composer. An amend starts from the
         // changes' row, as what's squashed is selected.
@@ -2154,8 +2244,8 @@ impl AppView {
             }
             return;
         }
-        let row = self.store.read(cx).row_key(&checkout);
-        self.uncover_home(&row, cx);
+        let key = self.store.read(cx).row_key(&checkout);
+        self.uncover_home(&key, cx);
         if selection != checkout {
             self.store
                 .update(cx, |store, cx| store.select(Some(checkout), cx));
@@ -2176,6 +2266,11 @@ impl AppView {
             self.detail
                 .update(cx, |detail, cx| detail.leave_composer(window, cx));
         }
+        // An amend's message is its commit's, which is chosen first.
+        if !amend {
+            self.detail
+                .update(cx, |detail, cx| detail.focus_message(window, cx));
+        }
     }
 
     /// Select again what placing a commit or an amend was started from, as it's let go, while
@@ -2192,30 +2287,38 @@ impl AppView {
             .update(cx, |store, cx| store.select(Some(from), cx));
     }
 
-    /// The pull request of the selected branch, or of what a page has picked: the branch
-    /// opened on the Branches page, or the target's merge.
-    pub(crate) fn pull_request_url(&self, cx: &App) -> Option<String> {
+    /// The pull request of the branch the keys are on, of a stack's top branch, or of what a
+    /// page has picked: the branch opened on the Branches page, or the target's merge.
+    pub(crate) fn pull_request_url(&self, window: &Window, cx: &App) -> Option<String> {
         let store = self.store.read(cx);
-        match store.branch_for(store.selection.as_ref()?) {
+        let row = self.row_with_keys(window, cx)?;
+        if let Selection::Stack(project, bottom) = &row {
+            let stack = store.workspace(project)?.lane(bottom.as_ref())?;
+            return stack.branches.first()?.review.as_ref()?.url.clone();
+        }
+        match store.branch_for(&row) {
             Some(branch) => branch.review.as_ref()?.url.clone(),
-            None => self.detail.read(cx).page_pull_request(),
+            None => (self.detail_with_keys(window, cx).unwrap_or(&self.detail))
+                .read(cx)
+                .page_pull_request(),
         }
     }
 
-    /// Register a copy of each thing the selection has to copy, as its menu offers them:
-    /// its pull request's link, a commit's ID, a branch's name, a checkout's path, and why a
-    /// project can't be read. The pages' own picks are the detail's.
+    /// Register a copy of each thing the row the keys are on has to copy, as its menu offers
+    /// them: its pull request's link, a commit's ID, a branch's name, a checkout's path, and why
+    /// a project can't be read. The pages' own picks are the detail's.
     pub(crate) fn copy_actions(
         &self,
         el: gpui::Stateful<gpui::Div>,
+        window: &Window,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let store = self.store.read(cx);
-        let el = el.when_some(self.pull_request_url(cx), |el, url| {
+        let el = el.when_some(self.pull_request_url(window, cx), |el, url| {
             clipboard::copy_on::<CopyPullRequestLink>(el, &self.store, url)
         });
         let path = |path: &std::path::Path| path.display().to_string();
-        match store.selection.as_ref() {
+        match &self.row_with_keys(window, cx) {
             Some(Selection::Commit(_, id) | Selection::Upstream(_, _, id)) => {
                 clipboard::copy_on::<CopyCommitId>(el, &self.store, id.0.to_string())
             }
@@ -2236,13 +2339,10 @@ impl AppView {
                     })
                 })
             }
-            Some(Selection::Checkout(project, Checkout::Linked(name))) => {
-                let worktree =
-                    (store.workspace(project)).and_then(|ws| ws.find_worktree(name.as_ref()));
-                el.when_some(worktree, |el, worktree| {
-                    clipboard::copy_on::<CopyPath>(el, &self.store, path(&worktree.path))
-                })
-            }
+            Some(Selection::Checkout(project, checkout)) => el
+                .when_some(store.checkout_path(project, checkout), |el, dir| {
+                    clipboard::copy_on::<CopyPath>(el, &self.store, path(&dir))
+                }),
             Some(Selection::Mesh(project, id, MeshPick::Checkout)) => {
                 el.when_some(store.mesh_checkout(project, id), |el, checkout| {
                     clipboard::copy_on::<CopyPath>(el, &self.store, checkout.path.clone())
@@ -2258,7 +2358,7 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let url = self.pull_request_url(cx);
+        let url = self.pull_request_url(window, cx);
         let create = crate::pr::CreatePullRequest;
         match url {
             Some(url) => cx.open_url(&url),
@@ -2278,8 +2378,9 @@ impl AppView {
         let file = (detail.read(cx).is_focused(window, cx))
             .then(|| detail.update(cx, |detail, cx| detail.copy(window, cx)))
             .flatten();
-        let selected = file.is_none();
-        let text = file.or_else(|| match self.selection(cx)? {
+        let row = self.row_with_keys(window, cx);
+        let selected = file.is_none() && row == self.selection(cx);
+        let text = file.or_else(|| match row? {
             Selection::Commit(project, id) => {
                 let (_, commit) = self.store.read(cx).find_commit(&project, id)?;
                 Some(commit.reference())
@@ -2328,8 +2429,13 @@ impl AppView {
             || self.icon_picker.is_some()
     }
 
-    fn update_selected_project(&mut self, scope: UpdateScope, cx: &mut Context<Self>) {
-        if let Some(project) = self.selected_project(cx) {
+    fn update_project_with_keys(
+        &mut self,
+        scope: UpdateScope,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(project) = self.project_with_keys(window, cx) {
             self.update_from_target(project, scope, cx);
         }
     }
@@ -2540,6 +2646,9 @@ impl AppView {
         } else if navigator_open != self.navigator_open {
             self.navigator_slide.start(navigator_open, cx);
         }
+        if navigator_open != self.navigator_open {
+            self.hidden_at = (!navigator_open).then(|| window.mouse_position());
+        }
         self.navigator_open = navigator_open;
         if !navigator_open && self.column_has_keys(window, cx) {
             self.focus_past_navigator(window, cx);
@@ -2676,6 +2785,9 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<AppView>,
     ) {
+        // Further than the glyph is wide, so it's off it from wherever on it was clicked.
+        let off = Theme::get(cx).scaled(HIDDEN_AT_REACH);
+        (self.hidden_at).take_if(|from| (window.mouse_position() - *from).magnitude() > off.into());
         let now = clock::now();
         if self.navigator_open || self.navigator_slide.closing(now) {
             return;
@@ -2704,11 +2816,11 @@ impl AppView {
 
     /// Bring the closed navigator out over the detail as the pointer rests on the layout
     /// control's glyph in the location bar, as at the window's left edge, unless it's out or
-    /// coming back already.
+    /// coming back already, or the pointer hasn't moved off since hiding it.
     pub(crate) fn peek_from_glyph(&mut self, cx: &mut Context<AppView>) {
         let now = clock::now();
         let showing = self.navigator_open || self.navigator_slide.closing(now) || self.peek.open;
-        if showing || self.navigator_on_top || self.covered() {
+        if showing || self.hidden_at.is_some() || self.navigator_on_top || self.covered() {
             return;
         }
         self.open_peek(cx);
@@ -2896,6 +3008,11 @@ impl AppView {
         // The detail draws the card under it; a terminal's edge is drawn over it here. Alone,
         // it has no card: the page fills the room.
         let flush = self.detail.read(cx).flush(cx);
+        // Alone, an edge follows the pane the page fills, square, rather than a card.
+        let edged = |edge: Div| match flush {
+            true => edge.inset_0().rounded_none(),
+            false => edge,
+        };
         let home = placed(home)
             .when_some(close_home, |el, close| {
                 el.on_action(move |_: &CloseWindow, window, cx| close(window, cx))
@@ -2904,11 +3021,11 @@ impl AppView {
                 true => el.child(div().absolute().inset_0().child(page).children(home_bar)),
                 false => el
                     .child(tile_content().child(page).children(home_bar))
-                    .children(crate::ui::tile_corners(theme))
-                    .children(self.tile_edge(&Tile::Home, window, theme, cx)),
+                    .children(crate::ui::tile_corners(theme)),
             })
+            .children(self.tile_edge(&Tile::Home, window, theme, cx).map(edged))
             .when(self.shown_terminal(cx).is_some(), |el| {
-                el.child(self.paste_outline(theme))
+                el.child(edged(self.paste_outline(theme)))
             });
         // Dragged by its bar or zoomed, over the others, as the detail draws its card and page.
         let home = match lifted == Some(Tile::Home) {
@@ -3355,20 +3472,28 @@ impl AppView {
     }
 
     /// A strip over the gap between the cards of two parts of a division: drag it to move the
-    /// line between them, double-click it to share the division's room evenly again. A pill in
+    /// line between them, double-click it to share the division's room evenly again. A line down
     /// the middle of the gap shows it while the pointer's on it or it's dragged.
     fn render_divider(&self, divider: Divider, theme: &Theme, cx: &Context<Self>) -> Div {
         let id = SharedString::from(format!("divider-{:?}-{}", divider.path, divider.after));
         let which = DividerDrag::Tiles(divider.path.clone(), divider.after);
         let (this, path) = (cx.entity().downgrade(), divider.path.clone());
-        let strip = gap_divider(id, divider.axis, which.clone(), &self.store, theme, cx)
-            .on_click(move |event, _, cx| {
-                if event.click_count() == 2 {
-                    let paths = std::slice::from_ref(&path);
-                    (this.update(cx, |this, cx| this.even_out_tiles(paths, cx))).ok();
-                }
-            })
-            .on_drag(divider.clone(), mark_dragged(&self.store, which));
+        let strip = resize_strip(
+            id,
+            divider.axis,
+            None,
+            which.clone(),
+            &self.store,
+            theme,
+            cx,
+        )
+        .on_click(move |event, _, cx| {
+            if event.click_count() == 2 {
+                let paths = std::slice::from_ref(&path);
+                (this.update(cx, |this, cx| this.even_out_tiles(paths, cx))).ok();
+            }
+        })
+        .on_drag(divider.clone(), mark_dragged(&self.store, which));
         // A line with no breadth along the division, and the strip across it, the gap's width.
         let room = divider.room;
         match divider.axis {
@@ -3448,11 +3573,35 @@ impl AppView {
         (self.tile_focus(tile, cx)).is_some_and(|focus| focus.contains_focused(window, cx))
     }
 
-    /// The detail that has the keys, the home tile's or a pinned one's, if one does.
+    /// The detail that has the keys, or that the open menu took them from, the home tile's or a
+    /// pinned one's, if one does.
     pub(crate) fn detail_with_keys(&self, window: &Window, cx: &App) -> Option<&Entity<Detail>> {
+        let keys = self.keys_lent(window.focused(cx)?);
         (std::iter::once(&self.detail))
             .chain(self.pages.values().map(|page| &page.detail))
-            .find(|detail| detail.read(cx).is_focused(window, cx))
+            .find(|detail| detail.focus_handle(cx).contains(&keys, window))
+    }
+
+    /// The row of the page with the keys, a pinned one's rather than the selected row, else the
+    /// selected row.
+    pub(crate) fn row_with_keys(&self, window: &Window, cx: &App) -> Option<Selection> {
+        (self.detail_with_keys(window, cx))
+            .and_then(|detail| detail.read(cx).selection())
+            .or_else(|| self.selection(cx))
+    }
+
+    /// Give the keys to `focus`, where `row` shows, unless that row has them: what's pressed there
+    /// runs commands, which act on the row with the keys.
+    pub(crate) fn keys_to_row(
+        &self,
+        row: &Option<Selection>,
+        focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.row_with_keys(window, cx) != *row {
+            window.focus(focus, cx);
+        }
     }
 
     /// The tile of the selected row's tiling that has the keys, if one does.
@@ -4552,7 +4701,7 @@ impl AppView {
             let saved = backend::run(move || backend::screenshot::window(number)).await;
             cx.update(|cx| match saved {
                 Ok((path, png)) => {
-                    let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, png);
+                    let image = gpui::Image::from_bytes(gpui::ImageFormat::PNG, png);
                     let name = path
                         .file_name()
                         .map(|name| name.to_string_lossy().into_owned());
@@ -4612,13 +4761,12 @@ impl AppView {
         &self,
         cx: &Context<AppView>,
     ) -> Option<impl Fn(&mut Window, &mut App) + Clone + 'static> {
-        let Some(Selection::Terminal(project, id)) = self.store.read(cx).selection.clone() else {
+        let Some(Selection::Terminal(_, id)) = self.store.read(cx).selection else {
             return None;
         };
         let app = cx.weak_entity();
         Some(move |window: &mut Window, cx: &mut App| {
-            let project = project.clone();
-            app.update(cx, |app, cx| app.close_terminal(project, id, window, cx))
+            app.update(cx, |app, cx| app.close_terminal(id, window, cx))
                 .ok();
         })
     }
@@ -4631,7 +4779,7 @@ impl AppView {
         cx: &mut Context<AppView>,
     ) {
         match self.store.read(cx).terminal_closing_with(pinned) {
-            Some((project, id)) => self.close_terminal(project.clone(), id, window, cx),
+            Some(id) => self.close_terminal(id, window, cx),
             None => (self.store).update(cx, |store, cx| store.close_tile(pinned, cx)),
         }
     }
@@ -4776,12 +4924,12 @@ impl AppView {
                 ),
                 (None, None) => (overview.height(cx), TERMINALS_MOST),
             };
-            let folded = crate::navigator::TerminalOverview::folded_height();
+            let folded = crate::navigator::TerminalOverview::folded_height(cx);
             let height = folded + (open - folded) * overview.openness(cx);
             (height, most, shut)
         });
         let terminals = terminals.map(|(height, most, shut)| {
-            let which = DividerDrag::Terminals;
+            let which = DividerDrag::Pane(Pane::Terminals);
             let reset = {
                 let store = self.store.clone();
                 move |event: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
@@ -4794,20 +4942,20 @@ impl AppView {
             };
             // The line over its drawer drags its height, as the gap beside the navigator drags
             // that's width.
-            let divider = gap_divider(
+            let divider = resize_strip(
                 "resize-terminals",
                 Axis::Down,
+                None,
                 which.clone(),
                 &self.store,
                 theme,
                 cx,
             )
-            // Over the gap between the navigator's cards and the line at its top, its pill in
-            // the middle of it, as the gap beside the navigator has its own.
+            // As far over the line at its top as under it.
             .left_0()
             .right_0()
-            .top(dp(-2. * TILE_MARGIN))
-            .h(dp(2. * TILE_MARGIN))
+            .top(dp(-4.))
+            .h(dp(9.))
             .on_drag(Pane::Terminals, mark_dragged(&self.store, which))
             .on_click(reset);
             // Folded, its bar's own room under its row ends the pane, as much as over it; open,
@@ -4837,36 +4985,39 @@ impl AppView {
                 // Folded to its bar, it has no height to drag.
                 .when(!shut, |el| el.child(divider))
         });
-        // The gap to the detail's cards, the navigator's edge included, drags its width, its
-        // middle as far in as the edge is out. Along the overview too, so its pill is in the
-        // middle of the whole gap. Before the navigator, under its scrollbar's thumb, which
-        // shows in the gap while it scrolls.
+        // The room beside the navigator's cards, its edge included, drags its width, along the
+        // overview too. Before the navigator, under its scrollbar's thumb, which shows there
+        // while it scrolls.
         let beside = at != Column::Out && self.navigator.read(cx).detail_shown.get() >= 1.;
-        let width_divider = beside.then(|| {
-            let which = DividerDrag::Navigator;
-            let store = self.store.clone();
-            gap_divider(
-                "resize-navigator",
-                Axis::Across,
-                which.clone(),
-                &self.store,
-                theme,
-                cx,
-            )
-            .top_0()
-            .bottom_0()
-            .right_0()
-            .w(dp(2. * TILE_MARGIN))
-            .on_drag(Pane::Navigator, mark_dragged(&self.store, which))
-            .on_click(move |event, _, cx| {
-                if event.click_count() == 2 {
-                    store.update(cx, |store, cx| {
-                        let from = store.width(Pane::Navigator);
-                        store.put_back_width(Pane::Navigator, from, cx)
-                    })
-                }
+        let (width_divider, width_line) = beside
+            .then(|| {
+                let which = DividerDrag::Pane(Pane::Navigator);
+                let store = self.store.clone();
+                let strip = resize_strip(
+                    "resize-navigator",
+                    Axis::Across,
+                    Some(0.),
+                    which.clone(),
+                    &self.store,
+                    theme,
+                    cx,
+                )
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .w(dp(9.))
+                .on_drag(Pane::Navigator, mark_dragged(&self.store, which.clone()))
+                .on_click(move |event, _, cx| {
+                    if event.click_count() == 2 {
+                        store.update(cx, |store, cx| {
+                            let from = store.width(Pane::Navigator);
+                            store.put_back_width(Pane::Navigator, from, cx)
+                        })
+                    }
+                });
+                line_on_top(strip, &which, &self.store, theme, cx)
             })
-        });
+            .unzip();
         let store = self.store.clone();
         v_flex()
             .size_full()
@@ -4874,17 +5025,14 @@ impl AppView {
             .bg(theme.canvas)
             .when(at == Column::Out, |el| el.rounded(dp(theme.shape.popup)))
             // Beside the detail, a pane its full height, its line along its side.
-            .when(beside, |el| {
-                el.border_r_1().border_color(theme.border_subtle)
-            })
+            .when(beside, |el| el.pr(fixed(1.)).child(pane_edge(theme)))
             .children(width_divider)
             .on_drag_move(move |event: &DragMoveEvent<Pane>, _, cx| {
                 if *event.drag(cx) == Pane::Terminals {
-                    // From the column's bottom to the pointer, less the margin under the card
-                    // and the half of the gap from the pill to the line, so the pill stays
-                    // under the pointer.
+                    // From the column's bottom to the pointer, less the margin under the card, so
+                    // the line stays under the pointer.
                     let height = f32::from(event.bounds.bottom() - event.event.position.y);
-                    let height = height / Theme::get(cx).scale - TERMINALS_MARGIN - TILE_MARGIN;
+                    let height = height / Theme::get(cx).scale - TERMINALS_MARGIN;
                     store.update(cx, |store, cx| {
                         store.set_width(Pane::Terminals, Some(height), cx)
                     });
@@ -4892,6 +5040,7 @@ impl AppView {
             })
             .child(div().flex_1().min_h_0().child(self.navigator_sized()))
             .children(terminals)
+            .children(width_line)
     }
 
     /// The navigator, filling what it's in, told how tall that is before it draws. The drawer
@@ -4954,10 +5103,11 @@ enum Column {
     Out,
 }
 
-/// The project and id of the terminal `tile` shows, if it's a pinned terminal.
+/// The project and id of the terminal `tile` shows, if it's a pinned terminal the navigator can
+/// list, as it can't one in a folder.
 fn terminal_of(tile: &Tile) -> Option<(&ProjectId, TerminalId)> {
     match tile {
-        Tile::Pinned(RowKey::Row(Selection::Terminal(project, id))) => Some((project, *id)),
+        Tile::Pinned(RowKey::Row(Selection::Terminal(Some(project), id))) => Some((project, *id)),
         Tile::Pinned(_) | Tile::Home => None,
     }
 }
@@ -5127,7 +5277,7 @@ pub(crate) fn tile_label(store: &Store, row: &RowKey) -> (Icon, SharedString) {
     let Some(selection) = store.selection_of(row) else {
         return (Icon::Commit, "Gone".into());
     };
-    let workspace = store.workspace(selection.project());
+    let workspace = selection.project().and_then(|id| store.workspace(id));
     let worktree = |checkout: &Checkout| -> SharedString {
         checkout
             .linked()
@@ -5165,7 +5315,7 @@ pub(crate) fn tile_label(store: &Store, row: &RowKey) -> (Icon, SharedString) {
             (Icon::Repo, name.unwrap_or_default().into())
         }
         Selection::Checkout(_, checkout) => (Icon::FolderCopy, worktree(checkout)),
-        Selection::Uncommitted(..) => (Icon::FolderCopy, "Uncommitted changes".into()),
+        Selection::Uncommitted(..) => (Icon::DiffCopy, "Uncommitted changes".into()),
         Selection::Section(..) | Selection::Mesh(..) => (Icon::FolderCopy, "Worktrees".into()),
     }
 }
@@ -5813,12 +5963,12 @@ impl Render for AppView {
                 }))
             })
             // Here rather than around the navigator, so the details pane's buttons reach them.
-            .map(|el| self.pr_actions(el, cx))
-            .map(|el| self.copy_actions(el, cx))
-            .map(|el| self.navigator_actions(el, cx))
+            .map(|el| self.pr_actions(el, window, cx))
+            .map(|el| self.copy_actions(el, window, cx))
+            .map(|el| self.navigator_actions(el, window, cx))
             .map(|el| self.discard_actions(el, window, cx))
             .map(|el| self.project_list_actions(el, cx))
-            .map(|el| self.resolve_actions(el, cx))
+            .map(|el| self.resolve_actions(el, window, cx))
             .on_action(cx.listener(Self::go_to))
             .on_action(cx.listener(Self::go_to_terminal))
             .on_action(cx.listener(Self::show_context_menu))
@@ -5829,6 +5979,7 @@ impl Render for AppView {
             .on_action(cx.listener(Self::open_selected_in_terminal))
             .on_action(cx.listener(Self::new_terminal))
             .on_action(cx.listener(Self::new_terminal_with))
+            .on_action(cx.listener(Self::new_terminal_in))
             .on_action(
                 cx.listener(|this, _: &SplitRight, window, cx| this.split(Side::Right, window, cx)),
             )
@@ -5883,17 +6034,11 @@ impl Render for AppView {
             // still the last thing done.
             .on_action(cx.listener(|this, _: &Undo, _, cx| this.store.update(cx, Store::undo_last)))
             .on_action(cx.listener(|this, _: &Redo, _, cx| this.store.update(cx, Store::redo_last)))
-            .on_action(cx.listener(Self::fetch))
-            .on_action(cx.listener(Self::pull))
-            .on_action(cx.listener(Self::new_branch))
-            .on_action(cx.listener(Self::new_worktree))
-            .on_action(cx.listener(Self::new_worktree_with_name))
-            .on_action(cx.listener(Self::recycle_worktree))
-            .on_action(cx.listener(Self::push_selected))
-            // Where the diff shows what's selected, which can squash.
+            .map(|el| self.project_actions(el, window, cx))
+            // Where the diff shows what can squash.
             .when(
                 matches!(
-                    self.store.read(cx).selection,
+                    self.row_with_keys(window, cx),
                     Some(
                         Selection::Commit(..)
                             | Selection::Branch(..)
@@ -5905,16 +6050,9 @@ impl Render for AppView {
             )
             .on_action(cx.listener(Self::copy_selection))
             .on_action(cx.listener(Self::open_pull_request))
-            .on_action(cx.listener(|this, _: &ToggleRead, _, cx| {
-                if let Some(selection) = this.selection(cx) {
-                    (this.store).update(cx, |store, cx| store.toggle_read(&selection, cx))
-                }
-            }))
-            // The selected project's, from wherever in it the selection is.
-            .on_action(cx.listener(|this, _: &MarkAllRead, _, cx| {
-                if let Some(selection) = this.selection(cx) {
-                    let project = Selection::Project(selection.project().clone());
-                    (this.store).update(cx, |store, cx| store.toggle_read(&project, cx))
+            .on_action(cx.listener(|this, _: &ToggleRead, window, cx| {
+                if let Some(row) = this.row_with_keys(window, cx) {
+                    (this.store).update(cx, |store, cx| store.toggle_read(&row, cx))
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleFileTree, _, cx| {
@@ -5958,7 +6096,6 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &FocusTileDown, window, cx| {
                 this.move_keys(KeyMove::TileBeside(Side::Bottom), window, cx)
             }))
-            .on_action(cx.listener(Self::operations_history))
             .on_action(cx.listener(|this, _: &NextNavigatorTab, window, cx| {
                 this.step_navigator_tab(true, window, cx)
             }))
@@ -5966,17 +6103,6 @@ impl Render for AppView {
                 this.step_navigator_tab(false, window, cx)
             }))
             .on_action(cx.listener(Self::close_window))
-            .on_action(cx.listener(Self::start_commit))
-            .on_action(cx.listener(Self::start_amend))
-            .on_action(cx.listener(|this, _: &UpdateFromTarget, _, cx| {
-                this.update_selected_project(UpdateScope::All, cx)
-            }))
-            .on_action(cx.listener(|this, _: &UpdateWorkspace, _, cx| {
-                this.update_selected_project(UpdateScope::Workspace, cx)
-            }))
-            .on_action(cx.listener(|this, _: &UpdateWorktrees, _, cx| {
-                this.update_selected_project(UpdateScope::Worktrees, cx)
-            }))
             .on_action(cx.listener(Self::toggle_navigator))
             .on_action(cx.listener(|this, _: &GoBack, window, cx| this.travel(true, window, cx)))
             .on_action(
@@ -6032,7 +6158,7 @@ impl Render for AppView {
                         .read(cx)
                         .selection
                         .as_ref()
-                        .map(|s| s.project().clone());
+                        .and_then(|s| s.project().cloned());
                     if let Some(project) = project {
                         this.open_project_tab(
                             project.clone(),
@@ -6084,7 +6210,7 @@ impl Render for AppView {
             .font_family(theme.ui_font.clone())
             // Only a font the user picks has ligatures (`liga`), so this leaves ours as they are.
             .when(!ligatures, |el| {
-                el.font_features(FontFeatures(std::sync::Arc::new(vec![("liga".into(), 0)])))
+                el.font_features(FontFeatures::new([(LIGA, 0)]))
             })
             .text_13()
             // Keeping its height as it slides, the bottom edge coming down over the panes.
@@ -6098,8 +6224,8 @@ impl Render for AppView {
                         // Ruled off from the page under it, as the location bar is.
                         .border_b_1()
                         .border_color(theme.border_subtle)
-                        // The keys on the tabs do to the selection what they do in the navigator.
-                        .map(|el| self.edit_actions(el, cx))
+                        // The keys on the tabs do to their row what they do in the navigator.
+                        .map(|el| self.edit_actions(el, window, cx))
                         .child(
                             div()
                                 .absolute()
@@ -6118,14 +6244,10 @@ impl Render for AppView {
                     .flex_1()
                     .min_h_0()
                     .relative()
-                    // What the navigator's menus and keys, and the commit header's menu, do to
-                    // the selection.
-                    .map(|el| self.edit_actions(el, cx))
-                    .on_drag_move(resize_pane(
-                        Pane::Navigator,
-                        TILE_MARGIN,
-                        self.store.clone(),
-                    ))
+                    // What the navigator's menus and keys, and a page's ⋯, do to the row with
+                    // the keys.
+                    .map(|el| self.edit_actions(el, window, cx))
+                    .on_drag_move(resize_pane(Pane::Navigator, 0., self.store.clone()))
                     .map(|el| match detail_share < 1. {
                         true => el.overflow_hidden().child(self.render_detail_aside(
                             now,
@@ -6183,7 +6305,7 @@ impl Render for AppView {
             .children(self.render_modal(cx).map(overlay))
             // Above a modal: Git can ask for credentials while one is open.
             .children(self.render_prompt(window, cx).map(overlay))
-            .children(self.render_palette(cx).map(overlay))
+            .children(self.render_palette(window, cx))
             // Above what dims the window, so their buttons take clicks rather than close it.
             .child(overlay(self.render_toasts(cx)))
             .children(self.render_menu(window, cx))
@@ -6395,7 +6517,7 @@ mod tests {
 
     #[test]
     fn a_tile_has_a_zone_along_the_left_of_the_room_unless_it_is_there_already() {
-        let terminal = RowKey::Row(Selection::Terminal("p".into(), TerminalId(1)));
+        let terminal = RowKey::Row(Selection::Terminal(Some("p".into()), TerminalId(1)));
         let tile = Tile::Pinned(terminal.clone());
         let mut tiling = Tiling::default();
         tiling.pin(&Tile::Home, Axis::Across, terminal);

@@ -151,6 +151,18 @@ mod oplog_snapshot {
             Ok(UnmaterializedOplogSnapshot { tree_id, details })
         }
 
+        /// Also preserve `ref_names` for undo and redo, restoring or, if one did not exist yet,
+        /// deleting each. Call it before the main effect changes them in `repo`. Those the
+        /// snapshot lists already stay as they are.
+        pub fn add_refs(
+            &mut self,
+            repo: &gix::Repository,
+            ref_names: &[gix::refs::FullName],
+        ) -> anyhow::Result<()> {
+            self.tree_id = gitbutler_oplog::add_snapshot_refs(repo, self.tree_id, ref_names)?;
+            Ok(())
+        }
+
         /// Restore the checkpoint without publishing it or appending a restore operation.
         /// Restore or drop any metadata writers from the failed operation first, so
         /// they cannot write the failed mutation back after rollback.

@@ -10,7 +10,7 @@ use nonempty::NonEmpty;
 use ratatui::prelude::{Line, Span, Style, Text};
 
 use crate::{
-    CliId,
+    CliId, CliResultExt as _,
     args::atoms::BranchArg,
     command::legacy::{
         apply::{self, ApplyOperation, ApplyOutcome},
@@ -180,6 +180,7 @@ fn line_uses_top_stack_for_stack_mode(line: &StatusOutputLine) -> bool {
         }
         StatusOutputLineData::UpdateNotice
         | StatusOutputLineData::Connector
+        | StatusOutputLineData::LaneJoin
         | StatusOutputLineData::BetweenStacks
         | StatusOutputLineData::StagedChanges { .. }
         | StatusOutputLineData::Branch { .. }
@@ -221,6 +222,7 @@ fn stack_id_for_line(
         StatusOutputLineData::Commit { stack_id, .. } => *stack_id,
         StatusOutputLineData::UpdateNotice
         | StatusOutputLineData::Connector
+        | StatusOutputLineData::LaneJoin
         | StatusOutputLineData::BetweenStacks
         | StatusOutputLineData::UncommittedChanges { .. }
         | StatusOutputLineData::WorktreeUncommitted { .. }
@@ -269,6 +271,7 @@ fn stack_id_for_cli_id(cli_id: &CliId, status_lines: &[StatusOutputLine]) -> Opt
                 },
                 StatusOutputLineData::UpdateNotice
                 | StatusOutputLineData::Connector
+                | StatusOutputLineData::LaneJoin
                 | StatusOutputLineData::BetweenStacks
                 | StatusOutputLineData::StagedChanges { .. }
                 | StatusOutputLineData::StagedFile { .. }
@@ -418,7 +421,9 @@ impl App {
         let picker = FuzzyPicker::new(items, self.theme, |item, ctx, messages| {
             let branch = {
                 let repo = ctx.repo.get()?;
-                BranchArg(item.name.clone()).resolve_legacy_top_level_apply_branch_name(&repo)?
+                BranchArg(item.name.clone())
+                    .resolve_local_or_remote_branch(&repo)
+                    .into_internal_error()?
             };
 
             let mut guard = ctx.exclusive_worktree_access();
@@ -738,7 +743,9 @@ fn row_stack_ids(lines: &[StatusOutputLine]) -> Vec<Option<StackId>> {
             StatusOutputLineData::StagedFile { .. }
             | StatusOutputLineData::CommitMessage
             | StatusOutputLineData::EmptyCommitMessage => current_stack_id,
-            StatusOutputLineData::Connector | StatusOutputLineData::BetweenStacks => None,
+            StatusOutputLineData::Connector
+            | StatusOutputLineData::LaneJoin
+            | StatusOutputLineData::BetweenStacks => None,
             StatusOutputLineData::File { cli_id } => match &**cli_id {
                 CliId::CommittedFile {
                     committed_file: CommittedFileId { commit_id, .. },
@@ -797,6 +804,19 @@ fn row_stack_ids(lines: &[StatusOutputLine]) -> Vec<Option<StackId>> {
         // they branch from. Fill gaps bounded by the same stack so its highlight stays contiguous.
         if stack_id_before == stack_id_after {
             row_stack_ids[gap_start..gap_end].fill(stack_id_before);
+        } else {
+            // Those resting on the tip of a stack are above its first branch, joining the lane of
+            // the stack there.
+            let above_stack = lines[gap_start..gap_end]
+                .iter()
+                .rposition(|line| matches!(line.data, StatusOutputLineData::BetweenStacks))
+                .map_or(gap_start, |idx| gap_start + idx + 1);
+            if lines[above_stack..gap_end]
+                .iter()
+                .any(|line| matches!(line.data, StatusOutputLineData::LaneJoin))
+            {
+                row_stack_ids[above_stack..gap_end].fill(stack_id_after);
+            }
         }
         gap_start = gap_end + 1;
     }

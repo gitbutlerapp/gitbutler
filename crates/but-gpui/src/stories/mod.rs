@@ -19,6 +19,7 @@ mod button;
 mod byline;
 mod checkbox;
 mod code_block;
+mod commit_box;
 mod counts;
 mod crumb_menu;
 mod diff_stats;
@@ -34,6 +35,7 @@ mod meta_count;
 mod meta_part;
 mod popover;
 mod radio;
+mod range;
 mod rank;
 mod review;
 mod rows;
@@ -104,7 +106,7 @@ pub fn run() {
                 true => Bounds::new(point(fixed(-10000.), fixed(-10000.)), default_size),
                 false => Bounds::centered(None, default_size, cx),
             };
-            let window = cx.open_window(
+            crate::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(TitlebarOptions {
@@ -116,21 +118,23 @@ pub fn run() {
                     ..Default::default()
                 },
                 |window, cx| cx.new(|cx| Gallery::new(window, cx)),
+                move |window, cx| {
+                    match window {
+                        #[cfg(feature = "dev-script")]
+                        Ok(window) => crate::dev::run_from_env(window.into(), cx),
+                        #[cfg(not(feature = "dev-script"))]
+                        Ok(_) => {}
+                        Err(err) => {
+                            tracing::error!("couldn't open the window: {err:#}");
+                            return cx.quit();
+                        }
+                    }
+                    if !scripted {
+                        cx.activate(true);
+                    }
+                },
+                cx,
             );
-            match window {
-                #[cfg(feature = "dev-script")]
-                Ok(window) => crate::dev::run_from_env(window.into(), cx),
-                #[cfg(not(feature = "dev-script"))]
-                Ok(_) => {}
-                Err(err) => {
-                    tracing::error!("couldn't open the window: {err:#}");
-                    cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
-                    return;
-                }
-            }
-            if !scripted {
-                cx.activate(true);
-            }
         });
 }
 
@@ -157,6 +161,7 @@ fn examples() -> impl Iterator<Item = Example> {
         .chain(button::EXAMPLES)
         .chain(byline::EXAMPLES)
         .chain(code_block::EXAMPLES)
+        .chain(commit_box::EXAMPLES)
         .chain(diff_stats::EXAMPLES)
         .chain(drawer::ITEM_EXAMPLES)
         .chain(drawer::EXAMPLES)
@@ -168,6 +173,7 @@ fn examples() -> impl Iterator<Item = Example> {
         .chain(meta_count::STATUS_EXAMPLES)
         .chain(meta_part::EXAMPLES)
         .chain(rank::EXAMPLES)
+        .chain(segmented::EXAMPLES)
         .chain(selectable_card::EXAMPLES)
         .chain(sidebar_rows::EXAMPLES)
         .chain(sidebar_tree::EXAMPLES)
@@ -244,6 +250,7 @@ impl Gallery {
             story("Byline", byline::BylineStory, cx),
             story("Checkbox", checkbox::CheckboxStory::default(), cx),
             story("CodeBlock", code_block::CodeBlockStory, cx),
+            story("Commit box", commit_box::CommitBoxStory, cx),
             story("Counts and marks", counts::CountsStory, cx),
             story("Crumb menu button", crumb_menu::CrumbMenuStory, cx),
             story("Diff stats", diff_stats::DiffStatsStory, cx),
@@ -262,6 +269,7 @@ impl Gallery {
             story("Popover and modal", popover::PopoverStory, cx),
             story("Pull request state", review::ReviewStory, cx),
             story("Radio", radio::RadioStory::default(), cx),
+            story("Range", range::RangeStory::default(), cx),
             story("Ranked lists", rank::RankStory, cx),
             story("Segmented", segmented::SegmentedStory::default(), cx),
             story("Select", select::SelectStory, cx),

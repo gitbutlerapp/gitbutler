@@ -4,7 +4,7 @@ use but_rebase::graph_rebase::{
     Editor, LookupStep as _, Selector, Step, SuccessfulRebase, ToCommitSelector,
 };
 
-use crate::commit_engine::{Destination, create_commit};
+use crate::commit_engine::{Consumed, Destination, create_commit};
 
 use super::{ChangeSource, cancel_consumed_changes};
 
@@ -95,7 +95,7 @@ pub struct AmendInEditorOutcome {
     /// Selector pointing to the amended commit, if any change was accepted.
     pub commit_selector: Option<Selector>,
     /// The changes that went into the amended commit.
-    pub consumed: Vec<DiffSpec>,
+    pub consumed: Consumed,
     /// Rejected diff specs from commit creation. See [create_commit] for
     /// more details.
     pub rejected_specs: Vec<(RejectionReason, DiffSpec)>,
@@ -146,7 +146,7 @@ pub fn amend_in_editor<M: RefMetadata>(
     let Some(new_commit_id) = new_commit else {
         return Ok(AmendInEditorOutcome {
             commit_selector: None,
-            consumed: Vec::new(),
+            consumed: Consumed::default(),
             rejected_specs,
         });
     };
@@ -154,7 +154,7 @@ pub fn amend_in_editor<M: RefMetadata>(
 
     Ok(AmendInEditorOutcome {
         commit_selector: Some(target_selector),
-        consumed: created.consumed_specs,
+        consumed: created.consumed,
         rejected_specs,
     })
 }

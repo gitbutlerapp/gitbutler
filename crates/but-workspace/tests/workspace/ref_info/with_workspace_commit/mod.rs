@@ -1,6 +1,6 @@
 use bstr::ByteSlice;
 use but_testsupport::{visualize_commit_graph, visualize_commit_graph_all};
-use but_workspace::RefInfo;
+use but_workspace::{RefInfo, ui::PushStatus};
 use snapbox::prelude::*;
 
 pub fn head_info(
@@ -1056,6 +1056,48 @@ RefInfo {
 
 "#]]
         .raw()
+    );
+    Ok(())
+}
+
+#[test]
+fn merged_branch_stays_integrated_once_its_remote_is_deleted() -> anyhow::Result<()> {
+    let (_tmp, repo, mut meta, mut db) =
+        writable_scenario("two-dependent-branches-first-rebased-and-merged")?;
+    // As a forge does after merging, which leaves only the commits to tell that `A` landed.
+    repo.find_reference("refs/remotes/origin/A")?.delete()?;
+    add_workspace(&mut meta);
+
+    let (mut info, _workspace) =
+        head_info_and_workspace(&repo, &meta, &mut db, standard_options())?;
+    let statuses: Vec<_> = (info.stacks.iter().flat_map(|stack| &stack.segments))
+        .map(|segment| {
+            (
+                segment.ref_name().expect("named").shorten().to_string(),
+                segment.remote_tracking_ref_name.is_some(),
+                segment.push_status,
+            )
+        })
+        .collect();
+    assert_eq!(
+        statuses,
+        [
+            ("B".to_owned(), false, PushStatus::CompletelyUnpushed),
+            ("A".to_owned(), false, PushStatus::Integrated),
+        ],
+        "A landed though it has no remote, and the new work on top of it didn't"
+    );
+
+    let merged = &mut info.stacks[0].segments[1];
+    (merged.metadata.get_or_insert_with(Default::default).review).pull_request = Some(42);
+    info.apply_forge_review_associations(&Default::default());
+    assert_eq!(
+        info.stacks[0].segments[1]
+            .metadata
+            .as_ref()
+            .and_then(|meta| meta.review.pull_request),
+        Some(42),
+        "it keeps the pull request that landed it"
     );
     Ok(())
 }
@@ -2499,7 +2541,7 @@ RefInfo {
                     ],
                     commits_on_remote: [],
                     metadata: "None",
-                    push_status: CompletelyUnpushed,
+                    push_status: Integrated,
                     base: "fafd9d0",
                 },
             ],

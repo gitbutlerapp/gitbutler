@@ -188,10 +188,10 @@ pub enum Code {
     /// current OAuth or personal access token. Terminal until the user
     /// authorizes the credential for the organization.
     GitHubOrgSamlRestricted,
-    /// GitHub returned 403 "Resource not accessible by personal access
-    /// token" — the token works but lacks a read permission such as Checks.
-    /// Terminal until the user grants the permission or reconnects with
-    /// other credentials.
+    /// The GitHub credentials work but lack a permission, such as reading
+    /// checks or opening a pull request. GitHub answers 403, or 404 for a
+    /// repository they can't see. Terminal until the user grants the
+    /// permission or reconnects with other credentials.
     GitHubInsufficientPermissions,
     /// GitHub refused the request because the API rate limit (primary or
     /// secondary) was exceeded. Retrying before the limit resets only

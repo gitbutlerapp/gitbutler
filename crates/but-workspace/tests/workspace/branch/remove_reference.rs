@@ -46,6 +46,50 @@ fn dropping_an_empty_lane_leaves_the_workspace() -> anyhow::Result<()> {
 }
 
 #[test]
+fn dropping_an_empty_lane_on_an_old_target_commit_leaves_the_workspace() -> anyhow::Result<()> {
+    let (_tmp, graph, repo, mut meta, _description, mut db) =
+        named_writable_scenario_with_description_and_graph(
+            "ws-with-empty-stack-target-advanced",
+            |meta| {
+                add_stack_with_segments(meta, 1, "A", StackState::InWorkspace, &[]);
+                add_stack_with_segments(meta, 2, "B", StackState::InWorkspace, &[]);
+            },
+        )?;
+    snapbox::assert_data_eq!(
+        visualize_commit_graph_all(&repo)?,
+        snapbox::str![[r#"
+*   6d5c23e (HEAD -> gitbutler/workspace) GitButler Workspace Commit
+|\  
+| * 09d8e52 (A) A
+|/  
+| * e1bbad3 (origin/main, main) add X
+|/  
+* 85efbe4 (gitbutler/target, B) M
+
+"#]]
+        .raw()
+    );
+
+    let mut ws = graph.into_workspace()?;
+    let editor = but_rebase::graph_rebase::Editor::create(&mut ws, &mut meta, &repo, &mut db)?;
+    but_workspace::branch::drop_reference(editor, r("refs/heads/B"))?
+        .materialize(Default::default())?;
+
+    // The commit `B` was on is in the target, so no lane is left on it.
+    snapbox::assert_data_eq!(
+        visualize_commit_graph_all(&repo)?,
+        snapbox::str![[r#"
+* 09d8e52 (HEAD -> A) A
+| * e1bbad3 (origin/main, main) add X
+|/  
+* 85efbe4 (gitbutler/target) M
+
+"#]]
+    );
+    Ok(())
+}
+
+#[test]
 fn dropping_a_branch_another_worktree_has_checked_out_is_refused() -> anyhow::Result<()> {
     let (_tmp, graph, repo, mut meta, _description, mut db) =
         named_writable_scenario_with_description_and_graph("ws-with-empty-stack", |meta| {

@@ -1,15 +1,19 @@
 use std::{fmt::Write, path::Path};
 
 use crate::theme::{self, Paint};
-use but_core::{WORKSPACE_REF_NAME, sync::LockScope};
+use but_core::{WORKSPACE_REF_NAME, ref_metadata::LocalRefName, sync::LockScope};
 use but_ctx::Context;
 use command_group::AsyncCommandGroup;
+use gix::bstr::ByteSlice as _;
 
 use crate::{
     args::Args,
     command::worktree::archive::{self, ArchivalOperation},
     error::{BadInput, CliResult, bad_input},
-    utils::{OutputChannel, binary_path::current_exe_for_but_exec, change_source::InvokedFrom},
+    utils::{
+        OutputChannel, binary_path::current_exe_for_but_exec, change_source::InvokedFrom,
+        rejection::shell_quote,
+    },
 };
 
 #[derive(Default)]
@@ -38,6 +42,8 @@ pub(crate) enum TargetRequirement {
     Optional,
     /// The target is optional but only if the repo is unborn, otherwise its required
     OptionalIfUnborn,
+    /// Like `OptionalIfUnborn`, but go on without a target if none can be inferred.
+    IfInferable,
 }
 
 #[derive(Default)]
@@ -146,13 +152,18 @@ pub fn init_ctx(
 
         match options.target_requirement {
             TargetRequirement::Required => {
-                infer_target(&mut ctx)?;
+                require_target(&mut ctx)?;
             }
             TargetRequirement::OptionalIfUnborn => {
                 if ctx.repo.get()?.head()?.is_unborn() {
                     // target is optional, so don't infer it
                 } else {
-                    infer_target(&mut ctx)?;
+                    require_target(&mut ctx)?;
+                }
+            }
+            TargetRequirement::IfInferable => {
+                if !ctx.repo.get()?.head()?.is_unborn() {
+                    infer_target(&mut ctx).ok();
                 }
             }
             TargetRequirement::Optional => {}
@@ -226,33 +237,57 @@ fn unarchive_invoked_worktree(ctx: &Context, directory: &Path) -> anyhow::Result
     Ok(())
 }
 
-fn infer_target(ctx: &mut Context) -> CliResult<()> {
-    if ctx.project_meta()?.target_ref.is_none() {
-        let target_ref = {
-            let repo = ctx.repo.get()?;
-            if let Some(target) = but_workspace::init::infer_default_target_ref(&repo)? {
-                target
-            } else if repo.head()?.is_unborn() {
-                return Err(bad_input("Checked out to branch without commits")
-                    .hint("Run `but commit` to create an initial commit")
-                    .into());
-            } else {
-                return Err(
-                    bad_input("No target branch is configured and none could be inferred")
-                        .hint("Run `but config target <remote>/<branch>` to configure one")
-                        .into(),
-                );
-            }
-        };
+fn require_target(ctx: &mut Context) -> CliResult<()> {
+    if infer_target(ctx)?.is_some() {
+        return Ok(());
+    }
+    if ctx.repo.get()?.head()?.is_unborn() {
+        return Err(bad_input("Checked out to branch without commits")
+            .hint("Run `but commit` to create an initial commit")
+            .into());
+    }
+    Err(
+        bad_input("No target branch is configured and none could be inferred")
+            .hint(format!(
+                "Run `but config target {}` to configure one",
+                target_to_suggest(&*ctx.repo.get()?)?
+            ))
+            .into(),
+    )
+}
 
+/// What to pass to `but config target`. Without remote branches, as in a clone of an empty
+/// repository, only a local branch can be the target. `git clone` set up one to track the remote.
+fn target_to_suggest(repo: &gix::Repository) -> anyhow::Result<String> {
+    let references = repo.references()?;
+    if references.remote_branches()?.next().is_some() {
+        return Ok("<remote>/<branch>".into());
+    }
+    let mut tracking = (references.local_branches()?.filter_map(Result::ok)).filter(|branch| {
+        let name = branch.name().shorten();
+        repo.branch_remote_name(name, gix::remote::Direction::Fetch)
+            .is_some()
+    });
+    let cloned = tracking.next().filter(|_| tracking.next().is_none());
+    Ok(cloned.map_or("<branch>".into(), |branch| {
+        shell_quote(&branch.name().shorten().to_str_lossy()).into_owned()
+    }))
+}
+
+/// Return the target branch, choosing one if there is none yet, or `None` if none can be inferred.
+pub(crate) fn infer_target(ctx: &mut Context) -> anyhow::Result<Option<LocalRefName>> {
+    if let Some(target) = ctx.project_meta()?.target_ref {
+        return Ok(Some(target));
+    }
+    let target = but_workspace::init::infer_default_target_ref(&*ctx.repo.get()?)?;
+    if let Some(target) = &target {
         but_api::workspace::set_target_ref_and_init_project(
             ctx,
-            target_ref.as_local_full_name_ref(),
+            target.as_local_full_name_ref(),
             None,
         )?;
     }
-
-    Ok(())
+    Ok(target)
 }
 
 #[derive(Debug)]

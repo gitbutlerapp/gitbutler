@@ -449,7 +449,7 @@ Hint: run `but help` for all commands
         .stderr_eq(snapbox::str![[r#"
 Error: Could not find branch: 'B'
 
-Hint: Run `but status` for applicable targets.
+Hint: Run `but branch list` to see the branches, or `but pull --check` first to fetch new ones from the remote
 
 "#]]);
 

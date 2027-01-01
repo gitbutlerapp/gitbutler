@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Focusable as _,
+    Action, AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Focusable as _,
     ListAlignment, ListOffset, ListState, MouseDownEvent, Pixels, Role, SharedString, Stateful,
     WeakEntity, Window, div, list, prelude::*,
 };
@@ -13,7 +13,7 @@ use gpui::{
 use super::upstream::noon;
 use super::{Detail, Messages, machine};
 use crate::app::{
-    AppHandle, Collapse, Expand, SelectNext, SelectPrevious, StartCommit, ToggleFold,
+    AppHandle, AppView, Collapse, Expand, SelectNext, SelectPrevious, StartCommit, ToggleFold,
 };
 use crate::backend::upstream::{self, ACTIVITY_DAYS};
 use crate::backend::{
@@ -27,6 +27,7 @@ use crate::layout_menu::{
 };
 use crate::navigator::{SelectFirst, SelectLast, upstream_label};
 use crate::overlays::MenuItem;
+use crate::pr::CreatePullRequest;
 use crate::state::{Part, ProjectId, ProjectTab, Section, Selection, Side, Tile};
 use crate::theme::{Theme, tokens};
 use crate::ui::Text;
@@ -38,9 +39,9 @@ use crate::ui::scrollbar::{Scroll, scrolled};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{
     Button, ButtonStyle, Icon, ROW_HEIGHT, RankColumn, Tooltip, WINDOW_CONTROLS_WIDTH, above_drag,
-    age_column, button, commit_title, dp, empty_state, faint, field_leading, filter_menu, fixed,
-    h_flex, icon, icon_at, icon_button, list_row, plural, rank_caption, rank_heading, shortcut,
-    small_icon, v_flex,
+    age_column, button, commit_box_folded, commit_title, dp, empty_state, faint, field_leading,
+    filter_menu, fixed, h_flex, icon, icon_at, icon_button, list_row, plural, rank_caption,
+    rank_heading, shortcut, small_icon, v_flex,
 };
 use crate::ui::{MetaPartTone, ago, meta_part};
 
@@ -84,8 +85,13 @@ impl Detail {
         let store = self.store.read(cx);
         // Each crumb but the last links to what it names.
         let mut crumbs: Vec<Crumb> = Vec::new();
+        if let Some(row @ Selection::Terminal(None, id)) = selection
+            && let Some(title) = store.terminals.title(*id)
+        {
+            crumbs.extend([(store.place(row), None), (title.clone(), None)]);
+        }
         if let Some(selection) = selection
-            && let Some(entry) = store.project(selection.project())
+            && let Some(entry) = selection.project().and_then(|id| store.project(id))
         {
             crumbs.push((
                 entry.project.name.clone().into(),
@@ -95,7 +101,7 @@ impl Detail {
             // The worktree a branch, stack, commit or the changes are in, named as its navigator
             // heading is. The main one has none while it's alone.
             let heading = |item: &Selection| -> Option<Crumb> {
-                let project = item.project().clone();
+                let project = item.project()?.clone();
                 match store.worktree_for(item) {
                     Some(worktree) => Some((
                         worktree.name.to_string().into(),
@@ -128,14 +134,14 @@ impl Detail {
                         }
                     }
                 },
-                Selection::Terminal(project, id) => {
+                Selection::Terminal(_, id) => {
                     let checkout = (store.terminals.checkout_of(selection))
-                        .filter(|checkout| checkout.is_linked() || store.main_headed(project));
+                        .filter(|checkout| checkout.is_linked() || store.main_headed(&entry.id));
                     if let Some(checkout) = checkout {
                         let name = checkout
                             .linked()
                             .map_or("Main worktree".into(), |name| name.to_string().into());
-                        let worktree = Selection::Checkout(project.clone(), checkout.clone());
+                        let worktree = Selection::Checkout(entry.id.clone(), checkout.clone());
                         crumbs.push((name, Some(worktree.into())));
                     }
                     if let Some(title) = store.terminals.title(*id) {
@@ -423,7 +429,7 @@ impl Detail {
                     &crate::app::Fetch,
                 )
                 .busy(busy.then_some("Fetching"))
-                .dispatch(&crate::app::Fetch),
+                .on_click(self.run_here(&crate::app::Fetch)),
         )
     }
 
@@ -525,18 +531,18 @@ impl Detail {
             // Where c or this would place it first, as the navigator then shows it.
             let target = self.start_target(project, checkout, cx);
             let target = match (target.as_ref(), checkout) {
-                (Some(target), _) => format!("Commit to {}", short_ref(target)),
-                (None, Checkout::Main) => "Commit to a new independent branch".to_owned(),
+                (Some(target), _) => short_ref(target).into_owned(),
+                (None, Checkout::Main) => super::composer::NEW_STACK.to_owned(),
                 (None, Checkout::Linked(_)) => "No branch of its own checked out".to_owned(),
             };
-            let open = button("open-composer", "Commit…")
-                .small()
-                .min_width(dp(super::COMMIT_BUTTON_WIDTH))
-                .tooltip_for("Commit, choosing where in the navigator", &StartCommit)
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(StartCommit), cx));
-            footer(target, [open], theme)
+            let open = button("open-composer", "Commit changes")
+                .icon(Icon::Commit)
+                .style(ButtonStyle::Pop)
+                .tooltip_for("Write the message, and pick where it goes", &StartCommit)
+                .on_click(self.run_here(&StartCommit));
+            commit_box_folded("commit-to", target, open, theme).into_any_element()
         } else {
-            self.render_composer(project, files, theme, window, cx)
+            self.render_composer(project, files, theme, cx)
         };
 
         let banner = self.conflict_banner(cx.entity().downgrade(), cx);
@@ -1250,10 +1256,13 @@ impl Detail {
         let outermost = matches!(target, Selection::Project(_))
             || !matches!(self.selection(), Some(Selection::Project(_)));
         let app = self.app.clone();
+        let (page, focus) = (self.selection(), self.focus.clone());
         let menu = icon_button("page-menu", Icon::Kebab).on_click(
             move |event: &ClickEvent, window, cx| {
                 let (target, at) = (target.clone(), event.position());
-                app.update_later(window, cx, move |app, _, cx| {
+                let (page, focus) = (page.clone(), focus.clone());
+                app.update_later(window, cx, move |app, window, cx| {
+                    app.keys_to_row(&page, &focus, window, cx);
                     let items = app.navigator.read(cx).menu_items(&target, cx);
                     app.open_menu(at, items, cx)
                 });
@@ -1268,6 +1277,24 @@ impl Detail {
             .children(controls)
             .child(menu)
             .children(close)
+    }
+
+    /// A click that runs `action` on this page's row, as its ⋯ does.
+    pub(super) fn run_here(
+        &self,
+        action: &dyn Action,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let (app, action) = (self.app.clone(), action.boxed_clone());
+        let (page, focus) = (self.selection(), self.focus.clone());
+        move |_, window, cx| {
+            let (page, focus, action) = (page.clone(), focus.clone(), action.boxed_clone());
+            app.update_later(window, cx, move |app, window, cx| {
+                app.keys_to_row(&page, &focus, window, cx);
+                AppView::once_drawn(window, cx, move |_, window, cx| {
+                    window.dispatch_action(action, cx)
+                });
+            });
+        }
     }
 
     /// The controls of the tile this page is in, and a pinned page's ×.
@@ -1374,14 +1401,14 @@ impl Detail {
         };
         let name = store.name_of(project, branch);
         let meta = branch_meta(ws, branch, theme);
-        // Not on a pinned page, as creating one goes to the selected branch.
+        // Not on a pinned page, whose ⋯ offers it.
         let offer = crate::pr::create_offer(store, &target).filter(|_| self.pinned.is_none());
         // In the corner beside the ⋯, the same size, as every button a header has.
         let create = offer.map(|offer| {
             button("header-create-pr", "Create pull request")
                 .style(ButtonStyle::Pop)
-                .tooltip("Push and open a pull request")
-                .dispatch(&crate::pr::CreatePullRequest)
+                .tooltip_for("Push and open a pull request", &CreatePullRequest)
+                .on_click(self.run_here(&CreatePullRequest))
                 .disabled_because(offer.err())
                 .into_any_element()
         });
@@ -1415,9 +1442,9 @@ impl Detail {
         let (project, ref_name) = (project.clone(), ref_name.cloned());
         editable_title("branch-title", name.to_owned(), tip, key, theme)
             .on_click(cx.listener(move |this, _, window, cx| {
-                let (project, ref_name) = (project.clone(), ref_name.clone());
+                let (page, project, ref_name) = (cx.entity(), project.clone(), ref_name.clone());
                 (this.app).update_later(window, cx, move |app, window, cx| {
-                    app.rename_branch_in_header(project, ref_name, window, cx)
+                    app.rename_branch_in_header(page, project, ref_name, window, cx)
                 });
             }))
             .into_any_element()
@@ -1768,26 +1795,19 @@ pub(super) fn side_header(theme: &Theme) -> Div {
         .border_color(theme.border_subtle)
 }
 
-/// The bar along the bottom of a checkout's uncommitted changes, and the composer's row of
-/// buttons, so Commit opens where Commit… was and a double click commits. Its top rule takes
-/// its room in both, drawn only where given a colour.
-pub(super) fn footer_bar() -> Div {
-    h_flex()
-        .flex_none()
-        .h(dp(super::FOOTER_HEIGHT))
-        .px(dp(12.))
-        .gap(dp(8.))
-        .border_t_1()
-}
-
-/// The bar along the bottom of a checkout's uncommitted changes: what committing there does,
-/// in `label`, and the buttons that do it.
+/// The bar along the bottom of a checkout's uncommitted changes in place of the commit box: what
+/// happens there, in `label`, and the buttons that act on it.
 fn footer(
     label: impl IntoElement,
     actions: impl IntoIterator<Item = impl IntoElement>,
     theme: &Theme,
 ) -> AnyElement {
-    footer_bar()
+    h_flex()
+        .flex_none()
+        .h(dp(33.))
+        .px(dp(12.))
+        .gap(dp(8.))
+        .border_t_1()
         .border_color(theme.border_subtle)
         .child(
             div()
@@ -1911,13 +1931,15 @@ pub(super) fn reveal_side_row(
     }
     match middle {
         false => {
-            // A row not drawn since the list changed goes where GPUI puts it, below the label.
-            crate::ui::reveal_row(scroll, ix, scroll.bounds_for_item(ix).is_none());
+            scroll.scroll_to_reveal_item(ix);
             let row = match scroll.bounds_for_item(ix) {
                 Some(row) => row.top() - scroll.viewport_bounds().top(),
-                None if scroll.logical_scroll_top().item_ix == ix => Pixels::ZERO,
-                // Not drawn yet, and at the list's bottom now.
-                None => return,
+                // Not drawn yet, so as far down as the rows over it are, each a row tall.
+                None => {
+                    let top = scroll.logical_scroll_top();
+                    let over = ix.saturating_sub(top.item_ix) as f32;
+                    theme.scaled(theme.sizes.control * over) - top.offset_in_item
+                }
             };
             // The label pinned over the list's top covers a row and its rule there.
             let covered = theme.scaled(theme.sizes.control + 1.) - row;

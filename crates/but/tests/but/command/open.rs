@@ -41,7 +41,7 @@ fn open_with_ambiguous_program() {
         .assert()
         .failure()
         .stderr_eq(snapbox::str![[r#"
-Error: Could not automatically choose program. Found nvim, cursor, sublime, vscode, zed, echo, touch
+Error: Could not automatically choose program. Found nvim, antigravity-ide, cursor, devin-desktop, sublime, trae, vscode, vscode-insiders, vscodium, zed, echo, touch
 
 Hint: Specify a program with `--program-id`
 
@@ -1049,12 +1049,11 @@ fn open_in_the_gui_names_a_linked_worktree_by_its_name() {
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature}
-┊┊┊   nl A note.txt
-┊┊├┄ wt [wt-feature] (no commits)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature}
+┊ ┊   nl A note.txt
+┊ ├┄ wt [wt-feature] (no commits)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ┊│     tpm:t A A
 ├╯

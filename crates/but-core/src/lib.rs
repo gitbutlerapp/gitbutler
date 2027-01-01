@@ -63,7 +63,7 @@ pub use diff_types::{DiffSpec, HunkHeader, ModeFlags};
 
 mod hunks;
 pub use hunks::{
-    HunkRange, SingleHunk, apply_hunks, changes_with_hunks, diff_spec_with_changes,
+    HunkDiffer, HunkRange, SingleHunk, append_after_last_line, apply_hunks, diff_spec_with_changes,
     diff_specs_with_changes, hunks_from_changes, worktree_hunks,
 };
 
@@ -431,6 +431,8 @@ pub enum IgnoredWorktreeTreeChangeStatus {
     /// A tree-index change was effectively undone by an index-worktree change. Thus, the version in the worktree
     /// is the same as what Git is currently tracking.
     TreeIndexWorktreeChangeIneffective,
+    /// A file or directory that there is no permission to access, so it's unknown if it changed.
+    Inaccessible,
 }
 #[cfg(feature = "export-schema")]
 but_schemars::register_sdk_type!(IgnoredWorktreeTreeChangeStatus);

@@ -9,21 +9,30 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
+    groups:
+      actions-updates:
+        update-types: [minor, patch]
 
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     cooldown:
       default-days: 7
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # The Svelte apps are being retired. Without update-types, these rules also
+      # stop security updates. Only the Svelte packages use Storybook and Lexical.
+      - dependency-name: "*svelte*"
+      - dependency-name: "*storybook*"
       - dependency-name: "*lexical*"
-        # Lexical must match svelte-lexical, updating manually.
-        update-types: ["version-update:semver-minor"]
     groups:
       npm-updates:
+        update-types: [minor, patch]
+      # A group leaves out security updates unless it applies to them.
+      npm-security:
+        applies-to: security-updates
         update-types: [minor, patch]
 
   - package-ecosystem: "cargo"
@@ -38,4 +47,7 @@ updates:
       - dependency-name: "libsqlite3-sys"
     groups:
       rust-updates:
+        update-types: [minor, patch]
+      rust-security:
+        applies-to: security-updates
         update-types: [minor, patch]

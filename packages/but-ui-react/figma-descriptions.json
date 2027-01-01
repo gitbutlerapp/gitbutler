@@ -65,6 +65,11 @@
 		"file": "CodeBlock.tsx",
 		"description": "Code on lines of its own: commands to run one after another, a snippet to paste. It reads as Markdown's fenced code block does. For one command inside a sentence, use `Code`.\n\n`prompt` marks each line as a shell command with a `$`. The prompt is drawn, not part of the text, so neither the copy button nor a selection by hand takes it along. A line too long for the block scrolls sideways rather than wrapping, so it stays one command.\n\nWith `onCopy`, a copy button sits beside the first line and copies the whole block; it stays in view, since copying is usually why the block is there. The copying is the host's, as `CopyableId`'s is.\n\nIn Figma: Set Prompts to one $ per line of Code.\n\nCode: CodeBlock in @gitbutler/but-ui-react/CodeBlock.tsx"
 	},
+	"6224:71575": {
+		"component": "CommitBox",
+		"file": "CommitBox.tsx",
+		"description": "Where a commit is made, at the foot of the changes it takes. Folded, it's one line: the branch the commit goes to, and Commit. Commit unfolds it, with the branch to pick, the summary and the message, and Commit again, now where the pointer already is, makes the commit.\n\nThe host picks what goes in, as with checkboxes on the FileList above, and folds the box once the commit is made. With nothing picked it still commits: an empty commit is allowed.\n\nIn Figma: `State=Unfolded` is `open`; `Folded` without.\n\nRules: https://github.com/gitbutlerapp/gitbutler/blob/master/packages/but-ui/design/foundations/emphasis.md\n\nCode: CommitBox in @gitbutler/but-ui-react/CommitBox.tsx"
+	},
 	"2134:5924": {
 		"component": "ConflictIcon",
 		"file": "ConflictIcon.tsx",
@@ -303,7 +308,7 @@
 	"4852:2389": {
 		"component": "StatusBar",
 		"file": "StatusBar.tsx",
-		"description": "The window's footer, as 🍑 But UI's StatusBar draws it: what needs attention at the start, what you can do at the end. The start holds \"Fetched 2m ago\", then a StatusAlert with the conflicts, then the other notes (1 unread, CI failed), then a StatusLocation or a StatusText. While a drag, a cut or an operation is under way it holds a StatusOperation instead. The end holds the keys, then ⌘K Commands, then, only when the window has one of its own, a small outline `Button` (Build and restart in a dev build).\n\nA note that doesn't fit drops whole from the end of the start, so put them in the order they matter. An operation doesn't drop: its subject and place are ellipsed instead.\n\nA failed fetch replaces \"Fetched\" with a warning StatusNote, \"Couldn't fetch\": it waits on a retry, nothing is broken.\n\nIn Figma: The GPUI client draws it with `status_bar` in `crates/but-ui-gpui/src/status_bar.rs`.\n\nCode: StatusBar in @gitbutler/but-ui-react/StatusBar.tsx"
+		"description": "The window's footer, as 🍑 But UI's StatusBar draws it: what needs attention at the start, what you can do at the end. The start holds \"Fetched 2m ago\", then a StatusAlert with the conflicts, then the other notes (1 unread, CI failed), then a StatusLocation or a StatusText. While a drag, a cut or an operation is under way it holds a StatusOperation instead. The end holds the keys, then ⌘K Commands, then, only when the window has one of its own, a small outline `Button` (Rebuild in a dev build).\n\nA note that doesn't fit drops whole from the end of the start, so put them in the order they matter. An operation doesn't drop: its subject and place are ellipsed instead.\n\nA failed fetch replaces \"Fetched\" with a warning StatusNote, \"Couldn't fetch\": it waits on a retry, nothing is broken.\n\nIn Figma: The GPUI client draws it with `status_bar` in `crates/but-ui-gpui/src/status_bar.rs`.\n\nCode: StatusBar in @gitbutler/but-ui-react/StatusBar.tsx"
 	},
 	"2613:8797": {
 		"component": "StatusLed",

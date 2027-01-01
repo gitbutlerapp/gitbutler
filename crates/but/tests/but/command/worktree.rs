@@ -225,7 +225,10 @@ old-3 - [..]/worktrees/old-3
 fn archive_and_unarchive_by_id_or_name() {
     let env = adopted_sandbox();
     add_worktree_with_commit(&env, "wt-feature", "A");
-    let sentinel = env.context().project_data_dir.join("REFRESH");
+    let sentinel = env
+        .context()
+        .project_data_dir
+        .join(but_project_handle::ProjectSignal::Worktrees.file_name());
     let watcher_token = but_project_handle::process_sentinel_token();
 
     env.but("worktree list --active")
@@ -239,6 +242,12 @@ wt wt-feature - [..]/worktrees/wt-feature
 "#]]);
 
     std::fs::write(&sentinel, "").unwrap();
+    env.but("worktree unarchive wt-feature").assert().success();
+    assert_eq!(
+        std::fs::read_to_string(&sentinel).unwrap(),
+        "",
+        "a new worktree is already active without an archive row"
+    );
     env.but("worktree archive wt")
         .assert()
         .success()
@@ -267,6 +276,12 @@ wt-feature - [..]/worktrees/wt-feature
 
     // Archived worktrees have no ID, so the name is the way to address them.
     std::fs::write(&sentinel, "").unwrap();
+    env.but("worktree archive wt-feature").assert().success();
+    assert_eq!(
+        std::fs::read_to_string(&sentinel).unwrap(),
+        "",
+        "repeating archive does not notify watchers"
+    );
     env.but("worktree unarchive wt-feature")
         .assert()
         .success()
@@ -1306,11 +1321,10 @@ fn new_worktreeinclude_handles_specific_file_inclusion() {
 ╭┄ @ [uncommitted]
 ┊   wx A .worktreeinclude
 ┊
-┊╭┄ br [a-branch-1]
-┊┊
-┊┊╭┄ fi:@ [uncommitted] {filtered-artifacts} (no changes)
-┊┊├┄ fi [filtered-artifacts] (no commits)
-┊├╯
+┊ ╭┄ fi:@ [uncommitted] {filtered-artifacts} (no changes)
+┊ ├┄ fi [filtered-artifacts] (no commits)
+┊╭╯
+┊├┄ br [a-branch-1]
 ┊●   qmo Add gitignore
 ┊│     qmo:p A .gitignore
 ├╯
@@ -1350,11 +1364,10 @@ fn new_worktreeinclude_ignores_negative_patterns_and_wildcards() {
 ╭┄ @ [uncommitted]
 ┊   wx A .worktreeinclude
 ┊
-┊╭┄ br [a-branch-1]
-┊┊
-┊┊╭┄ fi:@ [uncommitted] {filtered-artifacts} (no changes)
-┊┊├┄ fi [filtered-artifacts] (no commits)
-┊├╯
+┊ ╭┄ fi:@ [uncommitted] {filtered-artifacts} (no changes)
+┊ ├┄ fi [filtered-artifacts] (no commits)
+┊╭╯
+┊├┄ br [a-branch-1]
 ┊●   rlx Add gitignore
 ┊│     rlx:p A .gitignore
 ├╯
@@ -2223,21 +2236,38 @@ fn recycle_creates_a_worktree_at_the_target_when_none_is_clean_and_behind() {
         "main^",
         "2000-01-05 00:00:00 +0000",
     );
+    add_worktree_at(
+        &env,
+        "locked",
+        "-b locked",
+        "main^",
+        "2000-01-06 00:00:00 +0000",
+    );
     let at = |name: &str| env.app_data_dir().join("worktrees").join(name);
     env.invoke_git(&format!(
         "-C {} commit -q --allow-empty -m own",
         at("ahead").display()
     ));
     std::fs::write(at("dirty").join("M"), "changed\n").unwrap();
+    let locked_dir = at("locked").join("data");
+    std::fs::create_dir(&locked_dir).unwrap();
+    std::fs::write(locked_dir.join("file"), "new\n").unwrap();
+    #[cfg(unix)]
+    let set_mode = |mode| {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&locked_dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    #[cfg(unix)]
+    set_mode(0o000);
 
-    // `ahead` has a commit the target doesn't, `dirty` an uncommitted change, and `detached`
-    // no branch, so a new worktree is made at the target's tip instead, leaving them archived.
-    env.but("worktree --json recycle")
-        .assert()
-        .success()
-        .stderr_eq(snapbox::str![])
-        .stdout_eq(
-            snapbox::str![[r#"
+    // `ahead` has a commit the target doesn't, `dirty` an uncommitted change, `locked` files that
+    // can't be checked, and `detached` no branch, so a new worktree is made at the target's tip
+    // instead, leaving them archived.
+    let recycled = env.but("worktree --json recycle").assert();
+    #[cfg(unix)]
+    set_mode(0o755);
+    recycled.success().stderr_eq(snapbox::str![]).stdout_eq(
+        snapbox::str![[r#"
 {
   "kind": "created",
   "name": "a-branch-1",
@@ -2246,8 +2276,8 @@ fn recycle_creates_a_worktree_at_the_target_when_none_is_clean_and_behind() {
   "base": "02a88ad5808acc639cf9c3e7c00272b2d2887c6d"
 }
 "#]]
-            .is_json(),
-        );
+        .is_json(),
+    );
     env.but("worktree list")
         .assert()
         .success()
@@ -2257,9 +2287,10 @@ Active worktrees
 br a-branch-1 - [..]/home/.gitbutler-worktrees/[..]/a-branch-1
 
 Archived worktrees
+locked - [..]/worktrees/locked
 detached (detached) - [..]/worktrees/detached
 dirty - [..]/worktrees/dirty
-ahead - [..]/worktrees/ahead
+and 1 more... Use `--archived` to list all.
 
 "#]]);
 }

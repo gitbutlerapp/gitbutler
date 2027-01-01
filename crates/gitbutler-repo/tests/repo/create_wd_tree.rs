@@ -738,6 +738,41 @@ fn untracked_files_are_not_left_out_silently() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The untracked file isn't in the tree, but a checkout can't delete it while the directory is locked.
+#[test]
+#[cfg(unix)]
+fn directories_that_cannot_be_searched_keep_their_tracked_files() -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let test = TestingRepository::open_with_initial_commit(&[
+        ("dir1/file1.txt", "content1"),
+        ("dir2/file2.txt", "content2"),
+    ]);
+    let locked_dir = test.fixture_dir.path().join("dir1");
+    std::fs::write(locked_dir.join("new"), "new")?;
+    std::fs::write(test.fixture_dir.path().join("dir2/file2.txt"), "edited")?;
+    let repo = gix_repo(&test)?;
+    std::fs::set_permissions(&locked_dir, Permissions::from_mode(0o444))?;
+    let is_root = std::fs::metadata(locked_dir.join("new")).is_ok();
+    let actual = create_wd_tree(&repo, 0).map(visualize_tree);
+    std::fs::set_permissions(&locked_dir, Permissions::from_mode(0o755))?;
+    if is_root {
+        return Ok(()); // Root can read everything.
+    }
+    snapbox::assert_data_eq!(
+        actual?,
+        snapbox::str![[r#"
+7c8234b
+├── dir1:7cd1c45 
+│   └── file1.txt:100644:dd954e7 "content1"
+└── dir2:e3ee702 
+    └── file2.txt:100644:deb1bc2 "edited"
+
+"#]]
+    );
+    Ok(())
+}
+
 fn gix_repo(test: &TestingRepository) -> anyhow::Result<gix::Repository> {
     open_repo(test.fixture_dir.path())
 }

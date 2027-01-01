@@ -3,10 +3,11 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context as _, Result};
 use bstr::{BStr, BString, ByteSlice};
+use gpui::SvgRenderer;
 
 use super::{
     CommitId, Conflict, DiffBody, DiffLine, FileChange, FileDiff, Hunk, HunkKey, LineKind, Picture,
@@ -132,7 +133,7 @@ pub fn load_diff(
         // With modification times, as the workspace's file list has them.
         DiffSource::Worktree | DiffSource::Linked(_) => match worktree {
             Some(files) => files,
-            None => worktree_files(&repo, &[], &super::LinkedRoots::new())?,
+            None => worktree_files(&repo, &super::LinkedRoots::new())?,
         },
         // At the edge of a shallow clone a commit's parent isn't here; Git shows it as a
         // root then, everything in it added.
@@ -585,15 +586,10 @@ fn load_file(
         drawing: old.drawing.clone(),
         made_by: Vec::new(),
     };
-    // An uncommitted file last written at the same moment, to the same size, against the
-    // same base, has the same patch, so it isn't computed again, much as git skips files
-    // whose stat is unchanged.
+    // Status assigns a new version whenever the worktree patch could have changed.
     if let Some(old) = previous.filter(|old| {
-        file.modified.is_some()
-            && (old.file.modified, old.file.size) == (file.modified, file.size)
-            && old.file.kind == file.kind
-            && old.file.previous_path == file.previous_path
-            && old.file.base() == file.base()
+        file.worktree_version != 0
+            && old.file.worktree_version == file.worktree_version
             && (up_to_date(old) || annotate.is_none())
             // Conflicts replace the diff, which a file resolved since needs back.
             && !old.file.conflicted
@@ -617,7 +613,7 @@ fn load_file(
         })
     );
     if let Some(old) = (previous.filter(|old| old.fingerprint == fingerprint && up_to_date(old)))
-        .filter(|old| !old.file.conflicted)
+        .filter(|old| !old.file.conflicted && old.file.converted == converted)
     {
         return Ok(reuse(old, file));
     }
@@ -709,7 +705,7 @@ fn load_file(
 fn decoded(bytes: &[u8], decode: impl FnOnce(&[u8]) -> Option<Picture>) -> Option<Picture> {
     use std::hash::{Hash as _, Hasher as _};
     use std::sync::{LazyLock, Mutex};
-    // About this many bytes of pixels, the oldest going first; one image can be 2.8 MB.
+    // About this many bytes of pixels, the oldest going first; one image can be 7.7 MB.
     const KEPT_BYTES: usize = 32 << 20;
     type Kept = std::collections::VecDeque<(u64, Picture)>;
     static DECODED: LazyLock<Mutex<Kept>> = LazyLock::new(Default::default);
@@ -734,21 +730,21 @@ fn decoded(bytes: &[u8], decode: impl FnOnce(&[u8]) -> Option<Picture>) -> Optio
     Some(render)
 }
 
-/// `bytes` decoded as `format` and shrunk to the most a diff shows of it.
+/// `bytes` decoded as `format`, drawn a point a pixel, with no more pixels than a diff shows.
 fn raster(format: image::ImageFormat, bytes: &[u8]) -> Option<Picture> {
     let mut image = image::load_from_memory_with_format(bytes, format).ok()?;
-    // A diff draws an image at most 220 points tall, 440 pixels on a Retina screen, and half
-    // the pane wide; more pixels would only cost memory.
-    if image.width() > 1600 || image.height() > 440 {
-        image = image.thumbnail(1600, 440);
+    // As big as it is, however much it shrinks, so both sides are drawn to one scale.
+    let (width, height) = (image.width() as f32, image.height() as f32);
+    // A diff draws an image at most 600 points tall, 1200 pixels on a Retina screen, and rarely
+    // wider than 800; more pixels would only cost memory.
+    if image.width() > 1600 || image.height() > 1200 {
+        image = image.thumbnail(1600, 1200);
     }
     let mut buffer = image.into_rgba8();
     // gpui draws BGRA.
     for pixel in buffer.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
-    // gpui draws a decoded image a point a pixel.
-    let (width, height) = (buffer.width() as f32, buffer.height() as f32);
     let image = Arc::new(gpui::RenderImage::new([image::Frame::new(buffer)]));
     Some(Picture {
         image,
@@ -757,11 +753,17 @@ fn raster(format: image::ImageFormat, bytes: &[u8]) -> Option<Picture> {
     })
 }
 
-/// `bytes` drawn as gpui draws an SVG, sharp on a Retina screen. It keeps its own size
-/// within what a diff shows of an image, 800 points wide and 220 tall, but grows to 64
-/// points across at least: an icon is the usual SVG, and too small to compare as it is.
+/// What draws SVGs here, off the UI thread: the app's own, which it sets as it starts, so their
+/// text has the app's fonts. Without the app, as in tests, their text isn't drawn.
+pub static SVG_RENDERER: OnceLock<SvgRenderer> = OnceLock::new();
+
+/// `bytes` drawn as gpui draws an SVG, sharp on a Retina screen from 64 points across up to 800
+/// wide and 600 tall.
 fn draw_svg(bytes: &[u8]) -> Option<Picture> {
-    let renderer = gpui::SvgRenderer::new(Arc::new(()));
+    let renderer = SVG_RENDERER.get_or_init(|| {
+        let no_text = gpui::TextSystem::new(Arc::new(gpui::NoopTextSystem::new()));
+        SvgRenderer::new(Arc::new(()), Arc::new(no_text))
+    });
     let svg = renderer.parse_svg(bytes).ok()?;
     // gpui doesn't say how big an SVG is, but drawing it at a sixteenth does: at twice that
     // for the screen, each pixel stands for eight points of it. One too small to draw so
@@ -777,13 +779,14 @@ fn draw_svg(bytes: &[u8]) -> Option<Picture> {
     let scale = (64. / width.max(height))
         .max(1.)
         .min(800. / width)
-        .min(220. / height);
+        .min(600. / height);
     let image = renderer.render_parsed(&svg, scale).ok()?;
-    // Drawn at twice its size in points, for the screen.
     let size = image.size(0);
+    // Drawn at twice its size in points, for the screen, and as big as it is, as `raster` says.
+    let points = |pixels| i32::from(pixels) as f32 / 2. / scale;
     Some(Picture {
-        width: i32::from(size.width) as f32 / 2.,
-        height: i32::from(size.height) as f32 / 2.,
+        width: points(size.width),
+        height: points(size.height),
         image,
     })
 }
@@ -799,7 +802,7 @@ fn is_svg(path: &str) -> bool {
 }
 
 /// What `draw` makes of an SVG of up to [`SVG_LIMIT`] bytes, or `None` when it panics, as resvg
-/// does on a few. It runs on a thread of its own, as running out of stack would end the app: this
+/// can. It runs on a thread of its own, as running out of stack would end the app: this
 /// one has enough for any that size, short of masks or patterns that lead back to themselves.
 /// Only what it uses of that takes memory.
 pub(super) fn drawing_svg<T: Send>(draw: impl FnOnce() -> T + Send) -> Option<T> {
@@ -814,12 +817,21 @@ fn svg_drawing(repo: &gix::Repository, file: &FileChange) -> Option<super::Drawi
     if !is_svg(&file.path) {
         return None;
     }
-    let (before, after) = both_sides(file, |state, path| {
+    let (mut before, mut after) = both_sides(file, |state, path| {
         let data = read_side(repo, state, path).ok()?;
         (data.len() <= SVG_LIMIT)
             .then(|| decoded(&data, |bytes| drawing_svg(|| draw_svg(bytes))?))
             .flatten()
     })?;
+    // An icon is the usual SVG, and too small to compare as it is. Both sides grow alike, so a
+    // change in size still shows.
+    let sides = || [&before, &after].into_iter().flatten();
+    let across = sides().fold(0_f32, |most, side| most.max(side.width).max(side.height));
+    let grown = (64. / across).max(1.);
+    for side in [&mut before, &mut after].into_iter().flatten() {
+        side.width *= grown;
+        side.height *= grown;
+    }
     Some(super::Drawing { before, after })
 }
 
@@ -973,9 +985,9 @@ fn fingerprint(file: &FileChange, patch: &Option<but_core::UnifiedPatch>) -> u64
         file.change.status.state().map(|state| state.id),
     )
         .hash(&mut hasher);
-    // Bytes that aren't diffed, as an image's, go by when they were written too.
-    if !matches!(patch, Some(but_core::UnifiedPatch::Patch { .. })) {
-        file.modified.hash(&mut hasher);
+    // Content that isn't captured by text hunks, such as images, uses the status observation too.
+    if !matches!(patch, Some(but_core::UnifiedPatch::Patch { .. })) || is_svg(&file.path) {
+        file.worktree_version.hash(&mut hasher);
     }
     match patch {
         Some(but_core::UnifiedPatch::Patch { hunks, .. }) => {
@@ -1227,6 +1239,104 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
+    fn a_shrunk_image_is_still_as_big_as_it_is() {
+        use image::ImageFormat::Png;
+        let mut png = Vec::new();
+        image::RgbaImage::new(3200, 200)
+            .write_to(&mut std::io::Cursor::new(&mut png), Png)
+            .unwrap();
+        let picture = super::raster(Png, &png).unwrap();
+        assert_eq!(
+            (picture.width, picture.height),
+            (3200., 200.),
+            "swipe and onion skin draw both sides to one scale by these"
+        );
+    }
+
+    #[test]
+    fn scoped_status_refresh_invalidates_a_patch_with_the_same_file_stamp() {
+        use crate::backend::{ops::tests::repo_with, worktree_files_with_status};
+
+        let dir = repo_with("one\n");
+        let path = dir.path().join("file");
+        std::fs::write(&path, "two\n").unwrap();
+        std::fs::write(dir.path().join("untouched"), "untracked\n").unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        // Keep both writes distinct from the index's timestamp.
+        let modified = std::time::UNIX_EPOCH + std::time::Duration::from_hours(262_968);
+        file.set_modified(modified).unwrap();
+
+        let repo = gix::open_opts(dir.path(), gix::open::Options::isolated()).unwrap();
+        let monitor = repo.monitor(Default::default()).unwrap();
+        let mut handle = monitor
+            .worktree_status(
+                &repo,
+                but_core::diff::status_monitor_options(&repo).unwrap(),
+            )
+            .unwrap();
+        let roots = super::super::LinkedRoots::new();
+        let (first, first_id) = worktree_files_with_status(
+            &repo,
+            (&[], None),
+            Some(handle.refresh(&repo, || false).unwrap()),
+            &roots,
+        )
+        .unwrap();
+        let previous =
+            super::load_file(&repo, first[0].clone(), 3, None, Some(100), None, false).unwrap();
+        assert_eq!(previous.file.path, "file");
+        assert!(previous.hunks()[0].patch.contains("+two"));
+
+        std::fs::write(&path, "six\n").unwrap();
+        file.set_modified(modified).unwrap();
+        handle.invalidate_changes(&gix::notify::Changes::worktree_paths(["file"]));
+        let refresh = handle.refresh(&repo, || false).unwrap();
+        assert!(
+            !refresh.changed(),
+            "the edit leaves the status classification unchanged"
+        );
+        // A write after the refresh belongs to the next observation. Reading its
+        // size now would pair the new stamp with the old line count and patch.
+        std::fs::write(dir.path().join("untouched"), "later\nedit\n").unwrap();
+        let (second, second_id) =
+            worktree_files_with_status(&repo, (&first, first_id), Some(refresh), &roots).unwrap();
+        assert_eq!(second[1].path, "untouched");
+        assert_eq!(second[1].size, first[1].size);
+        assert_eq!(second[1].worktree_version, first[1].worktree_version);
+        assert_ne!(second[0].worktree_version, first[0].worktree_version);
+        assert_eq!(
+            (second[0].modified, second[0].size, second[0].lines),
+            (
+                previous.file.modified,
+                previous.file.size,
+                previous.file.lines
+            ),
+        );
+        handle.invalidate_changes(&gix::notify::Changes::worktree_paths(["untouched"]));
+        let (latest, _) = worktree_files_with_status(
+            &repo,
+            (&second, second_id),
+            Some(handle.refresh(&repo, || false).unwrap()),
+            &roots,
+        )
+        .unwrap();
+        assert_eq!(latest[0].worktree_version, second[0].worktree_version);
+        assert_eq!(latest[1].size, Some(11));
+        assert_eq!(latest[1].lines, Some((2, 0)));
+        let current = super::load_file(
+            &repo,
+            latest[0].clone(),
+            3,
+            Some(&previous),
+            Some(100),
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(current.hunks()[0].patch.contains("+six"));
+    }
+
+    #[test]
     fn a_change_deep_in_a_long_line_shows_on_both_sides() {
         use crate::backend::LineKind;
         let paragraph = "word ".repeat(1000);
@@ -1271,12 +1381,11 @@ mod tests {
             );
             super::drawing_svg(|| super::draw_svg(svg.as_bytes()).is_some())
         };
-        let panics = r##"<filter id="f" x="-5" y="-5" width="11" height="11">
-                <feTurbulence baseFrequency=".05" result="t"/>
-                <feDisplacementMap in="SourceGraphic" in2="t" scale="20"/>
-            </filter>
-            <rect width="9" height="9" filter="url(#f)"/>"##;
-        assert_eq!(draw(panics), None, "resvg panics on it");
+        assert_eq!(
+            super::drawing_svg::<()>(|| panic!("as resvg can")),
+            None,
+            "a panic while drawing stays on the drawing's thread"
+        );
         let nested = format!("{}<path/>{}", "<g>".repeat(5000), "</g>".repeat(5000));
         assert_eq!(draw(&nested), Some(false), "resvg takes no more than 1024");
         // Each mask has the next one masking it.

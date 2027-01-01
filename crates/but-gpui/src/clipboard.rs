@@ -61,12 +61,17 @@ pub fn copy_silently(text: String, cx: &mut App) {
 }
 
 /// The text on the clipboard, to paste.
+pub fn text(cx: &App) -> Option<String> {
+    item(cx).and_then(|item| item.text())
+}
+
+/// What's on the clipboard, to paste where files and images can go too.
 #[expect(
     clippy::disallowed_methods,
     reason = "the one place the app reads the clipboard"
 )]
-pub fn text(cx: &App) -> Option<String> {
-    cx.read_from_clipboard().and_then(|item| item.text())
+pub fn item(cx: &App) -> Option<ClipboardItem> {
+    cx.read_from_clipboard()
 }
 
 #[expect(

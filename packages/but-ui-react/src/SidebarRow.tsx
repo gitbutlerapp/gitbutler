@@ -656,7 +656,7 @@ export const UncommittedItem: FC<
 	<Row
 		{...props}
 		name="Uncommitted changes"
-		icon={<Icon name="file-copy" />}
+		icon={<Icon name="diff-copy" />}
 		label={
 			<Name tooltip={tooltip} className={classes("text-14", styles.name)}>
 				{marked("Uncommitted changes", found)}
@@ -1210,7 +1210,7 @@ export const LoadingItem: FC<
 /**
  * A card's one quiet line where its rows would be, saying why there are none: "Nothing applied" or
  * "No commits yet" under a repository's heading. A row tall, its words where a row's glyph starts,
- * in 13px body text and `--but-muted-foreground`, and nothing to press: what to do next is a page
+ * in 13px body text and `--but-subtle-foreground`, and nothing to press: what to do next is a page
  * away, not crammed into the card. For a sidebar empty state that does offer a step, as a missing
  * folder's Relocate folder, take `EmptyState` with `variant="tidy"` and `align="start"`.
  *

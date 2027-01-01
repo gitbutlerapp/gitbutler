@@ -22,14 +22,14 @@
     <text x="154" y="60" style="fill:#555555;">│</text>
     <text x="162 170 178 186 194" y="60" style="fill:#FFFFFF;font-weight:bold;">local</text>
     <text x="218 226 234" y="60" style="fill:#00AA00;font-weight:bold;">one</text>
-    <text x="546 554 562" y="60" style="fill:#FFFFFF;font-weight:bold;">26y</text>
+    <text x="546 554 562" y="60" style="fill:#FFFFFF;font-weight:bold;">[Y]</text>
     <text x="578 586 594" y="60" style="fill:#FFFFFF;font-weight:bold;">ago</text>
     <text x="618 626 634 642 650 658" y="60" style="fill:#FFFFFF;font-weight:bold;">author</text>
     <text x="666" y="60" style="fill:#555555;">│</text>
     <text x="154" y="78" style="fill:#555555;">│</text>
     <text x="162 170 178 186 194" y="78" style="fill:#CCCCCC;">local</text>
     <text x="218 226 234" y="78" style="fill:#00AA00;">two</text>
-    <text x="546 554 562" y="78" style="fill:#CCCCCC;">26y</text>
+    <text x="546 554 562" y="78" style="fill:#CCCCCC;">[Y]</text>
     <text x="578 586 594" y="78" style="fill:#CCCCCC;">ago</text>
     <text x="618 626 634 642 650 658" y="78" style="fill:#CCCCCC;">author</text>
     <text x="666" y="78" style="fill:#555555;">│</text>

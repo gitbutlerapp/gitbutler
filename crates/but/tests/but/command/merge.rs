@@ -752,6 +752,145 @@ fn merge_whole_stack_accepts_segments_named_together() {
     assert_eq!(env.invoke_git("rev-parse gb-local/main"), top_tip);
 }
 
+/// Add a linked worktree with a new branch `agent` started from `start`, and commit `fix` there.
+fn worktree_with_fix(env: &Sandbox, start: &str) -> String {
+    let agent = env.app_data_dir().join("agent").display().to_string();
+    env.invoke_git(&format!("worktree add -q -b agent {agent} {start}"));
+    env.invoke_git(&format!("-C {agent} commit -q --allow-empty -m fix"));
+    agent
+}
+
+/// A linked worktree started from a branch is a lane of its own, but landing its branch publishes
+/// the commits it started from too, as in a stack.
+#[test]
+fn merge_from_worktree_covers_the_branch_it_was_started_from() {
+    let (env, remote) = sandbox_with_bare_origin();
+    let remote_log = format!("--git-dir={} log --format=%s main", remote.display());
+    let remote_before = env.invoke_git(&remote_log);
+    env.file("login.txt", "half done");
+    env.but("commit -b login -m unfinished").assert().success();
+    worktree_with_fix(&env, "login");
+
+    env.but("merge agent --yes")
+        .assert()
+        .failure()
+        .stderr_eq(str![[r#"
+Error: Refusing to land `agent`: it is stacked on top of 1 other segment(s) (login) whose commits would also be published to origin/main. Land the bottom segment `login`, or pass --whole-stack to land `agent` together with everything below it.
+
+"#]]);
+
+    // Landing `login` would now publish more than `agent` has.
+    env.file("login.txt", "more");
+    env.but("commit -b login -m newer").assert().success();
+    env.but("merge agent --yes")
+        .assert()
+        .failure()
+        .stderr_eq(str![[r#"
+Error: Refusing to land `agent`: 1 commit(s) it shares with login would also be published to origin/main. Pass --whole-stack to land `agent` together with everything below it.
+
+"#]]);
+    assert_eq!(env.invoke_git(&remote_log), remote_before);
+
+    env.but("merge agent --whole-stack --yes")
+        .assert()
+        .success()
+        .stdout_eq(str![[r#"
+This lands agent — together with 1 commit(s) it shares with login — directly onto origin/main [..]
+...
+Landed agent onto origin/main
+...
+"#]]);
+    assert_eq!(
+        env.invoke_git(&remote_log),
+        format!("fix\nunfinished\n{remote_before}")
+    );
+}
+
+/// Commits that the target has already aren't part of the land, so they need no `--whole-stack`.
+#[test]
+fn merge_from_worktree_ignores_a_lower_branch_that_landed_upstream() {
+    let (env, _remote) = sandbox_with_bare_origin();
+    env.file("login.txt", "done");
+    env.but("commit -b login -m login").assert().success();
+    worktree_with_fix(&env, "login");
+    env.invoke_git("push -q origin login:main");
+
+    env.but("merge agent --yes").assert().success();
+}
+
+/// A branch started from a worktree's branch takes over its commits in the lanes, but they are
+/// still what landing the worktree's branch is about.
+#[test]
+fn merge_from_worktree_ignores_a_branch_started_from_it() {
+    let (env, remote) = sandbox_with_bare_origin();
+    let remote_log = format!("--git-dir={} log --format=%s main", remote.display());
+    let remote_before = env.invoke_git(&remote_log);
+    worktree_with_fix(&env, "origin/main");
+    env.invoke_git("switch -q -c next agent");
+    env.file("next.txt", "half done");
+    env.but("commit -m unfinished").assert().success();
+
+    env.but("merge agent --yes").assert().success();
+    assert_eq!(env.invoke_git(&remote_log), format!("fix\n{remote_before}"));
+}
+
+/// `git worktree add` starts at the workspace commit, which merges every applied branch. Landing
+/// such a branch is refused whatever the flags, and the command in the refusal makes it landable.
+#[test]
+fn merge_refuses_worktree_on_the_workspace_commit() {
+    let (env, remote) = sandbox_with_bare_origin();
+    let remote_log = format!("--git-dir={} log --format=%s main", remote.display());
+    let remote_before = env.invoke_git(&remote_log);
+    for branch in ["login", "export"] {
+        env.file(format!("{branch}.txt"), "half done");
+        env.but(format!("commit -b {branch} -m unfinished"))
+            .assert()
+            .success();
+    }
+    let agent = worktree_with_fix(&env, "HEAD");
+
+    for flags in ["--yes", "--whole-stack --yes"] {
+        env.but(format!("merge agent {flags}"))
+            .assert()
+            .failure()
+            .stderr_eq(str![[r#"
+Error: Refusing to land `agent`: it is built on GitButler's workspace commit, which would also be published to origin/main with every branch applied in it. To land only the commits on top of it, first run `git rebase --onto origin/main [..]` where `agent` is checked out.
+
+"#]]);
+        assert_eq!(env.invoke_git(&remote_log), remote_before);
+    }
+
+    env.invoke_git(&format!(
+        "-C {agent} rebase -q --onto origin/main gitbutler/workspace"
+    ));
+    env.but("merge agent --yes").assert().success();
+    assert_eq!(env.invoke_git(&remote_log), format!("fix\n{remote_before}"));
+}
+
+/// The branches the workspace commit merges are no stack below a branch switched to on top of it,
+/// so landing them first is no way out.
+#[test]
+fn merge_refuses_branch_switched_to_on_the_workspace_commit() {
+    let (env, _remote) = sandbox_with_bare_origin();
+    for branch in ["login", "export"] {
+        env.file(format!("{branch}.txt"), "half done");
+        env.but(format!("commit -b {branch} -m unfinished"))
+            .assert()
+            .success();
+    }
+    env.invoke_git("switch -q -c agent");
+    env.file("fix.txt", "fixed");
+    env.but("commit -m fix").assert().success();
+
+    env.but("merge agent --yes")
+        .assert()
+        .failure()
+        .stderr_eq(str![[r#"
+Error: Refusing to land `agent`: it is built on GitButler's workspace commit, which would also be published to origin/main with every branch applied in it. To land only the commits on top of it, first run `git rebase --onto origin/main [..]` where `agent` is checked out.
+
+"#]]);
+}
+
 /// The conflicted-commit guard must cover every segment a whole-stack land would publish: a
 /// conflicted commit in a LOWER segment refuses `--whole-stack` on a clean top segment.
 #[test]

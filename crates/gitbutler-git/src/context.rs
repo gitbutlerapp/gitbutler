@@ -83,6 +83,7 @@ impl GitContextExt for Context {
             branch,
             with_force,
             force_push_protection,
+            None,
             refspec,
             askpass_broker,
             push_opts,
@@ -194,7 +195,8 @@ fn with_askpass(
         )?;
         let run = || {
             runtime.block_on(async {
-                let (executor, on_prompt) = (crate::tokio::TokioExecutor, on_prompt.clone());
+                let (executor, on_prompt) =
+                    (crate::tokio::TokioExecutor::default(), on_prompt.clone());
                 match call {
                     RemoteCall::Fetch => {
                         crate::fetch(&repo_path, executor, &remote, on_prompt).await
@@ -260,6 +262,19 @@ fn map_needs_authorization(err: GitError) -> anyhow::Error {
     anyhow::Error::from(err).context(context)
 }
 
+/// Git's exit code and what it wrote to stderr, if `err` is a clone, fetch or push that failed
+/// for a reason without an [`Error`](crate::Error) variant of its own.
+pub fn git_failure(err: &anyhow::Error) -> Option<(usize, &str)> {
+    use crate::repository::RepositoryError::Failed;
+    match err.downcast_ref::<GitError>()? {
+        crate::Error::Backend(Failed { status, stderr, .. })
+        | crate::Error::AuthorizationFailed(Failed { status, stderr, .. }) => {
+            Some((*status, stderr))
+        }
+        _ => None,
+    }
+}
+
 /// What Git said if `err` is a fetch or push that Git gave up on with exit code 128, the code of
 /// its `die()`. That nearly always means it couldn't talk to the remote: the URL is wrong, the
 /// host can't be reached, the credentials are refused or the connection dropped. Git also dies
@@ -269,20 +284,18 @@ fn map_needs_authorization(err: GitError) -> anyhow::Error {
 /// Every other failure returns `None`, like refs that can't be written locally or a push that
 /// the remote refused.
 pub fn remote_failure_reason(err: &anyhow::Error) -> Option<&str> {
-    use crate::repository::RepositoryError::Failed;
-    match err.downcast_ref::<GitError>()? {
-        crate::Error::Backend(Failed {
-            status: 128,
-            stderr,
-            ..
-        })
-        | crate::Error::AuthorizationFailed(Failed {
-            status: 128,
-            stderr,
-            ..
-        }) => Some(stderr),
-        _ => None,
-    }
+    git_failure(err)
+        .filter(|(status, _)| *status == 128)
+        .map(|(_, stderr)| stderr)
+}
+
+/// Whether `err` is a push that the remote itself turned down. The [`but_error::Context`] above it
+/// says what the remote reported.
+pub fn is_remote_rejection(err: &anyhow::Error) -> bool {
+    matches!(
+        err.downcast_ref::<GitError>(),
+        Some(crate::Error::RemoteRejected(_))
+    )
 }
 
 /// Pick the message the app shows for a `NeedsAuthorization` failure based on the raw askpass
@@ -302,7 +315,8 @@ fn needs_authorization_message(prompt: &str) -> &'static str {
     }
 }
 
-/// Returns the stderr output of the Git executable if used.
+/// Returns the stderr output of the Git executable if used. With force, the remote branch has to be
+/// at `expected_tip`, if there is one.
 #[allow(clippy::too_many_arguments)]
 pub fn push_with_askpass<B>(
     repo: &gix::Repository,
@@ -310,6 +324,7 @@ pub fn push_with_askpass<B>(
     branch: B,
     with_force: bool,
     force_push_protection: bool,
+    expected_tip: Option<gix::ObjectId>,
     refspec: Option<String>,
     askpass_broker: Option<Option<but_core::Id<'S'>>>,
     push_opts: Vec<String>,
@@ -340,11 +355,12 @@ where
         )?;
         Ok(runtime.block_on(crate::push(
             repo_path,
-            crate::tokio::TokioExecutor,
+            crate::tokio::TokioExecutor::default(),
             &remote,
             refspec,
             with_force,
             force_push_protection,
+            expected_tip,
             on_prompt,
             push_opts,
         )))
@@ -375,6 +391,11 @@ where
                     Ok(String::new())
                 }
                 crate::Error::NonFastForward(_) => Err(err).context(Code::GitNonFastForward),
+                crate::Error::RemoteRejected(_) => {
+                    let refusal = but_error::Context::new(err.to_string())
+                        .with_code(Code::PreconditionFailed);
+                    Err(err).context(refusal)
+                }
                 _ => Err(map_needs_authorization(err)),
             },
         }

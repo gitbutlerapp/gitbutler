@@ -12,15 +12,18 @@ use but_testsupport::{
 };
 
 #[test]
-fn repository_opens_enable_directory_renames_for_conflict_reduction() -> anyhow::Result<()> {
+fn repository_opens_apply_config_overrides() -> anyhow::Result<()> {
+    use gix::config::fsync::Components;
     use gix::merge::plumbing::tree::{DirectoryRenames, Options};
 
     but_testsupport::isolated_app_data_dir(|| {
         let (_tmp, repo, _) = run_fixture("project-meta-base")?;
-        git(&repo).args(["config", "merge.renames", "true"]).run();
-        git(&repo)
-            .args(["config", "merge.directoryRenames", "false"])
-            .run();
+        let mut config = repo.config_file_mut(repo.common_dir().join("config"))?;
+        config.set_raw_value("merge.renames", "true")?;
+        config.set_raw_value("merge.directoryRenames", "false")?;
+        config.set_raw_value("core.fsync", "all")?;
+        config.set_raw_value("core.fsyncMethod", "fsync")?;
+        config.commit()?;
         let workdir = repo.workdir().expect("fixture has a worktree");
         let linked_dir = workdir.join("linked");
         git(&repo)
@@ -56,13 +59,46 @@ fn repository_opens_enable_directory_renames_for_conflict_reduction() -> anyhow:
                 DirectoryRenames::Enabled,
                 "{source} enables directory renames"
             );
+            assert!(
+                opened.config_snapshot().strings("core.fsync").is_some_and(
+                    |values| values.ends_with(&["all".into(), "+-loose-object,config".into()])
+                ),
+                "{source} appends to the existing fsync selection"
+            );
+            let fsync = opened.fsync_settings();
+            assert!(
+                fsync.method_for(Components::INDEX).is_some(),
+                "{source} keeps syncing what is configured"
+            );
+            assert!(
+                fsync.method_for(Components::LOOSE_OBJECT).is_none(),
+                "{source} never syncs loose objects one by one, which makes big commits slow"
+            );
+            assert!(
+                opened
+                    .config_snapshot()
+                    .strings("core.fsyncMethod")
+                    .is_some_and(|values| values.ends_with(&["fsync".into(), "best-effort".into()])),
+                "{source} enables best-effort syncing and preserves the configured method"
+            );
         }
+        let reopened = open_repo(workdir)?;
         assert_eq!(
-            open_repo(workdir)?
+            reopened
                 .config_snapshot()
                 .boolean(gix::config::tree::Merge::DIRECTORY_RENAMES),
             Some(false),
             "opening repositories leaves the on-disk setting alone"
+        );
+        assert_eq!(
+            reopened.config_snapshot().strings("core.fsync"),
+            Some(vec!["all".into()]),
+            "the fsync override stays in memory"
+        );
+        assert_eq!(
+            reopened.config_snapshot().strings("core.fsyncMethod"),
+            Some(vec!["fsync".into()]),
+            "the best-effort override stays in memory"
         );
         Ok(())
     })
@@ -694,6 +730,34 @@ fn pruned_or_inaccessible_worktrees_are_adopted_but_not_returned() -> anyhow::Re
         Vec::<String>::new(),
         "even unarchived, prunable or locked-but-inaccessible worktrees are excluded"
     );
+    Ok(())
+}
+
+#[test]
+fn explicit_archive_changes_signal_even_for_unavailable_worktrees() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario_slow("worktree-seeding");
+    std::fs::remove_dir_all(repo.workdir().expect("fixture is non-bare").join("wt-a"))?;
+    let ctx = Context::from_repo_for_testing(repo)?;
+    let signal = ctx
+        .project_data_dir
+        .join(but_project_handle::ProjectSignal::Worktrees.file_name());
+
+    ctx.set_worktree_archived("wt-b".into(), true)?;
+    assert!(!signal.try_exists()?, "adoption already archived wt-b");
+    ctx.set_worktree_archived("unknown".into(), true)?;
+    std::fs::remove_file(&signal)?;
+    ctx.worktrees_with_state()?;
+    assert!(!signal.try_exists()?, "automatic cleanup stays silent");
+
+    ctx.set_worktree_archived("wt-a".into(), false)?;
+    assert_eq!(
+        std::fs::read_to_string(&signal)?,
+        but_project_handle::process_sentinel_token(),
+        "the monitor tracks registrations even when their checkout is unavailable"
+    );
+    std::fs::remove_file(&signal)?;
+    ctx.set_worktree_archived("wt-a".into(), false)?;
+    assert!(!signal.try_exists()?, "repeating unarchive is a no-op");
     Ok(())
 }
 

@@ -243,10 +243,48 @@ fn integration_step_commit_ids(steps: &[InteractiveIntegrationStep]) -> HashSet<
     out
 }
 
+/// The branch isn't part of what is checked out, so an update can't move it by itself.
+///
+/// It sits below the [`but_error::Context`] with the message, so callers can tell this refusal
+/// from other preconditions by downcasting to it.
+#[derive(Debug)]
+pub struct BranchNotApplied(gix::refs::FullName);
+
+impl fmt::Display for BranchNotApplied {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = self.0.shorten();
+        write!(f, "Cannot update '{name}' because it is not applied")
+    }
+}
+
+/// Whether the target has everything that `ref_name` has.
+fn is_in_target_history(
+    ref_name: &gix::refs::FullNameRef,
+    project_meta: &but_core::ref_metadata::ProjectMeta,
+    repo: &gix::Repository,
+) -> Result<bool> {
+    let target = project_meta.remote_target_ref(repo)?.or_else(|| {
+        let local = project_meta.target_ref.as_ref()?;
+        Some(local.as_local_full_name_ref().to_owned())
+    });
+    let Some(mut target) = target
+        .map(|name| repo.try_find_reference(name.as_ref()))
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(false);
+    };
+    let tip = repo.find_reference(ref_name)?.peel_to_id()?;
+    Ok(repo.merge_base(target.peel_to_id()?, tip)? == Some(tip))
+}
+
 /// Get the initial integration steps for a branch.
 ///
 /// The returned steps are ordered for application from parent to child so they
 /// can be passed directly to integration without reordering by the caller.
+///
+/// It fails with [`BranchNotApplied`] if integrating the steps couldn't move `ref_name`, or would
+/// move the target with it.
 pub fn get_initial_integration_steps_for_branch<M: RefMetadata>(
     ref_name: &gix::refs::FullNameRef,
     strategy: BranchIntegrationStrategy,
@@ -257,14 +295,32 @@ pub fn get_initial_integration_steps_for_branch<M: RefMetadata>(
 ) -> Result<InitialBranchIntegration> {
     // Step 1: We create the editor, which maps every segment in the graph -
     // including the remote branch to integrate and the project's target ref.
-    let upstream_ref_name = resolve_tracking_branch_ref_name(ref_name, repo)?;
-    let target_ref_name = workspace
-        .graph
-        .project_meta
+    let project_meta = &workspace.graph.project_meta;
+    let upstream_ref_name = resolve_tracking_branch_ref_name(ref_name, repo, project_meta)?;
+    let target_ref_name = project_meta
         .remote_target_ref(repo)?
         .filter(|target_ref_name| *target_ref_name != *upstream_ref_name);
 
+    // The target's own commits are on top of such a branch. Moving it would rewrite them, and
+    // move the local target along.
+    let would_move_target = !workspace.refname_is_segment(ref_name)
+        && !workspace.is_target_or_upstream(ref_name, repo)?
+        && is_in_target_history(ref_name, project_meta, repo)?;
+
     let editor = Editor::create(workspace, meta, repo, db)?;
+    // The graph can lack a branch that isn't applied, or have it only for reading. Integrating
+    // into the latter would report success without changing anything.
+    let can_move = editor
+        .try_select_reference(ref_name)
+        .map(|selector| editor.lookup_step(selector))
+        .transpose()?
+        .is_some_and(|step| matches!(step, Step::Reference { mutable: true, .. }));
+    if !can_move || would_move_target {
+        let refusal = BranchNotApplied(ref_name.to_owned());
+        let context = but_error::Context::new(refusal.to_string())
+            .with_code(but_error::Code::PreconditionFailed);
+        return Err(anyhow::Error::msg(refusal).context(context));
+    }
 
     // Step 2: We traverse the editor graph and determine the divergence between the local and remote branch.
     let BranchMergeBaseCommits {

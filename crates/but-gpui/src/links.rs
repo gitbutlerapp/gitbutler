@@ -709,7 +709,7 @@ mod tests {
     fn kinds_no_link_names_write_nothing() {
         let p = project();
         for selection in [
-            Selection::Terminal(p.clone(), crate::terminal::TerminalId(1)),
+            Selection::Terminal(Some(p.clone()), crate::terminal::TerminalId(1)),
             Selection::Pending(p.clone(), 1, crate::state::NewAt::Top(feature())),
             Selection::Branch(p.clone(), None),
             Selection::Stack(p, None),

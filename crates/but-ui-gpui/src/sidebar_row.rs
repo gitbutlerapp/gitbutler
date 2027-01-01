@@ -10,7 +10,8 @@ use gpui::{
     SharedString, Stateful, Window, div, prelude::*, relative,
 };
 
-use crate::theme::Theme;
+use crate::running_name::{RowHitbox, row_hitbox, running_name};
+use crate::theme::{Theme, tokens};
 use crate::*;
 
 /// Whether a row folds, as React's `folded`: a chevron, pointing down while `Open`, in the
@@ -354,8 +355,8 @@ impl SidebarRow {
         self
     }
 
-    /// The row's name, as [`item_name`] draws it, with what a filter [`found`](Self::found)
-    /// in it underlined.
+    /// The row's name, with what a filter [`found`](Self::found) in it underlined. One too long
+    /// for the row fades out at its end, and runs to it and back under the pointer.
     pub fn name(mut self, text: impl Into<SharedString>) -> Self {
         self.label.push(Part::Name {
             text: text.into(),
@@ -628,30 +629,41 @@ impl SidebarRow {
         let gives_way = self.meta_gives_way;
         let solid = self.solid;
         let mut found = Some(self.found);
-        let labels = self.label.into_iter().map(|part| match part {
-            Part::Element(el) => el,
-            Part::Name {
-                text,
-                small,
-                ink,
-                recedes,
-            } => div()
-                .min_w_0()
-                .truncate()
-                .map(|el| match small {
-                    true => el.text_13(),
-                    false => el.text_14(),
-                })
-                .line_height(dp(17.))
-                .when(recedes, |el| el.opacity(0.8))
-                .when_some(ink, |el, ink| el.text_color(faded(ink).of(inks)))
-                .child(matched(text, found.take().unwrap_or_default()))
-                .into_any_element(),
-            Part::Inked(words, ink) => (*words).text_color(faded(ink).of(inks)).into_any_element(),
-            Part::Badge(variant, words) => badge(variant, BadgeSize::Regular, inks)
-                .child(words)
-                .into_any_element(),
-        });
+        let hitbox = RowHitbox::default();
+        let labels = self
+            .label
+            .into_iter()
+            .enumerate()
+            .map(|(ix, part)| match part {
+                Part::Element(el) => el,
+                Part::Name {
+                    text,
+                    small,
+                    ink,
+                    recedes,
+                } => div()
+                    .min_w_0()
+                    .map(|el| match small {
+                        true => el.text_13(),
+                        false => el.text_14(),
+                    })
+                    .line_height(dp(17.))
+                    .when(recedes, |el| el.opacity(0.8))
+                    .when_some(ink, |el, ink| el.text_color(faded(ink).of(inks)))
+                    .child(running_name(
+                        ("name", ix),
+                        text,
+                        found.take().unwrap_or_default(),
+                        hitbox.clone(),
+                    ))
+                    .into_any_element(),
+                Part::Inked(words, ink) => {
+                    (*words).text_color(faded(ink).of(inks)).into_any_element()
+                }
+                Part::Badge(variant, words) => badge(variant, BadgeSize::Regular, inks)
+                    .child(words)
+                    .into_any_element(),
+            });
         let labels: Vec<AnyElement> = labels.collect();
         let metas: Vec<AnyElement> = (self.meta.into_iter())
             .map(|meta| match meta {
@@ -711,9 +723,7 @@ impl SidebarRow {
                             .child(map)
                     }))
             });
-        // The end sits as far in from the row's edge as a small button in it does from its top
-        // and bottom, as but-ui-react's row pads its end.
-        let end_pad = (theme.sizes.control - theme.sizes.control_sm) / 2.;
+        let end_pad = theme.sidebar_row_end();
         h_flex()
             .id(self.id)
             .relative()
@@ -722,7 +732,7 @@ impl SidebarRow {
             .pl(dp(8. + self.inset))
             .pr(dp(end_pad))
             .gap(dp(8.))
-            .rounded(dp(theme.shape.control))
+            .rounded(dp(theme.sidebar_row_radius()))
             .group(ROW_GROUP)
             .text_color(match (self.solid, self.muted_text) {
                 _ if empty => Ink::Subtle.of(inks),
@@ -739,6 +749,7 @@ impl SidebarRow {
             })
             .when(ringed, |el| el.shadow(vec![focus_ring(theme)]))
             .when(split_room, |el| el.pr(dp(end_pad + 4. + 16. + 4. + 4.)))
+            .child(row_hitbox(hitbox))
             .children(steps)
             .children(glyph)
             .child(
@@ -972,12 +983,12 @@ pub fn item_name(text: impl Into<SharedString>) -> Div {
 
 /// A card's one quiet line where its rows would be, as but-ui-react's `EmptyItem`: "Nothing
 /// applied" under a repository's heading. A row's height, its words where a glyph would start,
-/// in 13px body text and the muted ink, and nothing to press.
+/// in 13px body text and the subtle ink, and nothing to press.
 pub fn empty_item(text: impl Into<SharedString>, theme: &Theme) -> Div {
     h_flex()
         .h(dp(theme.sizes.control))
         .pl(dp(7.))
-        .text_color(theme.muted_foreground)
+        .text_color(theme.subtle_foreground)
         .child(div().min_w_0().truncate().text_13().child(text.into()))
 }
 
@@ -1176,7 +1187,7 @@ pub fn uncommitted_item(
         _ => MetaCountType::Uncommitted,
     };
     sidebar_row(id)
-        .icon(Icon::FileCopy, theme)
+        .icon(Icon::DiffCopy, theme)
         .name("Uncommitted changes")
         .count(kind, Some(count.to_string().into()), tip)
 }
@@ -1198,9 +1209,16 @@ pub fn stack_caption(
         .inked_label(item_name("Stack").flex_none(), Ink::Muted);
     match folded {
         // The tip in the caption's own subtle ink, a step under "Stack", as React's.
-        Some(true) => row
-            .fold(Fold::Folded)
-            .inked_label(item_name(tip), Ink::Subtle),
+        Some(true) => {
+            let mut row = row.fold(Fold::Folded);
+            row.label.push(Part::Name {
+                text: tip.into(),
+                small: false,
+                ink: Some(Ink::Subtle),
+                recedes: false,
+            });
+            row
+        }
         Some(false) => row.fold(Fold::Open),
         None => row.quiet(),
     }
@@ -1277,12 +1295,14 @@ pub fn operation_item(
     kind: OperationKind,
     said: bool,
 ) -> SidebarRow {
-    let words = div().min_w_0().truncate().text_13().child(title.into());
-    let row = sidebar_row(id).inked_icon(icon, 14., kind.ink());
-    match said {
-        true => row.label(words),
-        false => row.inked_label(words, Ink::Subtle),
-    }
+    let mut row = sidebar_row(id).inked_icon(icon, 14., kind.ink());
+    row.label.push(Part::Name {
+        text: title.into(),
+        small: true,
+        ink: (!said).then_some(Ink::Subtle),
+        recedes: false,
+    });
+    row
 }
 
 /// A list's sticky header, as but-ui-react's `ListStickyHeader`: the [`group_label`] of the group
@@ -1356,9 +1376,7 @@ pub fn terminal_item(
     place: Option<SharedString>,
     theme: &Theme,
 ) -> SidebarRow {
-    let row = sidebar_row(id)
-        .icon(Icon::Terminal, theme)
-        .label(item_name(terminal));
+    let row = sidebar_row(id).icon(Icon::Terminal, theme).name(terminal);
     match place {
         Some(place) => row.inked_label(
             div()
@@ -1367,7 +1385,7 @@ pub fn terminal_item(
                 .truncate()
                 .text_13()
                 .child(SharedString::from(format!("/ {place}"))),
-            Ink::Muted,
+            Ink::Subtle,
         ),
         None => row,
     }
@@ -1572,7 +1590,7 @@ impl Drawer {
         let item = self.item(theme);
         let content = (!self.folded).then_some(self.content).flatten();
         v_flex()
-            .py(dp(10.))
+            .py(dp(tokens::PADDING_PANEL))
             .when(self.ruled, |el| {
                 el.border_t_1().border_color(theme.border_subtle)
             })

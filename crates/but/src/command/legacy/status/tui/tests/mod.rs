@@ -1170,7 +1170,13 @@ fn pick_changes_mode() {
                 panic!("expected hunk, got {id:#?}")
             }
         })
-        .map(|hunk| (hunk.id, hunk.hunks.head.hunk.path, hunk.is_entire_file))
+        .map(|hunk| {
+            (
+                hunk.id.clone(),
+                hunk.path().to_owned(),
+                hunk.is_entire_file(),
+            )
+        })
         .collect::<Vec<_>>();
     snapbox::assert_data_eq!(
         actual.to_debug(),
@@ -1182,7 +1188,7 @@ fn pick_changes_mode() {
         true,
     ),
     (
-        "kl:synthetic-id-0",
+        "kl:a",
         "one",
         false,
     ),
@@ -1255,7 +1261,13 @@ fn stays_in_pick_change_mode_after_full_screen_details() {
                 panic!("expected hunk, got {id:#?}")
             }
         })
-        .map(|hunk| (hunk.id, hunk.hunks.head.hunk.path, hunk.is_entire_file))
+        .map(|hunk| {
+            (
+                hunk.id.clone(),
+                hunk.path().to_owned(),
+                hunk.is_entire_file(),
+            )
+        })
         .collect::<Vec<_>>();
     snapbox::assert_data_eq!(
         actual.to_debug(),
@@ -1267,7 +1279,7 @@ fn stays_in_pick_change_mode_after_full_screen_details() {
         true,
     ),
     (
-        "kl:synthetic-id-0",
+        "kl:a",
         "one",
         false,
     ),
@@ -1566,7 +1578,7 @@ fn open_tui_on_uncommitted_hunk(show_diff: bool) -> TestTui<App> {
         let file = cli_ids
             .into_iter()
             .find_map(|cli_id| match cli_id {
-                CliId::UncommittedHunkOrFile(file) if file.is_entire_file => Some(file),
+                CliId::UncommittedHunkOrFile(file) if file.is_entire_file() => Some(file),
                 CliId::AnonymousSegment(..)
                 | CliId::UncommittedHunkOrFile(..)
                 | CliId::PathPrefix { .. }
@@ -1578,7 +1590,7 @@ fn open_tui_on_uncommitted_hunk(show_diff: bool) -> TestTui<App> {
                 | CliId::Stack { .. } => None,
             })
             .expect("target file should have a CLI ID");
-        file.hunks.first().id.clone()
+        file.hunks().first().id.clone()
     };
 
     test_status_tui_with_options(

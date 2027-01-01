@@ -6,6 +6,18 @@ widest of those, 16px apart. A row with nothing at its end still keeps the
 second column clear, so a long label never runs under another row's
 shortcut.
 
+**A shortcut is plain text.** A menu writes its shortcuts as a native one
+does, `⌥⌘B` in the row's own size and a faint gray, not as keycaps: caps on
+several rows would outweigh the labels. Keycaps are for a tooltip or a hint,
+where the keys are what's being said.
+
+**An action that destroys something is red.** Its label and glyph take
+`danger/text`, and under the pointer or the keyboard the row's tint is
+`danger/soft` instead of gray, with `danger/soft/foreground` on it. Its shortcut
+stays gray. Red is for work that would be lost (Delete branch…, Discard file
+from commit), not for what can be put back, as Archive or Uncommit; the
+confirmation it opens still says what goes.
+
 **A menu's choice is ticked at the row's start.** A `MenuRadioGroup` ticks its
 current row in a gutter before the row's glyph, and every row and heading in
 that menu steps in by the gutter so the labels start on one line. A row's end

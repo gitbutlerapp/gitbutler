@@ -16,6 +16,21 @@ pub fn popover(theme: &Theme) -> Div {
         .shadow_lg()
 }
 
+/// The row a popup's list is searched from, at its top, as React's `PopupSearch`: `input` after a
+/// magnifier, a hairline under them.
+pub fn popup_search(input: impl IntoElement, theme: &Theme) -> Div {
+    h_flex()
+        .flex_none()
+        .h(dp(theme.sizes.bar))
+        .px(dp(12. + theme.sizes.padding))
+        .gap(dp(8.))
+        .border_b_1()
+        .border_color(theme.border_subtle)
+        .text_13()
+        .child(icon(Icon::Search).text_color(theme.subtle_foreground))
+        .child(div().flex_1().min_w_0().child(input))
+}
+
 /// A popup's group of rows, under its `label` when it has one, as React's `PopupSection`: the
 /// label small and quiet, the rows inset by the menu's padding.
 pub fn popup_section(
@@ -26,25 +41,42 @@ pub fn popup_section(
     let labelled = label.is_some();
     v_flex()
         .flex_none()
-        // On one line, cut with an ellipsis, as a long name would wrap it.
-        .children(label.map(|label| {
-            div()
-                .pt(dp(8.))
-                // Its text starts where the rows' does: the menu's padding, then an item's own.
-                .px(dp(tokens::PADDING_MENU + 8.))
-                .pb(dp(tokens::PADDING_MENU))
-                .min_w_0()
-                .truncate()
-                .text_12()
-                .text_color(theme.subtle_foreground)
-                .child(label)
-        }))
+        .children(label.map(|label| popup_section_label(label, false, theme)))
         .child(
             v_flex()
                 .p(dp(tokens::PADDING_MENU))
                 .when(labelled, |el| el.pt_0())
                 .children(items),
         )
+}
+
+/// A section's heading on its own, for a list that places its rows itself, as React's
+/// `PopupSectionLabel`: on one line, cut with an ellipsis, as a long name would wrap it.
+/// `divided`, it draws the hairline from the section before, clear of that one's last row.
+pub fn popup_section_label(label: impl IntoElement, divided: bool, theme: &Theme) -> Div {
+    let line = tokens::PADDING_MENU + 2.;
+    div()
+        .relative()
+        .pt(dp(8.))
+        .when(divided, |el| {
+            el.pt(dp(line + 1. + 2. + 8.)).child(
+                div()
+                    .absolute()
+                    .top(dp(line))
+                    .left_0()
+                    .right_0()
+                    .h(fixed(1.))
+                    .bg(theme.border_subtle),
+            )
+        })
+        // Its text starts where the rows' does: the menu's padding, then an item's own.
+        .px(dp(tokens::PADDING_MENU + 8.))
+        .pb(dp(tokens::PADDING_MENU))
+        .min_w_0()
+        .truncate()
+        .text_12()
+        .text_color(theme.subtle_foreground)
+        .child(label)
 }
 
 /// One row of a popup, as React's `PopupItem`: its glyph, its label, which takes the width and

@@ -693,7 +693,7 @@ Hint: run `but help` for all commands
 Commit:    7d7d2c3983374b1e495bcd9c01693c2aa5452592
 Change-ID: ssvtnomvyusxrxwspzwsqkssnkmsnylz
 Author:    author <author@example.com>
-Date:      2000-01-02 00:00:00 +0000 (26y ago)
+Date:      2000-01-02 00:00:00 +0000 ([Y] ago)
 Committer: committer <committer@example.com>
 
 add file.txt
@@ -1067,6 +1067,606 @@ Error: Cannot commit: 1 change could not be applied:
 
 Hint: to apply these changes, create bar stacked on top of foo and try again:
   but branch new bar --above foo
+
+"#]]);
+}
+
+/// An uncommitted change to `first`, which came from foo, with `bar` on a stack of its own.
+fn change_building_on_foo() -> Sandbox {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("zero-stacks");
+    env.setup_metadata(&[]);
+    env.file("first", "Some text");
+    env.but("commit -m 'add first' -b foo").assert().success();
+    env.file("second", "Other text");
+    env.but("commit -m 'add second' -b bar").assert().success();
+    env.file("first", "changes");
+    env
+}
+
+#[test]
+fn commit_to_another_branch_suggests_stacking_it_and_naming_it_in_full() {
+    let env = change_building_on_foo();
+
+    env.but("commit -m change -b bar")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  first
+    line 1 depends on foo (xsz)
+
+Hint: to apply these changes, stack bar on top of foo and try again with its full name — commits already on the branch move with it:
+  but move bar --above foo
+
+"#]]);
+
+    // Running what it suggests lets the same commit through.
+    env.but("move bar --above foo").assert().success();
+    env.but("commit -m change -b bar").assert().success();
+    snapbox::assert_data_eq!(env.invoke_git("status --porcelain"), snapbox::str![]);
+}
+
+#[test]
+fn commit_from_a_linked_worktree_suggests_stacking_the_branch() {
+    let env = change_building_on_foo();
+    env.but("worktree new lane --above foo").assert().success();
+    // Only the lane has a change, which builds on foo there.
+    env.file("first", "Some text");
+    let lane = env.linked_worktree_root("lane");
+    std::fs::write(lane.join("first"), "from the lane").expect("the lane has foo's file");
+
+    env.but("commit -m change -b bar")
+        .current_dir(&lane)
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  first
+    conflicts with commits on foo (edits touch the same file)
+
+Hint: to apply these changes, stack bar on top of foo and try again with its full name — commits already on the branch move with it:
+  but move bar --above foo
+
+"#]]);
+
+    // Running what it suggests lets the same commit through.
+    env.but("move bar --above foo").assert().success();
+    env.but("commit -m change -b bar")
+        .current_dir(&lane)
+        .assert()
+        .success();
+}
+
+#[test]
+fn commit_from_a_linked_worktree_that_stacking_would_not_unblock_suggests_nothing() {
+    let env = change_building_on_foo();
+    env.file("first", "Some text");
+    env.but("worktree new lane").assert().success();
+    let lane = env.linked_worktree_root("lane");
+    let write = |text| std::fs::write(lane.join("first"), text).expect("the lane is writable");
+    write("one");
+    env.but("commit -m one")
+        .current_dir(&lane)
+        .assert()
+        .success();
+    write("two");
+
+    // It builds on the lane's own commit. That foo has the same file is a coincidence.
+    env.but("commit -m change -b bar")
+        .current_dir(&lane)
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  first
+    conflicts with commits on foo (edits touch the same file)
+
+"#]]);
+}
+
+#[test]
+fn commit_from_a_linked_worktree_suggests_stacking_only_out_of_the_way_of_its_changes() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B"]);
+    env.but("move B --above A").assert().success();
+    env.but("worktree new lane --above B").assert().success();
+    let lane = env.linked_worktree_root("lane");
+    let file = std::fs::read_to_string(lane.join("file")).expect("the lane has the file");
+    let (rest, _) = (file.trim_end().rsplit_once('\n')).expect("the file has several lines");
+    let write = |text: String| std::fs::write(lane.join("file"), text).expect("it's writable");
+
+    // It changes B's line, so A has to go on top of B. The lane then loses A's lines.
+    write(format!("{rest}\nlane\n"));
+    env.but("commit -m change -b A")
+        .current_dir(&lane)
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    conflicts with commits on B (edits touch the same file)
+
+Hint: to apply these changes, stack A on top of B and try again with its full name — commits already on the branch move with it:
+  but move A --above B
+
+"#]]);
+
+    // With one of those changed as well, the lane would be left with a conflict.
+    let (_, rest) = rest.split_once('\n').expect("the file has several lines");
+    write(format!("lane\n{rest}\nlane\n"));
+    env.but("commit -m change -b A")
+        .current_dir(&lane)
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    conflicts with commits on B (edits touch the same file)
+
+"#]]);
+}
+
+#[test]
+fn commit_from_a_linked_worktree_suggests_no_stacking_that_is_in_place() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B"]);
+    env.but("move B --above A").assert().success();
+    for edit in ["s/^55$/lane/", "s/^lane$/B/"] {
+        env.invoke_bash(format!("sed '{edit}' file >changed && mv changed file"));
+        env.but("commit -m edit -b B").assert().success();
+    }
+    env.but("worktree new lane").assert().success();
+
+    // B has the lane's change as well, but then changes that line again.
+    let lane = env.linked_worktree_root("lane");
+    let file = std::fs::read_to_string(lane.join("file")).expect("the lane has the file");
+    std::fs::write(lane.join("file"), file.replace("\n55\n", "\nlane\n")).expect("it's writable");
+    env.but("commit -m change -b B")
+        .current_dir(&lane)
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    conflicts with commits on A (edits touch the same file)
+
+"#]]);
+}
+
+#[test]
+fn commit_suggests_stacking_only_out_of_the_way_of_a_worktrees_uncommitted_changes() {
+    let env = change_building_on_foo();
+    env.but("worktree new lane --above bar").assert().success();
+    let lane = env.linked_worktree_root("lane");
+    let write = |name, text| std::fs::write(lane.join(name), text).expect("the lane is writable");
+
+    write("unrelated", "lane");
+    env.but("commit -m change -b bar")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  first
+    line 1 depends on foo (xsz)
+
+Hint: to apply these changes, stack bar on top of foo and try again with its full name — commits already on the branch move with it:
+  but move bar --above foo
+
+"#]]);
+
+    // On top of foo, the lane gets that file as well.
+    write("first", "lane");
+    env.but("commit -m change -b bar")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  first
+    line 1 depends on foo (xsz)
+
+"#]]);
+
+    // It gets foo's version first, even if amending bar then makes the lane's change below it.
+    write("first", "changes");
+    env.but("amend -t bar")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot amend: 1 change could not be applied:
+  first
+    line 1 depends on foo (xsz)
+
+"#]]);
+}
+
+#[test]
+fn commit_suggests_no_move_of_the_branch_a_worktree_has_checked_out() {
+    let env = change_building_on_foo();
+    env.but("worktree new lane").assert().success();
+
+    // The worktree would be left without a branch.
+    env.but("commit -m change -b lane")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  first
+    line 1 depends on foo (xsz)
+
+"#]]);
+}
+
+#[test]
+fn commit_suggesting_stacking_names_the_pushed_branches_it_rewrites() {
+    let env = change_building_on_foo();
+    env.but("worktree new lane --above bar").assert().success();
+    let lane = env.linked_worktree_root("lane");
+    std::fs::write(lane.join("third"), "lane").expect("the lane is writable");
+    env.but("commit -m 'add third'")
+        .current_dir(&lane)
+        .assert()
+        .success();
+    env.invoke_bash("git update-ref refs/remotes/origin/bar bar");
+    env.invoke_bash("git update-ref refs/remotes/origin/lane lane");
+
+    env.but("commit -m change -b bar")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  first
+    line 1 depends on foo (xsz)
+
+Hint: to apply these changes, stack bar on top of foo and try again with its full name — commits already on the branch move with it. This rewrites pushed commits on bar, lane:
+  but move bar --above foo
+
+"#]]);
+}
+
+#[test]
+fn commit_of_files_building_on_two_branches_names_both_and_suggests_what_unblocks_it() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    env.file("added", "one");
+    env.but("commit -m 'add a file' -b added")
+        .assert()
+        .success();
+    env.file("added", "two");
+    env.invoke_bash("sed '1s/.*/first/' file >changed && mv changed file");
+
+    env.but("commit -m change -b new")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 2 changes could not be applied:
+  added
+    line 1 depends on added (ywu)
+  file
+    line 1 depends on A (psr)
+
+Hint: to apply these changes, stack the branches they depend on, with new on top, and try again:
+  but move added --above A
+  but branch new new --above added
+
+"#]]);
+
+    // Running what it suggests lets the same commit through.
+    env.but("move added --above A").assert().success();
+    env.but("branch new new --above added").assert().success();
+    env.but("commit -m change -b new").assert().success();
+    snapbox::assert_data_eq!(env.invoke_git("status --porcelain"), snapbox::str![]);
+}
+
+#[test]
+fn commit_of_an_edit_and_a_rename_building_on_one_branch_suggests_stacking_on_it() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    env.file("added", "one");
+    env.file("moved", "text\n");
+    env.but("commit -m 'add files' -b added").assert().success();
+    env.file("added", "two");
+    env.invoke_bash("mv moved renamed");
+
+    env.but("commit -m change -b new")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 2 changes could not be applied:
+  added
+    line 1 depends on added (smv)
+  renamed
+    conflicts with commits on added (edits touch the same file)
+
+Hint: to apply these changes, create new stacked on top of added and try again:
+  but branch new new --above added
+
+"#]]);
+
+    env.but("branch new new --above added").assert().success();
+    env.but("commit -m change -b new").assert().success();
+    snapbox::assert_data_eq!(env.invoke_git("status --porcelain"), snapbox::str![]);
+}
+
+#[test]
+fn commit_suggests_stacking_next_to_a_commit_that_is_conflicted_already() {
+    let env = super::util::sandbox_with_conflicted_commit();
+    env.file("first", "Some text");
+    env.but("commit first -m 'add first' -b foo")
+        .assert()
+        .success();
+    env.file("first", "changes");
+
+    env.but("commit first -m change -b bar")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  first
+    line 1 depends on foo (ryx)
+
+Hint: to apply these changes, create bar stacked on top of foo and try again:
+  but branch new bar --above foo
+
+"#]]);
+}
+
+/// Three applied stacks, and an uncommitted change to lines of `file` that came from A and B.
+fn change_building_on_two_stacks() -> Sandbox {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    env.invoke_bash("sed -e '1s/.*/first/' -e '$s/.*/last/' file >changed && mv changed file");
+    env
+}
+
+#[test]
+fn commit_building_on_several_stacks_suggests_moves_that_unblock_it() {
+    let env = change_building_on_two_stacks();
+
+    env.but("commit -b new -m change")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    line 1 depends on A (psr)
+    line 41 depends on B (ynm)
+
+Hint: to apply these changes, stack the branches they depend on, with new on top, and try again:
+  but move A --above B
+  but branch new new --above A
+
+"#]]);
+
+    // Running what it suggests lets the same commit through.
+    env.but("move A --above B").assert().success();
+    env.but("branch new new --above A").assert().success();
+    env.but("commit -b new -m change").assert().success();
+    snapbox::assert_data_eq!(env.invoke_git("status --porcelain"), snapbox::str![]);
+}
+
+#[test]
+fn change_for_existing_branch_building_on_several_stacks_names_pushed_branches_it_rewrites() {
+    let env = change_building_on_two_stacks();
+    env.invoke_bash(
+        "git update-ref refs/remotes/origin/A A && git update-ref refs/remotes/origin/B B",
+    );
+
+    // C goes on top of both. A stays where it is, so only B is rewritten on the remote.
+    env.but("commit -b C -m change")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    line 1 depends on A (psr)
+    line 41 depends on B (ynm)
+
+Hint: to apply these changes, stack the branches they depend on, with C on top, and try again with its full name. This rewrites pushed commits on B:
+  but move B --above A
+  but move C --above B
+
+"#]]);
+    env.but("amend file -t C")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot amend: 1 change could not be applied:
+  file
+    line 1 depends on A (psr)
+    line 41 depends on B (ynm)
+
+Hint: to apply these changes, stack the branches they depend on, with C on top, and try again with zmt. This rewrites pushed commits on B:
+  but move B --above A
+  but move C --above B
+
+"#]]);
+
+    env.but("move B --above A").assert().success();
+    env.but("move C --above B").assert().success();
+    env.but("amend file -t zmt").assert().success();
+    snapbox::assert_data_eq!(env.invoke_git("status --porcelain"), snapbox::str![]);
+}
+
+#[test]
+fn commit_building_on_its_own_branch_and_another_suggests_stacking_on_the_other() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    let edit = |line: &str| {
+        let file = std::fs::read_to_string(env.projects_root().join("file")).unwrap();
+        env.file("file", file.replace(line, &format!("changed {line}")));
+    };
+    env.but("branch new above-a --above A").assert().success();
+    edit("54\n");
+    env.but("commit -b B -m 'Change 54'").assert().success();
+    edit("56\n");
+    env.but("commit -b above-a -m 'Change 56'")
+        .assert()
+        .success();
+
+    // One hunk, with a line that B changed and one next to the line above-a changed.
+    edit("54\n");
+    edit("55\n");
+    env.but("commit -b above-a -m change")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    lines 15–16 depends on B (nvm)
+    lines 15–16 depends on above-a (zzy)
+
+Hint: to apply these changes, stack above-a on top of B and try again with its full name — commits already on the branch move with it:
+  but move above-a --above B
+
+"#]]);
+
+    env.but("amend file -t above-a")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot amend: 1 change could not be applied:
+  file
+    lines 15–16 depends on B (nvm)
+    lines 15–16 depends on above-a (zzy)
+
+Hint: to apply these changes, stack above-a on top of B and try again with zzy — commits already on the branch move with it:
+  but move above-a --above B
+
+"#]]);
+
+    env.but("move above-a --above B").assert().success();
+    env.but("commit -b above-a -m change").assert().success();
+    snapbox::assert_data_eq!(env.invoke_git("status --porcelain"), snapbox::str![]);
+}
+
+/// Merging can see an entry removed from a list of similar ones a few lines away from where the diff
+/// shows it.
+#[test]
+fn commit_names_the_lines_that_the_diff_shows() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    let file = std::fs::read_to_string(env.projects_root().join("file")).unwrap();
+    let list_below_55 = |names: &[&str]| {
+        let entries: String = (names.iter())
+            .map(|name| format!("{{\n  port: 80\n  name: {name}\n}}\n"))
+            .collect();
+        env.file("file", file.replace("55\n", &format!("55\n{entries}")));
+    };
+    list_below_55(&["a", "b", "c"]);
+    env.but("commit -b B -m 'List servers'").assert().success();
+    list_below_55(&["a", "c"]);
+
+    snapbox::assert_data_eq!(
+        env.invoke_git("diff --unified=0 gitbutler/workspace -- file"),
+        snapbox::str![[r#"
+diff --git a/file b/file
+index 775333e..8cc5ec0 100644
+--- a/file
++++ b/file
+@@ -21,4 +20,0 @@
+-{
+-  port: 80
+-  name: b
+-}
+"#]]
+    );
+    env.but("commit -b A -m change")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    around line 21 depends on B (mup)
+
+Hint: to apply these changes, stack A on top of B and try again with its full name — commits already on the branch move with it:
+  but move A --above B
+
+"#]]);
+}
+
+#[test]
+fn commit_building_on_several_stacks_suggests_moves_out_of_the_way_of_a_worktree() {
+    let env = change_building_on_two_stacks();
+    env.but("worktree new lane --above A").assert().success();
+    let lane = env.linked_worktree_root("lane");
+    std::fs::write(lane.join("file"), "lane").expect("the lane is writable");
+
+    // A would move otherwise, and what the lane changes with it.
+    env.but("commit -b new -m change")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    line 1 depends on A (psr)
+    line 41 depends on B (ynm)
+
+Hint: to apply these changes, stack the branches they depend on, with new on top, and try again:
+  but move B --above A
+  but branch new new --above B
+
+"#]]);
+}
+
+#[test]
+fn commit_that_stacking_would_not_unblock_suggests_no_moves() {
+    let env = change_building_on_two_stacks();
+
+    // Below A's commit, it is still without the line it changes.
+    env.but("commit --below psr -m change")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    line 1 depends on A (psr)
+    line 41 depends on B (ynm)
+
+"#]]);
+}
+
+#[test]
+fn commit_building_on_stacks_of_several_branches_suggests_no_moves() {
+    let env = change_building_on_two_stacks();
+    env.but("branch new above-a --above A").assert().success();
+    env.but("branch new above-b --above B").assert().success();
+
+    // Moving a stack one branch at a time can leave conflicts, so no commands are suggested.
+    env.but("commit -b new -m change")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    line 1 depends on A (psr)
+    line 41 depends on B (ynm)
+
+"#]]);
+}
+
+#[test]
+fn commit_bordering_lines_of_several_stacks_suggests_moves() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    env.invoke_bash("sed 's/^52$/D/' file >changed && mv changed file");
+    env.but("commit -b D -m D").assert().success();
+    env.invoke_bash("sed 's/^58$/E/' file >changed && mv changed file");
+    env.but("commit -b E -m E").assert().success();
+    env.invoke_bash("awk '{ print } /^[DE]$/ { print \"new\" }' file >changed && mv changed file");
+
+    // A and B changed the file too, but not next to these lines.
+    env.but("commit -b new -m change")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 1 change could not be applied:
+  file
+    line 14 depends on D (kzp)
+    line 21 depends on E (mnl)
+
+Hint: to apply these changes, stack the branches they depend on, with new on top, and try again:
+  but move D --above E
+  but branch new new --above D
 
 "#]]);
 }
@@ -1558,10 +2158,16 @@ Error: Cannot commit: 1 change could not be applied:
   first
     line 1 depends on foo (xsz)
 
-Hint: to apply these changes, create bar stacked on top of foo and try again:
+Hint: to apply these changes, create bar stacked on top of foo and try again without --above or --below:
   but branch new bar --above foo
 
 "#]]);
+
+    // Running what it suggests lets the change through.
+    env.but("branch new bar --above foo").assert().success();
+    env.but("commit -m 'change first' -b bar")
+        .assert()
+        .success();
 }
 
 #[test]
@@ -3520,12 +4126,11 @@ fn commit_a_file_from_a_linked_worktree() {
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature}
-┊┊┊   nl A note.txt
-┊┊├┄ wt [wt-feature] (no commits)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature}
+┊ ┊   nl A note.txt
+┊ ├┄ wt [wt-feature] (no commits)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
@@ -3604,11 +4209,10 @@ Created commit ulz on branch 'B'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
-┊┊├┄ wt [wt-feature] (no commits)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
+┊ ├┄ wt [wt-feature] (no commits)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ┊│     tpm:t A A
 ├╯
@@ -3861,15 +4465,14 @@ Created commit vzp on branch 'wt-feature'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
-┊┊├┄ wt [wt-feature]
-┊┊●   vzp note from the worktree
-┊┊│     vzp:u A note.txt
-┊┊●   nsn add W
-┊┊│     nsn:m A wt-file.txt
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
+┊ ├┄ wt [wt-feature]
+┊ ●   vzp note from the worktree
+┊ │     vzp:u A note.txt
+┊ ●   nsn add W
+┊ │     nsn:m A wt-file.txt
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ┊│     tpm:t A A
 ├╯
@@ -3913,13 +4516,12 @@ Created commit lpo on branch 'wt-feature'
 ╭┄ @ [uncommitted]
 ┊   nu A main-file.txt
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
-┊┊├┄ wt [wt-feature]
-┊┊●   lpo note from the worktree
-┊┊│     lpo:u A note.txt
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
+┊ ├┄ wt [wt-feature]
+┊ ●   lpo note from the worktree
+┊ │     lpo:u A note.txt
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ┊│     tpm:t A A
 ├╯
@@ -3978,13 +4580,12 @@ Created commit lpo on branch 'wt-feature'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
-┊┊├┄ wt [wt-feature]
-┊┊●   lpo from wt
-┊┊│     lpo:u A note.txt
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature} (no changes)
+┊ ├┄ wt [wt-feature]
+┊ ●   lpo from wt
+┊ │     lpo:u A note.txt
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ┊│     tpm:t A A
 ├╯
@@ -4026,13 +4627,12 @@ Created commit orn on branch 'wt-feature'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-feature}
-┊┊┊   nl A note.txt
-┊┊├┄ wt [wt-feature]
-┊┊●   orn placeholder (no changes)
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-feature}
+┊ ┊   nl A note.txt
+┊ ├┄ wt [wt-feature]
+┊ ●   orn placeholder (no changes)
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
@@ -4177,13 +4777,12 @@ Created commit ulz on new branch 'fresh'
 ┊│     tpm:t A A
 ├╯
 ┊
-┊╭┄ h0 [B]
-┊┊
-┊┊╭┄ fr:@ [uncommitted] {wt-detached} (no changes)
-┊┊├┄ fr [fresh]
-┊┊●   ulz from wt
-┊┊│     ulz:u A note.txt
-┊├╯
+┊ ╭┄ fr:@ [uncommitted] {wt-detached} (no changes)
+┊ ├┄ fr [fresh]
+┊ ●   ulz from wt
+┊ │     ulz:u A note.txt
+┊╭╯
+┊├┄ h0 [B]
 ┊●   lrm add B
 ┊│     lrm:p A B
 ├╯
@@ -4282,6 +4881,99 @@ Hint: Most likely you want `but pull`, which updates the workspace and removes l
 Error: Branch 'A' is merged upstream
 
 Hint: Most likely you want `but pull`, which updates the workspace and removes landed work. In rare cases `--allow-merged` can bypass this check
+
+"#]]);
+}
+
+/// A worktree has the lower branch `A` of a stack checked out, and the target fast-forwarded
+/// over it. `A` landed, so it is refused although its commits now show under `B`.
+#[test]
+fn commit_to_a_worktree_on_a_landed_lower_branch_is_refused() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+    env.but("branch new -A A B").assert().success();
+    env.file("b.txt", "b");
+    env.but("commit -b B -m 'on B'").assert().success();
+    env.invoke_git("update-ref refs/remotes/origin/main A");
+    let wt = env.app_data_dir().join("worktrees");
+    but_testsupport::invoke_bash_at_dir(
+        &format!(
+            r#"git worktree add -q "{wt}/wt-lower" A"#,
+            wt = wt.display()
+        ),
+        env.projects_root(),
+    );
+    env.file("file.txt", "Some text");
+
+    env.but("commit -b wt-lower -m 'onto landed'")
+        .env("NO_BG_TASKS", "1")
+        .assert()
+        .failure()
+        .stdout_eq(snapbox::str![])
+        .stderr_eq(snapbox::str![[r#"
+Error: Branch 'A' is merged upstream
+
+Hint: Most likely you want `but pull`, which updates the workspace and removes landed work. In rare cases `--allow-merged` can bypass this check
+
+"#]]);
+}
+
+/// A worktree has the pushed and landed `A` checked out while the empty `B` names the same commit
+/// in the workspace. That doesn't make `A` a new branch, so it is still refused.
+#[test]
+fn commit_to_a_worktree_on_a_landed_branch_below_an_empty_one_is_refused() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+    env.but("branch new -A A B").assert().success();
+    env.invoke_git("update-ref refs/remotes/origin/A A");
+    env.invoke_git("update-ref refs/remotes/origin/main A");
+    let wt = env.app_data_dir().join("worktrees").join("wt-landed");
+    but_testsupport::invoke_bash_at_dir(
+        &format!(
+            r#"git worktree add -q "{wt}" A && echo new >"{wt}/new.txt""#,
+            wt = wt.display()
+        ),
+        env.projects_root(),
+    );
+
+    env.but("commit -m 'onto landed'")
+        .current_dir(&wt)
+        .env("NO_BG_TASKS", "1")
+        .assert()
+        .failure()
+        .stdout_eq(snapbox::str![])
+        .stderr_eq(snapbox::str![[r#"
+Error: Branch 'A' is merged upstream
+
+Hint: Most likely you want `but pull`, which updates the workspace and removes landed work. In rare cases `--allow-merged` can bypass this check
+
+"#]]);
+}
+
+/// The target fast-forwarded over stack `A`, so a new branch made on `A`'s tip rests on the
+/// target with nothing of its own that landed, and taking commits isn't refused.
+#[test]
+fn commit_to_a_new_worktree_branch_on_a_landed_stack_tip() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
+    env.setup_metadata(&["A"]);
+    env.invoke_git("update-ref refs/remotes/origin/main A");
+    let wt = env.app_data_dir().join("worktrees").join("wt-fresh");
+    but_testsupport::invoke_bash_at_dir(
+        &format!(
+            r#"git worktree add -q -b fresh "{wt}" A && echo new >"{wt}/new.txt""#,
+            wt = wt.display()
+        ),
+        env.projects_root(),
+    );
+
+    env.but("commit -m 'onto landed'")
+        .current_dir(&wt)
+        .env("NO_BG_TASKS", "1")
+        .assert()
+        .success()
+        .stderr_eq(snapbox::str![])
+        .stdout_eq(snapbox::str![[r#"
+Created commit usl on branch 'fresh'
 
 "#]]);
 }
@@ -4608,18 +5300,17 @@ Created commit szp on new branch 'a-branch-1'
         .stdout_eq(snapbox::str![[r#"
 ╭┄ @ [uncommitted] (no changes)
 ┊
-┊╭┄ g0 [A]
-┊┊
-┊┊╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
-┊┊├┄ wt [wt-inside]
-┊┊●   ntk add W2
-┊┊│
-┊┊├┄ lo [wt-lower]
-┊┊●   nsn add W
-┊┊│
-┊┊├┄ br [a-branch-1]
-┊┊●   szp below the lower branch
-┊├╯
+┊ ╭┄ wt:@ [uncommitted] {wt-inside} (no changes)
+┊ ├┄ wt [wt-inside]
+┊ ●   ntk add W2
+┊ │
+┊ ├┄ lo [wt-lower]
+┊ ●   nsn add W
+┊ │
+┊ ├┄ br [a-branch-1]
+┊ ●   szp below the lower branch
+┊╭╯
+┊├┄ g0 [A]
 ┊●   tpm add A
 ├╯
 ┊
@@ -5166,7 +5857,7 @@ fn message_from_file() -> anyhow::Result<()> {
 Commit:    59f9100b55ead469f581c03150de0cf0bddb10f0
 Change-ID: ssvtnomvyusxrxwspzwsqkssnkmsnylz
 Author:    author <author@example.com>
-Date:      2000-01-02 00:00:00 +0000 (26y ago)
+Date:      2000-01-02 00:00:00 +0000 ([Y] ago)
 Committer: committer <committer@example.com>
 
 subject
@@ -5199,7 +5890,7 @@ fn message_from_stdin() {
 Commit:    502eb89b82cb51905d5532aaf6df58f4f1ba991e
 Change-ID: ssvtnomvyusxrxwspzwsqkssnkmsnylz
 Author:    author <author@example.com>
-Date:      2000-01-02 00:00:00 +0000 (26y ago)
+Date:      2000-01-02 00:00:00 +0000 ([Y] ago)
 Committer: committer <committer@example.com>
 
 from stdin

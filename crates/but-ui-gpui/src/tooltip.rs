@@ -75,7 +75,6 @@ impl Render for Tooltip {
             .when(under, |el| el.invisible())
             .flex_row()
             .items_center()
-            .mt(dp(4.))
             .max_w(dp(tokens::SIZE_TOOLTIP_MAX))
             .rounded(dp(theme.shape.control))
             .pl(dp(tokens::PADDING_TOOLTIP_INLINE))

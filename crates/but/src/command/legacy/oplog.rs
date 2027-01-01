@@ -212,6 +212,7 @@ impl CliOutputHuman for OplogOutcome {
                     | OperationKind::UndoCommit
                     | OperationKind::UnapplyBranch
                     | OperationKind::CherryPick
+                    | OperationKind::RevertCommit
                     | OperationKind::SquashCommit
                     | OperationKind::UpdateCommitMessage
                     | OperationKind::MoveCommit
@@ -283,6 +284,7 @@ impl CliOutputHuman for OplogOutcome {
                 | OperationKind::DiscardCommit
                 | OperationKind::UnapplyBranch
                 | OperationKind::CherryPick
+                | OperationKind::RevertCommit
                 | OperationKind::SquashCommit
                 | OperationKind::MoveBranch
                 | OperationKind::TearOffBranch

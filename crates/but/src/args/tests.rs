@@ -1105,9 +1105,11 @@ mod json_flag {
             paths.join("\n"),
             snapbox::str![[r#"
 but init
+but clone
 but status
 but diff
 but show
+but log
 but commit
 but squash
 but move
@@ -1177,6 +1179,7 @@ but config ai ollama
 but config ai lmstudio
 but config ai openrouter
 but pick
+but revert
 but switch
 but skill
 but skill reference

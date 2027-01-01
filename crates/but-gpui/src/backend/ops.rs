@@ -20,7 +20,7 @@ use but_transaction::{DynamicOutcome, Transaction};
 use but_workspace::branch::create_reference::Anchor;
 use but_workspace::commit::ChangeSource;
 
-use super::intent::Run;
+use super::intent::{Run, worktree_status_changes};
 use super::{
     ChangeKind, Checkout, CommitId, FullName, Intent, OpKind, Selected, checkout, short_ref, stamp,
 };
@@ -636,10 +636,9 @@ fn blocked(
         let (into, footing, at) = match asked {
             Asked::Commit(to) => {
                 let into = match to {
-                    CommitTo::Branch(branch) | CommitTo::BelowCommit { branch, .. } => {
-                        Some(branch.clone())
-                    }
-                    CommitTo::NewBranchAt { .. } => None,
+                    CommitTo::Branch(branch) => Some(branch.clone()),
+                    // The branch's own later commits can be what it conflicts with.
+                    CommitTo::BelowCommit { .. } | CommitTo::NewBranchAt { .. } => None,
                 };
                 (into, footing(to), tried_at(&info, to))
             }
@@ -1100,11 +1099,6 @@ fn commit_locked(
         Some(name) => ctx.worktree_head(name)?.and_then(|head| head.ref_name),
         None => None,
     };
-    // Named so undo deletes it again.
-    let new_branch = new_at.as_ref().map(|_| branch.as_ref());
-    let refs: Vec<&gix::refs::FullNameRef> = (new_branch.into_iter())
-        .chain(worktree_branch.as_ref().map(|name| name.as_ref()))
-        .collect();
     let details = SnapshotDetails::new(OperationKind::CreateCommit);
     let at = (&branch, below);
     let order = match &new_at {
@@ -1115,7 +1109,10 @@ fn commit_locked(
         ctx,
         perm,
         details,
-        &refs,
+        worktree_branch
+            .as_ref()
+            .map(|name| name.as_ref())
+            .as_slice(),
         DryRun::No,
         |mut tx| {
             stack_in(&mut tx, restack.as_ref())?;
@@ -1237,14 +1234,13 @@ impl Intent for CreateBranch {
                 Some(name) => name,
                 None => but_core::branch::unique_canned_refname(&*ctx.repo.get()?)?,
             };
-            // It lists the new branch, so undo deletes it again.
             let details = SnapshotDetails::new(OperationKind::CreateBranch)
                 .with_trailers([Trailer::Name(new_ref.to_string())]);
             but_transaction::with_transaction_with_perm(
                 ctx,
                 perm,
                 details,
-                &[new_ref.as_ref()],
+                &[],
                 DryRun::No,
                 |mut tx| tx.create_reference(new_ref.as_ref(), None, None),
             )?;
@@ -1265,14 +1261,13 @@ impl Intent for CreateDependentBranch {
     fn apply(self, run: &mut Run) -> Result<FullName> {
         run.locked(|ctx, perm| {
             let new_ref = but_core::branch::unique_canned_refname(&*ctx.repo.get()?)?;
-            // It lists the new branch, so undo deletes it again.
             let details = SnapshotDetails::new(OperationKind::CreateBranch)
                 .with_trailers([Trailer::Name(new_ref.to_string())]);
             but_transaction::with_transaction_with_perm(
                 ctx,
                 perm,
                 details,
-                &[new_ref.as_ref()],
+                &[],
                 DryRun::No,
                 |mut tx| {
                     let above = Anchor::at_segment(self.below.as_ref(), position(false));
@@ -1306,14 +1301,13 @@ impl Intent for CreateBranchAtCommit {
         };
         run.locked(|ctx, perm| {
             let new_ref = but_core::branch::unique_canned_refname(&*ctx.repo.get()?)?;
-            // It lists the new branch, so undo deletes it again.
             let details = SnapshotDetails::new(OperationKind::CreateBranch)
                 .with_trailers([Trailer::Name(new_ref.to_string())]);
             but_transaction::with_transaction_with_perm(
                 ctx,
                 perm,
                 details,
-                &[new_ref.as_ref()],
+                &[],
                 DryRun::No,
                 |mut tx| tx.create_reference(new_ref.as_ref(), anchor, None),
             )?;
@@ -1481,7 +1475,6 @@ impl Intent for InsertEmptyCommit {
         let (relative_to, side) = self.at.relative_to();
         let (made, _workspace) = run.transaction(
             SnapshotDetails::new(OperationKind::InsertBlankCommit),
-            &[],
             |mut tx| {
                 let made = tx.insert_blank_commit(relative_to, side)?;
                 Ok(but_transaction::Commit(CommitId(made.id)))
@@ -1507,7 +1500,6 @@ impl Intent for CherryPick {
         let (relative_to, side) = to.relative_to();
         let (newest, workspace) = run.transaction(
             SnapshotDetails::new(OperationKind::CherryPick).with_count(commits.len()),
-            &[],
             |mut tx| {
                 let oldest_first = commits.iter().rev().map(|id| id.0);
                 let copies = tx.cherry_pick_commits(oldest_first, relative_to, side, false)?;
@@ -1615,7 +1607,7 @@ impl Intent for DeleteBranchAndCommits {
                 perm,
                 SnapshotDetails::new(OperationKind::DeleteBranch)
                     .with_trailers([Trailer::Name(branch.to_string())]),
-                &[branch.as_ref()],
+                &[],
                 DryRun::No,
                 |mut tx| {
                     if !commits.is_empty() {
@@ -1801,7 +1793,6 @@ impl Intent for MoveCommits {
         let (relative_to, side) = to.relative_to();
         let workspace = run.transaction(
             SnapshotDetails::new(OperationKind::MoveCommit).with_count(commits.len()),
-            &[],
             |mut tx| tx.move_commits(commits.iter().map(|id| id.0), relative_to, side),
         )?;
         Ok(rewritten(&workspace))
@@ -1845,8 +1836,6 @@ impl Intent for Squash {
         };
         let (made, workspace) = run.transaction(
             SnapshotDetails::new(OperationKind::SquashCommit),
-            // Named so undo brings the branch back.
-            emptied.as_ref().map(|name| name.as_ref()).as_slice(),
             |mut tx| {
                 if let Some(branch) = &emptied {
                     tx.remove_reference(branch.as_ref())?;
@@ -1879,8 +1868,6 @@ impl Intent for Uncommit {
             SnapshotDetails::new(OperationKind::UndoCommit)
                 .with_count(commits.len())
                 .with_trailers(commits.iter().map(|id| Trailer::Sha(id.0))),
-            // Named so undo brings the branch back.
-            emptied.as_ref().map(|name| name.as_ref()).as_slice(),
             |mut tx| {
                 refuse_buried_merges(tx.repo(), &commits)?;
                 tx.uncommit_commits(commits.iter().map(|id| id.0))?;
@@ -2045,7 +2032,6 @@ impl Intent for MoveFiles {
         let changes = taken_specs(&files)?;
         let workspace = run.transaction(
             SnapshotDetails::new(OperationKind::MoveCommitFile),
-            &[],
             |mut tx| {
                 gather(&mut tx, &files)?;
                 tx.move_committed_changes_between(from.0, to.0, changes)?;
@@ -2071,7 +2057,6 @@ impl Intent for DiscardFromCommit {
         let workspace = run.transaction(
             SnapshotDetails::new(OperationKind::DiscardChanges)
                 .with_trailers([Trailer::Sha(commit.0)]),
-            &[],
             |mut tx| {
                 gather(&mut tx, &files)?;
                 tx.discard_changes_from_commit(commit.0, changes)?;
@@ -2098,7 +2083,6 @@ impl Intent for SplitOff {
         let (new, workspace) = run.transaction(
             // There's no kind for a split; it makes a commit, rather than moving a file.
             SnapshotDetails::new(OperationKind::CreateCommit),
-            &[],
             |mut tx| {
                 let split_off = tx.split_commit(
                     commit.0,
@@ -2146,7 +2130,7 @@ impl Intent for MoveToNewBranch {
                 ctx,
                 perm,
                 details,
-                &[name.as_ref()],
+                &[],
                 DryRun::No,
                 |mut tx| {
                     match &beside {
@@ -2173,6 +2157,37 @@ impl Intent for MoveToNewBranch {
     }
 }
 
+/// Revert `commit` on a new branch in a stack of its own, after the others. For a merge, that
+/// undoes all it brought in. Done is the new branch's full name.
+pub struct Revert {
+    pub commit: CommitId,
+}
+
+impl Intent for Revert {
+    type Done = FullName;
+
+    fn apply(self, run: &mut Run) -> Result<FullName> {
+        let Self { commit } = self;
+        run.locked(|ctx, perm| {
+            let name = but_core::branch::unique_revert_refname(&*ctx.repo.get()?, commit.0)?;
+            but_transaction::with_transaction_with_perm(
+                ctx,
+                perm,
+                SnapshotDetails::new(OperationKind::RevertCommit),
+                &[],
+                DryRun::No,
+                |mut tx| {
+                    tx.create_reference(name.as_ref(), None, None)?;
+                    let to = RelativeTo::Reference(name.clone());
+                    tx.revert_commits([commit.0], to, InsertSide::Below)
+                        .map(drop)
+                },
+            )?;
+            Ok(name)
+        })
+    }
+}
+
 /// Give `commit` the title and body in `message`.
 pub struct Reword {
     pub commit: CommitId,
@@ -2186,7 +2201,6 @@ impl Intent for Reword {
         let Self { commit, message } = self;
         let (made, workspace) = run.transaction(
             SnapshotDetails::new(OperationKind::UpdateCommitMessage),
-            &[],
             |mut tx| {
                 let made = tx.reword_commit(commit.0, message.as_str().into())?;
                 Ok(but_transaction::Commit(CommitId(made.id)))
@@ -2212,7 +2226,6 @@ impl Intent for DiscardCommits {
             SnapshotDetails::new(OperationKind::DiscardCommit)
                 .with_count(commits.len())
                 .with_trailers(commits.iter().map(|id| Trailer::Sha(id.0))),
-            &[],
             |mut tx| {
                 refuse_buried_merges(tx.repo(), &commits)?;
                 tx.discard_commits(commits.iter().map(|id| id.0))
@@ -2242,6 +2255,14 @@ pub struct DiscardChanges {
 
 impl Intent for DiscardChanges {
     type Done = Option<Undiscarded>;
+
+    fn status_changes(&self) -> Option<(Checkout, gix::notify::Changes)> {
+        let paths = self.changes.iter().flat_map(|selected| {
+            let change = &selected.file.change;
+            std::iter::once(change.path.as_bstr()).chain(change.previous_path())
+        });
+        Some((self.checkout.clone(), worktree_status_changes(paths)))
+    }
 
     fn apply(self, run: &mut Run) -> Result<Option<Undiscarded>> {
         let Self {
@@ -2421,6 +2442,16 @@ pub struct MarkResolved {
 
 impl Intent for MarkResolved {
     type Done = ();
+
+    fn status_changes(&self) -> Option<(Checkout, gix::notify::Changes)> {
+        Some((
+            self.checkout.clone(),
+            gix::notify::Changes {
+                index: true,
+                ..Default::default()
+            },
+        ))
+    }
 
     fn apply(self, run: &mut Run) -> Result<()> {
         let worktree = self.checkout.linked();
@@ -3146,6 +3177,62 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn deleting_a_linked_worktree_rechecks_untracked_files_hidden_by_git_status() {
+        but_testsupport::isolated_app_data_dir(|| {
+            let dir = repo_with("base\n");
+            let path = dir.path();
+            let (_outside, linked) = agent_worktree(path);
+            git(&linked, &["config", "status.showUntrackedFiles", "no"]);
+            std::fs::write(linked.join("seen"), "seen\n").unwrap();
+            let repo = gix::open(&linked).unwrap();
+            let (modified, size) = stamp(&repo, "seen".into());
+            let delete = crate::backend::worktrees::DeleteWorktree {
+                name: "agent".into(),
+                lost: vec![("seen".to_owned(), modified, size)],
+                keep_if_changed: false,
+            };
+
+            std::fs::write(linked.join("fresh"), "new\n").unwrap();
+            let err = crate::backend::apply(path, delete).unwrap_err();
+            assert!(format!("{err:#}").contains("fresh"), "{err:#}");
+            assert!(linked.join("seen").exists());
+            assert!(linked.join("fresh").exists());
+        })
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn deleting_a_linked_worktree_with_inaccessible_files_is_refused() {
+        use std::os::unix::fs::PermissionsExt as _;
+        but_testsupport::isolated_app_data_dir(|| {
+            let dir = repo_with("base\n");
+            let path = dir.path();
+            let (_outside, linked) = agent_worktree(path);
+            std::fs::write(linked.join("file"), "seen\n").unwrap();
+            let repo = gix::open(&linked).unwrap();
+            let (modified, size) = stamp(&repo, "file".into());
+            let delete = crate::backend::worktrees::DeleteWorktree {
+                name: "agent".into(),
+                lost: vec![("file".to_owned(), modified, size)],
+                keep_if_changed: false,
+            };
+
+            let data = linked.join("data");
+            std::fs::create_dir(&data).unwrap();
+            std::fs::write(data.join("unseen"), "new\n").unwrap();
+            let set_mode = |mode| {
+                std::fs::set_permissions(&data, std::fs::Permissions::from_mode(mode)).unwrap()
+            };
+            set_mode(0o444);
+            let deleted = crate::backend::apply(path, delete);
+            set_mode(0o755);
+            assert!(linked.join("file").exists(), "it's left as it was");
+            let err = deleted.unwrap_err();
+            assert!(format!("{err:#}").contains("data/unseen"), "{err:#}");
+        })
+    }
+
+    #[test]
     fn a_failed_discard_in_a_linked_worktree_leaves_its_conflicts() {
         but_testsupport::isolated_app_data_dir(|| {
             let dir = repo_with("base\n");
@@ -3862,7 +3949,7 @@ feature: CreateCommit on gitbutler/workspace; undid Created commit: on feature, 
         std::fs::write(&file, "one\ntwo\n").unwrap();
         let repo = gix::open(dir.path()).unwrap();
         let roots = crate::backend::LinkedRoots::new();
-        let first = crate::backend::worktree_files(&repo, &[], &roots).unwrap();
+        let first = crate::backend::worktree_files(&repo, &roots).unwrap();
         assert_eq!(first[0].lines, Some((1, 0)), "one line added");
 
         // Its time set back after the write, as `cp -p` or a coarse timestamp leaves it.
@@ -3871,11 +3958,12 @@ feature: CreateCommit on gitbutler/workspace; undid Created commit: on feature, 
         (std::fs::File::options().write(true).open(&file).unwrap())
             .set_modified(at)
             .unwrap();
-        let second = crate::backend::worktree_files(&repo, &first, &roots).unwrap();
+        let (second, _) =
+            crate::backend::worktree_files_requested(&repo, (&first, None), None, &roots).unwrap();
         assert_eq!(
             second[0].lines,
             Some((2, 0)),
-            "its size moved, so the lines are counted again rather than kept"
+            "a direct status read counts the lines again"
         );
         let err = super::refuse_changed(&repo, &[Selected::whole(&first[0])], true).unwrap_err();
         assert!(
@@ -4577,6 +4665,37 @@ feature: CreateCommit on gitbutler/workspace; undid Created commit: on feature, 
         edited[14] = "fifteen again\n".into();
         std::fs::write(path.join("file"), edited.concat()).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_renamed_file_refused_below_a_commit_names_every_branch_that_changed_it() {
+        but_testsupport::isolated_app_data_dir(|| {
+            let dir = an_edit_building_on_alpha_and_beta();
+            let path = dir.path();
+            std::fs::rename(path.join("file"), path.join("renamed")).unwrap();
+            let tip = git(path, &["rev-parse", "alpha"]);
+            let commit = CommitChanges {
+                to: CommitTo::BelowCommit {
+                    commit: CommitId(gix::ObjectId::from_hex(tip.trim().as_bytes()).unwrap()),
+                    branch: full("refs/heads/alpha"),
+                },
+                ..commit_to_main(
+                    vec![Selected::whole(&uncommitted(path)[0])],
+                    "Rename",
+                    false,
+                )
+            };
+            let CommitOutcome::Blocked(blocked) = crate::backend::apply(path, commit).unwrap().0
+            else {
+                panic!("alpha and beta changed the file");
+            };
+            let mut named: Vec<_> = (blocked.changes[0].suspects.iter())
+                .map(short_ref)
+                .collect();
+            named.sort();
+            assert_eq!(named, ["alpha", "beta"]);
+            assert!(blocked.builds_on.is_none(), "neither takes it alone");
+        })
     }
 
     #[test]
@@ -5348,6 +5467,37 @@ below true: feature [edit, second], <new> [second]
             snapbox::assert_data_eq!(
                 said,
                 snapbox::str!["feature [second, edit], <new> [second, edit]"]
+            );
+        })
+    }
+
+    #[test]
+    fn a_revert_of_a_landed_commit_goes_on_a_branch_that_undo_removes() {
+        but_testsupport::isolated_app_data_dir(|| {
+            let dir = repo_with("one\n");
+            let path = dir.path();
+            std::fs::write(path.join("landed"), "landed\n").unwrap();
+            git(path, &["add", "landed"]);
+            git(path, &["commit", "-q", "-m", "land it"]);
+            let landed = head(path);
+            target_origin_main(path);
+            git(path, &["checkout", "-q", "-b", "gitbutler/workspace"]);
+            git(path, &["commit", "-q", "--allow-empty", "-m", "mine"]);
+
+            let (new, _) = crate::backend::apply(path, Revert { commit: landed }).unwrap();
+
+            let new = new.to_string();
+            assert_eq!(titles_on(path, &new), "Revert \"land it\"");
+            assert_eq!(
+                git(path, &["ls-tree", "--name-only", &new]).trim(),
+                "file",
+                "what landed is gone on the new branch"
+            );
+            undo(path, newest_entry(path), None).unwrap();
+            assert_eq!(
+                git(path, &["for-each-ref", &new]),
+                "",
+                "undo takes the branch away too"
             );
         })
     }

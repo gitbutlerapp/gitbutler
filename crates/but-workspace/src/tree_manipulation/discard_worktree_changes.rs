@@ -54,13 +54,13 @@ pub fn discard_workspace_changes(
         gix::fs::symlink::Junctions::Reject,
     );
 
-    for mut spec in flatten_diff_specs(changes) {
+    // Returns `false` if `spec` didn't match a worktree change, or still has hunks that didn't match.
+    let mut discard = |spec: &mut DiffSpec| -> anyhow::Result<bool> {
         let Some(wt_change) = wt_changes.changes.iter().find(|c| {
             c.path == spec.path
                 && c.previous_path() == spec.previous_path.as_ref().map(|p| p.as_bstr())
         }) else {
-            dropped.push(spec);
-            continue;
+            return Ok(false);
         };
 
         if spec.hunk_headers.is_empty() {
@@ -130,8 +130,7 @@ pub fn discard_workspace_changes(
             match wt_change.status {
                 TreeStatus::Addition { .. } | TreeStatus::Deletion { .. } => {
                     bail!(
-                        "Deletions or additions aren't well-defined for hunk-based operations - use the whole-file mode instead: '{}'",
-                        wt_change.path
+                        "Deletions or additions aren't well-defined for hunk-based operations - use the whole-file mode instead"
                     )
                 }
                 TreeStatus::Modification {
@@ -158,17 +157,25 @@ pub fn discard_workspace_changes(
                         edit.state(),
                         context_lines,
                     )?;
-                    if !spec.hunk_headers.is_empty() {
-                        dropped.push(spec);
-                        continue;
-                    }
                 }
             }
+        }
+        Ok(spec.hunk_headers.is_empty())
+    };
+
+    for mut spec in flatten_diff_specs(changes) {
+        if !discard(&mut spec).with_context(|| format!("Could not discard '{}'", spec.path))? {
+            dropped.push(spec);
         }
     }
 
     if edit.finish() {
-        index.write(Default::default(), repo.refs.shared_repository_permissions)?;
+        index.write(
+            Default::default(),
+            repo.refs.shared_repository_permissions,
+            repo.fsync_settings()
+                .method_for(gix::config::fsync::Components::INDEX),
+        )?;
     }
     Ok(dropped)
 }
@@ -181,7 +188,6 @@ mod file {
     use but_core::ChangeState;
     use gix::{
         filter::plumbing::driver::apply::Delay, object::tree::EntryKind, prelude::ObjectIdExt,
-        tempfile::create_dir::Retries,
     };
 
     use but_core::index::{Edit, Stat};
@@ -215,6 +221,8 @@ mod file {
         let repo = pipeline.repo();
         let wt_root = path_check.inner.root().to_owned();
         let file_path = path_check.verified_path_allow_nonexisting(rela_path)?;
+        // The folder may have been deleted along with its last entry.
+        std::fs::create_dir_all(file_path.parent().context("encountered strange filepath")?)?;
         match state.kind {
             EntryKind::Blob | EntryKind::BlobExecutable => {
                 let mut tempfile = tempfile_in_root_with_permissions_at(wt_root, state.kind)?;
@@ -228,11 +236,6 @@ mod file {
                     },
                 )?;
                 std::io::copy(&mut stream, &mut tempfile)?;
-                gix::tempfile::create_dir::all(
-                    file_path.parent().context("encountered strange filepath")?,
-                    Retries::default(),
-                    gix::fs::SharedPermissions::Umask,
-                )?;
                 if let Err(err) = tempfile.persist(&file_path) {
                     if err.error.kind() == std::io::ErrorKind::IsADirectory {
                         // It's OK to remove everything that's in the way.
@@ -243,6 +246,15 @@ mod file {
                         return Err(err.into());
                     }
                 }
+                update_index();
+            }
+            EntryKind::Link if !repo.filesystem_options()?.symlink => {
+                // Like Git with `core.symlinks=false`, the default on Windows, where creating a
+                // symlink needs a privilege.
+                let link_target = state.id.attach(repo).object()?;
+                let mut tempfile = tempfile_in_root_with_permissions_at(wt_root, EntryKind::Blob)?;
+                std::io::copy(&mut link_target.data.as_slice(), &mut tempfile)?;
+                tempfile.persist(file_path)?;
                 update_index();
             }
             EntryKind::Link => {
@@ -488,7 +500,7 @@ mod hunk {
     use anyhow::bail;
     use bstr::ByteSlice;
     use but_core::{
-        ChangeState, HunkHeader, TreeChange, UnifiedPatch, apply_hunks,
+        ChangeState, HunkHeader, TreeChange, UnifiedPatch, append_after_last_line, apply_hunks,
         worktree::worktree_file_to_git_in_buf,
     };
     use gix::{
@@ -597,6 +609,18 @@ mod hunk {
         }
         worktree_file_to_git_in_buf(&mut new, &md, rela_path, &worktree_path, pipeline, index)?;
 
+        if !old.ends_with(b"\n")
+            && let Some(UnifiedPatch::Patch { hunks, .. }) =
+                wt_change.unified_patch_with_filter(repo, 0, &mut diff_filter)?
+            && let Some(last_hunk) = hunks.last()
+        {
+            append_after_last_line(
+                &mut hunks_to_keep,
+                last_hunk.into(),
+                old.as_bstr(),
+                new.as_bstr(),
+            );
+        }
         let base_with_patches = apply_hunks(old.as_bstr(), new.as_bstr(), &hunks_to_keep)?;
 
         let to_worktree = pipeline.convert_to_worktree(

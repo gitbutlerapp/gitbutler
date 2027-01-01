@@ -17,9 +17,10 @@ use plan::Plan;
 /// worktree filters, so clean/smudge drivers like git-crypt or Git LFS see the same conversions
 /// as with Git. These drivers are the only filters that can fail, and they run before anything in
 /// the worktree is removed. Everything checkout removes is checked against the snapshot after the
-/// filters ran, and a failure while writing files into place is undone. A crash in the middle
-/// can leave what was moved aside in a `.gitbutler-checkout-*` directory below the Git directory,
-/// or in the worktree for objects on another filesystem.
+/// filters ran, and a failure while writing files into place, or the index after them, is undone
+/// before the index is unlocked. A crash in the middle can leave what was moved aside in a
+/// `.gitbutler-checkout-*` directory below the Git directory, or in the worktree for objects on
+/// another filesystem.
 /// `.git/index` is updated for the written and deleted paths only, keeping all other entries as
 /// they are. If `conflicts` is set, its unresolved conflicts are recorded as index stages.
 /// Paths the worktree already has as `trees.new_head` has them aren't written, but their index
@@ -30,6 +31,7 @@ pub(super) fn write_to_worktree(
     trees: Trees,
     conflicts: Conflicts<'_>,
     mut index: LockedIndex,
+    prepare: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let plan = Plan::new(&index.entries, &trees, conflicts);
     plan.refuse_paths_differing_only_in_case(
@@ -38,14 +40,16 @@ pub(super) fn write_to_worktree(
     )?;
     let staged = transaction::stage(repo, &trees.target, &plan)?;
     let clearances = protect::worktree(repo, &trees.baseline, &plan)?;
-    let placed = transaction::commit(repo, staged, &clearances)?;
-    plan.edit(&mut index.entries, &placed);
-    index.write()
+    transaction::commit(repo, staged, &clearances, |placed| {
+        plan.edit(&mut index.entries, &placed);
+        index.write(prepare)
+    })
 }
 
 /// `.git/index`, locked for the whole checkout, and the entries the checkout works with.
 pub(super) struct LockedIndex {
-    lock: gix::lock::File,
+    /// Taken by [`Self::write()`] to move it into place.
+    lock: Option<gix::lock::File>,
     /// What `.git/index` records, or what it will record once written.
     pub entries: gix::index::File,
 }
@@ -63,16 +67,19 @@ impl LockedIndex {
         )
         .context("Repository index is locked by another process")?;
         Ok(LockedIndex {
-            lock,
+            lock: Some(lock),
             entries: repo.index_or_empty()?.into_owned_or_cloned(),
         })
     }
 
-    /// Write `entries` to `.git/index` and release the lock.
-    pub fn write(self) -> anyhow::Result<()> {
-        let mut out = std::io::BufWriter::new(self.lock);
-        self.entries.write_to(&mut out, Default::default())?;
-        out.into_inner().map_err(|err| err.into_error())?.commit()?;
+    /// Write `entries` to `.git/index` and release the lock, with `prepare` as the last thing before
+    /// they replace what is there. If any of it fails, `self` or the error still holds the lock, so
+    /// the caller can undo what it did before another process gets it.
+    pub fn write(&mut self, prepare: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
+        let lock = self.lock.as_mut().context("BUG: index written twice")?;
+        self.entries.write_to(lock, Default::default())?;
+        prepare()?;
+        self.lock.take().expect("used above").commit()?;
         Ok(())
     }
 }
@@ -148,7 +155,13 @@ mod tests {
         std::os::unix::fs::symlink("../outside", repo.workdir().unwrap().join("dir"))?;
 
         let trees = Trees::new(&repo, baseline, target, [baseline, target])?;
-        super::write_to_worktree(&repo, trees, None, super::LockedIndex::acquire(&repo)?)?;
+        super::write_to_worktree(
+            &repo,
+            trees,
+            None,
+            super::LockedIndex::acquire(&repo)?,
+            || Ok(()),
+        )?;
 
         assert!(
             outside.join("f").is_file(),

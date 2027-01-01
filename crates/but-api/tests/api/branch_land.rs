@@ -159,7 +159,7 @@ fn deleted_merge_parent_requires_an_unnamed_commit_disclosure() -> anyhow::Resul
     let target = but_api::land::landing_target(&mut ctx)?;
     let lower = but_api::land::lower_stack(&mut ctx, "top")?;
     assert!(lower.segments.is_empty());
-    assert_eq!(lower.unnamed_commits, 1);
+    assert_eq!(lower.other_commit_count, 1);
     let undisclosed = [("top".into(), but_api::land::LowerStack::default())];
     let err = but_api::land::land_selection(
         &mut ctx,
@@ -175,7 +175,7 @@ fn deleted_merge_parent_requires_an_unnamed_commit_disclosure() -> anyhow::Resul
     // The target integrates the deleted side parent after disclosure.
     git().args(["branch", "-f", "main", "top^2"]).run();
     assert_eq!(
-        but_api::land::lower_stack(&mut ctx, "top")?.unnamed_commits,
+        but_api::land::lower_stack(&mut ctx, "top")?.other_commit_count,
         0
     );
     but_api::land::land_selection(

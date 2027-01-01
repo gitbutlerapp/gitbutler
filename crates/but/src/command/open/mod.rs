@@ -49,24 +49,19 @@ impl Openable {
         repo: &gix::Repository,
         uncommitted: &UncommittedHunkOrFile,
     ) -> anyhow::Result<Self> {
-        Self::try_from_hunk(
-            repo,
-            &uncommitted.hunks.first().hunk,
-            uncommitted.is_entire_file,
-        )
+        match &uncommitted.hunk {
+            Some(id_and_hunk) => Self::try_from_hunk(repo, &id_and_hunk.hunk),
+            None => Self::try_from_relpath(repo, uncommitted.path()),
+        }
     }
 
-    fn try_from_hunk(
-        repo: &gix::Repository,
-        hunk: &SingleHunk,
-        is_entire_file: bool,
-    ) -> anyhow::Result<Self> {
+    pub fn try_from_hunk(repo: &gix::Repository, hunk: &SingleHunk) -> anyhow::Result<Self> {
         let path = repo
             .workdir_path(hunk.path.as_bstr())
             .ok_or_else(|| anyhow::anyhow!("Failed to resolve path to hunk"))?;
 
-        let openable = match (is_entire_file, &hunk.hunk_header, hunk.line_nums()) {
-            (false, Some(hunk_header), Some((line_nums_added, line_nums_removed))) => {
+        let openable = match (&hunk.hunk_header, hunk.line_nums()) {
+            (Some(hunk_header), Some((line_nums_added, line_nums_removed))) => {
                 Openable::Hunk(Hunk {
                     // Truncate line numbers - the probability of exceeding a u32 is infinitesimally small.
                     line_nums_added: line_nums_added
@@ -218,7 +213,7 @@ fn resolve_source(
             committed_file.path.as_bstr(),
         )?),
         ResolvedCliIdArg::CommittedHunk(committed_hunk) => {
-            Ok(Openable::try_from_hunk(repo, &committed_hunk.hunk, false)?)
+            Ok(Openable::try_from_hunk(repo, &committed_hunk.hunk)?)
         }
         ResolvedCliIdArg::AnonymousSegment(segment) => {
             Err(crate::args::atoms::anonymous_segment_error(&segment.id))
@@ -235,7 +230,7 @@ fn resolve_file_source(
 ) -> CliResult<PathBuf> {
     match source.resolve_in_workspace(repo, id_map, Purpose::Target, None)? {
         ResolvedCliIdArg::UncommittedHunkOrFile(uncommitted) => {
-            if !uncommitted.is_entire_file {
+            if !uncommitted.is_entire_file() {
                 return Err(hunk_with_multiple_sources_error(source));
             }
 
