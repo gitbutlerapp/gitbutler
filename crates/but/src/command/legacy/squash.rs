@@ -1479,9 +1479,9 @@ pub fn run(
     // Owned for the whole operation: the `ChangeSource` handed to the transaction
     // below borrows from it. Opened before any workspace handle is taken.
     let source_repo = ChangeSourceRepo::open(ctx, &squash_op.change_source())?;
-    // The transaction below borrows `ctx`, so the hooks get a context of their own. They run in the
-    // main worktree, so they can't check changes from a linked one.
-    let hooks_ctx = (run_hooks && source_repo.is_head()).then(|| ctx.to_sync().into_thread_local());
+    let hooks_ctx = run_hooks
+        .then(|| source_repo.hooks_context(ctx))
+        .transpose()?;
     let mut hook_time = Duration::ZERO;
     let executable_op = match squash_op {
         SquashOperation::Commits(SquashCommitsOperation {

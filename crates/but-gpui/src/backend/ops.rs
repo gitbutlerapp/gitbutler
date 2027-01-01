@@ -4,7 +4,7 @@
 //! [`DiscardChanges`] records its own before it writes, as does
 //! [`super::conflicts::ResolveMarkers`].
 
-use gitbutler_repo::hooks::{ErrorData, HookResult, MessageHookResult};
+use gitbutler_repo::hooks::{ErrorData, HookResult, MessageHookResult, context_in_checkout};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -979,18 +979,18 @@ impl Intent for CommitChanges {
         if matches!(to, CommitTo::NewBranchAt { beside: None, .. }) && worktree.is_some() {
             bail!("The worktree has no branch of its own checked out");
         }
-        // The hooks run in the main checkout, not where a linked worktree's changes are.
-        let run_hooks = run_hooks && worktree.is_none();
         // No changes make an empty commit.
         let specs = selected_specs(&changes);
         run.refuse_index_locked()?;
         let ctx = run.ctx();
-        refuse_unfinished(&super::checkout(ctx, worktree)?, worktree.is_none())?;
+        let repo = super::checkout(ctx, worktree)?;
+        refuse_unfinished(&repo, worktree.is_none())?;
         refuse_conflicted(ctx, worktree, &changes)?;
         refuse_converted(&changes)?;
-        let message = match run_hooks {
-            true => hooks_before_commit(ctx, &specs, message)?,
-            false => message,
+        let hooks_ctx = run_hooks.then(|| context_in_checkout(ctx, &repo));
+        let message = match &hooks_ctx {
+            Some(ctx) => hooks_before_commit(ctx, &specs, message)?,
+            None => message,
         };
         let outcome = run.locked(|ctx, perm| {
             // What it was tried with when it was offered may have changed since, as by an agent.
@@ -1042,7 +1042,7 @@ impl Intent for CommitChanges {
             Ok(made) => made,
             Err(blocked) => return Ok(CommitOutcome::Blocked(blocked)),
         };
-        let hook_failed = run_hooks.then(|| post_commit(run.ctx())).flatten();
+        let hook_failed = hooks_ctx.and_then(|ctx| post_commit(&ctx));
         Ok(CommitOutcome::Committed(Committed {
             branch,
             made,
@@ -1622,9 +1622,9 @@ impl Intent for DeleteBranchAndCommits {
     }
 }
 
-/// Add the `changes` of `checkout` to `into`, keeping its message. With `run_hooks`, in the
-/// main checkout only, pre-commit runs first and can refuse, outside GitButler's lock as for
-/// [`CommitChanges`], and post-commit runs after, as the desktop app does.
+/// Add the `changes` of `checkout` to `into`, keeping its message. With `run_hooks`, pre-commit
+/// runs first and can refuse, outside GitButler's lock as for [`CommitChanges`], and post-commit
+/// runs after, as the desktop app does.
 #[derive(Clone)]
 pub struct Amend {
     pub into: CommitId,
@@ -1678,14 +1678,15 @@ impl Intent for Amend {
             restack,
         } = self;
         let worktree = checkout.linked();
-        let run_hooks = run_hooks && worktree.is_none();
         let specs = selected_specs(&changes);
         run.refuse_index_locked()?;
         let ctx = run.ctx();
-        refuse_unfinished(&super::checkout(ctx, worktree)?, worktree.is_none())?;
+        let repo = super::checkout(ctx, worktree)?;
+        refuse_unfinished(&repo, worktree.is_none())?;
         refuse_conflicted(ctx, worktree, &changes)?;
         refuse_converted(&changes)?;
-        if run_hooks {
+        let hooks_ctx = run_hooks.then(|| context_in_checkout(ctx, &repo));
+        if let Some(ctx) = &hooks_ctx {
             pre_commit(ctx, &specs)?;
         }
         if restack.is_some() && worktree.is_some() {
@@ -1769,7 +1770,7 @@ impl Intent for Amend {
             Ok(amended) => amended,
             Err(blocked) => return Ok(AmendOutcome::Blocked(Box::new(blocked))),
         };
-        let hook_failed = run_hooks.then(|| post_commit(run.ctx())).flatten();
+        let hook_failed = hooks_ctx.and_then(|ctx| post_commit(&ctx));
         let mut rewritten = rewritten(&workspace);
         rewritten.insert(into, amended);
         Ok(AmendOutcome::Amended(Amended {
@@ -5251,6 +5252,49 @@ feature: CreateCommit on gitbutler/workspace; undid Created commit: on feature, 
         }
         std::fs::write(at.join("new"), "new\n").unwrap();
         (dir, outside, at)
+    }
+
+    // Its hooks are shell scripts made executable the Unix way.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_worktrees_commit_and_amend_run_the_hooks_there() {
+        but_testsupport::isolated_app_data_dir(|| {
+            use std::os::unix::fs::PermissionsExt as _;
+            let (dir, _outside, at) = agent_with_a_new_file();
+            let path = dir.path();
+            let hook = path.join(".git/hooks/pre-commit");
+            let script = "#!/bin/sh\ngit diff --cached --name-only\nexit 1\n";
+            std::fs::write(&hook, script).unwrap();
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let workspace = crate::backend::load_workspace(path, Default::default()).unwrap();
+            let agent = Checkout::Linked("agent".into());
+            let files = workspace.uncommitted_in(&agent).unwrap();
+            let changes = vec![Selected::whole(&files[0])];
+            let tip = git(&at, &["rev-parse", "HEAD"]);
+
+            let commit = CommitChanges {
+                to: CommitTo::Branch(full("refs/heads/agent")),
+                checkout: agent.clone(),
+                ..commit_to_main(changes.clone(), "New", true)
+            };
+            let amend = Amend {
+                checkout: agent,
+                run_hooks: true,
+                ..amend_main(CommitId(tip.trim().parse().unwrap()), changes)
+            };
+            let refused = [
+                crate::backend::apply(path, commit).unwrap_err(),
+                crate::backend::apply(path, amend).unwrap_err(),
+            ];
+
+            for refused in refused {
+                assert!(
+                    format!("{refused:#}").contains("new"),
+                    "the hook sees what is staged in the worktree: {refused:#}"
+                );
+            }
+            assert_eq!(git(&at, &["rev-parse", "HEAD"]), tip, "nothing changed");
+        })
     }
 
     /// Commit agent's uncommitted file `to` there, with `message`.

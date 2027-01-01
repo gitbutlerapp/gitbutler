@@ -426,7 +426,7 @@ fn unresolved_change_error(change: &CliIdArg, repo: &gix::Repository, id_map: &I
 }
 
 /// With `run_hooks`, the pre-commit and commit-msg hooks run and can refuse the commit, and the
-/// post-commit hook runs after it, for changes from the main worktree.
+/// post-commit hook runs after it, all in the checkout that the changes are from.
 pub fn run(
     ctx: &mut Context,
     perm: &mut RepoExclusive,
@@ -438,9 +438,9 @@ pub fn run(
     // Owned for the whole operation: the `ChangeSource` handed to the transaction
     // below borrows from it.
     let source_repo = ChangeSourceRepo::open(ctx, &commit_selection.source())?;
-    // The transaction below borrows `ctx`, so the hooks get a context of their own. They run in the
-    // main worktree, so they can't check changes from a linked one.
-    let hooks_ctx = (run_hooks && source_repo.is_head()).then(|| ctx.to_sync().into_thread_local());
+    let hooks_ctx = run_hooks
+        .then(|| source_repo.hooks_context(ctx))
+        .transpose()?;
 
     let mut hook_time = Duration::ZERO;
     let changes = {

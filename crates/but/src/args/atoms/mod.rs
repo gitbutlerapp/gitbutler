@@ -60,8 +60,8 @@ pub struct AllowMergedArg {
 pub struct NoHooksArg {
     /// Skip the pre-commit and post-commit hooks.
     ///
-    /// Without this flag they run when uncommitted changes from the main worktree are amended, but
-    /// not for changes from a linked worktree. A hook's output shows only when it fails.
+    /// Without this flag they run when uncommitted changes are amended, in the worktree that the
+    /// changes are from. A hook's output shows only when it fails.
     #[clap(long, visible_alias = "no-verify")]
     pub no_hooks: bool,
 }

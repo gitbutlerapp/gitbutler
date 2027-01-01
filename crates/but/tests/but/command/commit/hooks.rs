@@ -1,6 +1,6 @@
 use snapbox::str;
 
-use crate::utils::Sandbox;
+use crate::{command::util::add_dirty_worktree, utils::Sandbox};
 
 fn install_hook(env: &Sandbox, name: &str, script: &str) {
     env.file(
@@ -359,4 +359,37 @@ fn absorb_dry_run_runs_no_hooks() {
     install_hook(&env, "pre-commit", "exit 1");
 
     env.but("absorb --dry-run").assert().success();
+}
+
+#[test]
+fn runs_hooks_in_the_linked_worktree_that_has_the_changes() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+    env.setup_metadata(&["A", "B"]);
+    env.but("status").assert().success();
+    let worktree = add_dirty_worktree(&env, "wt-feature", "A");
+    env.file("main-file.txt", "in the main worktree");
+    install_logging_hooks(&env);
+
+    env.but("commit -m 'add note.txt'")
+        .current_dir(&worktree)
+        .assert()
+        .success();
+
+    assert_eq!(
+        hook_log(&env),
+        "pre-commit\nnote.txt\ncommit-msg\npost-commit\n",
+        "pre-commit sees what is staged in the worktree"
+    );
+    let git = |args: &str| env.invoke_git(&format!("-C {} {args}", worktree.display()));
+    assert_eq!(
+        git("log -1 --format=%B"),
+        "add note.txt\n\nSigned-off-by: Hook <hook@example.com>"
+    );
+
+    // A hook that formats a file.
+    std::fs::write(worktree.join("note.txt"), "dirty\nmore\n").unwrap();
+    install_hook(&env, "pre-commit", "echo formatted >> note.txt");
+    env.but("amend").current_dir(&worktree).assert().success();
+    assert_eq!(git("show HEAD:note.txt"), "dirty\nmore\nformatted");
+    assert_eq!(git("status --porcelain"), "");
 }
