@@ -1,4 +1,5 @@
 <script lang="ts">
+	import AzureAccountBadge from "$components/forge/AzureAccountBadge.svelte";
 	import BitbucketAccountBadge from "$components/forge/BitbucketAccountBadge.svelte";
 	import GitHubAccountBadge from "$components/forge/GitHubAccountBadge.svelte";
 	import GitLabAccountBadge from "$components/forge/GitLabAccountBadge.svelte";
@@ -6,6 +7,11 @@
 	import GitHubOrgRestrictionNotice from "$components/projectSettings/GitHubOrgRestrictionNotice.svelte";
 	import { GIT_CONFIG_SERVICE } from "$lib/config/gitConfigService";
 	import { isNormalizedError } from "$lib/error/normalizedError";
+	import {
+		azureAccountIdentifierToString,
+		stringToAzureAccountIdentifier,
+	} from "$lib/forge/azure/azureUserService.svelte";
+	import { usePreferredAzureAccount } from "$lib/forge/azure/hooks.svelte";
 	import {
 		bitbucketAccountIdentifierToString,
 		stringToBitbucketAccountIdentifier,
@@ -29,6 +35,7 @@
 	import { CardGroup, Select, SelectItem } from "@gitbutler/ui-svelte";
 
 	import type {
+		AzureAccountIdentifier,
 		BitbucketAccountIdentifier,
 		ForgeName,
 		ForgeUser,
@@ -44,7 +51,7 @@
 		{ label: "None", value: "default" },
 		{ label: "GitHub", value: "github" },
 		{ label: "GitLab", value: "gitlab" },
-		{ label: "Azure", value: "azure" },
+		{ label: "Azure DevOps", value: "azure" },
 		{ label: "BitBucket", value: "bitbucket" },
 	];
 
@@ -93,6 +100,11 @@
 		reactive(() => projectId),
 	);
 
+	// Azure DevOps hooks
+	const { preferredAzureAccount, azureAccounts } = usePreferredAzureAccount(
+		reactive(() => projectId),
+	);
+
 	function handleSelectionChange(selectedOption: ForgeSelection) {
 		if (!project) return;
 
@@ -128,6 +140,10 @@
 		await updatePreferredForgeUser(projectId, { provider: "bitbucket", details: account });
 	}
 
+	async function updatePreferredAzureAccount(projectId: string, account: AzureAccountIdentifier) {
+		await updatePreferredForgeUser(projectId, { provider: "azure", details: account });
+	}
+
 	async function updateReviewStackingDescription(value: ReviewStackingDescription) {
 		await gitConfigService.setGbConfig(projectId, { gitbutlerReviewStackingDescription: value });
 	}
@@ -151,8 +167,8 @@
 				<br />
 				To enable Forge integration, please select your Forge from the dropdown below.
 				<br />
-				<span class="text-bold">Note:</span> Currently, only GitHub, GitLab and Bitbucket support pull
-				request creation.
+				<span class="text-bold">Note:</span> Currently, only GitHub, GitLab, Bitbucket and Azure DevOps
+				support pull request creation.
 			{:else}
 				We’ve detected that you’re using <span class="text-bold"
 					>{determinedForgeType.toUpperCase()}</span
@@ -294,6 +310,22 @@
 			updatePreferredAccount={updatePreferredBitbucketAccount}
 			AccountBadge={BitbucketAccountBadge}
 			docsUrl="https://docs.gitbutler.com/features/forge-integration/bitbucket-integration"
+			requestType="pull request"
+		/>
+	{/if}
+
+	{#if forgeInfo?.name === "azure"}
+		<ForgeAccountConfig
+			{projectId}
+			displayName="Azure DevOps"
+			accounts={azureAccounts.current}
+			preferredAccount={preferredAzureAccount.current}
+			accountToString={azureAccountIdentifierToString}
+			stringToAccount={stringToAzureAccountIdentifier}
+			getUsername={(account) => account.info.username}
+			updatePreferredAccount={updatePreferredAzureAccount}
+			AccountBadge={AzureAccountBadge}
+			docsUrl="https://learn.microsoft.com/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate"
 			requestType="pull request"
 		/>
 	{/if}

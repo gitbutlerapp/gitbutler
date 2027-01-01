@@ -20,6 +20,7 @@ import {
 } from "$lib/dragging/stackingReorderDropzoneManager";
 import { FILE_SERVICE, FileService } from "$lib/files/fileService";
 import { ResizeSync, RESIZE_SYNC } from "$lib/floating/resizeSync";
+import { AZURE_USER_SERVICE, AzureUserService } from "$lib/forge/azure/azureUserService.svelte";
 import {
 	BITBUCKET_USER_SERVICE,
 	BitbucketUserService,
@@ -129,6 +130,7 @@ export function initDependencies(args: {
 	const githubUserService = new GitHubUserService(clientState.backendApi);
 	const gitlabUserService = new GitLabUserService(clientState.backendApi, secretsService);
 	const bitbucketUserService = new BitbucketUserService(clientState.backendApi);
+	const azureUserService = new AzureUserService(clientState.backendApi);
 
 	const uiState = new UiState(
 		reactive(() => clientState.uiState ?? uiStateSlice.getInitialState()),
@@ -318,6 +320,7 @@ export function initDependencies(args: {
 		[GITHUB_USER_SERVICE, githubUserService],
 		[GITLAB_USER_SERVICE, gitlabUserService],
 		[BITBUCKET_USER_SERVICE, bitbucketUserService],
+		[AZURE_USER_SERVICE, azureUserService],
 		[GIT_CONFIG_SERVICE, gitConfig],
 		[GIT_SERVICE, gitService],
 		[HISTORY_SERVICE, historyService],

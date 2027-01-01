@@ -3,7 +3,7 @@
 	import ReduxResult from "$components/shared/ReduxResult.svelte";
 	import { CLIPBOARD_SERVICE } from "$lib/backend/clipboard";
 	import { URL_SERVICE } from "$lib/backend/url";
-	import { CHECKS_MONITOR } from "$lib/forge/checksMonitor.svelte";
+	import { CHECKS_MONITOR, checksReference } from "$lib/forge/checksMonitor.svelte";
 	import { FORGE_INFO_SERVICE } from "$lib/forge/forgeInfo.svelte";
 	import { PR_SERVICE } from "$lib/forge/prService.svelte";
 	import { REPO_SERVICE } from "$lib/forge/repoService.svelte";
@@ -122,7 +122,12 @@
 		if (!polled) return;
 
 		isClosed = !!polled.closedAt;
-		elapsedMs = Date.now() - Date.parse(polled.modifiedAt);
+		// Some forges (Azure DevOps) don't report modification times; an unparsable
+		// age would select the slowest schedule, so fall back to creation, then "now".
+		const touchedAt = [polled.modifiedAt, polled.createdAt]
+			.map((timestamp) => Date.parse(timestamp))
+			.find((parsed) => Number.isFinite(parsed));
+		elapsedMs = touchedAt === undefined ? 0 : Date.now() - touchedAt;
 	});
 	const repoQuery = $derived(repoInfoEnabled ? repoService.getInfo(projectId) : undefined);
 	const repoInfo = $derived(repoQuery?.response);
@@ -220,7 +225,11 @@
 							prService.fetch(projectId, pr.number, { forceRefetch: true });
 							prService.fetchMergeStatus(projectId, pr.number, { forceRefetch: true });
 							if (hasChecks && checksEnabled) {
-								checksMonitor.fetch(projectId, pr.sourceBranch, { forceRefetch: true });
+								checksMonitor.fetch(
+									projectId,
+									checksReference(forgeName, pr.sourceBranch, pr.number),
+									{ forceRefetch: true },
+								);
 							}
 						}}
 					/>

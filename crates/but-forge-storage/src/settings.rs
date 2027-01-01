@@ -23,6 +23,8 @@ pub struct ForgeSettings {
     #[serde(default)]
     pub bitbucket: BitbucketSettings,
     #[serde(default)]
+    pub azure: AzureSettings,
+    #[serde(default)]
     pub gitbutler_code: GitbutlerCodeSettings,
     /// Cached user profiles, keyed by account `access_token_key`.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
@@ -163,6 +165,88 @@ impl BitbucketAccount {
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+pub struct AzureSettings {
+    #[serde(default, deserialize_with = "deserialize_lenient_vec")]
+    pub known_accounts: Vec<AzureAccount>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type")]
+pub enum AzureAccount {
+    /// An Azure DevOps personal access token. Identities are per organization,
+    /// so the account is too.
+    Pat {
+        // The organization the token was verified against.
+        organization: String,
+        // The sign-in name of the token's owner.
+        username: String,
+        // Key to retrieve the access token from secure storage.
+        access_token_key: String,
+    },
+    /// Signed in through Git Credential Manager, which keeps the credentials;
+    /// GitButler asks it for a token whenever one is needed.
+    GitCredentialManager {
+        organization: String,
+        username: String,
+        // Key of the cached profile.
+        profile_key: String,
+    },
+    /// Signed in through the Azure CLI (`az login`), which keeps the credentials;
+    /// GitButler asks it for a token whenever one is needed.
+    AzureCli {
+        organization: String,
+        username: String,
+        // Key of the cached profile.
+        profile_key: String,
+    },
+}
+
+impl AzureAccount {
+    /// The key of the secret GitButler stores for this account, if it stores one.
+    pub fn access_token_key(&self) -> Option<&str> {
+        match self {
+            AzureAccount::Pat {
+                access_token_key, ..
+            } => Some(access_token_key),
+            AzureAccount::GitCredentialManager { .. } | AzureAccount::AzureCli { .. } => None,
+        }
+    }
+
+    /// The key of this account's cached profile.
+    pub fn profile_key(&self) -> &str {
+        match self {
+            AzureAccount::Pat {
+                access_token_key: key,
+                ..
+            }
+            | AzureAccount::GitCredentialManager {
+                profile_key: key, ..
+            }
+            | AzureAccount::AzureCli {
+                profile_key: key, ..
+            } => key,
+        }
+    }
+
+    pub fn username(&self) -> &str {
+        match self {
+            AzureAccount::Pat { username, .. }
+            | AzureAccount::GitCredentialManager { username, .. }
+            | AzureAccount::AzureCli { username, .. } => username,
+        }
+    }
+
+    pub fn organization(&self) -> &str {
+        match self {
+            AzureAccount::Pat { organization, .. }
+            | AzureAccount::GitCredentialManager { organization, .. }
+            | AzureAccount::AzureCli { organization, .. } => organization,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct GitbutlerCodeSettings {
     #[serde(default, deserialize_with = "deserialize_lenient_vec")]
     pub known_accounts: Vec<GitbutlerCodeAccount>,
@@ -277,6 +361,13 @@ mod tests {
                     access_token_key: "bitbucket_apitoken_bb@test.com".into(),
                 }],
             },
+            azure: AzureSettings {
+                known_accounts: vec![AzureAccount::Pat {
+                    organization: "contoso".into(),
+                    username: "az@test.com".into(),
+                    access_token_key: "azure_pat_contoso_az@test.com".into(),
+                }],
+            },
             gitbutler_code: GitbutlerCodeSettings {
                 known_accounts: vec![GitbutlerCodeAccount::DeviceLogin {
                     username: "codeuser".into(),
@@ -290,6 +381,7 @@ mod tests {
         assert_eq!(roundtripped.github.known_accounts.len(), 1);
         assert_eq!(roundtripped.gitlab.known_accounts.len(), 1);
         assert_eq!(roundtripped.bitbucket.known_accounts.len(), 1);
+        assert_eq!(roundtripped.azure.known_accounts.len(), 1);
         assert_eq!(roundtripped.gitbutler_code.known_accounts.len(), 1);
     }
 

@@ -13,7 +13,7 @@
 
 use anyhow::{Context, bail};
 use but_api::{
-    bitbucket, branch, commit, diff, github, gitlab, land, legacy, open, platform, resolve,
+    azure, bitbucket, branch, commit, diff, github, gitlab, land, legacy, open, platform, resolve,
     workspace, worktrees,
 };
 use but_settings::AppSettingsWithDiskSync;
@@ -293,6 +293,15 @@ fn main() -> anyhow::Result<()> {
                 bitbucket::tauri_list_known_bitbucket_accounts::list_known_bitbucket_accounts,
                 bitbucket::tauri_clear_all_bitbucket_tokens::clear_all_bitbucket_tokens,
                 bitbucket::tauri_check_bitbucket_credentials::check_bitbucket_credentials,
+                azure::tauri_store_azure_pat::store_azure_pat,
+                azure::tauri_azure_auth_methods::azure_auth_methods,
+                azure::tauri_sign_in_azure_with_git_credential_manager::sign_in_azure_with_git_credential_manager,
+                azure::tauri_sign_in_azure_with_cli::sign_in_azure_with_cli,
+                azure::tauri_get_azure_user::get_azure_user,
+                azure::tauri_forget_azure_account::forget_azure_account,
+                azure::tauri_list_known_azure_accounts::list_known_azure_accounts,
+                azure::tauri_clear_all_azure_tokens::clear_all_azure_tokens,
+                azure::tauri_check_azure_credentials::check_azure_credentials,
                 diff::tauri_commit_details::commit_details,
                 diff::tauri_commit_details_with_line_stats::commit_details_with_line_stats,
                 workspace::tauri_get_workspace::get_workspace,

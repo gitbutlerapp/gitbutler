@@ -64,7 +64,7 @@ Hint: If this is a self-hosted GitHub or GitLab, run `but config forge auth` in 
 }
 
 #[test]
-fn new_on_azure_is_bad_input() {
+fn new_on_azure_without_an_account_requests_authentication() {
     let env = sandbox();
     env.invoke_git("remote set-url origin https://dev.azure.com/o/p/_git/r");
 
@@ -72,9 +72,9 @@ fn new_on_azure_is_bad_input() {
         .assert()
         .failure()
         .stderr_eq(snapbox::str![[r#"
-Error: Azure is unsupported at the minute. Sorry 😞.
+Error: No authenticated forge users found.
 
-Hint: Run `but push <branch>` and open the review on the Azure DevOps website
+Hint: Run `but config forge auth` in a terminal to authenticate with Azure DevOps, then retry. It prompts for input, so an agent has to ask the user to run it
 
 "#]]);
 }

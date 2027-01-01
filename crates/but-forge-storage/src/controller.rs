@@ -190,6 +190,50 @@ impl Controller {
         self.save_settings(&settings)
     }
 
+    pub fn azure_accounts(&self) -> anyhow::Result<Vec<crate::settings::AzureAccount>> {
+        let settings = self.read_settings()?;
+        Ok(settings.azure.known_accounts)
+    }
+
+    /// Add an Azure DevOps account if it does not already exist.
+    pub fn add_azure_account(&self, account: &crate::settings::AzureAccount) -> anyhow::Result<()> {
+        let mut settings = self.read_settings()?;
+        if settings.azure.known_accounts.iter().any(|a| a == account) {
+            return Ok(());
+        }
+        settings.azure.known_accounts.push(account.to_owned());
+        self.save_settings(&settings)
+    }
+
+    /// Returns the list of access token keys that should be deleted.
+    pub fn clear_all_azure_accounts(&self) -> anyhow::Result<Vec<String>> {
+        let mut settings = self.read_settings()?;
+        let access_tokens_to_delete = settings
+            .azure
+            .known_accounts
+            .iter()
+            .filter_map(|account| account.access_token_key().map(str::to_owned))
+            .collect::<Vec<String>>();
+        for account in &settings.azure.known_accounts {
+            settings.cached_profiles.remove(account.profile_key());
+        }
+        settings.azure.known_accounts.clear();
+        self.save_settings(&settings)?;
+
+        Ok(access_tokens_to_delete)
+    }
+
+    /// Remove an Azure DevOps account and its cached profile.
+    pub fn remove_azure_account(
+        &self,
+        account: &crate::settings::AzureAccount,
+    ) -> anyhow::Result<()> {
+        let mut settings = self.read_settings()?;
+        settings.cached_profiles.remove(account.profile_key());
+        settings.azure.known_accounts.retain(|a| a != account);
+        self.save_settings(&settings)
+    }
+
     pub fn gitbutler_code_accounts(
         &self,
     ) -> anyhow::Result<Vec<crate::settings::GitbutlerCodeAccount>> {
