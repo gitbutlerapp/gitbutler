@@ -1,9 +1,8 @@
 use std::sync::Arc;
 
-use but_core::ref_metadata::StackId;
 use ratatui::text::Span;
 
-use crate::{CliId, command::legacy::status::CommitClassification};
+use crate::{CliId, command::legacy::status::CommitClassification, id::LaneId};
 
 /// Collects the lines of the status output, which one-shot mode prints and the TUI renders.
 pub struct StatusOutput<'a> {
@@ -172,7 +171,7 @@ impl StatusOutput<'_> {
         connector: Vec<Span<'static>>,
         line: CommitLineContent,
         id: CliId,
-        stack_id: Option<StackId>,
+        lane: LaneId,
         classification: CommitClassification,
     ) -> anyhow::Result<()> {
         self.push_line(
@@ -180,7 +179,7 @@ impl StatusOutput<'_> {
             StatusOutputContent::Commit(line),
             StatusOutputLineData::Commit {
                 cli_id: Arc::new(id),
-                stack_id,
+                lane,
                 classification,
             },
         )
@@ -419,7 +418,8 @@ pub enum StatusOutputLineData {
     },
     Commit {
         cli_id: Arc<CliId>,
-        stack_id: Option<StackId>,
+        /// The lane the commit is drawn in; a linked worktree's lane has no stack.
+        lane: LaneId,
         classification: CommitClassification,
     },
     CommitMessage,
