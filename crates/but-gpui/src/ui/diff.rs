@@ -124,6 +124,27 @@ impl DiffRow {
         }
     }
 
+    /// The hunk's line it shows on `side`, 0 the old and 1 the new, by its file, hunk and index
+    /// in the hunk. Not side by side, a row's one line is on both.
+    fn line_on(&self, side: usize) -> Option<(usize, usize, usize)> {
+        match *self {
+            DiffRow::Line { file, hunk, line } => Some((file, hunk, line)),
+            DiffRow::Pair {
+                file,
+                hunk,
+                left,
+                right,
+            } => {
+                let line = match side {
+                    0 => left,
+                    _ => right,
+                };
+                Some((file, hunk, line?))
+            }
+            _ => None,
+        }
+    }
+
     fn file_mut(&mut self) -> Option<&mut usize> {
         match self {
             DiffRow::File(file)
@@ -1449,6 +1470,23 @@ pub fn pair_row(
         .into_any_element()
 }
 
+/// Whether the outline around the `taken` lines has a top and a bottom edge at row `ix`, on
+/// `side` of it: where the row above or below shows none of them on that side. None when the
+/// row's own line there isn't taken.
+pub fn outline_edges(
+    rows: &[DiffRow],
+    ix: usize,
+    side: usize,
+    taken: impl Fn((usize, usize, usize)) -> bool,
+) -> Option<(bool, bool)> {
+    let taken_at = |ix: usize| {
+        (rows.get(ix))
+            .and_then(|row| row.line_on(side))
+            .is_some_and(&taken)
+    };
+    taken_at(ix).then(|| (ix == 0 || !taken_at(ix - 1), !taken_at(ix + 1)))
+}
+
 /// A dashed box over a line, part of what the grip under the pointer takes: closed at the
 /// top where that starts and at the bottom where it ends.
 fn outline_box((top, bottom): (bool, bool), theme: &Theme) -> gpui::Div {
@@ -1511,7 +1549,7 @@ fn ground(color: Hsla) -> HighlightStyle {
 #[cfg(test)]
 mod tests {
     use super::DiffRow::{Context, File, Gap, Line, Note, Pair};
-    use super::{MOVING_ROWS, moving_rows, pair_lines};
+    use super::{MOVING_ROWS, moving_rows, outline_edges, pair_lines};
     use crate::backend::{DiffLine, LineKind};
 
     #[test]
@@ -1594,6 +1632,55 @@ mod tests {
         for (a, b) in different {
             assert!(!a.same_place(b), "{a:?} shows something other than {b:?}");
         }
+    }
+
+    #[test]
+    fn what_a_grip_takes_is_outlined_on_each_side_of_its_own() {
+        let (file, hunk) = (0, 0);
+        let pair = |left, right| Pair {
+            file,
+            hunk,
+            left,
+            right,
+        };
+        // Three removals beside two additions, between unchanged lines.
+        let split = [
+            pair(Some(0), Some(0)),
+            pair(Some(1), Some(4)),
+            pair(Some(2), Some(5)),
+            pair(Some(3), None),
+            pair(Some(6), Some(6)),
+        ];
+        let run = |(_, _, line): (usize, usize, usize)| (1..=5).contains(&line);
+        let edges = |side| [0, 1, 2, 3, 4].map(|ix| outline_edges(&split, ix, side, run));
+        assert_eq!(
+            edges(0),
+            [
+                None,
+                Some((true, false)),
+                Some((false, false)),
+                Some((false, true)),
+                None
+            ],
+            "the removals are closed at the bottom"
+        );
+        assert_eq!(
+            edges(1),
+            [None, Some((true, false)), Some((false, true)), None, None],
+            "the additions are closed at the top, and end above the gap"
+        );
+
+        let unified = [0, 1, 2, 3, 4, 5, 6].map(|line| Line { file, hunk, line });
+        assert_eq!(
+            [1, 3, 4, 5].map(|ix| outline_edges(&unified, ix, 1, run)),
+            [
+                Some((true, false)),
+                Some((false, false)),
+                Some((false, false)),
+                Some((false, true))
+            ],
+            "one below the other, they're in one box"
+        );
     }
 
     #[test]
