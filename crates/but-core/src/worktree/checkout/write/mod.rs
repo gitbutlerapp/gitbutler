@@ -84,10 +84,10 @@ impl LockedIndex {
             .try_exists()?
             .then(|| link_next_to(&path).context("Could not keep the index to put it back"))
             .transpose()?;
-        new.persist(&path)?;
+        replace_file(new, &path).context("Could not replace the index")?;
         finish().map_err(|err| {
             let put_back = match old {
-                Some(old) => old.persist(&path).map_err(|err| err.error),
+                Some(old) => replace_file(old, &path),
                 None => std::fs::remove_file(&path),
             };
             match put_back {
@@ -105,6 +105,21 @@ fn link_next_to(path: &std::path::Path) -> std::io::Result<tempfile::TempPath> {
         std::fs::hard_link(path, name).or_else(|_| std::fs::copy(path, name).map(drop))
     })?;
     Ok(linked.into_temp_path())
+}
+
+/// Move `from` to `to`. Windows refuses that while another program has `to` open, so try for a
+/// moment, like `gix` does when it commits a lock file.
+fn replace_file(mut from: tempfile::TempPath, to: &std::path::Path) -> std::io::Result<()> {
+    let mut retries = if cfg!(windows) { 9 } else { 0 };
+    while let Err(err) = from.persist(to) {
+        if retries == 0 {
+            return Err(err.error);
+        }
+        retries -= 1;
+        from = err.path;
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    Ok(())
 }
 
 /// The final index of the merge that produced the target; only its unmerged stages are applied.
