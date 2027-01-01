@@ -84,6 +84,30 @@ fn long_land_confirmation_scrolls() {
         .assert_rendered_not_contains("This lands A");
 }
 
+/// However short the terminal, the confirmation keeps its buttons on screen.
+#[test]
+fn land_confirmation_in_a_short_terminal_keeps_its_buttons() {
+    for height in [7, 8] {
+        let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+        env.setup_metadata(&["A", "B"]);
+        let mut tui = test_status_tui_with_options(
+            env,
+            TestTuiOptions {
+                width: 60,
+                height,
+                ..Default::default()
+            },
+        );
+
+        tui.input('g');
+        tui.input(Shift('j'));
+        tui.input('b');
+        tui.input(Shift('l'))
+            .assert_rendered_contains("Yes")
+            .assert_rendered_contains("No");
+    }
+}
+
 #[test]
 fn confirming_a_marked_middle_branch_lands_its_ancestors_and_resets_selection() {
     let env = Sandbox::init_scenario_with_target_and_default_settings(

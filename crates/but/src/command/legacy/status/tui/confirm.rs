@@ -128,13 +128,16 @@ impl Confirm {
             }
         };
 
-        // Content taller than the screen scrolls, with its last row saying how much is hidden.
-        let max_rows = area.height.saturating_sub(chrome_height).max(1);
+        // Content taller than the screen scrolls, with its last row saying how much is hidden when
+        // there is room for that and a row of text. The buttons always keep their row.
+        let max_rows = area.height.saturating_sub(chrome_height);
         let total = lines.len() as u16;
-        let (text_rows, overflows) = if total > max_rows {
-            (max_rows.saturating_sub(1).max(1), true)
-        } else {
+        let (text_rows, overflows) = if total <= max_rows {
             (total, false)
+        } else if max_rows >= 2 {
+            (max_rows - 1, true)
+        } else {
+            (max_rows, false)
         };
         let max_scroll = total.saturating_sub(text_rows);
         self.max_scroll.set(max_scroll);

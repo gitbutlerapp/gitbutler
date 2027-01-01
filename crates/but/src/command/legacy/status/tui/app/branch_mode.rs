@@ -560,9 +560,11 @@ fn landing_roots(landings: &[messaging::Landing]) -> Vec<(String, but_api::land:
     landings
         .iter()
         .filter(|candidate| {
+            // Branches at the same tip can cover each other: both stay roots then.
             !landings.iter().any(|landing| {
                 landing.lower.other_commit_count > 0
                     && landing.lower.segments.contains(&candidate.branch)
+                    && !candidate.lower.segments.contains(&landing.branch)
             })
         })
         .map(|landing| (landing.branch.clone(), landing.lower.clone()))
@@ -590,4 +592,17 @@ fn landing_roots_keep_whole_stack_consent_local_to_the_covering_top() {
     assert_eq!(roots[1].0, "middle");
     assert_eq!(roots[1].1.segments, ["base"]);
     assert_eq!(roots[1].1.other_commit_count, 0);
+
+    let roots = landing_roots(&[
+        landing("left", &["right"], 1),
+        landing("right", &["left"], 1),
+    ]);
+    assert_eq!(
+        roots
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["left", "right"],
+        "branches covering each other both land"
+    );
 }

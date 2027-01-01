@@ -394,6 +394,9 @@ pub fn land_selection(
     expected_target: &LandingTarget,
     marked_tips: &std::collections::HashMap<String, gix::ObjectId>,
 ) -> anyhow::Result<BranchLandResult> {
+    if selection.is_empty() {
+        bail_precondition!("Nothing to land: select a branch first.");
+    }
     let expected_tips = selection
         .iter()
         .map(|(name, _)| {
