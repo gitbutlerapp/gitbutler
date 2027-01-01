@@ -519,7 +519,8 @@ fn local_only_cutoff_follows_a_ref_only_move_in_the_editor() -> Result<()> {
 #[test]
 fn another_local_branch_sharing_the_target_upstream_remains_visible() -> Result<()> {
     let (mut repo, _tmp, mut meta, mut db) = fixture_writable("workspace-without-managed-commit")?;
-    invoke_bash("git branch other main", &repo);
+    // `git branch` would leave a reflog that says it has no commits of its own.
+    invoke_bash("git update-ref refs/heads/other main", &repo);
     {
         let mut config = repo.config_snapshot_mut();
         config.set_raw_value("branch.other.remote", "origin")?;

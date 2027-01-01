@@ -1839,6 +1839,7 @@ fn print_lane_segments(
 ) -> anyhow::Result<bool> {
     let t = crate::theme::get();
     let lanes_inside = format!("{lanes}{LANE}");
+    let project_meta = ctx.project_meta()?;
     let mut has_merged_upstream_branch = false;
     // The bottom-most branch resting on the target is the only one eligible to be
     // reported as merged purely because it has no commits: branches above it merely
@@ -1921,7 +1922,8 @@ fn print_lane_segments(
             segment,
             repo,
             Some(segment_index) == bottom_non_target_segment,
-        );
+        ) && !(segment.inner.ref_name())
+            .is_some_and(|name| but_core::branch::follows_target(repo, &project_meta, name));
         has_merged_upstream_branch |= is_merged_upstream;
         let branch_status = if is_merged_upstream {
             Some(Span::styled(" (merged upstream)", t.remote_branch))

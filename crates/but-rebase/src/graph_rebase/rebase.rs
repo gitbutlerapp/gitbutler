@@ -5,7 +5,7 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use but_core::{RefMetadata, commit::padding::is_padding_by_message};
-use but_graph::workspace::commit::is_managed_workspace_by_message;
+use but_graph::{CommitFlags, workspace::commit::is_managed_workspace_by_message};
 use gix::refs::transaction::{PreviousValue, RefEdit};
 use petgraph::{algo::toposort, visit::EdgeRef};
 
@@ -165,11 +165,25 @@ impl<'ws, 'graph, M: RefMetadata> Editor<'ws, 'graph, M> {
                                 }
                             }
                         } else {
+                            // Started on what the target has, it can't have landed. Say so, as
+                            // `but_core::branch::only_follows_target()` needs to know.
+                            let started_on_target = (self.workspace.graph)
+                                .segment_by_commit_id(to_reference)
+                                .ok()
+                                .and_then(|segment| segment.commit_by_id(to_reference))
+                                .is_some_and(|commit| {
+                                    commit.flags.contains(CommitFlags::Integrated)
+                                });
+                            let message = if started_on_target {
+                                "branch: Created"
+                            } else {
+                                ""
+                            };
                             ref_edits.push(RefEdit::update(
                                 refname.clone(),
                                 to_reference,
                                 PreviousValue::MustNotExist,
-                                "",
+                                message,
                             ));
                         }
                     }

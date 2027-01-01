@@ -207,14 +207,22 @@ impl RefInfo {
                 break;
             }
         }
-        self.compute_pushstatus(graph);
+        self.compute_pushstatus(graph, repo);
         Ok(())
     }
 
     /// Recalculate everything that depends on these values and the exact set of remote commits.
-    fn compute_pushstatus(&mut self, graph: &but_graph::Graph) {
+    fn compute_pushstatus(&mut self, graph: &but_graph::Graph, repo: &gix::Repository) {
         for segment in self.lane_segments_mut().flatten() {
             segment.push_status = derive_push_status_from_graph(graph, segment);
+            // All it has are commits of the target that it was started on.
+            if segment.push_status == PushStatus::Integrated
+                && segment.ref_name().is_some_and(|name| {
+                    but_core::branch::follows_target(repo, &graph.project_meta, name)
+                })
+            {
+                segment.push_status = PushStatus::CompletelyUnpushed;
+            }
         }
     }
 }

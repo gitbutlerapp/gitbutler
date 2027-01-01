@@ -261,8 +261,8 @@ impl Heads {
     /// were before it, with work of their own and nothing uncommitted now. Work of their own is
     /// a newest commit that isn't on `main_line`, the target's own line from its tip down to
     /// where the workspace stood: one only caught up with the target, by `git pull` or made at
-    /// its tip, has one of those, though the update counts it merged too. A branch merged by
-    /// fast-forward has its commits on that line as well, so it stays.
+    /// its tip, has one of those, though without a reflog the update counts it merged too. A
+    /// branch merged by fast-forward has its commits on that line as well, so it stays.
     pub(super) fn merged_with_own_work(
         &self,
         ctx: &Context,
@@ -671,8 +671,8 @@ mod tests {
 
             let (merged, worktrees) = update(path);
             assert!(
-                merged.iter().any(|branch| branch == "ahead"),
-                "the update counts ahead merged, as the target has all it has: {merged:?}"
+                !merged.iter().any(|branch| branch == "ahead"),
+                "ahead was only started on the target: {merged:?}"
             );
             assert_eq!(
                 worktrees,
@@ -698,15 +698,8 @@ mod tests {
             git(&linked, &["merge", "-q", "--ff-only", "origin/main"]);
 
             let (merged, worktrees) = update(path);
-            assert_eq!(
-                merged,
-                ["agent"],
-                "the update counts it merged, as the target has all it has"
-            );
-            assert!(
-                worktrees.is_empty(),
-                "but its newest commit is the teammate's, on the target's own line"
-            );
+            assert!(merged.is_empty(), "it only follows the target: {merged:?}");
+            assert!(worktrees.is_empty());
         });
     }
 

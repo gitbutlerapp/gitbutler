@@ -104,6 +104,8 @@ impl MergedUpstream {
             }
         }
         this.collect_merged_empty_branches(repo, project_meta, head_info);
+        this.merged_branches
+            .retain(|name| !but_core::branch::follows_target(repo, project_meta, name.as_ref()));
         this
     }
 

@@ -192,7 +192,7 @@ fn bare_push_includes_worktree_lanes() {
 "#]]);
 }
 
-fn shell_quote_path(path: &std::path::Path) -> String {
+pub(super) fn shell_quote_path(path: &std::path::Path) -> String {
     shell_words::quote(&path.display().to_string()).into_owned()
 }
 
@@ -1191,7 +1191,7 @@ Hint: To put your commits on top of them, run `but switch main`, then `but pull`
 }
 
 /// Move the remote's target branch to a new commit on top of it, as when a teammate pushes.
-fn push_theirs(env: &Sandbox) {
+pub(super) fn push_theirs(env: &Sandbox) {
     env.invoke_bash(
         r#"cd "$(git config remote.origin.url)"
         git update-ref refs/heads/main "$(git commit-tree -m theirs -p main main^{tree})""#,
@@ -1285,6 +1285,44 @@ fn a_branch_made_from_the_target_upstream_goes_to_its_own_remote_branch() {
         env.invoke_git("for-each-ref refs/heads --format=%(objectname)%09%(refname)"),
         "each branch is on the remote under its own name, and main didn't move"
     );
+}
+
+/// Git starts a branch on what was last fetched, which is newer than where `but pull` stopped.
+#[test]
+fn an_idle_branch_on_a_newer_target_is_no_part_of_the_one_next_to_it() {
+    for get_target in ["pull", "fetch"] {
+        let env = clone_of_empty_repo_with_commit();
+        env.but("push").assert().success();
+        push_theirs(&env);
+        env.invoke_git(&format!("{get_target} -q"));
+        env.invoke_git("branch idle origin/main");
+        let worktree = shell_quote_path(&env.app_data_dir().join("idle"));
+        env.invoke_git(&format!(
+            "worktree add -q -b idle-worktree {worktree} origin/main"
+        ));
+        env.invoke_git("switch -q -c mine origin/main");
+        env.invoke_git("commit -q --allow-empty -m second");
+        env.but("commit --empty -m third").assert().success();
+
+        env.but("push").assert().success();
+
+        assert_eq!(
+            env.invoke_git("ls-remote --heads origin idle*"),
+            "",
+            "after git {get_target}"
+        );
+
+        push_theirs(&env);
+        env.but("pull").assert().success();
+        assert_eq!(
+            env.invoke_git("branch --list idle --format=%(refname:short)"),
+            "idle",
+            "after git {get_target}"
+        );
+
+        env.but("branch delete idle").assert().success();
+        assert_eq!(env.invoke_git("branch --list idle"), "");
+    }
 }
 
 #[test]
