@@ -2940,6 +2940,22 @@ fn checkout_refuses_to_replace_an_untracked_directory_with_a_file() -> anyhow::R
     assert_file_directory_conflict_leaves_repo_intact(&repo, target)
 }
 
+#[test]
+fn checkout_refuses_to_replace_a_directory_of_ignored_files_with_a_file() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("worktree-modification-the-target-deletes");
+    let target = commit_files(&repo, "modify `x`", &[("x", Some("theirs\n"))])?;
+    let x = repo
+        .workdir()
+        .expect("the fixture has a worktree")
+        .join("x");
+    std::fs::remove_file(&x)?;
+    std::fs::create_dir(&x)?;
+    std::fs::write(x.join("ignored"), "worktree\n")?;
+    std::fs::write(repo.git_dir().join("info/exclude"), "ignored\n")?;
+
+    assert_file_directory_conflict_leaves_repo_intact(&repo, target)
+}
+
 fn assert_file_directory_conflict_leaves_repo_intact(
     repo: &gix::Repository,
     target: gix::ObjectId,

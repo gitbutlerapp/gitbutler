@@ -34,7 +34,7 @@ pub mod create_tree {
         /// A change with multiple hunks to be applied wasn't present in the base-tree.
         /// Previously this was possible when untracked files were added with their single hunk specified, but now this shouldn't be happening anymore.
         PathNotFoundInBaseTree,
-        /// There was a change, but the path pointed to something that wasn't a file or a link.
+        /// There was a change, but the path pointed to something that Git can't track, like a repository without a commit.
         /// You would see this if also in case of submodules or repositories to be added with hunks, which shouldn't be easy to do accidentally even.
         UnsupportedDirectoryEntry,
         /// The base version of a file to apply worktree changes to as present in a Git tree had an undiffable entry type.
@@ -174,10 +174,16 @@ pub fn apply_worktree_changes<'repo>(
                 Some((id, kind, _fs_metadata)) => {
                     upserts.push((rela_path.to_owned(), entry_kind(rela_path, kind), id));
                 }
-                None => into_err_spec(
-                    possible_change,
-                    RejectionReason::WorktreeFileMissingForObjectConversion,
-                ),
+                // A folder took the file's place, so the file is gone. A submodule stays, as it's an
+                // empty folder if it isn't checked out.
+                None if (index.entry_by_path(rela_path))
+                    .is_none_or(|entry| !entry.mode.is_submodule())
+                    && (base_tree.lookup_entry_by_path(gix::path::from_bstr(rela_path)?)?)
+                        .is_some_and(|entry| entry.mode().is_blob_or_symlink()) =>
+                {
+                    base_tree_editor.remove_leaf(rela_path)?;
+                }
+                None => into_err_spec(possible_change, RejectionReason::UnsupportedDirectoryEntry),
             }
         } else if let Some(worktree_changes) = &worktree_changes {
             let Some(worktree_change) = worktree_changes.iter().find(|c| {
