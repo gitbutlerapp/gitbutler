@@ -5942,3 +5942,24 @@ Examples:
 
 "#]]);
 }
+
+#[test]
+fn changes_stay_uncommitted_if_the_worktree_branch_they_go_to_cannot_move() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+    env.setup_metadata(&["A", "B"]);
+    env.but("status").assert().success();
+    crate::command::util::add_worktree_with_commit(&env, "wt-inside", "A");
+    env.file("main.txt", "from the main checkout\n");
+    // The branch's reflog can't be written, as a directory is in its place.
+    env.invoke_bash(
+        "cd .git/logs/refs/heads && rm wt-inside && mkdir wt-inside && touch wt-inside/taken",
+    );
+
+    env.but("commit -b wt-inside -m change").assert().failure();
+
+    let path = env.projects_root().join("main.txt");
+    assert_eq!(
+        std::fs::read_to_string(path).expect("it's still there"),
+        "from the main checkout\n"
+    );
+}

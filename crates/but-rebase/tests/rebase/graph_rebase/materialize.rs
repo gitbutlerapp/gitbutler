@@ -1633,3 +1633,36 @@ fn a_head_that_cannot_move_leaves_everything_as_it_was() -> Result<()> {
     assert_eq!(git_status(&repo)?, "A  staged\n");
     Ok(())
 }
+
+#[test]
+fn a_branch_that_cannot_be_deleted_after_head_moved_keeps_the_checkout() -> Result<()> {
+    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("four-commits")?;
+    let other = gix::refs::FullName::try_from("refs/heads/other")?;
+    // Branches are deleted after the others moved, and that fails as its reflog is a directory.
+    but_testsupport::invoke_bash(
+        "git branch other main~1
+        rm .git/logs/refs/heads/other && mkdir -p .git/logs/refs/heads/other/taken",
+        &repo,
+    );
+    let parent = repo.rev_parse_single("main~1")?.detach();
+
+    let mut ws = but_testsupport::graph_from_head(
+        &repo,
+        &*meta,
+        Default::default(),
+        &mut db,
+        standard_options(),
+    )?
+    .validated()?
+    .into_workspace()?;
+    let mut editor = Editor::create(&mut ws, &mut *meta, &repo, &mut db)?;
+    let head = editor.select_commit(repo.head_id()?.detach())?;
+    editor.replace_with_none(head)?;
+    let other = editor.select_reference(other.as_ref())?;
+    editor.replace_with_none(other)?;
+    (editor.rebase()?.materialize(Default::default())).expect_err("the reflog can't be deleted");
+
+    assert_eq!(repo.head_id()?, parent, "it moved before the failure");
+    assert_eq!(git_status(&repo)?, "", "the files still match it");
+    Ok(())
+}

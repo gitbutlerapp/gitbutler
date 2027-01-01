@@ -512,6 +512,8 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
             }
 
             if let Some(head) = &head {
+                let head_tree = || repo.head_tree_id().ok().map(gix::Id::detach);
+                let mut edited = Ok(());
                 // A reference in `first_edits` that can't be edited undoes the checkout.
                 let outcome = safe_checkout_from_head_and(
                     head.target,
@@ -528,12 +530,20 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
                     || {
                         let edits = std::mem::take(&mut first_edits);
                         let edits = prepare_reference_edits(&repo, edits)?;
-                        Ok(move || {
-                            edits.commit(committer)?;
+                        Ok(|| {
+                            let previous_tree = head_tree();
+                            let result = edits.commit(committer).map(drop);
+                            if head_tree() == previous_tree {
+                                result?;
+                            } else {
+                                // Even if a later reference failed, the files have to match `HEAD`.
+                                edited = result;
+                            }
                             Ok(())
                         })
                     },
                 )?;
+                edited?;
                 if outcome.conflict_occurred {
                     conflicted_checkouts.push(ConflictedCheckout::Head);
                 }
