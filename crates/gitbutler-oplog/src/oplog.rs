@@ -1258,6 +1258,20 @@ pub fn add_snapshot_refs(
     Ok(editor.write()?.detach())
 }
 
+/// Let undo leave what the operation writes to the worktree where it is, given the snapshot
+/// `snapshot_tree_id` prepared for it, and return the tree that then has.
+pub fn keep_written_on_undo(
+    repo: &gix::Repository,
+    snapshot_tree_id: gix::ObjectId,
+) -> Result<gix::ObjectId> {
+    let snapshot_tree = repo.find_tree(snapshot_tree_id)?;
+    let worktree =
+        get_v3_workdir_tree(snapshot_tree.clone())?.context("snapshot has no worktree")?;
+    let mut editor = snapshot_tree.edit()?;
+    editor.upsert("worktree-after", EntryKind::Tree, worktree)?;
+    Ok(editor.write()?.detach())
+}
+
 /// Write `ref_name` to `additional-refs/{index}` of `snapshot_tree`, with where `repo` has it now,
 /// if anywhere, and the commits there that `target` lacks. With `movable_elsewhere`, it's marked
 /// if another worktree has it checked out, so restoring may move it there.
@@ -1444,6 +1458,9 @@ fn with_worktree_after(
         let repo = ctx.clone_repo_for_merging()?;
         let snapshot_tree = repo.find_tree(snapshot_tree_id)?;
         let after = match operation {
+            _ if let Some(kept) = snapshot_tree.lookup_entry_by_path("worktree-after")? => {
+                Some(kept.object_id())
+            }
             // Reading all of the worktree takes long in a large repository.
             OperationKind::CreateCommit
             | OperationKind::AmendCommit

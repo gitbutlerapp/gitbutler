@@ -115,7 +115,8 @@ nothing, and `but unapply` refuses it — remove the worktree instead. A path to
 directory names changes in the checkout `but` runs from; `<worktree>:<path>` scopes a filename to that worktree
 from anywhere, and `@:<path>` to the main worktree. A worktree file ID or
 `<worktree>:@` works as a `but commit` change and a `but amend` or `but squash`
-source: the change lands on the target and leaves that worktree's uncommitted area. `but discard`
+source: the change lands on the target and leaves that worktree's uncommitted area. After
+committing it to a branch applied in the main checkout, `but undo` leaves it uncommitted there. `but discard`
 on one discards it in that worktree, and isn't recorded in the oplog, so `but undo` can't bring
 it back. Without a target flag, worktree changes commit or amend to the tip of the worktree's own branch; an explicit target
 commit or branch does not have to be the worktree's own. One operation reads from one worktree

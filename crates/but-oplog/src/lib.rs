@@ -163,6 +163,13 @@ mod oplog_snapshot {
             Ok(())
         }
 
+        /// Let undo leave what the main effect writes to the worktree there. For changes it takes
+        /// from a linked worktree, which undo can't put back there and would otherwise delete.
+        pub fn keep_written_on_undo(&mut self, repo: &gix::Repository) -> anyhow::Result<()> {
+            self.tree_id = gitbutler_oplog::keep_written_on_undo(repo, self.tree_id)?;
+            Ok(())
+        }
+
         /// Restore the checkpoint without publishing it or appending a restore operation.
         /// Restore or drop any metadata writers from the failed operation first, so
         /// they cannot write the failed mutation back after rollback.

@@ -66,6 +66,23 @@ Hint: Run `but oplog restore 3035123` to overwrite them, and `but undo` after th
 }
 
 #[test]
+fn undo_leaves_changes_committed_from_a_linked_worktree_uncommitted() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack-two-commits");
+    env.setup_metadata(&["A"]);
+    env.but("worktree new agent").assert().success();
+    let worktree = env.open_repo().worktrees().unwrap()[0].base().unwrap();
+    std::fs::write(worktree.join("taken"), "from the worktree\n").unwrap();
+    env.but("commit agent:@ -b feature -m taken")
+        .assert()
+        .success();
+    assert!(!worktree.join("taken").exists());
+
+    env.but("undo").assert().success();
+    assert_eq!(read(&env, "taken"), "from the worktree\n");
+    assert_eq!(env.invoke_git("status --short"), "?? taken");
+}
+
+#[test]
 fn undo_cancels_editing_a_commit_or_takes_it_back_once_finished() {
     let env = enter_edit_mode_with_conflicted_commit();
     let head = || env.invoke_git("symbolic-ref --short HEAD");
