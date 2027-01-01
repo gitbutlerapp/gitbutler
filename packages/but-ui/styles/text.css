@@ -44,9 +44,9 @@
 
 	.text-accent-head {
 		font-weight: 400;
-		font-size: 3.875rem;
-		line-height: var(--but-font-line-height-default);
-		font-family: var(--but-font-family-base);
+		font-size: 3.625rem;
+		line-height: var(--but-font-line-height-accent);
+		font-family: var(--but-font-family-accent);
 	}
 
 	/* Markdown headings, as Figma's Markdown/H1–H3 styles */
