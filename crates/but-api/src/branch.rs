@@ -502,6 +502,20 @@ pub mod json {
         pub merge_base: crate::json::HexHashString,
         /// The first parent-to-child local commit that is not historically integrated into target.
         pub first_local_not_integrated: Option<crate::json::HexHashString>,
+        /// Local tip observed when planning a workspace target update. Preserve it across edits.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            feature = "export-schema",
+            schemars(with = "crate::json::HexHashString")
+        )]
+        pub expected_target_tip: Option<crate::json::HexHashString>,
+        /// Tracking tip observed when planning a workspace target update. Preserve it across edits.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            feature = "export-schema",
+            schemars(with = "crate::json::HexHashString")
+        )]
+        pub expected_upstream_tip: Option<crate::json::HexHashString>,
         /// The ordered integration steps to apply.
         pub steps: Vec<InteractiveIntegrationStep>,
     }
@@ -516,11 +530,15 @@ pub mod json {
         fn try_from(value: InteractiveIntegration) -> Result<Self, Self::Error> {
             let InteractiveIntegration {
                 merge_base,
+                expected_target_tip,
+                expected_upstream_tip,
                 first_local_not_integrated,
                 steps,
             } = value;
             Ok(Self {
                 merge_base: merge_base.try_into()?,
+                expected_target_tip: expected_target_tip.map(TryInto::try_into).transpose()?,
+                expected_upstream_tip: expected_upstream_tip.map(TryInto::try_into).transpose()?,
                 first_local_not_integrated: first_local_not_integrated
                     .map(TryInto::try_into)
                     .transpose()?,
@@ -776,6 +794,8 @@ pub mod json {
             Ok(Self {
                 integration: InteractiveIntegration {
                     merge_base: integration.merge_base.into(),
+                    expected_target_tip: integration.expected_target_tip.map(Into::into),
+                    expected_upstream_tip: integration.expected_upstream_tip.map(Into::into),
                     first_local_not_integrated: integration
                         .first_local_not_integrated
                         .map(Into::into),

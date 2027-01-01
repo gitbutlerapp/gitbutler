@@ -25,6 +25,8 @@ const author = {
 const INITIAL_INTEGRATION: InitialBranchIntegration = {
 	integration: {
 		mergeBase: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		expectedUpstreamTip: "dddddddddddddddddddddddddddddddddddddddd",
+		expectedTargetTip: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		firstLocalNotIntegrated: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 		steps: [
 			{
@@ -112,8 +114,7 @@ describe("branchIntegrationEditor", () => {
 
 	test("round-trips integration steps through drafts", () => {
 		const integration: InteractiveIntegration = buildInteractiveIntegration({
-			mergeBase: INITIAL_INTEGRATION.integration.mergeBase,
-			firstLocalNotIntegrated: INITIAL_INTEGRATION.integration.firstLocalNotIntegrated,
+			...INITIAL_INTEGRATION.integration,
 			steps: buildIntegrationStepDrafts(INITIAL_INTEGRATION.integration),
 		});
 
