@@ -1658,7 +1658,7 @@ impl Detail {
                 let decor = LineDecor {
                     excluded,
                     toggle,
-                    gutter: self.line_gutter(place, &entity, cx),
+                    gutter: self.line_gutter(place, (ix, 1), &entity, cx),
                     found: self.found_on(Spot::Line(place)),
                     ..self.text_decor(ix, 1, entity)
                 };
@@ -1697,7 +1697,7 @@ impl Detail {
                         excluded,
                         toggle,
                         found: self.found_on(Spot::Line((file, hunk, line))),
-                        gutter: self.line_gutter((file, hunk, line), &entity, cx),
+                        gutter: self.line_gutter((file, hunk, line), (ix, side), &entity, cx),
                         ..decor
                     }
                 };
@@ -2050,10 +2050,12 @@ impl Detail {
     /// What line `place` (its file, hunk and index in the hunk) offers in its numbers outside
     /// the composer: picking it, and a grip that drags what it takes. None for an unchanged
     /// line, and for a file whose changes can't move line by line, like one several commits
-    /// of a branch changed, which moves whole.
+    /// of a branch changed, which moves whole. It's drawn at `row`, on `side` of it when side
+    /// by side.
     fn line_gutter(
         &self,
         place: (usize, usize, usize),
+        (row, side): (usize, usize),
         entity: &WeakEntity<Detail>,
         cx: &App,
     ) -> Option<diff::Gutter> {
@@ -2076,9 +2078,11 @@ impl Detail {
         // get picked or the diff changes: it can be a whole file's lines, too many to work out
         // for every line drawn.
         let over = (self.grip_over.as_ref()).filter(|(at, _)| at.0 == file);
-        let taken =
-            |line: usize| over.is_some_and(|(_, lines)| lines.binary_search(&(hunk, line)).is_ok());
-        let outline = taken(line).then(|| (line == 0 || !taken(line - 1), !taken(line + 1)));
+        let outline = over.and_then(|(_, lines)| {
+            diff::outline_edges(&self.diff.as_ref()?.rows, row, side, |at| {
+                at.0 == file && lines.binary_search(&(at.1, at.2)).is_ok()
+            })
+        });
         let drag = (over.is_some_and(|(at, _)| *at == place))
             .then(|| self.grip_takes(place))
             .and_then(|takes| {
