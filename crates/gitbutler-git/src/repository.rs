@@ -435,7 +435,8 @@ where
     }
 }
 
-/// Fetches from the given remote in the repository using its configured fetch refspecs.
+/// Fetches from the given remote in the repository using its configured fetch refspecs, or only
+/// `refspec` if given. With that, `remote` can also be a URL.
 ///
 /// If `on_prompt` is provided, we override SSH_ASKPASS to point to our custom askpass client to
 /// ferry prompts and responses between the SSH process and this process. This should be used
@@ -445,6 +446,7 @@ pub async fn fetch<P, F, Fut, E>(
     repo_path: P,
     executor: E,
     remote: &str,
+    refspec: Option<&str>,
     on_prompt: Option<F>,
 ) -> Result<(), crate::Error<Error<E>>>
 where
@@ -458,7 +460,11 @@ where
         path: repo_path.to_owned(),
         source,
     })?;
-    let refspecs = fetch_refspecs(&repo, remote).map_err(|source| {
+    let refspecs = match refspec {
+        Some(refspec) => Ok(vec![refspec.to_owned()]),
+        None => fetch_refspecs(&repo, remote),
+    }
+    .map_err(|source| {
         let remote_not_found = source.is_not_found();
         let source = Error::<E>::RemoteConfiguration {
             remote: remote.to_owned(),
@@ -471,6 +477,10 @@ where
         }
     })?;
     let mut args = vec!["fetch", "--quiet"];
+    if refspec.is_some() {
+        // Otherwise Git updates more than the refspec says.
+        args.extend(["--refmap=", "--no-tags"]);
+    }
 
     args.push(remote);
     args.extend(refspecs.iter().map(String::as_str));
@@ -820,6 +830,7 @@ mod tests {
             tmp.path(),
             crate::tokio::TokioExecutor::default(),
             "origin",
+            None,
             on_prompt,
         )
         .await
@@ -841,6 +852,7 @@ mod tests {
             tmp.path(),
             crate::tokio::TokioExecutor::default(),
             "origin",
+            None,
             on_prompt,
         )
         .await

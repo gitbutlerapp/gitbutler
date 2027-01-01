@@ -12,7 +12,7 @@ use but_rebase::{
         mutate::{InsertSide, RelativeToRef},
     },
 };
-use but_workspace::commit_engine;
+use but_workspace::{commit_engine, legacy::push::Force};
 use gitbutler_oplog::{
     OplogExt, SnapshotExt,
     entry::{OperationKind, SnapshotDetails},
@@ -376,7 +376,20 @@ pub async fn workspace_branch_and_ancestors_push(
     run_hooks: bool,
     push_opts: Vec<but_gerrit::PushFlag>,
 ) -> Result<WorkspaceBranchAndAncestorsPushOutcome> {
-    let branch: gix::refs::FullName = branch.try_into()?;
+    let force = if with_force { Force::Yes } else { Force::No };
+    let (skip, branch) = (skip_force_push_protection, branch.try_into()?);
+    workspace_branch_and_ancestors_push_with(ctx, force, skip, branch, run_hooks, push_opts).await
+}
+
+/// [`workspace_branch_and_ancestors_push()`] with every choice of `force`.
+pub async fn workspace_branch_and_ancestors_push_with(
+    ctx: ThreadSafeContext,
+    force: Force,
+    skip_force_push_protection: bool,
+    branch: gix::refs::FullName,
+    run_hooks: bool,
+    push_opts: Vec<but_gerrit::PushFlag>,
+) -> Result<WorkspaceBranchAndAncestorsPushOutcome> {
     let sync_ctx = ctx.clone();
     let review_targets = {
         let ctx = ctx.clone().into_thread_local();
@@ -392,7 +405,7 @@ pub async fn workspace_branch_and_ancestors_push(
         let mut ctx = ctx.into_thread_local();
         workspace_branch_and_ancestors_push_only(
             &mut ctx,
-            with_force,
+            force,
             skip_force_push_protection,
             push_branch.as_ref(),
             run_hooks,
@@ -450,7 +463,7 @@ pub struct WorkspaceBranchAndAncestorsPushOutcome {
 /// Perform only the Git push portion of [`workspace_branch_and_ancestors_push()`].
 pub fn workspace_branch_and_ancestors_push_only(
     ctx: &mut Context,
-    with_force: bool,
+    force: Force,
     skip_force_push_protection: bool,
     branch: &gix::refs::FullNameRef,
     run_hooks: bool,
@@ -492,7 +505,7 @@ pub fn workspace_branch_and_ancestors_push_only(
         &head_info,
         &mut db,
         gerrit_mode_enabled,
-        with_force,
+        force,
         skip_force_push_protection,
         ctx.legacy_project.force_push_protection,
         branch,

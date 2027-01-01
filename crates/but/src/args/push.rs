@@ -8,8 +8,8 @@ pub struct Command {
     /// Force push even if it's not fast-forward. Always on; the flag is kept for
     /// compatibility.
     // Not an alias for `--force-with-lease`, which in Git refuses to overwrite commits that
-    // weren't fetched yet. A push here only does on the target's upstream, or with the project's
-    // force push protection on.
+    // weren't fetched yet. A push here fetches them and only refuses if the branch doesn't have
+    // them.
     #[clap(
         long,
         short = 'f',
@@ -18,7 +18,7 @@ pub struct Command {
         hide = true
     )]
     pub with_force: bool,
-    /// Skip force push protection checks
+    /// Replace the remote branch even if it has commits that this one doesn't have
     #[clap(long, short = 's')]
     pub skip_force_push_protection: bool,
     /// Bypass pre-push hooks

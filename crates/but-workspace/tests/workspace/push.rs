@@ -3,6 +3,7 @@ use bstr::ByteSlice;
 use but_core::ref_metadata::ProjectMeta;
 use but_workspace::{
     RefInfo,
+    legacy::push::Force,
     ref_info::Options,
     ui::PushStatus::{CompletelyUnpushed, NothingToPush, UnpushedCommitsRequiringForce},
 };
@@ -75,13 +76,14 @@ fn push(
 ) -> anyhow::Result<gitbutler_git::PushResult> {
     let (info, workspace) = head_info(repo, meta)?;
     let mut db = but_db::DbHandle::new_at_path(":memory:")?;
+    let force = if with_force { Force::Yes } else { Force::No };
     but_workspace::legacy::workspace_branch_and_ancestors_push(
         repo,
         &workspace,
         &info,
         &mut db,
         false,
-        with_force,
+        force,
         skip_force_push_protection,
         force_push_protection,
         branch,
@@ -411,6 +413,27 @@ fn force_push_protection_is_observed_when_pushing_bottom_branch() -> anyhow::Res
         ["bottom"],
         "skipping force push protection should allow pushing the rewritten bottom branch"
     );
+
+    Ok(())
+}
+
+/// The apps force a push only when the branch needs it, and say so first.
+#[test]
+fn whether_to_replace_commits_on_the_remote_is_up_to_the_apps() -> anyhow::Result<()> {
+    let (_tmp, repo, meta) = fixture("push-requiring-force")?;
+    let bottom = r("refs/heads/bottom");
+
+    for force_push_protection in [false, true] {
+        let err = push(&repo, &meta, bottom, false, false, force_push_protection)
+            .expect_err("the remote has a commit that isn't in the branch");
+        assert_eq!(
+            err.downcast_ref(),
+            Some(&but_error::Code::GitNonFastForward),
+            "the apps offer to replace the remote branch for the other code: {err:#}"
+        );
+    }
+    let pushed = push(&repo, &meta, r("refs/heads/top"), true, false, false)?;
+    assert_eq!(pushed_branches(&pushed), ["bottom", "top"]);
 
     Ok(())
 }

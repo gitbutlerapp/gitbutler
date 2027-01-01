@@ -145,7 +145,40 @@ pub fn fetch_with_askpass(
     remote_name: &str,
     action: Option<String>,
 ) -> Result<()> {
-    with_askpass(repo_path, remote_name, action, RemoteCall::Fetch)
+    with_askpass(repo_path, remote_name, action, RemoteCall::Fetch(None))
+}
+
+/// Fetch what a push to the remote-tracking branch `branch` would replace, and return its commit if
+/// it is there. `branch` stays as it is, as the clone may not fetch it, or fetch it from elsewhere.
+pub fn fetch_push_destination_with_askpass(
+    repo: &gix::Repository,
+    branch: &gix::refs::FullNameRef,
+) -> Result<Option<gix::ObjectId>> {
+    use gix::remote::Direction;
+    // Another push can run at the same time.
+    let fetched = format!("refs/gitbutler/push-destination-{}", std::process::id());
+    let (mut from, name) = remote_tracking_branch_parts(repo, branch)?;
+    let remote = repo.find_remote(from.as_str())?;
+    // A remote can push to another place than it fetches from, like a fork.
+    if let Some(url) = remote.url(Direction::Push)
+        && Some(url) != remote.url(Direction::Fetch)
+    {
+        from = url.to_bstring().to_string();
+    }
+    let refspec = format!("+refs/heads/{name}:{fetched}");
+    let call = RemoteCall::Fetch(Some(refspec));
+    if let Err(err) = with_askpass(repo.git_dir(), &from, Some("push".into()), call) {
+        return match err.downcast_ref::<GitError>() {
+            Some(crate::Error::RefNotFound(_)) => Ok(None),
+            _ => Err(err),
+        };
+    }
+    // Otherwise `repo` can take a second to see objects that arrived in a pack.
+    repo.objects.store_ref().mark_disk_state_stale();
+    let mut fetched = repo.find_reference(&fetched)?;
+    let commit = fetched.peel_to_commit()?.id;
+    fetched.delete()?;
+    Ok(Some(commit))
 }
 
 /// Prune the remote-tracking refs of `remote_name` whose branches are gone from it, as
@@ -158,16 +191,16 @@ pub fn prune_with_askpass(
     with_askpass(repo_path, remote_name, action, RemoteCall::Prune)
 }
 
-#[derive(Clone, Copy)]
 enum RemoteCall {
-    Fetch,
+    /// With a refspec to use instead of the configured ones.
+    Fetch(Option<String>),
     Prune,
 }
 
 impl RemoteCall {
-    fn git_command(self) -> &'static str {
+    fn git_command(&self) -> &'static str {
         match self {
-            RemoteCall::Fetch => "git fetch",
+            RemoteCall::Fetch(_) => "git fetch",
             RemoteCall::Prune => "git remote prune",
         }
     }
@@ -197,9 +230,10 @@ fn with_askpass(
             runtime.block_on(async {
                 let (executor, on_prompt) =
                     (crate::tokio::TokioExecutor::default(), on_prompt.clone());
-                match call {
-                    RemoteCall::Fetch => {
-                        crate::fetch(&repo_path, executor, &remote, on_prompt).await
+                match &call {
+                    RemoteCall::Fetch(refspec) => {
+                        crate::fetch(&repo_path, executor, &remote, refspec.as_deref(), on_prompt)
+                            .await
                     }
                     RemoteCall::Prune => {
                         crate::prune(&repo_path, executor, &remote, on_prompt).await
