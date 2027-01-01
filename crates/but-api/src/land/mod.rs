@@ -1141,6 +1141,9 @@ fn scan_stack(
             .target_ref
             .as_ref()
             .map(|target| target.as_local_full_name_ref().shorten().to_string());
+        // Without commits of its own, everything `branch` publishes is another branch's, like
+        // that of a worktree started at its tip in another lane.
+        let owns_nothing = segments[pos].commits.is_empty();
         for name in graph_local_branches(&ws.graph) {
             // Disclose unpublished local target work even at an equal tip.
             // Other equal tips require a lower segment rather than a peer.
@@ -1150,6 +1153,7 @@ fn scan_stack(
             if let Some(tip) = peel_ref(repo, &format!("refs/heads/{name}"))?
                 && published_ids.contains(&tip)
                 && (target_branch.as_ref() == Some(&name)
+                    || owns_nothing
                     || published.first() != Some(&tip)
                     || segments[pos + 1..]
                         .iter()

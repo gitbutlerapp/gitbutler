@@ -232,75 +232,99 @@ impl App {
             let (_, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
             but_api::land::ensure_landable_checkout(&ws)?;
         }
-        let expected_target = but_api::land::landing_target(ctx)?;
-        let target_display = expected_target.display_name();
-        let selected_tips = {
-            let _guard = ctx.exclusive_worktree_access();
-            let repo = ctx.repo.get()?;
-            branch_names
-                .iter()
-                .map(|name| {
-                    let reference = repo.find_reference(&format!("refs/heads/{name}"))?;
-                    anyhow::Ok((name.clone(), reference.into_fully_peeled_id()?.detach()))
-                })
-                .collect::<anyhow::Result<std::collections::HashMap<_, _>>>()?
-        };
-        let landings = messaging::landings(ctx, &branch_names, true)?;
-        expected_target.verify_disclosure(ctx)?;
-        let warning = messaging::direct_target_update_warning(ctx, &landings, &target_display)?;
-
-        let selection = landing_roots(&landings);
-        let body = format!(
-            "{warning}\n\nLand {} onto {target_display}?",
-            branch_names.join(", ")
-        );
-
-        let confirm = Confirm::new_wrapped(body, self.theme, move |ctx, messages| {
-            let result =
-                but_api::land::land_selection(ctx, &selection, &expected_target, &selected_tips)?;
-            let text = match result.landed {
-                but_api::land::BranchLandKind::AlreadyIntegrated => {
-                    format!("Already on {target_display}: {}", branch_names.join(", "))
-                }
-                but_api::land::BranchLandKind::Updated { .. } => {
-                    let landed: Vec<&str> = branch_names
-                        .iter()
-                        .filter(|name| !result.already_integrated.contains(name))
-                        .map(String::as_str)
-                        .collect();
-                    format!("Landed {} onto {target_display}", landed.join(", "))
-                }
+        // Preparing the disclosure may fetch a missing tracking ref, which must not stall the
+        // TUI. The confirmation opens once it's ready, as a confirmed operation reports back.
+        let theme = self.theme;
+        let prepare = move |ctx: &mut Context| -> anyhow::Result<Confirm> {
+            let expected_target = but_api::land::landing_target(ctx)?;
+            let target_display = expected_target.display_name();
+            let selected_tips = {
+                let _guard = ctx.exclusive_worktree_access();
+                let repo = ctx.repo.get()?;
+                branch_names
+                    .iter()
+                    .map(|name| {
+                        let reference = repo.find_reference(&format!("refs/heads/{name}"))?;
+                        anyhow::Ok((name.clone(), reference.into_fully_peeled_id()?.detach()))
+                    })
+                    .collect::<anyhow::Result<std::collections::HashMap<_, _>>>()?
             };
-            messages.push(Message::ShowToast {
-                kind: ToastKind::Info,
-                text: text.into(),
-            });
-            if !result.deleted_remote_branches.is_empty() {
+            let landings = messaging::landings(ctx, &branch_names, true)?;
+            expected_target.verify_disclosure(ctx)?;
+            let warning = messaging::direct_target_update_warning(ctx, &landings, &target_display)?;
+
+            let selection = landing_roots(&landings);
+            let body = format!(
+                "{warning}\n\nLand {} onto {target_display}?",
+                branch_names.join(", ")
+            );
+
+            let confirm = Confirm::new_wrapped(body, theme, move |ctx, messages| {
+                let result = but_api::land::land_selection(
+                    ctx,
+                    &selection,
+                    &expected_target,
+                    &selected_tips,
+                )?;
+                let text = match result.landed {
+                    but_api::land::BranchLandKind::AlreadyIntegrated => {
+                        format!("Already on {target_display}: {}", branch_names.join(", "))
+                    }
+                    but_api::land::BranchLandKind::Updated { .. } => {
+                        let landed: Vec<&str> = branch_names
+                            .iter()
+                            .filter(|name| !result.already_integrated.contains(name))
+                            .map(String::as_str)
+                            .collect();
+                        format!("Landed {} onto {target_display}", landed.join(", "))
+                    }
+                };
                 messages.push(Message::ShowToast {
                     kind: ToastKind::Info,
-                    text: format!(
-                        "Deleted the remote copies of {}",
-                        result.deleted_remote_branches.join(", ")
-                    )
-                    .into(),
+                    text: text.into(),
                 });
-            }
-            if result.reconcile_skipped {
-                messages.push(Message::ShowToast {
-                    kind: ToastKind::Error,
-                    text: "The remaining branches were not updated onto the new target. Run \
-                           `but pull` to finish."
+                if !result.deleted_remote_branches.is_empty() {
+                    messages.push(Message::ShowToast {
+                        kind: ToastKind::Info,
+                        text: format!(
+                            "Deleted the remote copies of {}",
+                            result.deleted_remote_branches.join(", ")
+                        )
                         .into(),
+                    });
+                }
+                if result.reconcile_skipped {
+                    messages.push(Message::ShowToast {
+                        kind: ToastKind::Error,
+                        text: "The remaining branches were not updated onto the new target. Run \
+                               `but pull` to finish."
+                            .into(),
+                    });
+                }
+                messages.extend([
+                    Message::ClearMarks,
+                    Message::EnterNormalModeAfterConfirmingOperation,
+                    Message::Reload(None, ReloadCause::Mutation),
+                ]);
+                Ok(())
+            });
+            Ok(confirm)
+        };
+        if cfg!(test) {
+            let confirm = prepare(ctx)?;
+            self.modal = Some(Modal::Confirm { confirm });
+        } else {
+            let sync_ctx = ctx.to_sync();
+            let (tx, rx) = std::sync::mpsc::channel::<Message>();
+            self.incoming_out_of_band_messages.push(rx);
+            std::thread::spawn(move || {
+                let mut ctx = sync_ctx.into_thread_local();
+                _ = tx.send(match prepare(&mut ctx) {
+                    Ok(confirm) => Message::ShowConfirm(Box::new(confirm)),
+                    Err(err) => Message::ShowError(err),
                 });
-            }
-            messages.extend([
-                Message::ClearMarks,
-                Message::EnterNormalModeAfterConfirmingOperation,
-                Message::Reload(None, ReloadCause::Mutation),
-            ]);
-            Ok(())
-        });
-        self.modal = Some(Modal::Confirm { confirm });
+            });
+        }
 
         Ok(())
     }

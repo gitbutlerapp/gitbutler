@@ -797,6 +797,9 @@ impl App {
                     &mut self.backstack,
                 )?;
             }
+            Message::ShowConfirm(confirm) => {
+                self.modal = Some(Modal::Confirm { confirm: *confirm });
+            }
             Message::RegisterOutOfBandMessage(rx) => {
                 self.incoming_out_of_band_messages.push(rx);
             }

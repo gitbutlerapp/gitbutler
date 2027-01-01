@@ -806,6 +806,28 @@ Landed agent onto origin/main
     );
 }
 
+/// An empty worktree branch started at the tip of another lane's unfinished branch publishes that
+/// branch's commits, though the two point at the same commit.
+#[test]
+fn merge_from_empty_worktree_covers_the_branch_at_its_tip() {
+    let (env, remote) = sandbox_with_bare_origin();
+    let remote_log = format!("--git-dir={} log --format=%s main", git_path(&remote));
+    let remote_before = env.invoke_git(&remote_log);
+    env.file("login.txt", "half done");
+    env.but("commit -b login -m unfinished").assert().success();
+    let agent = git_path(&env.app_data_dir().join("agent"));
+    env.invoke_git(&format!("worktree add -q -b agent {agent} login"));
+
+    env.but("merge agent --yes")
+        .assert()
+        .failure()
+        .stderr_eq(str![[r#"
+Error: Refusing to land `agent`: it is stacked on top of 1 other segment(s) (login) whose commits would also be published to origin/main. Land the bottom segmen[..]
+...
+"#]]);
+    assert_eq!(env.invoke_git(&remote_log), remote_before);
+}
+
 /// Commits that the target has already aren't part of the land, so they need no `--whole-stack`.
 #[test]
 fn merge_from_worktree_ignores_a_lower_branch_that_landed_upstream() {

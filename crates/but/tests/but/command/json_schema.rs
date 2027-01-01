@@ -147,7 +147,7 @@ error: unexpected argument '--json-schema' found
 
   tip: to pass '--json-schema' as a value, use '-- --json-schema'
 
-Usage: but[EXE] merge [OPTIONS] <BRANCHES>...
+Usage: but merge [OPTIONS] <BRANCHES>...
 
 For more information, try '--help'.
 
