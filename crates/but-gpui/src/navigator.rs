@@ -259,8 +259,8 @@ pub(super) fn card_bar(
 ) -> Stateful<Div> {
     let (ink, muted) = (theme.muted_foreground, theme.subtle_foreground);
     // As but-ui-react's DrawerItem: its glyph a step quieter than its name, a glyph's gap from
-    // it, how many in a badge, then the chevron, right while it's folded and turning down as it
-    // opens.
+    // it, how many in a badge unless there are none, then the chevron, right while it's folded
+    // and turning down as it opens.
     let name = h_flex()
         .min_w_0()
         .gap(dp(8.))
@@ -272,7 +272,7 @@ pub(super) fn card_bar(
         .h_full()
         .gap(dp(6.))
         .child(name)
-        .children(count.map(|count| {
+        .children(count.filter(|count| count != "0").map(|count| {
             match count.parse::<usize>() {
                 Ok(n) => count_badge(n, theme).flex_none().into_any_element(),
                 Err(_) => faint(count, theme)
