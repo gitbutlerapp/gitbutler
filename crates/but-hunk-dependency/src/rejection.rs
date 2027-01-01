@@ -29,6 +29,7 @@ pub struct RejectedChange {
     /// When a dependency rejection cannot be pinpointed to a hunk (adjacent
     /// insertions, for example, do not intersect as ranges), the branches
     /// whose workspace commits also touch this path — the likely dependency.
+    /// For a renamed file, those touching its previous path count as well.
     pub suspected_branches: Vec<gix::refs::FullName>,
 }
 
@@ -128,7 +129,8 @@ pub fn explain_rejections(
             // The branch being committed to never explains its own rejection,
             // so it is excluded from the suspects.
             let suspected_branches = if dependencies.is_empty() && is_dependency_reason(*reason) {
-                branches_touching_paths(repo, ws, std::slice::from_ref(&spec.path))
+                let paths = Vec::from_iter(spec.previous_path.iter().chain([&spec.path]).cloned());
+                branches_touching_paths(repo, ws, &paths)
                     .into_iter()
                     .filter(|branch| Some(branch.as_ref()) != target_branch)
                     .collect()

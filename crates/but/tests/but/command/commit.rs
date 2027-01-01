@@ -1358,6 +1358,36 @@ Hint: to apply these changes, stack the branches they depend on, with new on top
 }
 
 #[test]
+fn commit_of_an_edit_and_a_rename_building_on_one_branch_suggests_stacking_on_it() {
+    let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
+    env.setup_metadata(&["A", "B", "C"]);
+    env.file("added", "one");
+    env.file("moved", "text\n");
+    env.but("commit -m 'add files' -b added").assert().success();
+    env.file("added", "two");
+    env.invoke_bash("mv moved renamed");
+
+    env.but("commit -m change -b new")
+        .assert()
+        .failure()
+        .stderr_eq(snapbox::str![[r#"
+Error: Cannot commit: 2 changes could not be applied:
+  added
+    line 1 depends on added (smv)
+  renamed
+    conflicts with commits on added (edits touch the same file)
+
+Hint: to apply these changes, create new stacked on top of added and try again:
+  but branch new new --above added
+
+"#]]);
+
+    env.but("branch new new --above added").assert().success();
+    env.but("commit -m change -b new").assert().success();
+    snapbox::assert_data_eq!(env.invoke_git("status --porcelain"), snapbox::str![]);
+}
+
+#[test]
 fn commit_suggests_stacking_next_to_a_commit_that_is_conflicted_already() {
     let env = super::util::sandbox_with_conflicted_commit();
     env.file("first", "Some text");

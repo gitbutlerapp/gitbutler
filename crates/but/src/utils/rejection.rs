@@ -577,7 +577,7 @@ fn reason_summary(reason: RejectionReason) -> &'static str {
     match reason {
         RejectionReason::NoEffectiveChanges => "no effective change to commit",
         RejectionReason::CherryPickMergeConflict | RejectionReason::WorkspaceMergeConflict => {
-            "depends on changes in another branch"
+            "depends on changes in a later commit or another branch"
         }
         RejectionReason::WorkspaceMergeConflictOfUnrelatedFile => {
             "conflicts with another change in the workspace"
