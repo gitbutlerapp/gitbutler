@@ -198,6 +198,14 @@ fn write_merged_worktree(
                 if !conflict.is_unresolved(unresolved) {
                     continue;
                 }
+                // The merge doesn't see a directory that holds only ignored files.
+                let directory_in_the_way = [&conflict.ours, &conflict.theirs]
+                    .iter()
+                    .all(|change| change.entry_mode().is_blob_or_symlink())
+                    && (repo.workdir_path(conflict.ours.location()))
+                        .filter(|path| !path.is_symlink())
+                        .and_then(|path| path.read_dir().ok())
+                        .is_some_and(|mut files| files.next().is_some());
                 if matches!(
                     conflict.resolution,
                     Err(
@@ -206,6 +214,7 @@ fn write_merged_worktree(
                     )
                 ) || conflict.ours.entry_mode().is_tree()
                     || conflict.theirs.entry_mode().is_tree()
+                    || directory_in_the_way
                 {
                     bail_precondition!(
                         "Cannot check out due to a file-directory conflict at '{}': \
