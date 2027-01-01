@@ -1553,11 +1553,12 @@ impl Intent for NameBranch {
     }
 }
 
-/// Delete `branch` with its commits, in one step that one undo takes back, as `but branch
-/// delete` does. A checkout on it moves to the branch below, or the target. A workspace left
-/// with one stack checks that out, as unapplying does. Outside the workspace only its ref goes,
-/// its commits with it unless another ref has them. One whose newest commit is no longer `tip`,
-/// `None` when it had none, stays: its new commits would go too.
+/// Delete `branch` with [its commits](but_graph::Workspace::commits_to_delete_with()), in one step
+/// that one undo takes back, as `but branch delete` does. A checkout on it moves to the branch
+/// below, or the target. A workspace left with one stack checks that out, as unapplying does.
+/// Outside the workspace only its ref goes, its commits with it unless another ref has them. One
+/// whose newest commit is no longer `tip`, `None` when it had none, stays: its new commits would
+/// go too.
 pub struct DeleteBranchAndCommits {
     pub branch: FullName,
     pub tip: Option<CommitId>,
@@ -1574,12 +1575,13 @@ impl Intent for DeleteBranchAndCommits {
             if target.is_some_and(|target| target.as_local_full_name_ref() == branch.as_ref()) {
                 but_error::bail_precondition!("{} is the target branch", short_ref(&branch));
             }
-            let commits: Option<Vec<gix::ObjectId>> = {
+            let found = {
                 let (_, ws, _) = ctx.workspace_and_db_with_perm(perm.read_permission())?;
                 (ws.find_segment_by_refname(branch.as_ref()))
-                    .map(|segment| segment.commits.iter().map(|commit| commit.id).collect())
+                    .map(|segment| segment.commits.first().map(|commit| commit.id))
+                    .zip(ws.commits_to_delete_with(branch.as_ref(), |_| false))
             };
-            let Some(commits) = commits else {
+            let Some((newest, commits)) = found else {
                 // Removing a ref that's gone does nothing, so say so rather than that it went, as
                 // after an agent renamed the branch while the confirmation was up.
                 match super::ref_tip(&*ctx.repo.get()?, branch.as_ref()) {
@@ -1596,7 +1598,7 @@ impl Intent for DeleteBranchAndCommits {
                 but_api::branch::branch_remove_with_perm(ctx, branch, perm)?;
                 return Ok(());
             };
-            if commits.first().copied() != tip.map(|tip| tip.0) {
+            if newest != tip.map(|tip| tip.0) {
                 but_error::bail_precondition!(
                     "{} changed since you asked, so it wasn't deleted",
                     short_ref(&branch)

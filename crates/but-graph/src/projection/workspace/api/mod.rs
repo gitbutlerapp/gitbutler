@@ -10,7 +10,7 @@ use tracing::instrument;
 use crate::{
     CommitFlags, CommitIndex, Graph, Segment, SegmentIndex, Workspace,
     workspace::{
-        Lane, Stack, StackCommit, StackSegment, TargetRef, WorkspaceKind,
+        Lane, Stack, StackCommit, StackCommitFlags, StackSegment, TargetRef, WorkspaceKind,
         workspace::find_segment_owner_indexes_by_refname,
     },
 };
@@ -363,6 +363,26 @@ impl Workspace {
                 .find(|segment| segment.ref_name() == Some(name))
                 .map(|segment| (lane, segment))
         })
+    }
+
+    /// The commits to discard with `branch`, or `None` if it's in no lane. `is_deleted` names the
+    /// branches that go at the same time.
+    ///
+    /// A branch above that landed too, like `main` after a `git pull`, keeps what the target has.
+    pub fn commits_to_delete_with(
+        &self,
+        branch: &gix::refs::FullNameRef,
+        is_deleted: impl Fn(&gix::refs::FullNameRef) -> bool,
+    ) -> Option<Vec<gix::ObjectId>> {
+        let (lane, segment) = self.find_segment_and_lane_by_refname(branch)?;
+        let has_landed = |commit: &StackCommit| commit.flags.contains(StackCommitFlags::Integrated);
+        let landed_above = (lane.segments().iter())
+            .take_while(|above| above.id != segment.id)
+            .filter(|above| !above.ref_name().is_some_and(&is_deleted))
+            .any(|above| above.commits.iter().any(has_landed));
+        // What is beneath a landed commit landed with it.
+        let commits = segment.commits.iter().filter(|_| !landed_above);
+        Some(commits.map(|commit| commit.id).collect())
     }
 
     pub fn find_segment_and_lane_by_commit_id(

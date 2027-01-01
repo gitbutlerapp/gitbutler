@@ -1,3 +1,4 @@
+use crate::command::push::{clone_of_empty_repo_with_commit, push_theirs};
 use crate::utils::Sandbox;
 use snapbox::str;
 
@@ -246,6 +247,43 @@ Discarded branch 'C'
 Hint: run `but help` for all commands
 
 "#]]);
+}
+
+#[test]
+fn deleting_a_landed_branch_keeps_its_commits_in_a_newer_target() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    env.invoke_git("switch -q -c landed");
+    env.invoke_git("commit -q --allow-empty -m Landed");
+    env.invoke_git("push -q origin landed:main");
+    env.invoke_git("switch -q main");
+    push_theirs(&env);
+    env.invoke_git("pull -q");
+
+    env.but("branch delete landed").assert().success();
+
+    assert_eq!(
+        env.invoke_git("rev-parse main"),
+        env.invoke_git("rev-parse origin/main")
+    );
+}
+
+#[test]
+fn pull_keeps_an_empty_branch_above_a_deleted_landed_one() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    env.but("commit --empty -b landed -m Landed")
+        .assert()
+        .success();
+    env.but("branch new empty --above landed")
+        .assert()
+        .success();
+    env.invoke_git("push -q origin landed:main");
+
+    env.but("branch delete landed").assert().success();
+    env.but("pull").assert().success();
+
+    assert_eq!(env.invoke_git("branch --show-current"), "empty");
 }
 
 #[test]

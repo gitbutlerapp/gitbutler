@@ -487,17 +487,18 @@ pub fn run(
                     ctx.workspace_and_db_with_perm(perm.read_permission())?;
                 let mut commits = Vec::new();
                 for branch in &branches {
-                    let segment = workspace
-                        .try_find_segment_by_refname(branch.as_ref())
+                    let deleted = workspace
+                        .commits_to_delete_with(branch.as_ref(), |name| {
+                            branches.iter().any(|branch| branch.as_ref() == name)
+                        })
                         .with_context(|| {
                             format!(
                                 "Could not find branch {} in the workspace",
                                 branch.shorten()
                             )
                         })?;
-                    for commit in &segment.commits {
-                        let commit = CommitId::try_from_commit_id(commit.id, &repo)?;
-                        commits.push(commit);
+                    for commit in deleted {
+                        commits.push(CommitId::try_from_commit_id(commit, &repo)?);
                     }
                 }
                 commits
