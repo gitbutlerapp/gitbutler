@@ -163,6 +163,7 @@ unseen is what a laptop's battery pays for.
 - A transaction's snapshot names the branches it makes or deletes by itself, so undo deletes or
   brings back each. An operation outside a transaction names them with
   `from_details_with_refs_and_perm`, or undo leaves the branch behind or doesn't bring it back.
+  It commits its snapshot after writing its files: undo keeps what it finds written since.
   A transaction's snapshot refs are only for branches it moves, as the branch of the linked
   worktree a commit or amend comes from. An operation the oplog can't undo calls
   `keep_last_snapshot`.
