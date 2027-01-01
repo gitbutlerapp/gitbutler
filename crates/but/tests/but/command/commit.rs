@@ -2680,7 +2680,7 @@ fn above_branch_not_in_workspace_returns_bad_input() {
         .stderr_eq(snapbox::str![[r#"
 Error: Could not find target: 'B'
 
-Hint: Target must be an applied branch or commit. Run `but status` for applicable targets.
+Hint: 'B' is not applied. Run `but apply B` first.
 
 "#]]);
 }

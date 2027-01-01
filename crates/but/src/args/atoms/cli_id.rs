@@ -11,7 +11,10 @@ use crate::{
         UncommittedHunkOrFile,
     },
     theme,
-    utils::change_source::{ChangeSourceId, conflicted_worktree_paths},
+    utils::{
+        change_source::{ChangeSourceId, conflicted_worktree_paths},
+        rejection::shell_quote,
+    },
 };
 
 /// An argument atom for cli ids that can match multiple things like branches, commits, files, etc.
@@ -57,6 +60,27 @@ impl CliIdArg {
                 "'{path}' has unresolved conflicts: edit it to the wanted contents (or delete it), then run `but resolve {path}` to mark it resolved."
             ),
             None => fallback.to_owned(),
+        }
+    }
+
+    /// Point `err`, about a place that isn't in the workspace, at `but apply` if this names a branch
+    /// that it would add.
+    pub fn hint_to_apply(
+        &self,
+        err: CliError,
+        repo: &gix::Repository,
+        ws: &but_graph::Workspace,
+    ) -> CliError {
+        match BranchArg(self.0.clone()).try_resolve_existing_local_branch(repo) {
+            Ok(Some(branch))
+                if matches!(ws.is_target_or_upstream(branch.as_ref(), repo), Ok(false)) =>
+            {
+                err.hint(format!(
+                    "'{self}' is not applied. Run `but apply {}` first.",
+                    shell_quote(&self.0)
+                ))
+            }
+            _ => err,
         }
     }
 

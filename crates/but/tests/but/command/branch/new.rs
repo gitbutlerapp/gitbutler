@@ -61,19 +61,34 @@ Created branch 'my-anchored-feature' above commit tpm
 
 #[test]
 fn rejects_anchor_outside_workspace() {
-    let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
-    env.setup_metadata(&["A"]);
-    env.but("unapply A").assert().success();
+    let env = Sandbox::init_scenario_with_target_and_default_settings("two-stacks");
+    env.setup_metadata(&["A", "B"]);
+    env.but("unapply B").assert().success();
 
-    env.but("branch new --above A new-branch")
+    for side in ["above", "below"] {
+        env.but(format!("branch new top --{side} B"))
+            .assert()
+            .failure()
+            .stderr_eq(str![[r#"
+Error: Could not find target: 'B'
+
+Hint: 'B' is not applied. Run `but apply B` first.
+
+"#]]);
+    }
+    // The target can't be applied.
+    env.but("branch new top --above main")
         .assert()
         .failure()
-        .stderr_eq(snapbox::str![[r#"
-Error: Could not find target: 'A'
+        .stderr_eq(str![[r#"
+Error: Could not find target: 'main'
 
 Hint: Run `but status` for applicable targets.
 
 "#]]);
+
+    env.but("apply B").assert().success();
+    env.but("branch new top --above B").assert().success();
 }
 
 #[test]
