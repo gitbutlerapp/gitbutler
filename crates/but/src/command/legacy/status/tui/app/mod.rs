@@ -131,6 +131,10 @@ pub struct App {
     pub is_details_visible: bool,
     pub launch_options: TuiLaunchOptions,
     pub incoming_out_of_band_messages: Vec<Receiver<Message>>,
+    /// The landing confirmation being prepared off the TUI thread, if any. Only its reply opens.
+    pub land_preparation: Option<u64>,
+    /// The last id handed to a landing preparation.
+    pub land_requests: u64,
     pub fps: FpsCounter,
     pub to_be_discarded: Vec<Selectable>,
     pub status_width_percentage: u16,
@@ -429,6 +433,8 @@ impl App {
             app_key_binds,
             highlight: Default::default(),
             incoming_out_of_band_messages,
+            land_preparation: None,
+            land_requests: 0,
             to_be_discarded: Default::default(),
             modal: Default::default(),
             backstack,
@@ -796,6 +802,9 @@ impl App {
                     marks,
                     &mut self.backstack,
                 )?;
+            }
+            Message::LandPrepared { request, confirm } => {
+                self.handle_land_prepared(request, confirm, messages);
             }
             Message::RegisterOutOfBandMessage(rx) => {
                 self.incoming_out_of_band_messages.push(rx);
