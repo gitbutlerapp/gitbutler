@@ -248,6 +248,15 @@ mod file {
                 }
                 update_index();
             }
+            EntryKind::Link if !repo.filesystem_options()?.symlink => {
+                // Like Git with `core.symlinks=false`, the default on Windows, where creating a
+                // symlink needs a privilege.
+                let link_target = state.id.attach(repo).object()?;
+                let mut tempfile = tempfile_in_root_with_permissions_at(wt_root, EntryKind::Blob)?;
+                std::io::copy(&mut link_target.data.as_slice(), &mut tempfile)?;
+                tempfile.persist(file_path)?;
+                update_index();
+            }
             EntryKind::Link => {
                 let link_path = file_path;
                 if let RestoreMode::Update = mode {
