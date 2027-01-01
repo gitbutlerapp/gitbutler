@@ -462,7 +462,6 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
 
         let (mut first_edits, then_edits) = in_order_of_directory_conflicts(ref_edits);
         let committer = repo.committer().transpose()?;
-        let mut prepared = None;
         let mut conflicted_checkouts = Vec::new();
         if !materialize_options.without_checkout {
             let linked_repos = open_linked_checkout_repos(&repo, specs)?;
@@ -513,7 +512,7 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
             }
 
             if let Some(head) = &head {
-                // A reference in `first_edits` that is locked or not as expected undoes the checkout.
+                // A reference in `first_edits` that can't be edited undoes the checkout.
                 let outcome = safe_checkout_from_head_and(
                     head.target,
                     &repo,
@@ -528,8 +527,11 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
                     },
                     || {
                         let edits = std::mem::take(&mut first_edits);
-                        prepared = Some(prepare_reference_edits(&repo, edits)?);
-                        Ok(())
+                        let edits = prepare_reference_edits(&repo, edits)?;
+                        Ok(move || {
+                            edits.commit(committer)?;
+                            Ok(())
+                        })
                     },
                 )?;
                 if outcome.conflict_occurred {
@@ -538,10 +540,8 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
             }
         }
 
-        match prepared.map(|edits| edits.commit(committer)) {
-            Some(committed) => committed?,
-            None => repo.edit_references(first_edits)?,
-        };
+        // None of the first are left if they were made with the checkout.
+        repo.edit_references(first_edits)?;
         repo.edit_references(then_edits)?;
         if let Err(err) = repo.delete_local_branches(deleted_branches) {
             tracing::warn!(?err, "deleted branches kept their local configuration");

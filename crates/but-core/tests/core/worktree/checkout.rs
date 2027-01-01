@@ -3077,6 +3077,73 @@ fn checkout_puts_the_files_back_if_it_cannot_write_the_index() -> anyhow::Result
     Ok(())
 }
 
+/// Check out a commit that changes `a`, and run `commit` where references would move, which fails.
+fn check_out_and_fail_to_commit(
+    repo: &gix::Repository,
+    commit: impl FnOnce(),
+) -> anyhow::Result<anyhow::Error> {
+    commit_in_worktree(repo, &[("a", "one\n"), ("b", "one\n")])?;
+    let workdir = repo.workdir().expect("non-bare");
+    std::fs::write(workdir.join("b"), "staged\n")?;
+    git(repo).args(["add", "b"]).run();
+    let new_head = commit_files(repo, "change a", &[("a", Some("two\n"))])?;
+    let err =
+        but_core::worktree::safe_checkout_from_head_and(new_head, repo, Default::default(), || {
+            Ok(|| {
+                commit();
+                anyhow::bail!("can't commit")
+            })
+        })
+        .expect_err("the commit fails");
+    assert_eq!(std::fs::read_to_string(workdir.join("a"))?, "one\n");
+    Ok(err)
+}
+
+#[test]
+fn the_index_stays_locked_until_what_goes_with_a_checkout_is_done() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("single-unsigned");
+    let workdir = repo.workdir().expect("non-bare");
+
+    check_out_and_fail_to_commit(&repo, || {
+        std::fs::write(workdir.join("other"), "other\n").expect("the worktree is writable");
+        let out = git(&repo)
+            .args(["add", "other"])
+            .output()
+            .expect("Git runs");
+        assert!(
+            !out.status.success(),
+            "putting the index back would drop what was staged meanwhile"
+        );
+    })?;
+
+    assert_eq!(git_status(&repo)?, "M  b\n?? other\n");
+    git(&repo).args(["add", "other"]).run();
+    assert_eq!(git_status(&repo)?, "M  b\nA  other\n", "the lock is gone");
+    Ok(())
+}
+
+#[test]
+fn an_index_that_cannot_be_put_back_is_kept() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("single-unsigned");
+    let index = repo.index_path();
+
+    let err = check_out_and_fail_to_commit(&repo, || {
+        std::fs::remove_file(&index).expect("the new index is in place");
+        std::fs::create_dir(&index).expect("its name is free");
+        std::fs::write(index.join("file"), "").expect("the directory exists");
+    })?;
+
+    let message = err.to_string();
+    let kept = message
+        .split('\'')
+        .nth(1)
+        .unwrap_or_else(|| panic!("names where it is: {message}"));
+    std::fs::remove_dir_all(&index)?;
+    std::fs::rename(kept, &index)?;
+    assert_eq!(git_status(&repo)?, "M  b\n", "what was staged isn't lost");
+    Ok(())
+}
+
 /// Write `files` as `(path, content)` into the worktree of `repo` and commit them with Git.
 fn commit_in_worktree(repo: &gix::Repository, files: &[(&str, &str)]) -> anyhow::Result<()> {
     let workdir = repo.workdir().expect("non-bare");

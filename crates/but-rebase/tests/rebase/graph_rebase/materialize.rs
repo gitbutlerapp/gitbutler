@@ -1612,3 +1612,24 @@ fn an_index_that_cannot_be_replaced_leaves_references_as_they_were() -> Result<(
     assert_eq!(git_status(&repo)?, "");
     Ok(())
 }
+
+#[test]
+fn a_head_that_cannot_move_leaves_everything_as_it_was() -> Result<()> {
+    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("four-commits")?;
+    let head = repo.head_id()?.detach();
+    // The reflog is written after everything was prepared, and fails as its place is taken.
+    but_testsupport::invoke_bash(
+        "echo staged >staged && git add staged
+        rm .git/logs/refs/heads/main && mkdir -p .git/logs/refs/heads/main/taken
+        touch .git/logs/refs/heads/main/taken/file",
+        &repo,
+    );
+    let index = std::fs::read(repo.index_path())?;
+
+    drop_head_commit(&repo, &mut meta, &mut db).expect_err("the reflog can't be written");
+
+    assert_eq!(repo.head_id()?, head);
+    assert_eq!(std::fs::read(repo.index_path())?, index);
+    assert_eq!(git_status(&repo)?, "A  staged\n");
+    Ok(())
+}

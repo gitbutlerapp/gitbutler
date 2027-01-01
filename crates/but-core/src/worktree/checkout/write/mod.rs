@@ -26,12 +26,12 @@ use plan::Plan;
 /// Paths the worktree already has as `trees.new_head` has them aren't written, but their index
 /// entries follow `trees.new_head` unless the user staged something there.
 /// `index` is what the index records before the checkout, and is written as the last step.
-pub(super) fn write_to_worktree(
+pub(super) fn write_to_worktree<Commit: FnOnce() -> anyhow::Result<()>>(
     repo: &gix::Repository,
     trees: Trees,
     conflicts: Conflicts<'_>,
     mut index: LockedIndex,
-    prepare: impl FnOnce() -> anyhow::Result<()>,
+    prepare: impl FnOnce() -> anyhow::Result<Commit>,
 ) -> anyhow::Result<()> {
     let plan = Plan::new(&index.entries, &trees, conflicts);
     plan.refuse_paths_differing_only_in_case(
@@ -48,7 +48,7 @@ pub(super) fn write_to_worktree(
 
 /// `.git/index`, locked for the whole checkout, and the entries the checkout works with.
 pub(super) struct LockedIndex {
-    /// Taken by [`Self::write()`] to move it into place.
+    /// Dropped by [`Self::write()`] once everything is in place.
     lock: Option<gix::lock::File>,
     /// What `.git/index` records, or what it will record once written.
     pub entries: gix::index::File,
@@ -72,16 +72,53 @@ impl LockedIndex {
         })
     }
 
-    /// Write `entries` to `.git/index` and release the lock, with `prepare` as the last thing before
-    /// they replace what is there. If any of it fails, `self` or the error still holds the lock, so
-    /// the caller can undo what it did before another process gets it.
-    pub fn write(&mut self, prepare: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
+    /// Write `entries` to `.git/index` and release the lock. `prepare` is the last thing before they
+    /// replace what is there, and what it returns runs after that. If that fails, `.git/index` is put
+    /// back.
+    ///
+    /// If any of it fails, `self` still holds the lock, so the caller can undo what it did before
+    /// another process gets it.
+    pub fn write<Commit: FnOnce() -> anyhow::Result<()>>(
+        &mut self,
+        prepare: impl FnOnce() -> anyhow::Result<Commit>,
+    ) -> anyhow::Result<()> {
         let lock = self.lock.as_mut().context("BUG: index written twice")?;
-        self.entries.write_to(lock, Default::default())?;
-        prepare()?;
-        self.lock.take().expect("used above").commit()?;
+        self.entries.write_to(&mut *lock, Default::default())?;
+        let path = lock.resource_path();
+        // Moving the lock file itself into place would release the lock.
+        let new = link_next_to(lock.lock_path()).context("Could not prepare the new index")?;
+        let old = path
+            .try_exists()?
+            .then(|| link_next_to(&path).context("Could not keep the index to put it back"))
+            .transpose()?;
+        let commit = prepare()?;
+        new.persist(&path)?;
+        if let Err(err) = commit() {
+            return Err(match old.map(|old| old.persist(&path)) {
+                Some(Ok(())) => err,
+                Some(Err(failed)) => {
+                    let message = format!("Could not put the index back: {}", failed.error);
+                    let old = failed.path.keep()?;
+                    err.context(format!("{message}. It is kept at '{}'", old.display()))
+                }
+                None => match std::fs::remove_file(&path) {
+                    Ok(()) => err,
+                    Err(failed) => err.context(format!("Could not remove the new index: {failed}")),
+                },
+            });
+        }
+        self.lock = None;
         Ok(())
     }
+}
+
+/// Give the file at `path` another name in the same directory, or copy it if links aren't supported.
+fn link_next_to(path: &std::path::Path) -> std::io::Result<tempfile::TempPath> {
+    let directory = path.parent().unwrap_or(path);
+    let linked = tempfile::Builder::new().make_in(directory, |name| {
+        std::fs::hard_link(path, name).or_else(|_| std::fs::copy(path, name).map(drop))
+    })?;
+    Ok(linked.into_temp_path())
 }
 
 /// The final index of the merge that produced the target; only its unmerged stages are applied.
@@ -160,7 +197,7 @@ mod tests {
             trees,
             None,
             super::LockedIndex::acquire(&repo)?,
-            || Ok(()),
+            || Ok(|| Ok(())),
         )?;
 
         assert!(
