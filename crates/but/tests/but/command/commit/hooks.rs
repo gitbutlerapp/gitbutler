@@ -16,17 +16,17 @@ fn install_logging_hooks(env: &Sandbox) {
     install_hook(
         env,
         "pre-commit",
-        "{ echo pre-commit; git diff --cached --name-only; } >> .git/hook.log",
+        "{ echo pre-commit; git diff --cached --name-only; } >> \"$(git rev-parse --git-common-dir)/hook.log\"",
     );
     install_hook(
         env,
         "commit-msg",
-        "echo commit-msg >> .git/hook.log\nprintf '\\nSigned-off-by: Hook <hook@example.com>\\n' >> \"$1\"",
+        "echo commit-msg >> \"$(git rev-parse --git-common-dir)/hook.log\"\nprintf '\\nSigned-off-by: Hook <hook@example.com>\\n' >> \"$1\"",
     );
     install_hook(
         env,
         "post-commit",
-        "echo post-commit >> .git/hook.log\necho 'could not notify' >&2\nexit 1",
+        "echo post-commit >> \"$(git rev-parse --git-common-dir)/hook.log\"\necho 'could not notify' >&2\nexit 1",
     );
 }
 
@@ -107,7 +107,10 @@ fn failing_hook_aborts_the_commit_unless_hooks_are_skipped() {
             .assert()
             .failure()
             .stdout_eq(str![])
-            .stderr_eq(format!("Error: {hook} hook failed:\nlint failed\n"));
+            .stderr_eq(format!(
+                "Error: {hook} hook failed:\nlint failed\n\n\
+                 Hint: Fix what the hook reports, then retry, or skip the hook with `--no-hooks`\n"
+            ));
         assert_eq!(
             env.invoke_git("rev-parse refs/heads/A"),
             tip,
@@ -153,47 +156,63 @@ formatted
     }
 }
 
-#[test]
-fn commits_only_the_selected_hunk_of_a_file_a_pre_commit_hook_formatted() {
+/// A commit on `A` that adds `file.txt` with the numbers up to 30, of which 1, 20 and 30 are then
+/// spelled out.
+fn env_with_three_hunks(pre_commit: &str) -> Sandbox {
     let env = Sandbox::init_scenario_with_target_and_default_settings("one-stack");
     env.setup_metadata(&["A"]);
-    env.file("file.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n");
+    let numbers: Vec<_> = (1..=30).map(|n| n.to_string()).collect();
+    env.file("file.txt", numbers.join("\n") + "\n");
     env.but("commit -m 'add file.txt'").assert().success();
-    env.file("file.txt", "one\n2\n3\n4\n5\n6\n7\n8\nnine\n");
-    install_hook(&env, "pre-commit", "printf 'formatted\\n' >> file.txt");
+    let mut spelled_out = numbers;
+    spelled_out[0] = "one".into();
+    spelled_out[19] = "twenty".into();
+    spelled_out[29] = "thirty".into();
+    env.file("file.txt", spelled_out.join("\n") + "\n");
+    // Git knows the content of a staged file, which isn't what the hook leaves.
+    env.invoke_git("add file.txt");
+    install_hook(
+        &env,
+        "pre-commit",
+        &format!("{pre_commit} file.txt > new && mv new file.txt"),
+    );
+    env
+}
 
-    env.but("commit -m 'spell out one' file.txt:#0")
+#[test]
+fn takes_only_the_selected_hunk_when_a_pre_commit_hook_moves_it() {
+    // The line below 10 is a hunk of its own, so that the selected one is no longer the second.
+    let env =
+        env_with_three_hunks(r#"awk '{ print } /one|twenty|thirty|^10$/ { print "below " $0 }'"#);
+    let before = env.invoke_git("rev-parse A");
+
+    env.but("commit -m 'spell out twenty' file.txt:#1")
         .assert()
         .success();
 
-    // Neither the other hunk nor what the hook added is committed.
-    snapbox::assert_data_eq!(
-        env.invoke_git("diff --unified=0 refs/heads/A~1 refs/heads/A -- file.txt"),
-        str![[r#"
-diff --git a/file.txt b/file.txt
-index 0719398..2963b58 100644
---- a/file.txt
-+++ b/file.txt
-@@ -1 +1 @@
--1
-+one
-"#]]
+    let diff = |args: &str| {
+        let diff = env.invoke_git(&format!("diff --unified=0 {args} -- file.txt"));
+        let changed = diff.lines().skip(4).filter(|line| !line.starts_with("@@"));
+        changed.map(str::to_owned).collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(diff(&format!("{before} A")), "-20 +twenty +below twenty");
+    assert_eq!(
+        diff("A"),
+        "-1 +one +below one +below 10 -30 +thirty +below thirty",
+        "the rest stays uncommitted"
     );
-    // Both are still in the file.
-    snapbox::assert_data_eq!(
-        env.read_file("file.txt").unwrap(),
-        str![[r#"
-one
-2
-3
-4
-5
-6
-7
-8
-nine
-formatted
+}
 
-"#]]
-    );
+#[test]
+fn refuses_selected_hunks_when_a_pre_commit_hook_joins_one_with_another() {
+    let env = env_with_three_hunks("sed 's/^2[1-9]$/&;/'");
+    let tip = env.invoke_git("rev-parse A");
+
+    env.but("commit -m 'spell out one and twenty' file.txt:#0 file.txt:#1").assert().failure().stderr_eq(str![[r#"
+Error: The pre-commit hook changed 'file.txt', and the selected hunks are now gone or part of larger ones
+
+Hint: Run `but diff` for its current hunks, then select from those
+
+"#]]);
+    assert_eq!(env.invoke_git("rev-parse A"), tip);
 }

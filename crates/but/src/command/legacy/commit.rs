@@ -5,13 +5,13 @@ use std::{
 };
 
 use anyhow::Context as _;
-use bstr::{BStr, BString};
+use bstr::BString;
 use but_api::{
     WorkspaceState,
     json::{ChangeIdString, HexHash},
 };
 use but_core::{
-    DiffSpec, DryRun,
+    DiffSpec, DryRun, HunkHeader,
     sync::{RepoExclusive, RepoExclusiveGuard},
 };
 use but_ctx::Context;
@@ -99,17 +99,27 @@ impl CliOutputHuman for CommitOutcome {
             )?,
             None => writeln!(out, "Created commit {}", theme::Commit(new_commit))?,
         }
-        if let Some(output) = post_commit_hook_failure {
-            writeln!(
-                out,
-                "{} post-commit hook failed:\n{}",
-                theme.attention.paint("Warning:"),
-                output.trim_end()
-            )?;
-        }
+        write_post_commit_hook_failure(out, theme, post_commit_hook_failure.as_deref())?;
 
         Ok(())
     }
+}
+
+/// Warn that the `post-commit` hook failed, if it did, with what it printed.
+pub(super) fn write_post_commit_hook_failure(
+    out: &mut dyn WriteWithUtils,
+    theme: &Theme,
+    failure: Option<&str>,
+) -> std::fmt::Result {
+    if let Some(output) = failure {
+        writeln!(
+            out,
+            "{} post-commit hook failed:\n{}",
+            theme.attention.paint("Warning:"),
+            output.trim_end()
+        )?;
+    }
+    Ok(())
 }
 
 /// The output of `but commit --json`.
@@ -173,20 +183,14 @@ pub fn commit(
             current_dir,
         )?
     };
-    // Hooks run in the main worktree, so they can't check changes from a linked one.
-    let run_hooks = !no_hooks && commit_selection.source() == ChangeSourceId::Head;
-    let (mut outcome, ws) = run(
+    run(
         ctx,
         guard.write_permission(),
         commit_op,
         commit_selection,
         reword_op,
-        run_hooks,
-    )?;
-    if run_hooks {
-        outcome.post_commit_hook_failure = post_commit_hook(ctx, &mut outcome.hook_time);
-    }
-    Ok((outcome, ws))
+        !no_hooks,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -421,8 +425,8 @@ fn unresolved_change_error(change: &CliIdArg, repo: &gix::Repository, id_map: &I
     }
 }
 
-/// With `run_hooks`, the pre-commit and commit-msg hooks run and can refuse the commit. Running
-/// the post-commit hook is up to the caller.
+/// With `run_hooks`, the pre-commit and commit-msg hooks run and can refuse the commit, and the
+/// post-commit hook runs after it, for changes from the main worktree.
 pub fn run(
     ctx: &mut Context,
     perm: &mut RepoExclusive,
@@ -434,8 +438,12 @@ pub fn run(
     // Owned for the whole operation: the `ChangeSource` handed to the transaction
     // below borrows from it.
     let source_repo = ChangeSourceRepo::open(ctx, &commit_selection.source())?;
+    // The transaction below borrows `ctx`, so the hooks get a context of their own. They run in the
+    // main worktree, so they can't check changes from a linked one.
+    let hooks_ctx = (run_hooks && source_repo.is_head()).then(|| ctx.to_sync().into_thread_local());
 
-    let (mut changes, whole_files) = {
+    let mut hook_time = Duration::ZERO;
+    let changes = {
         let context_lines = ctx.settings.context_lines;
         let repo = ctx.repo.get()?;
 
@@ -461,30 +469,8 @@ pub fn run(
             CommitSelection::Nothing => {}
         }
 
-        let changes = builder.take_diff_specs();
-        // `builder` keeps the worktree changes it found, so this doesn't look for them again.
-        if run_hooks && !changes.is_empty() {
-            let has_hunks = |change: &&DiffSpec| !change.hunk_headers.is_empty();
-            let paths: HashSet<&BStr> = (changes.iter().filter(has_hunks))
-                .map(|change| change.path.as_ref())
-                .collect();
-            builder.push_hunks_of_uncommitted_files(|path| paths.contains(path))?;
-        }
-        let whole_files = builder.into_diff_specs();
-        (changes, whole_files)
+        specs_after_pre_commit_hook(hooks_ctx.as_ref(), builder, &mut hook_time)?
     };
-
-    let mut hook_time = Duration::ZERO;
-    if run_hooks {
-        pre_commit_hook(ctx, changes.clone(), &mut hook_time)?;
-        // A hook that formats a file moves its hunks, so a file selected whole is committed as the
-        // hook left it. A partly selected file keeps its hunks, which can't be widened safely.
-        for change in &mut changes {
-            if whole_files.contains(change) {
-                change.hunk_headers.clear();
-            }
-        }
-    }
 
     {
         let repo = ctx.repo.get()?;
@@ -493,6 +479,8 @@ pub fn run(
             let (mut outcome, ws) =
                 run_in_unborn_repo(ctx, perm, commit_op, changes, reword_op, run_hooks)?;
             outcome.hook_time += hook_time;
+            outcome.post_commit_hook_failure =
+                hooks_ctx.and_then(|ctx| post_commit_hook(&ctx, &mut outcome.hook_time));
             return Ok((outcome, ws));
         }
     }
@@ -505,8 +493,6 @@ pub fn run(
 
     let changed_path_count = changes.len();
     let snapshot_details = SnapshotDetails::new(OperationKind::CreateCommit);
-    // The transaction borrows `ctx`, so the commit-msg hook gets a context of its own.
-    let hooks_ctx = run_hooks.then(|| ctx.to_sync().into_thread_local());
 
     let ((new_commit, branch_name), ws) = but_transaction::with_transaction_with_perm(
         ctx,
@@ -543,7 +529,7 @@ pub fn run(
         new_commit,
         branch_name,
         changed_path_count,
-        post_commit_hook_failure: None,
+        post_commit_hook_failure: hooks_ctx.and_then(|ctx| post_commit_hook(&ctx, &mut hook_time)),
         hook_time,
     };
 
@@ -1367,7 +1353,8 @@ pub fn run_in_unborn_repo(
             ctx,
             repo.find_commit(new_commit)?.message_raw()?.to_string(),
             &mut hook_time,
-        )?
+        )
+        .map_err(CliError::carry)?
     {
         new_commit = recreate_with_message(&repo, new_commit, message)?;
     }
@@ -1431,19 +1418,87 @@ fn timed_hook<T: PartialEq>(
     Ok(result)
 }
 
+/// Run the `pre-commit` hook on the changes in `builder`, if there is a context to run it in, and
+/// return what is to be committed then.
+pub(super) fn specs_after_pre_commit_hook(
+    hooks_ctx: Option<&Context>,
+    mut builder: DiffSpecBuilder<'_>,
+    hook_time: &mut Duration,
+) -> CliResult<Vec<DiffSpec>> {
+    let mut changes = builder.take_diff_specs();
+    let Some(ctx) = hooks_ctx else {
+        return Ok(changes);
+    };
+    // Finding the hunks costs time, so don't without a hook.
+    if !gitbutler_repo::hooks::has_pre_commit(ctx)? {
+        return Ok(changes);
+    }
+    let paths: HashSet<BString> = (changes.iter())
+        .filter(|change| !change.hunk_headers.is_empty())
+        .map(|change| change.path.clone())
+        .collect();
+    let all_hunks = |builder: &mut DiffSpecBuilder<'_>| -> anyhow::Result<Vec<DiffSpec>> {
+        if !paths.is_empty() {
+            builder.push_hunks_of_uncommitted_files(|path| paths.contains(path))?;
+        }
+        Ok(builder.take_diff_specs())
+    };
+    let before_hook = all_hunks(&mut builder)?;
+    pre_commit_hook(ctx, changes.clone(), hook_time)?;
+    builder.forget_worktree_changes();
+    let after_hook = all_hunks(&mut builder)?;
+
+    // A hook that formats a file moves its hunks.
+    for change in &mut changes {
+        let hunks_in = |specs: &[DiffSpec]| {
+            let spec = specs.iter().find(|spec| spec.path == change.path);
+            spec.map(|spec| spec.hunk_headers.clone())
+                .unwrap_or_default()
+        };
+        let (mut left_out, mut hunks) = (hunks_in(&before_hook), hunks_in(&after_hook));
+        left_out.retain(|hunk| !change.hunk_headers.contains(hunk));
+        if !left_out.is_empty() {
+            // What a hunk replaces stays the same, so it tells which hunks are the selected ones.
+            // Those that touch each other would be one hunk.
+            let touches = |hunk: &HunkHeader, others: &[HunkHeader]| {
+                let range = hunk.old_range();
+                (others.iter().map(HunkHeader::old_range))
+                    .any(|other| range.start <= other.end() && other.start <= range.end())
+            };
+            hunks.retain(|hunk| touches(hunk, &change.hunk_headers));
+            if hunks.is_empty() || hunks.iter().any(|hunk| touches(hunk, &left_out)) {
+                return Err(bad_input(format!(
+                    "The pre-commit hook changed '{}', and the selected hunks are now gone or part of larger ones",
+                    change.path
+                ))
+                .hint("Run `but diff` for its current hunks, then select from those")
+                .into());
+            }
+        }
+        change.hunk_headers = hunks;
+    }
+    Ok(changes)
+}
+
+/// Run the `pre-commit` hook on `changes`, whose failure refuses the command.
 fn pre_commit_hook(
     ctx: &Context,
     changes: Vec<DiffSpec>,
     hook_time: &mut Duration,
-) -> anyhow::Result<()> {
+) -> CliResult<()> {
     match timed_hook(hook_time, HookResult::NotConfigured, || {
         but_api::legacy::repo::pre_commit_hook_diffspecs(ctx, changes)
     })? {
         HookResult::Success | HookResult::NotConfigured => Ok(()),
-        HookResult::Failure(ErrorData { error }) => {
-            but_error::bail_precondition!("pre-commit hook failed:\n{}", error.trim_end())
-        }
+        HookResult::Failure(ErrorData { error }) => Err(hook_refusal("pre-commit", &error)),
     }
+}
+
+fn hook_refusal(hook: &str, output: &str) -> CliError {
+    bad_input(format!("{hook} hook failed:\n{}", output.trim_end()))
+        .code("PreconditionFailed")
+        .hint("Fix what the hook reports, then retry, or skip the hook with `--no-hooks`")
+        .into()
 }
 
 /// Run the `commit-msg` hook on `message`, returning the message if the hook changed it.
@@ -1451,7 +1506,7 @@ fn commit_msg_hook(
     ctx: &Context,
     mut message: String,
     hook_time: &mut Duration,
-) -> anyhow::Result<Option<String>> {
+) -> CliResult<Option<String>> {
     // Git ends the message file with a newline, which hooks that append trailers rely on.
     if !message.ends_with('\n') {
         message.push('\n');
@@ -1463,15 +1518,13 @@ fn commit_msg_hook(
         MessageHookResult::Message(MessageData { message }) => {
             Ok(Some(message.trim_end().to_owned()))
         }
-        MessageHookResult::Failure(ErrorData { error }) => {
-            but_error::bail_precondition!("commit-msg hook failed:\n{}", error.trim_end())
-        }
+        MessageHookResult::Failure(ErrorData { error }) => Err(hook_refusal("commit-msg", &error)),
     }
 }
 
 /// Run the `post-commit` hook, returning its output if it failed. The commit exists by then, so
 /// like with Git, a failure doesn't fail the command.
-fn post_commit_hook(ctx: &Context, hook_time: &mut Duration) -> Option<String> {
+pub(super) fn post_commit_hook(ctx: &Context, hook_time: &mut Duration) -> Option<String> {
     match timed_hook(hook_time, HookResult::NotConfigured, || {
         but_api::legacy::repo::post_commit_hook(ctx)
     }) {
