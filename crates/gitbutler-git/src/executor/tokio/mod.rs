@@ -8,7 +8,7 @@ mod windows;
 use std::{collections::HashMap, path::Path, process::Stdio};
 
 use gix::bstr::ByteSlice;
-use tokio::process::Command;
+use tokio::{io::AsyncWriteExt as _, process::Command};
 
 #[cfg(unix)]
 pub use self::unix::TokioAskpassServer;
@@ -34,6 +34,7 @@ unsafe impl super::GitExecutor for TokioExecutor {
         args: &[&str],
         cwd: P,
         envs: Option<HashMap<String, String>>,
+        stdin: Option<&[u8]>,
     ) -> Result<(usize, String, String), Self::Error> {
         let git_exe = gix::path::env::exe_invocation();
         let mut cmd = Command::new(git_exe);
@@ -72,7 +73,28 @@ unsafe impl super::GitExecutor for TokioExecutor {
             true => Stdio::inherit(),
             false => Stdio::piped(),
         });
-        let output = cmd.spawn()?.wait_with_output().await?;
+        if stdin.is_some() {
+            cmd.stdin(Stdio::piped());
+        }
+        let mut child = cmd.spawn()?;
+        let child_stdin = child.stdin.take();
+        // Write and read at the same time, so neither pipe fills up while the other side waits.
+        let (written, output) = tokio::join!(
+            async move {
+                if let (Some(mut child_stdin), Some(input)) = (child_stdin, stdin) {
+                    child_stdin.write_all(input).await?;
+                    child_stdin.shutdown().await?;
+                }
+                std::io::Result::Ok(())
+            },
+            child.wait_with_output()
+        );
+        let output = output?;
+        // A command that failed early may not have read its input; its own error is the one to
+        // report.
+        if output.status.success() {
+            written?;
+        }
 
         debug_log_sanitised_git_cmd(&mut cmd);
 

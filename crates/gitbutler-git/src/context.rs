@@ -191,16 +191,29 @@ pub fn prune_with_askpass(
     with_askpass(repo_path, remote_name, action, RemoteCall::Prune)
 }
 
+/// Fetch `object_ids` from `remote_name`, the objects a partial clone is missing, as
+/// [`fetch_with_askpass()`] fetches refs.
+pub fn fetch_objects_with_askpass(
+    repo_path: impl AsRef<Path>,
+    remote_name: &str,
+    object_ids: &[gix::ObjectId],
+    action: Option<String>,
+) -> Result<()> {
+    let call = RemoteCall::FetchObjects(object_ids.to_vec());
+    with_askpass(repo_path, remote_name, action, call)
+}
+
 enum RemoteCall {
     /// With a refspec to use instead of the configured ones.
     Fetch(Option<String>),
+    FetchObjects(Vec<gix::ObjectId>),
     Prune,
 }
 
 impl RemoteCall {
     fn git_command(&self) -> &'static str {
         match self {
-            RemoteCall::Fetch(_) => "git fetch",
+            RemoteCall::Fetch(_) | RemoteCall::FetchObjects(_) => "git fetch",
             RemoteCall::Prune => "git remote prune",
         }
     }
@@ -233,6 +246,10 @@ fn with_askpass(
                 match &call {
                     RemoteCall::Fetch(refspec) => {
                         crate::fetch(&repo_path, executor, &remote, refspec.as_deref(), on_prompt)
+                            .await
+                    }
+                    RemoteCall::FetchObjects(object_ids) => {
+                        crate::fetch_objects(&repo_path, executor, &remote, object_ids, on_prompt)
                             .await
                     }
                     RemoteCall::Prune => {
