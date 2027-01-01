@@ -472,8 +472,11 @@ pub enum Message {
         text: Text<'static>,
     },
     Confirm(ConfirmMessage),
-    /// Open a confirmation prepared off the TUI thread.
-    ShowConfirm(Box<confirm::Confirm>),
+    /// The landing confirmation prepared off the TUI thread for `request`.
+    LandPrepared {
+        request: u64,
+        confirm: anyhow::Result<Box<confirm::Confirm>>,
+    },
     Discard,
     DropToBeDiscarded,
     GrowDetails,
@@ -783,7 +786,7 @@ fn dedup_mutation_messages(messages: &mut Vec<Message>, other_messages: &mut Vec
             | Message::EnterNormalModeAfterConfirmingOperation
             | Message::CloseCommitFileListAfterConfirmingOperation
             | Message::ShowError(..)
-            | Message::ShowConfirm(..)
+            | Message::LandPrepared { .. }
             | Message::ShowToast { .. }
             | Message::DropToBeDiscarded
             | Message::GrowDetails

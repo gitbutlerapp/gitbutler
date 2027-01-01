@@ -232,6 +232,10 @@ impl App {
             let (_, ws, _db) = ctx.workspace_and_db_with_perm(guard.read_permission())?;
             but_api::land::ensure_landable_checkout(&ws)?;
         }
+        // One preparation at a time: repeated presses would race to replace the modal.
+        if self.land_preparation.is_some() {
+            return Ok(());
+        }
         // Preparing the disclosure may fetch a missing tracking ref, which must not stall the
         // TUI. The confirmation opens once it's ready, as a confirmed operation reports back.
         let theme = self.theme;
@@ -314,19 +318,45 @@ impl App {
             let confirm = prepare(ctx)?;
             self.modal = Some(Modal::Confirm { confirm });
         } else {
+            self.land_requests += 1;
+            let request = self.land_requests;
+            self.land_preparation = Some(request);
             let sync_ctx = ctx.to_sync();
             let (tx, rx) = std::sync::mpsc::channel::<Message>();
             self.incoming_out_of_band_messages.push(rx);
             std::thread::spawn(move || {
                 let mut ctx = sync_ctx.into_thread_local();
-                _ = tx.send(match prepare(&mut ctx) {
-                    Ok(confirm) => Message::ShowConfirm(Box::new(confirm)),
-                    Err(err) => Message::ShowError(err),
+                _ = tx.send(Message::LandPrepared {
+                    request,
+                    confirm: prepare(&mut ctx).map(Box::new),
                 });
             });
         }
 
         Ok(())
+    }
+
+    /// Open the landing confirmation prepared for `request`, unless a newer one was asked for,
+    /// branch mode was left, or another modal has opened meanwhile: it must not replace one the
+    /// user is about to answer.
+    pub(super) fn handle_land_prepared(
+        &mut self,
+        request: u64,
+        confirm: anyhow::Result<Box<Confirm>>,
+        messages: &mut Vec<Message>,
+    ) {
+        if self.land_preparation != Some(request) {
+            return;
+        }
+        self.land_preparation = None;
+        match confirm {
+            Ok(confirm) => {
+                if self.modal.is_none() && matches!(&*self.mode, Mode::Branch(_)) {
+                    self.modal = Some(Modal::Confirm { confirm: *confirm });
+                }
+            }
+            Err(err) => messages.push(Message::ShowError(err)),
+        }
     }
 
     fn handle_branch_toggle_insert_side(&mut self) {

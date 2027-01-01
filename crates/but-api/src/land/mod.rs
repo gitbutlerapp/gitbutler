@@ -918,7 +918,7 @@ fn validate_landing_scope(
             .iter()
             .find(|(name, _)| name == branch)
             .context("Missing landing disclosure")?;
-        if scan.other_below_commits > disclosed.other_commit_count
+        if scan.other_commits.len() > disclosed.other_commit_count
             || scan
                 .lower_segments
                 .iter()
@@ -987,7 +987,14 @@ fn validate_landing_scope(
                 unrequested_lower.join(", "),
             );
         }
-        if let Some(commits) = &scan.other_commits_below {
+        // Commits shared with a requested branch land with it.
+        let unrequested_other: Vec<_> = scan
+            .other_commits
+            .iter()
+            .filter(|(_, sharers)| sharers.is_empty() || !sharers.iter().any(is_requested))
+            .cloned()
+            .collect();
+        if let Some(commits) = describe_other_commits(&unrequested_other) {
             bail_precondition!(
                 "Refusing to land `{branch}`: {commits} would also be published to \
                  {target_display}. Pass --whole-stack to land `{branch}` together with \
@@ -1072,8 +1079,8 @@ pub fn lower_stack(ctx: &mut Context, branch: &str) -> anyhow::Result<LowerStack
     Ok(scan_stack(&repo, &ws, branch)?
         .map(|scan| LowerStack {
             segments: scan.lower_segments,
-            other_commits: scan.other_commits_below,
-            other_commit_count: scan.other_below_commits,
+            other_commits: describe_other_commits(&scan.other_commits),
+            other_commit_count: scan.other_commits.len(),
         })
         .unwrap_or_default())
 }
@@ -1091,11 +1098,10 @@ struct StackScan {
     /// Every local branch whose tip landing `branch` publishes: the named segments below it, top to
     /// bottom, followed by any other branch the graph places on a published commit.
     lower_segments: Vec<String>,
-    /// How many commits the tip publishes outside `branch` and the segments in `lower_segments`:
-    /// on unnamed segments, off their first-parent paths, or shared with another branch.
-    other_below_commits: usize,
-    /// See [`LowerStack::other_commits`].
-    other_commits_below: Option<String>,
+    /// The commits the tip publishes outside `branch` and the segments in `lower_segments`, in
+    /// publishing order: on unnamed segments or off their first-parent paths, or shared with the
+    /// other branches listed along with them.
+    other_commits: Vec<(gix::ObjectId, Vec<String>)>,
     /// The named segments below `branch` in its own lane.
     lane_below: Vec<String>,
     /// Short hashes of the conflicted commits among everything the branch's tip publishes.
@@ -1194,17 +1200,18 @@ fn scan_stack(
             .filter(|segment| segment_short_name(segment).is_none())
             .flat_map(|segment| segment.commits.iter().map(|commit| commit.id))
             .collect();
-        let mut other: std::collections::HashSet<_> = published
+        // Each commit published outside `branch` and `lower_segments`, with the branches sharing it.
+        let mut sharing: std::collections::HashMap<gix::ObjectId, Vec<String>> = published
             .iter()
             .copied()
             .filter(|id| unnamed.contains(id) || anonymous.contains(id))
+            .map(|id| (id, Vec::new()))
             .collect();
         // A worktree started from another branch publishes that branch's commits too, though its
         // tip has newer ones. `branch` may also have no commits of its own and point into another
         // segment, as after `git switch -c next <branch>` and a commit on `next`: those below its
         // tip are its own.
         let tip = published.first().copied();
-        let mut sharers = Vec::new();
         for segment in ws.segments() {
             let Some(name) = segment_short_name(segment) else {
                 continue;
@@ -1215,28 +1222,19 @@ fn scan_stack(
             {
                 continue;
             }
-            let mut shares = false;
             for commit in &segment.commits {
                 if published_ids_all.contains(&commit.id) {
-                    other.insert(commit.id);
-                    shares = true;
+                    let sharers = sharing.entry(commit.id).or_default();
+                    if !sharers.contains(&name) {
+                        sharers.push(name.clone());
+                    }
                 }
             }
-            if shares && !sharers.contains(&name) {
-                sharers.push(name);
-            }
         }
-        let other_below_commits = other.len();
-        let other_commits_below = (other_below_commits > 0).then(|| {
-            if sharers.is_empty() {
-                format!("{other_below_commits} commit(s) on unnamed segment(s) below it")
-            } else {
-                format!(
-                    "{other_below_commits} commit(s) it shares with {}",
-                    sharers.join(", ")
-                )
-            }
-        });
+        let other_commits: Vec<_> = published
+            .iter()
+            .filter_map(|id| sharing.remove_entry(id))
+            .collect();
         let workspace_commit = published
             .iter()
             .copied()
@@ -1263,13 +1261,31 @@ fn scan_stack(
                 .filter_map(segment_short_name)
                 .collect(),
             lower_segments,
-            other_below_commits,
-            other_commits_below,
+            other_commits,
             conflicted,
             workspace_commit,
         }));
     }
     Ok(None)
+}
+
+/// Describe `other_commits` for a confirmation or refusal, as [`LowerStack::other_commits`].
+fn describe_other_commits(other_commits: &[(gix::ObjectId, Vec<String>)]) -> Option<String> {
+    let mut sharers: Vec<&String> = Vec::new();
+    for name in other_commits.iter().flat_map(|(_, names)| names) {
+        if !sharers.contains(&name) {
+            sharers.push(name);
+        }
+    }
+    let count = other_commits.len();
+    (count > 0).then(|| {
+        if sharers.is_empty() {
+            format!("{count} commit(s) on unnamed segment(s) below it")
+        } else {
+            let sharers: Vec<&str> = sharers.iter().map(|name| name.as_str()).collect();
+            format!("{count} commit(s) it shares with {}", sharers.join(", "))
+        }
+    })
 }
 
 /// Capture the target used to determine which commits a landing would publish.
@@ -1529,8 +1545,7 @@ fn middle_selection_can_confirm_unnamed_ancestors_without_landing_the_top() {
         unnamed_upper: false,
         lower_segments: vec!["bottom".into()],
         lane_below: vec!["bottom".into()],
-        other_below_commits: 1,
-        other_commits_below: Some("1 commit(s) on unnamed segment(s) below it".into()),
+        other_commits: vec![(gix::ObjectId::null(gix::hash::Kind::Sha1), Vec::new())],
         ..Default::default()
     };
     let requested = ["middle".into()];

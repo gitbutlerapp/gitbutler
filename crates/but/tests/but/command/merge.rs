@@ -806,6 +806,32 @@ Landed agent onto origin/main
     );
 }
 
+/// The commits a worktree's branch shares with the branch it was started from land without
+/// `--whole-stack` when that branch is requested too, even once it has newer commits.
+#[test]
+fn merge_from_worktree_with_the_branch_it_was_started_from_requested() {
+    let (env, remote) = sandbox_with_bare_origin();
+    let remote_log = format!("--git-dir={} log --format=%s main", git_path(&remote));
+    let remote_before = env.invoke_git(&remote_log);
+    env.file("login.txt", "half done");
+    env.but("commit -b login -m unfinished").assert().success();
+    let agent = git_path(&env.app_data_dir().join("agent"));
+    env.invoke_git(&format!("worktree add -q -b agent {agent} login"));
+    env.invoke_git(&format!("-C {agent} commit -q --allow-empty -m fix"));
+    env.file("login.txt", "more");
+    env.but("commit -b login -m newer").assert().success();
+
+    env.but("merge agent login --yes").assert().success();
+    let landed = env.invoke_git(&remote_log);
+    for subject in ["fix", "newer", "unfinished"] {
+        assert!(
+            landed.lines().any(|line| line == subject),
+            "`{subject}` should have landed; got:\n{landed}"
+        );
+    }
+    assert!(landed.ends_with(&remote_before));
+}
+
 /// An empty worktree branch started at the tip of another lane's unfinished branch publishes that
 /// branch's commits, though the two point at the same commit.
 #[test]
