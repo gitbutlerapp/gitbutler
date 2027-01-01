@@ -3720,6 +3720,26 @@ Hint: run `but help` for all commands
 "#]]);
 }
 
+/// It started on commits that are new to us, which together with it change only what the first did.
+#[test]
+fn pull_keeps_a_revert_started_on_a_newer_target() {
+    let env = clone_of_empty_repo_with_commit();
+    env.but("push").assert().success();
+    env.invoke_bash(
+        "git switch -q --detach
+         for file in one two; do echo $file > $file && git add $file && git commit -q -m $file; done
+         git push -q origin HEAD:main
+         git switch -q -c undo-two && git revert HEAD",
+    );
+
+    env.but("pull").assert().success();
+
+    assert_eq!(
+        env.invoke_git("log --format=%s undo-two"),
+        "Revert \"two\"\ntwo\none\nfirst"
+    );
+}
+
 #[test]
 fn pull_follows_a_force_push_to_the_target() {
     let rewritten = "$(git commit-tree -m rewritten -p main~1 main^{tree})";

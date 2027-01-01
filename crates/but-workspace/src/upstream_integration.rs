@@ -1078,11 +1078,15 @@ fn collect_stacks<'ws, 'meta, M: RefMetadata>(
                 .is_some_and(|name| name.category() == Some(gix::refs::Category::LocalBranch));
             let is_tip = is_local_reference || stack.heads.contains(r_sel);
 
+            // Commits the target has itself are no work of the branch, like those it was started on.
+            let own = (members.iter())
+                .position(|member| from_target_ref.contains(member))
+                .unwrap_or(members.len());
             if is_tip
-                && members.len() > 1
+                && own > 1
                 && !all_integrated
                 && linear
-                && let Some(base) = base
+                && let Some(base) = members.get(own).copied().or(base)
                 && let (Some(base_id), Some(top_id)) = (
                     selector_commit_id(editor, base)?,
                     selector_commit_id(editor, *r_sel)?,
