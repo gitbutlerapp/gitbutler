@@ -331,7 +331,7 @@ pub(crate) fn apply(
     use gix::merge::tree::TreatAsUnresolved;
     let merge = |options| {
         let labels = repo.default_merge_labels();
-        repo.merge_trees(base_tree_id, ours_tree_id, theirs_tree_id, labels, options)
+        repo.merge_trees_favoring_side(base_tree_id, ours_tree_id, theirs_tree_id, labels, options)
     };
     let mut treat_as_unresolved = TreatAsUnresolved::git();
     let mut outcome = merge(repo.tree_merge_options()?)?;
