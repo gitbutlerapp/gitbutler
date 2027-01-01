@@ -274,8 +274,21 @@ pub(super) fn refuse_unfinished(repo: &gix::Repository, on_branch: bool) -> Resu
     Ok(())
 }
 
-/// Run the pre-commit hook on what `changes` would commit; its failure refuses the commit.
+/// Run the pre-commit hook on what `changes` would commit; its failure refuses the commit, and
+/// so does a change it makes to a file that only some lines are picked from: those are placed by
+/// line numbers. It's the text that counts, as lint-staged writes such files back each time.
 fn pre_commit(ctx: &but_ctx::Context, changes: &[DiffSpec]) -> Result<()> {
+    let repo = ctx.repo.get()?;
+    let picked_from = || -> Vec<_> {
+        (changes.iter())
+            .filter(|spec| (spec.hunk_headers.iter()).any(|hunk| hunk.old_range().is_null()))
+            .map(|spec| {
+                let file = repo.workdir_path(&spec.path);
+                (&spec.path, file.and_then(|file| std::fs::read(file).ok()))
+            })
+            .collect()
+    };
+    let before = picked_from();
     let result = but_api::legacy::repo::pre_commit_hook_diffspecs(ctx, changes.to_vec())?;
     if let HookResult::Failure(ErrorData { error }) = result {
         but_error::bail_precondition!(
@@ -283,7 +296,10 @@ fn pre_commit(ctx: &but_ctx::Context, changes: &[DiffSpec]) -> Result<()> {
             hook_output(&error)
         );
     }
-    Ok(())
+    match (before.iter().zip(picked_from())).find(|(before, now)| *before != now) {
+        Some(((path, _), _)) => Err(changed_since_shown(path)),
+        None => Ok(()),
+    }
 }
 
 /// Run the post-commit hook, and say what it printed if it failed: the commit stands.
@@ -5294,6 +5310,54 @@ feature: CreateCommit on gitbutler/workspace; undid Created commit: on feature, 
                 );
             }
             assert_eq!(git(&at, &["rev-parse", "HEAD"]), tip, "nothing changed");
+        })
+    }
+
+    // Its hooks are shell scripts made executable the Unix way.
+    #[cfg(unix)]
+    #[test]
+    fn lines_that_a_pre_commit_hook_moved_are_refused() {
+        but_testsupport::isolated_app_data_dir(|| {
+            use std::os::unix::fs::PermissionsExt as _;
+            let (dir, _outside, at) = agent_with_a_new_file();
+            let path = dir.path();
+            let hook = path.join(".git/hooks/pre-commit");
+            // It writes the file each time, as lint-staged does, but changes it only once.
+            let script = "#!/bin/sh\n(grep -q top file || echo top; cat file) > out\nmv out file\n";
+            std::fs::write(&hook, script).unwrap();
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::write(at.join("file"), "one\nleft\npicked\n").unwrap();
+            let agent = Checkout::Linked("agent".into());
+            let line = |new_start| {
+                let workspace = crate::backend::load_workspace(path, Default::default()).unwrap();
+                let files = workspace.uncommitted_in(&agent).unwrap();
+                let file = files.iter().find(|file| file.path == "file");
+                let header = but_core::HunkHeader {
+                    old_start: 0,
+                    old_lines: 0,
+                    new_start,
+                    new_lines: 1,
+                };
+                vec![Selected {
+                    hunks: Some(vec![crate::backend::HunkKey(header)]),
+                    ..Selected::whole(file.unwrap())
+                }]
+            };
+            let commit = |changes| {
+                let commit = CommitChanges {
+                    to: CommitTo::Branch(full("refs/heads/agent")),
+                    checkout: agent.clone(),
+                    ..commit_to_main(changes, "Picked", true)
+                };
+                crate::backend::apply(path, commit)
+            };
+
+            let refused = commit(line(3)).map(|_| git(&at, &["show", "--format=", "HEAD"]));
+            let refused = refused.expect_err("line 3 is another one now");
+            assert!(refused.to_string().contains("changed"), "{refused:#}");
+
+            commit(line(4)).unwrap();
+            assert_eq!(git(&at, &["show", "HEAD:file"]), "one\npicked\n");
         })
     }
 
