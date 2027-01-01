@@ -7,7 +7,7 @@ use std::{
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use but_core::{
-    RefMetadata, RepositoryExt, TreeChange, WORKSPACE_REF_NAME, diff::tree_changes,
+    DiffSpec, RefMetadata, RepositoryExt, TreeChange, WORKSPACE_REF_NAME, diff::tree_changes,
     ref_metadata::ProjectMeta,
 };
 use but_ctx::{
@@ -154,6 +154,7 @@ impl SnapshotProjectMeta {
 /// │       ├── worktree (the linked worktree that had the ref checked out)
 /// │       └── switched-to (the branch the operation gave that worktree instead)
 /// ├── conflicts/…
+/// ├── head-after/… (the tree of `HEAD` as the operation left it, there when worktree-after is)
 /// ├── index/
 /// ├── index-conflicts/…
 /// ├── target_tree/…
@@ -167,7 +168,8 @@ impl SnapshotProjectMeta {
 /// │       ├── commit-message.txt
 /// │       └── tree (subtree)
 /// ├── virtual_branches.toml
-/// └── worktree/…
+/// ├── worktree/…
+/// └── worktree-after/… (the worktree as the operation left it, absent if that isn't known)
 /// ```
 pub trait OplogExt {
     /// Prepares a snapshot of the current state of the working directory as well as GitButler data.
@@ -191,6 +193,9 @@ pub trait OplogExt {
     /// Outside ad-hoc checkouts, branches that other worktrees have checked out and that still
     /// point where the snapshot recorded them are left out, as are those a pull rebased: restoring
     /// it leaves them alone. A snapshot committed right after it was prepared records none of them.
+    ///
+    /// It also records the worktree as it is now, which undo takes as what the operation left
+    /// behind: call this once the operation has written its files.
     ///
     /// Committing it makes the snapshot discoverable in [`snapshots_iter`](Self::snapshots_iter) as well as
     /// restorable with [`restore_snapshot`](Self::restore_snapshot).
@@ -241,6 +246,7 @@ pub trait OplogExt {
     ///
     /// This will restore the following:
     ///  - The state of the working directory is checked out from the subtree `worktree` in the snapshot.
+    ///    Undo and redo keep what was written since the operation, or fail if that's in the way.
     ///  - The state of virtual branches is restored from the blob `virtual_branches.toml` in the snapshot.
     ///  - The state of conflicts (.git/base_merge_parent and .git/conflicts) is restored from the subtree `conflicts` in the snapshot (if not present, existing files are deleted).
     ///
@@ -289,6 +295,7 @@ impl OplogExt for Context {
     ) -> Result<gix::ObjectId> {
         let repo = self.repo.get()?;
         let (_, _, _, target) = snapshot_metadata(&repo.find_tree(snapshot_tree_id)?, &repo)?;
+        let snapshot_tree_id = with_worktree_after(self, snapshot_tree_id, details.operation);
         commit_snapshot(self, &repo, snapshot_tree_id, details, perm, target)
     }
 
@@ -1417,6 +1424,88 @@ fn without_worktree_branches_to_leave_alone(
     Ok(editor.write()?.detach())
 }
 
+/// Add the worktree and the tree of `HEAD`, as `operation` left them, to the snapshot
+/// `snapshot_tree_id` of before it, so undo can tell what was written since. If that fails, undo
+/// makes do without.
+fn with_worktree_after(
+    ctx: &Context,
+    snapshot_tree_id: gix::ObjectId,
+    operation: OperationKind,
+) -> gix::ObjectId {
+    // A commit is edited until that is finished, and a landing updates the workspace after its
+    // snapshot is committed.
+    if matches!(
+        operation,
+        OperationKind::EnterEditMode | OperationKind::MergeBranch
+    ) {
+        return snapshot_tree_id;
+    }
+    let add = || -> Result<gix::ObjectId> {
+        let repo = ctx.clone_repo_for_merging()?;
+        let snapshot_tree = repo.find_tree(snapshot_tree_id)?;
+        let after = match operation {
+            // Reading all of the worktree takes long in a large repository.
+            OperationKind::CreateCommit
+            | OperationKind::AmendCommit
+            | OperationKind::UpdateCommitMessage
+            | OperationKind::UndoCommit
+            | OperationKind::SquashCommit
+            | OperationKind::MoveCommit
+            | OperationKind::CreateBranch
+            | OperationKind::UpdateBranchName
+            | OperationKind::Discard
+            | OperationKind::DiscardChanges
+            | OperationKind::OnDemandSnapshot => worktree_after_head_move(&snapshot_tree, &repo)?,
+            _ => None,
+        };
+        let after = match after {
+            Some(after) => after,
+            #[expect(deprecated)]
+            None => repo.create_wd_tree(AUTO_TRACK_LIMIT_BYTES)?,
+        };
+        let mut editor = snapshot_tree.edit()?;
+        editor.upsert("worktree-after", EntryKind::Tree, after)?;
+        editor.upsert("head-after", EntryKind::Tree, repo.head_tree_id_or_empty()?)?;
+        Ok(editor.write()?.detach())
+    };
+    add().unwrap_or_else(|err| {
+        tracing::warn!(?err, "couldn't record the worktree the operation left");
+        snapshot_tree_id
+    })
+}
+
+/// The worktree after an operation that wrote no files but those changed in the worktree of
+/// `snapshot_tree` from before it, and those it changed in `HEAD`. `None` if it can't tell.
+fn worktree_after_head_move(
+    snapshot_tree: &gix::Tree<'_>,
+    repo: &gix::Repository,
+) -> Result<Option<gix::ObjectId>> {
+    let head_then = match snapshot_checkout(snapshot_tree, repo)? {
+        Some(checkout) => repo.find_commit(checkout.commit_id)?.tree_id()?.detach(),
+        None => match snapshot_tree.lookup_entry_by_path("virtual_branches/workspace/tree")? {
+            Some(tree) => tree.id().detach(),
+            None => return Ok(None),
+        },
+    };
+    let Some(worktree) = get_v3_workdir_tree(snapshot_tree.clone())? else {
+        return Ok(None);
+    };
+    let mut written = Vec::new();
+    for tree in [worktree, repo.head_tree_id_or_empty()?.detach()] {
+        for change in tree_changes(repo, Some(head_then), tree)? {
+            let previous = change.previous_path().map(ToOwned::to_owned);
+            written.extend(previous.into_iter().chain([change.path]).map(|path| {
+                Ok(DiffSpec {
+                    path,
+                    ..Default::default()
+                })
+            }));
+        }
+    }
+    let (after, _) = but_core::tree::apply_worktree_changes(worktree, repo, &mut written, 0)?;
+    Ok(written.iter().all(Result::is_ok).then_some(after.detach()))
+}
+
 /// The kind of restore to perform.
 #[derive(Debug, Copy, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "export-schema", derive(schemars::JsonSchema))]
@@ -1460,6 +1549,7 @@ fn restore_snapshot(
         ctx,
         snapshot_commit.tree_id()?.detach(),
         workdir_tree_id,
+        !matches!(restore_kind, RestoreKind::ExplicitRestoreFromSnapshot),
         exclusive_access,
     )?;
 
@@ -1491,7 +1581,7 @@ fn restore_snapshot(
     commit_snapshot(
         ctx,
         &repo,
-        before_restore_snapshot_tree_id,
+        with_worktree_after(ctx, before_restore_snapshot_tree_id, operation),
         details,
         exclusive_access,
         restored_target,
@@ -1510,15 +1600,19 @@ pub fn restore_checkpoint(
         get_v3_workdir_tree(repo.find_tree(tree_id)?)?
             .context("rollback checkpoint is missing its worktree")?
     };
-    restore_snapshot_tree(ctx, tree_id, workdir_tree_id, perm)?;
+    restore_snapshot_tree(ctx, tree_id, workdir_tree_id, false, perm)?;
     ctx.reload_repo_and_invalidate_workspace(perm)?;
     Ok(())
 }
 
+/// Restore the snapshot `tree_id`, whose worktree is `workdir_tree_id`. With `keep_newer`, what was
+/// written to the worktree after the snapshot's operation stays, or refuses the restore if the
+/// operation changed the same lines.
 fn restore_snapshot_tree(
     ctx: &Context,
     tree_id: gix::ObjectId,
     workdir_tree_id: gix::ObjectId,
+    keep_newer: bool,
     exclusive_access: &mut RepoExclusive,
 ) -> Result<(gix::ObjectId, gix::ObjectId)> {
     let repo = ctx.repo.get()?;
@@ -1586,10 +1680,6 @@ fn restore_snapshot_tree(
     let before_restore_snapshot_workdir_tree_id =
         get_v3_workdir_tree(repo.find_tree(before_restore_snapshot_tree_id)?)?
             .context("Could not get workdir tree of snapshot created before the restore")?;
-
-    if let Err(err) = restore_conflicts_tree(&snapshot_tree, &repo) {
-        tracing::warn!("failed to restore conflicts tree - ignoring: {err}")
-    }
 
     // make sure we reconstitute any commits that were in the snapshot that are not here for some reason
     // for every entry in the virtual_branches subtree, reconsitute the commits
@@ -1680,27 +1770,46 @@ fn restore_snapshot_tree(
     // The checkout below rewrites the index, so keep the stat it has now for the final index.
     let index_before_checkout = repo.index_or_empty()?;
 
-    // Check out the snapshot's worktree while HEAD still points at the pre-restore commit:
-    // safe_checkout diffs from `before_restore_snapshot_workdir_tree_id`, so
-    // the workspace ref is repointed only afterwards (below).
+    // The checkout below merges what the worktree has on top of this into the snapshot's: nothing
+    // when it's the worktree as it is now, and what was written since the operation when it's the
+    // one the operation left. Without that one, or when Git has checked out something else since,
+    // it's `HEAD`, as all uncommitted changes can be newer. But that can't merge onto unresolved
+    // conflicts, and undo cancels editing a commit.
+    let head_after = snapshot_tree.lookup_entry_by_path("head-after")?;
+    let head_tree = repo.head_tree_id_or_empty()?;
+    let head_stayed = head_after.is_some_and(|tree| tree.id() == head_tree);
+    let conflicted = || {
+        let entries = index_before_checkout.entries();
+        entries.iter().any(|e| e.stage() != Stage::Unconflicted)
+    };
+    let editing = head_ref.is_some_and(|name| name != workspace_ref && is_gitbutler_branch(name));
+    let merge_base = if !keep_newer {
+        Some(before_restore_snapshot_workdir_tree_id)
+    } else if let Some(after) = snapshot_tree.lookup_entry_by_path("worktree-after")?
+        && head_stayed
+    {
+        Some(after.object_id())
+    } else if editing || conflicted() {
+        Some(before_restore_snapshot_workdir_tree_id)
+    } else {
+        None
+    };
+
+    // Check out the snapshot's worktree while HEAD still points at the pre-restore commit, as the
+    // merge can start from that: the workspace ref is repointed only afterwards (below).
     but_core::worktree::safe_checkout_from_head(
         workdir_tree_id,
         &gix_repo,
         but_core::worktree::checkout::Options {
-            // `workdir_tree_id` is the restored snapshot's full workdir tree, so it already
-            // contains the uncommitted changes captured at that point. `safe_checkout_from_head`
-            // otherwise re-applies the current uncommitted changes on top via a 3-way merge whose
-            // base is `HEAD^{tree}`, which makes those changes collide with the identical ones
-            // already in the destination. Using the pre-restore workdir tree as the merge base
-            // means the current uncommitted changes equal the base and cancel out, so the restored
-            // tree is checked out as-is.
-            merge_base_override: Some(before_restore_snapshot_workdir_tree_id),
+            merge_base_override: merge_base,
             ..Default::default()
         },
     )?;
+    if let Err(err) = restore_conflicts_tree(&snapshot_tree, &repo) {
+        tracing::warn!("failed to restore conflicts tree - ignoring: {err}")
+    }
 
-    // Tracked content now matches the snapshot (untracked files outside the restored diff are
-    // left in place); repoint gitbutler/workspace at the restored commit.
+    // The files are in place; repoint gitbutler/workspace at the restored commit.
     match restored_workspace_commit {
         Some(commit_oid) => {
             repo.reference(

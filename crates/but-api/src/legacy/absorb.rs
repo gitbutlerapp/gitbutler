@@ -47,15 +47,15 @@ use but_core::DryRun;
 #[instrument(err(Debug))]
 pub fn absorb(ctx: &mut Context, absorption_plan: Vec<CommitAbsorption>) -> anyhow::Result<usize> {
     let mut guard = ctx.exclusive_worktree_access();
-    let _snapshot = ctx
-        .create_snapshot(
-            SnapshotDetails::new(OperationKind::Absorb),
-            guard.write_permission(),
-        )
-        .ok(); // Ignore errors for snapshot creation
+    let snapshot = ctx.prepare_snapshot(guard.read_permission()).ok(); // Ignore errors for snapshot creation
 
-    let outcome = absorb_with_perm(ctx, absorption_plan, guard.write_permission())?;
-    Ok(outcome.rejected.len())
+    let outcome = absorb_with_perm(ctx, absorption_plan, guard.write_permission());
+    if let Some(snapshot) = snapshot {
+        let details = SnapshotDetails::new(OperationKind::Absorb);
+        ctx.commit_snapshot(snapshot, details, guard.write_permission())
+            .ok();
+    }
+    Ok(outcome?.rejected.len())
 }
 
 /// What came of an absorption plan.

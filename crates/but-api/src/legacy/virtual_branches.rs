@@ -381,9 +381,23 @@ fn unapply_stack_v3_with_perm(
         .iter()
         .map(|branch| Trailer::Branch(branch.shorten().to_string()));
     let details = SnapshotDetails::new(OperationKind::UnapplyBranch).with_trailers(trailers);
-    let _snapshot = ctx.create_snapshot(details, perm).ok();
+    let snapshot = ctx.prepare_snapshot(perm.read_permission()).ok();
 
-    commit_assigned_diffspec(ctx, branch_to_unapply.as_ref(), assigned_diffspec, perm)?;
+    let unapplied = unapply_branch(ctx, branch_to_unapply, assigned_diffspec, perm);
+    if let Some(snapshot) = snapshot {
+        ctx.commit_snapshot(snapshot, details, perm).ok();
+    }
+    unapplied
+}
+
+/// Commit `assigned` to `branch_to_unapply`, then take its stack out of the workspace.
+fn unapply_branch(
+    ctx: &mut Context,
+    branch_to_unapply: gix::refs::FullName,
+    assigned: Vec<DiffSpec>,
+    perm: &mut RepoExclusive,
+) -> Result<()> {
+    commit_assigned_diffspec(ctx, branch_to_unapply.as_ref(), assigned, perm)?;
 
     let mut meta = ctx.legacy_meta_mut(perm)?;
     let (repo, mut ws, mut db) = ctx.workspace_mut_and_db_mut_with_perm(perm)?;

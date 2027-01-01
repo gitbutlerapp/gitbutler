@@ -254,6 +254,30 @@ Undid [..] ([..]): Merged branch
 "#]]);
 }
 
+/// A merge records its snapshot before it updates the workspace, so undo must not take the files
+/// that update brings in for newer ones to keep.
+#[test]
+fn undoing_a_merge_takes_out_what_others_landed_before_it() {
+    let (env, remote) = sandbox_from_with_bare_origin("single-branch-mode");
+    env.file("first.txt", "first\n");
+    env.but("commit -b my-branch -m 'first commit'")
+        .assert()
+        .success();
+    env.invoke_bash(format!(
+        r#"blob=$(echo theirs | git hash-object -w --stdin)
+        tree=$( (git ls-tree origin/main; printf '100644 blob %s\ttheirs.txt\n' "$blob") | git mktree)
+        git push -q {} "$(git commit-tree "$tree" -p origin/main -m theirs)":refs/heads/main"#,
+        remote.display()
+    ));
+
+    env.but("merge my-branch --yes").assert().success();
+    let theirs = env.projects_root().join("theirs.txt");
+    assert!(theirs.exists());
+    env.but("undo").assert().success();
+    assert!(!theirs.exists());
+    assert_eq!(env.invoke_git("status --short"), "");
+}
+
 /// Landing the bottom branch in single-branch mode must free its metadata so the surviving
 /// branch can be renamed to the landed branch's name.
 #[test]

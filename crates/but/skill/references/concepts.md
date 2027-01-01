@@ -273,12 +273,12 @@ A discard that fails isn't recorded, even when some changes are already gone.
 
 ```bash
 but oplog                      # View history
-but undo                       # Undo last operation
+but undo                       # Undo last operation, keep newer uncommitted changes
 but redo                       # Redo last undone operation
 but oplog list --since <snapshot-id>
 but oplog list --snapshot
 but oplog snapshot -m "known good"
-but oplog restore <snapshot-id>  # Restore to specific point
+but oplog restore <snapshot-id>  # Restore to specific point, overwrite newer uncommitted changes
 ```
 
 ## Conflict Resolution Mode

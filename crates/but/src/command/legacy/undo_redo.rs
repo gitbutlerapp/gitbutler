@@ -1,7 +1,7 @@
 //! Implementation shared by the `but undo` and `but redo` commands.
 
 use but_api::{json::HexHash, legacy::oplog::RestoreKind};
-use but_core::sync::RepoExclusive;
+use but_core::{sync::RepoExclusive, worktree::checkout::UncommittedChangesInTheWay};
 use but_ctx::Context;
 use gitbutler_oplog::{BranchInOtherWorktree, entry::OperationKind};
 use serde::Serialize;
@@ -10,7 +10,7 @@ use crate::{
     CliResult,
     args::{redo, undo},
     bad_input,
-    error::{BadInput, REVERSE_OPERATION_HINT},
+    error::{BadInput, CliError, REVERSE_OPERATION_HINT},
     theme::{self, Theme},
     utils::{
         CliOutput, CliOutputHuman, IntermediateChannel, WriteWithUtils, change_source::InvokedFrom,
@@ -259,12 +259,24 @@ pub fn run(
         .unwrap_or(OperationKind::Unknown);
     let target_time = operation_snapshot.created_at;
 
-    but_api::legacy::oplog::restore_snapshot_with_kind_with_perm(
+    if let Err(err) = but_api::legacy::oplog::restore_snapshot_with_kind_with_perm(
         ctx,
         restore_kind,
         restore_snapshot_id,
         perm,
-    )?;
+    ) {
+        if !err.is::<UncommittedChangesInTheWay>() {
+            return Err(err);
+        }
+        // Not the usual hint to commit or discard and retry, as undo would take back just that.
+        let snapshot = shorten_object_id(&*ctx.repo.get()?, restore_snapshot_id);
+        return Err(CliError::from(err)
+            .hint(format!(
+                "Run `but oplog restore {snapshot}` to overwrite them, and `but undo` after that \
+                 to get them back"
+            ))
+            .carry());
+    }
 
     Ok(UndoRedoOutcome::Restored {
         direction,

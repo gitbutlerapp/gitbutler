@@ -287,8 +287,8 @@ pub fn create_snapshot(
     let mut guard = ctx.exclusive_worktree_access();
     let mut details = SnapshotDetails::new(OperationKind::OnDemandSnapshot);
     details.body = message;
-    let oid = ctx.create_snapshot(details, guard.write_permission())?;
-    Ok(oid)
+    let tree = ctx.prepare_snapshot(guard.read_permission())?;
+    ctx.commit_snapshot(tree, details, guard.write_permission())
 }
 
 pub use gitbutler_oplog::RestoreKind;
