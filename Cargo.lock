@@ -1256,6 +1256,7 @@ dependencies = [
  "itertools 0.14.0",
  "minus",
  "nonempty",
+ "open",
  "posthog-rs",
  "quote",
  "rand 0.9.5",
