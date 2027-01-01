@@ -636,10 +636,9 @@ fn blocked(
         let (into, footing, at) = match asked {
             Asked::Commit(to) => {
                 let into = match to {
-                    CommitTo::Branch(branch) | CommitTo::BelowCommit { branch, .. } => {
-                        Some(branch.clone())
-                    }
-                    CommitTo::NewBranchAt { .. } => None,
+                    CommitTo::Branch(branch) => Some(branch.clone()),
+                    // The branch's own later commits can be what it conflicts with.
+                    CommitTo::BelowCommit { .. } | CommitTo::NewBranchAt { .. } => None,
                 };
                 (into, footing(to), tried_at(&info, to))
             }
@@ -4666,6 +4665,37 @@ feature: CreateCommit on gitbutler/workspace; undid Created commit: on feature, 
         edited[14] = "fifteen again\n".into();
         std::fs::write(path.join("file"), edited.concat()).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_renamed_file_refused_below_a_commit_names_every_branch_that_changed_it() {
+        but_testsupport::isolated_app_data_dir(|| {
+            let dir = an_edit_building_on_alpha_and_beta();
+            let path = dir.path();
+            std::fs::rename(path.join("file"), path.join("renamed")).unwrap();
+            let tip = git(path, &["rev-parse", "alpha"]);
+            let commit = CommitChanges {
+                to: CommitTo::BelowCommit {
+                    commit: CommitId(gix::ObjectId::from_hex(tip.trim().as_bytes()).unwrap()),
+                    branch: full("refs/heads/alpha"),
+                },
+                ..commit_to_main(
+                    vec![Selected::whole(&uncommitted(path)[0])],
+                    "Rename",
+                    false,
+                )
+            };
+            let CommitOutcome::Blocked(blocked) = crate::backend::apply(path, commit).unwrap().0
+            else {
+                panic!("alpha and beta changed the file");
+            };
+            let mut named: Vec<_> = (blocked.changes[0].suspects.iter())
+                .map(short_ref)
+                .collect();
+            named.sort();
+            assert_eq!(named, ["alpha", "beta"]);
+            assert!(blocked.builds_on.is_none(), "neither takes it alone");
+        })
     }
 
     #[test]

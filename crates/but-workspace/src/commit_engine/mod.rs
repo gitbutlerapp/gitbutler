@@ -185,7 +185,16 @@ pub fn create_commit(
     let consumed_specs = match (conflicts, merged.conflict.take()) {
         (Conflicts::Reject, Some(conflict)) => {
             let split = merge.split(repo, merged.tree_id, &conflict.conflict_entries, applied)?;
+            let all_taken = split.left_out.is_empty();
             rejected_specs.extend(split.left_out);
+            if !all_taken && !split.taken.is_empty() {
+                // `merged` can have parts of what was left out, like a rename. When a text file
+                // conflicts, `conflict` can also miss other files. So merge again with what it took.
+                let mut outcome =
+                    create_commit(repo, destination, split.taken, context_lines, conflicts)?;
+                outcome.rejected_specs.extend(rejected_specs);
+                return Ok(outcome);
+            }
             split.taken
         }
         (Conflicts::Keep, conflict) => {
