@@ -146,6 +146,22 @@ fn branch_rename_checked_out_branch_moves_head_to_new_name() -> anyhow::Result<(
 }
 
 #[test]
+fn branch_rename_keeps_the_reflog() -> anyhow::Result<()> {
+    let (repo, _tmp) = repo_with_feature_branch()?;
+    let feature = gix::refs::FullName::try_from("refs/heads/feature")?;
+    let reflog = |repo: &gix::Repository, name: &str| {
+        std::fs::read_to_string(repo.common_dir().join("logs/refs/heads").join(name))
+    };
+    let before = reflog(&repo, "feature")?;
+    let mut ctx = but_ctx::Context::from_repo_for_testing(repo)?.with_memory_app_cache();
+
+    but_api::branch::branch_rename(&mut ctx, feature, "a/renamed".into())?;
+
+    assert_eq!(reflog(&*ctx.repo.get()?, "a/renamed")?, before);
+    Ok(())
+}
+
+#[test]
 fn branch_rename_rejects_a_name_that_already_exists() -> anyhow::Result<()> {
     let (repo, _tmp) = repo_with_feature_branch()?;
     let mut ctx = but_ctx::Context::from_repo_for_testing(repo)?.with_memory_app_cache();

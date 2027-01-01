@@ -143,8 +143,8 @@ fn was_started_on(
     let (Some(log), Some(other)) = (log(tip), log(other)) else {
         return false;
     };
-    // Creating a branch has no previous commit, nor does renaming it with `but`. Git says how else a
-    // branch got to a commit, like by a reset, and `but` leaves the message empty.
+    // Creating a branch has no previous commit. Git says how else a branch got to a commit, like by
+    // a reset, and `but` leaves the message empty.
     let made_on_other = |line: &gix::refs::log::Line| {
         let made = other.iter().find(|other| other.new_oid == line.new_oid);
         made.is_some_and(|made| {
