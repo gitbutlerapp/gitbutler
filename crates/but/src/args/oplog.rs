@@ -53,6 +53,9 @@ pub enum Subcommands {
     /// This command allows you to revert the repository to a previous state
     /// captured in an oplog snapshot.
     ///
+    /// Uncommitted changes go back to how they were too, so newer ones are overwritten.
+    /// `but undo` brings those back.
+    ///
     /// You need to provide the SHA of the oplog entry you want to restore to,
     /// which you can find by running `but oplog` or `but oplog list`.
     ///

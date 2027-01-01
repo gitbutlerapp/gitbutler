@@ -15,7 +15,7 @@ use serde::Deserialize;
 
 use super::intent::Run;
 use super::{CommitId, Intent, OpKind, SnapshotId, open, short_ref, short_text};
-use but_core::WORKSPACE_REF_NAME;
+use but_core::{WORKSPACE_REF_NAME, worktree::checkout::UncommittedChangesInTheWay};
 
 #[derive(Debug, Clone)]
 pub struct Operation {
@@ -570,17 +570,7 @@ impl Intent for TakeSnapshot {
     type Done = ();
 
     fn apply(self, run: &mut Run) -> Result<()> {
-        let mut details = SnapshotDetails::new(OperationKind::OnDemandSnapshot);
-        details.body = self.message;
-        run.locked(|ctx, perm| {
-            but_oplog::UnmaterializedOplogSnapshot::prepare_checkpoint(
-                ctx,
-                details,
-                &[],
-                perm.read_permission(),
-            )?
-            .commit(ctx, perm)
-        })
+        run.watched(|ctx| oplog::create_snapshot(ctx, self.message).map(drop))
     }
 }
 
@@ -625,14 +615,12 @@ impl Intent for UncommitAboveWorkspace {
 }
 
 /// Redo what the undo that recorded `undo` took back, while that's still the last undo and
-/// isn't one of `kept`, or `None` when something changed the project since. It stops for
-/// uncommitted files written since the undo outside `spans`, as undo does, or since `accepted`
-/// when the user said to redo anyway then.
+/// isn't one of `kept`, or `None` when something changed the project since, outside the app's own
+/// `spans`.
 pub struct Redo {
     pub undo: SnapshotId,
     pub kept: HashSet<SnapshotId>,
     pub spans: Vec<(i64, i64)>,
-    pub accepted: Option<i64>,
 }
 
 impl Intent for Redo {
@@ -648,14 +636,10 @@ impl Intent for Redo {
             if self.kept.contains(&SnapshotId(target.commit_id)) {
                 but_error::bail_precondition!("{UNRECORDED}");
             }
-            let since = (target.created_at.seconds * 1000).max(self.accepted.unwrap_or_default());
+            let since = target.created_at.seconds * 1000;
             // As for undo, what a terminal did since would be taken back too.
             if moved_since(ctx, since, &self.spans)?.is_some() {
                 return Ok(None);
-            }
-            let newer = written_since(ctx, since, &self.spans)?;
-            if !newer.is_empty() {
-                return Ok(Some(Undone::Newer(newer)));
             }
             let kind = RestoreKind::RestoreFromSnapshotViaRedo;
             restore_titled(ctx, perm, target.commit_id, target.details, kind)
@@ -701,14 +685,12 @@ pub enum Undone {
     Behind(String),
     /// Something else undid it already, as `but undo` can: what it was.
     Already(&'static str),
-    /// Uncommitted files written since it, which undoing it would put back as they were.
-    Newer(Vec<String>),
 }
 
 /// Undo the operation that recorded `snapshot`, but only while it's the latest thing to
 /// undo: the log is shared with the CLI and agents, and restoring anything else would take
 /// back more than the user asked for. With `newer_than`, it also stops for what Git logged
-/// since outside its spans, as [`moved_since`] reads it, and for the files [`written_since`].
+/// since outside its spans, as [`moved_since`] reads it.
 pub struct Undo {
     pub snapshot: SnapshotId,
     pub newer_than: Option<(i64, Vec<(i64, i64)>)>,
@@ -766,10 +748,6 @@ fn undo_snapshot(
                 "\"{ours}\" can't be undone on its own: {what}, outside the app, came after \
                  it. Operations history can restore to before both."
             )));
-        }
-        let newer = written_since(ctx, after, spans)?;
-        if !newer.is_empty() {
-            return Ok(Undone::Newer(newer));
         }
     }
     let kind = RestoreKind::RestoreFromSnapshotViaUndo;
@@ -845,22 +823,6 @@ fn moved_since(ctx: &but_ctx::Context, after: i64, spans: &[(i64, i64)]) -> Resu
     Ok(newest.map(|(_, what)| what))
 }
 
-/// Uncommitted files written after `after`, in milliseconds since the Unix epoch, outside
-/// `spans`, when the app's own operations wrote files.
-fn written_since(ctx: &but_ctx::Context, after: i64, spans: &[(i64, i64)]) -> Result<Vec<String>> {
-    let repo = ctx.repo.get()?;
-    let changes = super::own_changes(&repo, &super::LinkedRoots::new())?;
-    Ok((changes.changes.iter())
-        .filter(|change| {
-            let metadata = super::metadata(&repo, change.path.as_bstr());
-            metadata.as_ref().and_then(super::millis).is_some_and(|at| {
-                at > after && !spans.iter().any(|(from, to)| (*from..=*to).contains(&at))
-            })
-        })
-        .map(|change| change.path.to_str_lossy().into_owned())
-        .collect())
-}
-
 /// What the app calls an operation, where the oplog's name for it is another client's.
 fn operation_title(kind: OperationKind) -> &'static str {
     use OperationKind as K;
@@ -891,7 +853,8 @@ fn titled(
     }))
 }
 
-/// Restore snapshot `id`, recorded with `details`, and name the operation it takes back.
+/// Restore snapshot `id`, recorded with `details`, and name the operation it takes back, unless
+/// that would overwrite what was written since.
 fn restore_titled(
     ctx: &mut but_ctx::Context,
     perm: &mut but_ctx::access::RepoExclusive,
@@ -900,8 +863,15 @@ fn restore_titled(
     kind: oplog::RestoreKind,
 ) -> Result<&'static str> {
     let title = titled(ctx, id, details)?;
-    oplog::restore_snapshot_with_kind_with_perm(ctx, kind, id, perm)?;
-    Ok(title)
+    let restored = oplog::restore_snapshot_with_kind_with_perm(ctx, kind, id, perm);
+    if let Err(err) = &restored
+        && err.is::<UncommittedChangesInTheWay>()
+    {
+        but_error::bail_precondition!(
+            "{err}. Operations history can still put everything back as it was."
+        );
+    }
+    restored.map(|()| title)
 }
 
 #[cfg(test)]

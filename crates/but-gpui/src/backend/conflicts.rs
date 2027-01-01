@@ -112,8 +112,8 @@ fn resolve_commit(
 
 /// Resolve conflicts a merge left in uncommitted files of `checkout`, each by its file and id:
 /// what's kept replaces the conflict's markers, and a file with none left is marked resolved.
-/// Done says how many files were. Recorded for undo first in the main checkout, as discarding
-/// is; the oplog can't restore a linked worktree, nor a commit checked out for editing.
+/// Done says how many files were. Recorded for undo in the main checkout, as discarding is; the
+/// oplog can't restore a linked worktree, nor a commit checked out for editing.
 pub struct ResolveMarkers {
     pub keep: Vec<(BString, String, Keep)>,
     pub checkout: Checkout,
@@ -196,32 +196,37 @@ fn resolve_markers(
         }
         writes.push((file, on_disk, text, whole));
     }
-    // Recorded once the picks are found, so a refused Apply leaves nothing to undo. One that
+    // Prepared once the picks are found, so a refused Apply leaves nothing to undo. One that
     // can't be recorded only logs: the files are still resolved, without an undo step.
-    if !unrecorded {
-        let details = SnapshotDetails::new(OperationKind::ResolveConflicts);
-        let snapshot = but_oplog::UnmaterializedOplogSnapshot::from_details_with_perm(
-            ctx,
-            details,
-            perm.read_permission(),
-            DryRun::No,
-        );
-        if let Some(Err(err)) = snapshot.map(|snapshot| snapshot.commit(ctx, perm)) {
-            tracing::warn!(?err, "couldn't record resolving conflicts for undo");
+    let snapshot = (!unrecorded)
+        .then(|| {
+            but_oplog::UnmaterializedOplogSnapshot::from_details_with_perm(
+                ctx,
+                SnapshotDetails::new(OperationKind::ResolveConflicts),
+                perm.read_permission(),
+                DryRun::No,
+            )
+        })
+        .flatten();
+    let resolved = (|| {
+        let mut resolved = Vec::new();
+        for (file, on_disk, text, whole) in writes {
+            std::fs::write(&on_disk, text)?;
+            if whole {
+                resolved.push(file);
+            }
         }
-    }
-    let mut resolved = Vec::new();
-    for (file, on_disk, text, whole) in writes {
-        std::fs::write(&on_disk, text)?;
-        if whole {
-            resolved.push(file);
+        let count = resolved.len();
+        if count > 0 {
+            but_workspace::resolve_worktree_conflicts(&repo, resolved)?;
         }
+        Ok(count)
+    })();
+    // Even if it failed, as undo then puts back the files it wrote before that.
+    if let Some(Err(err)) = snapshot.map(|snapshot| snapshot.commit(ctx, perm)) {
+        tracing::warn!(?err, "couldn't record resolving conflicts for undo");
     }
-    let count = resolved.len();
-    if count > 0 {
-        but_workspace::resolve_worktree_conflicts(&repo, resolved)?;
-    }
-    Ok(count)
+    resolved
 }
 
 #[cfg(test)]

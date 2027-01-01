@@ -390,14 +390,6 @@ pub(super) struct UndoStep {
     pub(super) said: Option<SharedString>,
 }
 
-/// A file by its path, or several by how many, as an undo or redo card names what changed.
-fn files_named(files: &[String]) -> String {
-    match files {
-        [file] => file.clone(),
-        files => crate::ui::plural(files.len(), "file"),
-    }
-}
-
 const WAIT_TO_UNDO: &str = "Wait for the running operation to finish, then undo it";
 
 type OnCommitted = std::rc::Rc<dyn Fn(&mut Store, backend::Committed, &mut Context<Store>)>;
@@ -561,7 +553,7 @@ impl Store {
             return self.snack(WAIT_TO_UNDO, cx);
         }
         match last.map(|step| (step.project.clone(), step.snapshot)) {
-            Some((project, snapshot)) => self.undo_snapshot(&project, snapshot, None, None, cx),
+            Some((project, snapshot)) => self.undo_snapshot(&project, snapshot, None, cx),
             None => self.snack("Nothing to undo", cx),
         }
     }
@@ -621,19 +613,12 @@ impl Store {
         else {
             return self.snack("Nothing to redo", cx);
         };
-        self.redo_snapshot(project, undo, None, cx)
+        self.redo_snapshot(project, undo, cx)
     }
 
     /// Redo what the undo that recorded `undo` in `project` took back, unless something
-    /// changed the project or a file was written since, or since `accepted` once the user said
-    /// to redo anyway.
-    fn redo_snapshot(
-        &mut self,
-        project: ProjectId,
-        undo: SnapshotId,
-        accepted: Option<i64>,
-        cx: &mut Context<Self>,
-    ) {
+    /// changed the project since.
+    fn redo_snapshot(&mut self, project: ProjectId, undo: SnapshotId, cx: &mut Context<Self>) {
         let (kept, ran, again, started) = (
             self.kept_snapshots
                 .get(&project)
@@ -651,24 +636,10 @@ impl Store {
                 undo,
                 kept,
                 spans: ran,
-                accepted,
             },
             move |store, redone, cx| {
                 let operation = match redone {
                     Some(Undone::Done(operation)) => operation,
-                    Some(Undone::Newer(files)) => {
-                        let (what, asked) = (files_named(&files), Some(backend::now_millis()));
-                        return store.error_with_retry(
-                            store.card_title(&again, "Redo takes back newer changes too".into()),
-                            format!(
-                                "{what} changed after the undo. Redo puts files back as they \
-                                 were before it, and Undo brings the changes back."
-                            ),
-                            "Redo anyway",
-                            move |store, cx| store.redo_snapshot(again.clone(), undo, asked, cx),
-                            cx,
-                        );
-                    }
                     // Something changed the project since, so none of its undos are to redo.
                     None | Some(Undone::Behind(_) | Undone::Already(_)) => {
                         (store.redo_steps).retain(|(project, _)| *project != again);
@@ -709,15 +680,13 @@ impl Store {
     }
 
     /// Undo the operation that recorded `snapshot` in `project`, as long as nothing came
-    /// after it there, in Git's logs or the files, and no push did, or none since `accepted`
-    /// and `pushed_ok` once the user said to undo anyway about the files or a push; for ⌘⇧Z to
-    /// redo. Its step stays among those ⌘Z takes back until it's undone, or can't ever be on
-    /// its own.
+    /// after it there in Git's logs, and no push did, or none since `pushed_ok` once the user
+    /// said to undo anyway; for ⌘⇧Z to redo. Its step stays among those ⌘Z takes back until
+    /// it's undone, or can't ever be on its own.
     pub fn undo_snapshot(
         &mut self,
         project: &ProjectId,
         snapshot: SnapshotId,
-        accepted: Option<i64>,
         pushed_ok: Option<i64>,
         cx: &mut Context<Self>,
     ) {
@@ -734,9 +703,7 @@ impl Store {
         if self.running_after(started, Some(project)) {
             return self.snack(WAIT_TO_UNDO, cx);
         }
-        // What came after it, or after the user said to undo anyway, which still stops for
-        // anything newer than that.
-        let newer_than = accepted.or(step.map(|step| step.done));
+        let newer_than = step.map(|step| step.done);
         let again = project.clone();
         if (newer_than.max(pushed_ok).zip(self.pushed_at.get(project)))
             .is_some_and(|(since, pushed)| *pushed > since)
@@ -749,7 +716,7 @@ impl Store {
                 "A push came after the operation it undoes. If the push took what the \
                  operation did, the remote keeps that until the branch is force pushed.",
                 "Undo anyway",
-                move |store, cx| store.undo_snapshot(&again, snapshot, accepted, asked_now, cx),
+                move |store, cx| store.undo_snapshot(&again, snapshot, asked_now, cx),
                 cx,
             );
         }
@@ -803,21 +770,6 @@ impl Store {
                             .retain(|step| step.project != again || step.snapshot != snapshot);
                         let why = format!("{operation} was undone already");
                         store.snack(store.card_title(&again, why), cx)
-                    }
-                    Ok(Undone::Newer(files)) => {
-                        let (what, asked) = (files_named(&files), Some(backend::now_millis()));
-                        store.error_with_retry(
-                            store.card_title(&again, "Undo takes back newer changes too".into()),
-                            format!(
-                                "{what} changed after the operation it undoes. Undo puts files \
-                                 back as they were before it, and Redo brings the changes back."
-                            ),
-                            "Undo anyway",
-                            move |store, cx| {
-                                store.undo_snapshot(&again, snapshot, asked, pushed_ok, cx)
-                            },
-                            cx,
-                        )
                     }
                     Err(err) => store.failed(title(store), &err, cx),
                 }

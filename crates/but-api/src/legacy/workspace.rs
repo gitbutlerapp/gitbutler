@@ -227,15 +227,19 @@ pub fn discard_worktree_changes(
             but_workspace::discard_workspace_changes(&repo, worktree_changes, context_lines)?
         }
         None => {
-            let _ = ctx.create_snapshot(
-                SnapshotDetails::new(OperationKind::DiscardChanges),
-                guard.write_permission(),
-            );
-            but_workspace::discard_workspace_changes(
+            let snapshot = ctx.prepare_snapshot(guard.read_permission()).ok();
+            let refused = but_workspace::discard_workspace_changes(
                 &*ctx.repo.get()?,
                 worktree_changes,
                 context_lines,
-            )?
+            );
+            // Even if it failed, as undo then brings back what it discarded before that.
+            if let Some(snapshot) = snapshot {
+                let details = SnapshotDetails::new(OperationKind::DiscardChanges);
+                ctx.commit_snapshot(snapshot, details, guard.write_permission())
+                    .ok();
+            }
+            refused?
         }
     };
     if !refused.is_empty() {

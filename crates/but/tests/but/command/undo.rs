@@ -4,6 +4,7 @@ use crate::{command::undo::undo_commit::commit_empty_with_message, utils::Sandbo
 
 mod undo_commit;
 mod undo_move;
+mod undo_newer_changes;
 mod undo_redo;
 mod undo_squash;
 mod undo_uncommit;
@@ -528,10 +529,10 @@ fn can_undo_but_squash_with_two_commits() {
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-03164ab 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Squashed commit (cab95b3)
-cab95b3 2000-01-02 00:00:00 [SQUASH] Squashed commit
-6880743 2000-01-02 00:00:00 [COMMIT] Created commit
-e17143f 2000-01-02 00:00:00 [COMMIT] Created commit
+70fa1cd 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Squashed commit (9c51e05)
+9c51e05 2000-01-02 00:00:00 [SQUASH] Squashed commit
+3485807 2000-01-02 00:00:00 [COMMIT] Created commit
+d4db0db 2000-01-02 00:00:00 [COMMIT] Created commit
 
 "#]]);
 }
@@ -561,11 +562,11 @@ fn can_undo_but_squash_with_three_commits() {
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-7ee7a5d 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Squashed commit (27edee8)
-27edee8 2000-01-02 00:00:00 [SQUASH] Squashed commit
-b685fa3 2000-01-02 00:00:00 [COMMIT] Created commit
-6880743 2000-01-02 00:00:00 [COMMIT] Created commit
-e17143f 2000-01-02 00:00:00 [COMMIT] Created commit
+6e11d66 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Squashed commit (c8170a4)
+c8170a4 2000-01-02 00:00:00 [SQUASH] Squashed commit
+00b24c1 2000-01-02 00:00:00 [COMMIT] Created commit
+3485807 2000-01-02 00:00:00 [COMMIT] Created commit
+d4db0db 2000-01-02 00:00:00 [COMMIT] Created commit
 
 "#]]);
 }
@@ -594,10 +595,10 @@ fn can_undo_but_squash_with_two_commits_with_message() {
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-3a72c3e 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Squashed commit (cab95b3)
-cab95b3 2000-01-02 00:00:00 [SQUASH] Squashed commit
-6880743 2000-01-02 00:00:00 [COMMIT] Created commit
-e17143f 2000-01-02 00:00:00 [COMMIT] Created commit
+c662d2f 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Squashed commit (9c51e05)
+9c51e05 2000-01-02 00:00:00 [SQUASH] Squashed commit
+3485807 2000-01-02 00:00:00 [COMMIT] Created commit
+d4db0db 2000-01-02 00:00:00 [COMMIT] Created commit
 
 "#]]);
 }
@@ -622,10 +623,10 @@ fn can_undo_but_squash_with_branch() {
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-1e5d3c0 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Squashed commit (cab95b3)
-cab95b3 2000-01-02 00:00:00 [SQUASH] Squashed commit
-6880743 2000-01-02 00:00:00 [COMMIT] Created commit
-e17143f 2000-01-02 00:00:00 [COMMIT] Created commit
+d716350 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Squashed commit (9c51e05)
+9c51e05 2000-01-02 00:00:00 [SQUASH] Squashed commit
+3485807 2000-01-02 00:00:00 [COMMIT] Created commit
+d4db0db 2000-01-02 00:00:00 [COMMIT] Created commit
 
 "#]]);
 }
@@ -650,10 +651,10 @@ fn can_undo_but_squash_with_branch_and_drop_message() {
         .stdout_eq(snapbox::str![[r#"
 Operations History
 ──────────────────────────────────────────────────
-784a57e 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Squashed commit (cab95b3)
-cab95b3 2000-01-02 00:00:00 [SQUASH] Squashed commit
-6880743 2000-01-02 00:00:00 [COMMIT] Created commit
-e17143f 2000-01-02 00:00:00 [COMMIT] Created commit
+8aa7ff6 2000-01-02 00:00:00 [UNDO] Restored from snapshot: Squashed commit (9c51e05)
+9c51e05 2000-01-02 00:00:00 [SQUASH] Squashed commit
+3485807 2000-01-02 00:00:00 [COMMIT] Created commit
+d4db0db 2000-01-02 00:00:00 [COMMIT] Created commit
 
 "#]]);
 }

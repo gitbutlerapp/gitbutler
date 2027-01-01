@@ -58,6 +58,7 @@
 /// This works only if that effect is known to only apply in full, or not at all (at least in 99.9% of the cases).
 ///
 /// NOTE: if this utility type should really take a `Context` as parameter, it should be in `but-api`.
+#[derive(Clone)]
 pub struct UnmaterializedOplogSnapshot {
     #[cfg(feature = "legacy")]
     tree_id: gix::ObjectId,
@@ -134,6 +135,8 @@ mod oplog_snapshot {
             ref_names: &[&gix::refs::FullNameRef],
             perm: &RepoShared,
         ) -> anyhow::Result<UnmaterializedOplogSnapshot> {
+            // An unreadable log can't be added to either.
+            ctx.oplog_head()?;
             UnmaterializedOplogSnapshot::prepare(ctx, details, ref_names, perm)
         }
 
@@ -160,6 +163,13 @@ mod oplog_snapshot {
             ref_names: &[gix::refs::FullName],
         ) -> anyhow::Result<()> {
             self.tree_id = gitbutler_oplog::add_snapshot_refs(repo, self.tree_id, ref_names)?;
+            Ok(())
+        }
+
+        /// Let undo leave what the main effect writes to the worktree there. For changes it takes
+        /// from a linked worktree, which undo can't put back there and would otherwise delete.
+        pub fn keep_written_on_undo(&mut self, repo: &gix::Repository) -> anyhow::Result<()> {
+            self.tree_id = gitbutler_oplog::keep_written_on_undo(repo, self.tree_id)?;
             Ok(())
         }
 

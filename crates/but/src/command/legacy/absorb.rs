@@ -157,12 +157,15 @@ pub(crate) fn handle(
         });
     }
 
-    let operation = OperationKind::Absorb;
-    let _snapshot = ctx
-        .create_snapshot(SnapshotDetails::new(operation), guard.write_permission())
-        .ok(); // Ignore errors for snapshot creation
+    let snapshot = ctx.prepare_snapshot(guard.read_permission()).ok(); // Ignore errors for snapshot creation
     let outcome =
-        but_api::legacy::absorb::absorb_with_perm(ctx, absorption_plan, guard.write_permission())?;
+        but_api::legacy::absorb::absorb_with_perm(ctx, absorption_plan, guard.write_permission());
+    if let Some(snapshot) = snapshot {
+        let details = SnapshotDetails::new(OperationKind::Absorb);
+        ctx.commit_snapshot(snapshot, details, guard.write_permission())
+            .ok();
+    }
+    let outcome = outcome?;
 
     let rejected = RejectedChanges(outcome.rejected);
     let total_rejected = rejected.0.len();

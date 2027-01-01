@@ -679,12 +679,12 @@ fn restore_unset_cutoff_after_upstream_moves_and_redo() -> anyhow::Result<()> {
     );
     let repo_view = repo.open_repo();
     assert!(
-        !repo_view
+        repo_view
             .workdir()
             .unwrap()
             .join("after-snapshot.txt")
             .exists(),
-        "undo restores captured worktree content"
+        "undo keeps what was written since"
     );
     assert_ne!(
         captured,

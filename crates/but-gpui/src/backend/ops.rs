@@ -2244,9 +2244,9 @@ pub enum Undiscarded {
     Partway(String),
 }
 
-/// Throw away uncommitted `changes` of `checkout`. The main checkout's are recorded for undo
-/// first. When that fails nothing is thrown away, for the user to decide whether to go on
-/// without undo, unless `unrecorded` says they did.
+/// Throw away uncommitted `changes` of `checkout`. The main checkout's are recorded for undo.
+/// When that fails nothing is thrown away, for the user to decide whether to go on without
+/// undo, unless `unrecorded` says they did.
 pub struct DiscardChanges {
     pub changes: Arc<[Selected]>,
     pub checkout: Checkout,
@@ -2278,7 +2278,7 @@ impl Intent for DiscardChanges {
 }
 
 fn discard(
-    ctx: &but_ctx::Context,
+    ctx: &mut but_ctx::Context,
     perm: &mut but_ctx::access::RepoExclusive,
     worktree: Option<&BStr>,
     selected: &[Selected],
@@ -2305,21 +2305,19 @@ fn discard(
     // Hunks that moved since the diff was shown refuse it before anything is recorded.
     let context_lines = ctx.settings.context_lines;
     let specs = current_hunks(repo, selected, taken_specs(selected)?, context_lines)?;
-    // The snapshot is recorded before anything changes: undo then brings back whatever
-    // goes, conflicts included, even when some of it couldn't be
-    // discarded. The oplog can't restore a linked worktree, so its discard has none.
-    let mut recorded = false;
+    // The snapshot is recorded even when some of it couldn't be discarded: undo then brings
+    // back whatever went, conflicts included. The oplog can't restore a linked worktree, so its
+    // discard has none.
+    let mut snapshot = None;
     if worktree.is_none() {
         let details = SnapshotDetails::new(OperationKind::DiscardChanges);
-        let snapshot = but_oplog::UnmaterializedOplogSnapshot::prepare_checkpoint(
+        match but_oplog::UnmaterializedOplogSnapshot::prepare_checkpoint(
             ctx,
             details,
             &[],
             perm.read_permission(),
-        )
-        .and_then(|snapshot| snapshot.commit(ctx, perm));
-        match snapshot {
-            Ok(()) => recorded = true,
+        ) {
+            Ok(prepared) => snapshot = Some(prepared),
             Err(err) if !unrecorded => {
                 return Ok(Some(Undiscarded::Unrecorded(format!("{err:#}"))));
             }
@@ -2351,6 +2349,17 @@ fn discard(
         }
         Ok(())
     })();
+    let mut recorded = false;
+    if let Some(snapshot) = snapshot {
+        match snapshot.clone().commit(ctx, perm) {
+            Ok(()) => recorded = true,
+            Err(err) if !unrecorded => {
+                snapshot.rollback(ctx, perm)?;
+                return Ok(Some(Undiscarded::Unrecorded(format!("{err:#}"))));
+            }
+            Err(err) => tracing::warn!(?err, "discarded without a snapshot to undo it"),
+        }
+    }
     match discarded {
         // What it threw away before failing comes back with undo, as its step stays. Paths in
         // the project as it names them, as a failed operation's card says them.
@@ -2531,7 +2540,6 @@ pub(super) mod tests {
             undo,
             kept: Default::default(),
             spans: spans.to_vec(),
-            accepted: None,
         };
         Ok(crate::backend::apply(path, redo)?.0)
     }
@@ -2996,6 +3004,17 @@ pub(super) mod tests {
                 std::fs::read_to_string(path.join("file")).unwrap(),
                 "two\n",
                 "and throws nothing away, as undo couldn't bring it back"
+            );
+            // Nor can it with a log a crash left zeroed.
+            target_origin_main(path);
+            let log = path.join(".git/gitbutler/operations-log.toml");
+            std::fs::write(&log, [0; 64]).unwrap();
+            let why = discard(path, Checkout::Main, std::slice::from_ref(&whole), false).unwrap();
+            assert!(why.is_some(), "it says why it couldn't record the discard");
+            assert_eq!(
+                std::fs::read_to_string(path.join("file")).unwrap(),
+                "two\n",
+                "and throws nothing away either"
             );
             assert_eq!(discard(path, Checkout::Main, &[whole], true).unwrap(), None);
             assert_eq!(
@@ -5748,7 +5767,7 @@ managed true, below true: agent [one], <new> [two], agent checked out
     }
 
     #[test]
-    fn undo_and_redo_stop_for_what_came_after_and_for_files_written_since() {
+    fn undo_stops_for_what_came_after_and_keeps_files_written_since() {
         but_testsupport::isolated_app_data_dir(|| {
             use crate::backend::history::{TakeSnapshot, Undone};
             let dir = repo_with("one\n");
@@ -5756,19 +5775,10 @@ managed true, below true: agent [one], <new> [two], agent checked out
             target_origin_main(path);
             git(path, &["checkout", "-q", "-b", "gitbutler/workspace"]);
             git(path, &["commit", "-q", "--allow-empty", "-m", "loose"]);
-            let top = head(path);
-            let started = now_millis();
-            crate::backend::apply(path, name_at(top, "named")).unwrap();
+            let file = || std::fs::read_to_string(path.join("file")).unwrap();
+            crate::backend::apply(path, name_at(head(path), "named")).unwrap();
             let named = newest_entry(path);
-            let done = now_millis();
-            // Later than it, as an edit in an editor is.
-            std::thread::sleep(std::time::Duration::from_millis(5));
             std::fs::write(path.join("file"), "two\n").unwrap();
-            assert!(
-                matches!(undo(path, named, Some((done, &[(started, done)]))).unwrap(),
-                    Undone::Newer(files) if files == ["file"]),
-                "a file written after the operation is one undoing it puts back"
-            );
 
             crate::backend::apply(path, TakeSnapshot { message: None }).unwrap();
             let snapshot = newest_entry(path);
@@ -5777,32 +5787,31 @@ managed true, below true: agent [one], <new> [two], agent checked out
                 "the snapshot came after it, and undoing it would take that back too"
             );
             assert!(
-                matches!(
-                    undo(path, snapshot, Some((done, &[(done, now_millis())]))).unwrap(),
-                    Undone::Done(_)
-                ),
-                "written while the app's own undo ran, the file isn't the user's change"
+                matches!(undo(path, snapshot, None).unwrap(), Undone::Done(_)),
+                "the newest undoes"
             );
             assert!(
                 matches!(undo(path, snapshot, None).unwrap(), Undone::Already(_)),
                 "undone once, as by another client, it isn't taken for behind what came before"
             );
-            let undoing = now_millis();
             assert!(
                 matches!(undo(path, named, None).unwrap(), Undone::Done(_)),
                 "what came before it is still there to undo"
             );
-            let undone = now_millis();
+            assert_eq!(file(), "two\n", "the operation didn't write that");
+            let redone = redo(path, newest_entry(path), &[(0, now_millis())]).unwrap();
+            assert!(matches!(redone, Some(Undone::Done(_))));
+            assert_eq!(file(), "two\n", "neither did the undo");
 
-            let undo = newest_entry(path);
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            let whole = Selected::whole(&uncommitted(path)[0]);
+            discard(path, Checkout::Main, &[whole], false).unwrap();
             std::fs::write(path.join("file"), "three\n").unwrap();
-            let spans = [(undoing, undone)];
+            let undone = undo(path, newest_entry(path), None);
             assert!(
-                matches!(redo(path, undo, &spans).unwrap(),
-                    Some(Undone::Newer(files)) if files == ["file"]),
-                "a file written after the undo is one redoing it puts back"
+                undone.is_err_and(|refused| refused.to_string().contains("Operations history")),
+                "undo would put the discarded change where the newer one is"
             );
+            assert_eq!(file(), "three\n");
         })
     }
 

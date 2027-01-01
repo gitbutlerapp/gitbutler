@@ -986,7 +986,7 @@ impl AppView {
                         snackbar_undo(("undo", id), theme)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.store.update(cx, |store, cx| {
-                                    store.undo_snapshot(&project, snapshot, None, None, cx)
+                                    store.undo_snapshot(&project, snapshot, None, cx)
                                 })
                             }))
                             .into_any_element()

@@ -276,6 +276,7 @@ where
             commit_mappings: CommitMappings::default(),
             context_lines,
             dry_run,
+            takes_from_linked_worktree: false,
         };
 
         let callback_outcome = f(Transaction { inner: &mut inner })?;
@@ -287,11 +288,14 @@ where
             None
         } else {
             if let Some(snapshot) = &mut maybe_oplog_entry
-                && let Err(err) = rebase
-                    .branches_to_restore()
-                    .and_then(|branches| snapshot.add_refs(&repo, &branches))
+                && let Err(err) = rebase.branches_to_restore().and_then(|branches| {
+                    if inner.takes_from_linked_worktree {
+                        snapshot.keep_written_on_undo(&repo)?;
+                    }
+                    snapshot.add_refs(&repo, &branches)
+                })
             {
-                tracing::warn!(?err, "couldn't list the branches undo must restore");
+                tracing::warn!(?err, "couldn't tell what undo must restore");
                 maybe_oplog_entry = None;
             }
             Some(WorkspaceState::from_successful_rebase(
@@ -327,6 +331,7 @@ struct Inner<'rebase> {
     commit_mappings: CommitMappings,
     context_lines: u32,
     dry_run: DryRun,
+    takes_from_linked_worktree: bool,
 }
 
 impl<'rebase> Transaction<'_, 'rebase> {
@@ -957,12 +962,13 @@ impl<'rebase> Transaction<'_, 'rebase> {
     /// The linked worktree `source` names, if any, and its name. A commit from it is written through
     /// its own repository, which sees only what's on disk and signs, unless told not to.
     fn worktree_to_commit_from<'a>(
-        &self,
+        &mut self,
         source: &ChangeSource<'a>,
     ) -> anyhow::Result<Option<(gix::Repository, &'a BStr)>> {
         let ChangeSource::Worktree { repo, name } = *source else {
             return Ok(None);
         };
+        self.inner.takes_from_linked_worktree = true;
         if let Some(rewritten) = self.repo().objects.reset_object_memory() {
             rewritten.persist(repo)?;
         }
