@@ -1,4 +1,5 @@
 <script lang="ts">
+	import AzureIntegration from "$components/settings/AzureIntegration.svelte";
 	import BitbucketIntegration from "$components/settings/BitbucketIntegration.svelte";
 	import GithubIntegration from "$components/settings/GithubIntegration.svelte";
 	import GitlabIntegration from "$components/settings/GitlabIntegration.svelte";
@@ -19,6 +20,7 @@
 <GithubIntegration />
 <GitlabIntegration />
 <BitbucketIntegration />
+<AzureIntegration />
 <Spacer />
 <CardGroup>
 	<CardGroup.Item labelFor="autoFillPrDescription">

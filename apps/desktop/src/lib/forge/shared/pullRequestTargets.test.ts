@@ -154,18 +154,30 @@ describe("pullRequestTargetsBaseBranch", () => {
 		).toBe(false);
 	});
 
+	test("Azure DevOps: branch-name match alone is sufficient — backend exposes no base-repo URL", () => {
+		expect(
+			pullRequestTargetsBaseBranch({
+				pr: makePr({ targetBranch: "main" }),
+				baseBranchShortName: "main",
+				baseBranchRepoHash: UPSTREAM_HASH,
+				prBaseRepoUrl: null,
+				forgeName: "azure",
+			}),
+		).toBe(true);
+	});
+
 	test("unknown forge name falls back to URL-hash comparison (treats like GitHub)", () => {
 		// New forges should not silently match by branch name only — the
-		// branch-only short-circuit is intentionally limited to GitLab and
-		// Bitbucket. Any other value defaults to the strict GitHub-style
-		// comparison.
+		// branch-only short-circuit is intentionally limited to GitLab,
+		// Bitbucket and Azure DevOps. Any other value defaults to the strict
+		// GitHub-style comparison.
 		expect(
 			pullRequestTargetsBaseBranch({
 				pr: makePr({ targetBranch: "main" }),
 				baseBranchShortName: "main",
 				baseBranchRepoHash: UPSTREAM_HASH,
 				prBaseRepoUrl: FORK_URL,
-				forgeName: "azure",
+				forgeName: "gitbutler",
 			}),
 		).toBe(false);
 	});

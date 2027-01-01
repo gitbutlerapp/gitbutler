@@ -36,7 +36,14 @@ pub async fn get_repo_info(
                 .await
                 .map(RepoInfo::from)
         }
-        ForgeName::Azure | ForgeName::GitButler => Err(anyhow::anyhow!(
+        ForgeName::Azure => {
+            let preferred_account = preferred_forge_user.as_ref().and_then(|user| user.azure());
+            let azure_repo = but_azure::AzureRepoRef::from_owner_and_repo(owner, repo)?;
+            but_azure::pr::fetch_repo(preferred_account, &azure_repo, storage)
+                .await
+                .map(RepoInfo::from)
+        }
+        ForgeName::GitButler => Err(anyhow::anyhow!(
             "Fetching repo info for forge {:?} is not implemented yet.",
             forge_repo_info.forge
         )),
@@ -50,7 +57,7 @@ pub struct RepoInfo {
     pub permissions: Option<RepoPermissions>,
     pub fork: bool,
     /// Whether the repo is visible only to people granted access.
-    /// `None` when the forge does not report it — Azure, or a GitLab token
+    /// `None` when the forge does not report it — e.g. a GitLab token
     /// without the scope to read project metadata.
     pub private: Option<bool>,
     /// Whether the repo deletes the source branch after a PR is merged
@@ -138,6 +145,26 @@ impl From<but_bitbucket::BitbucketRepo> for RepoInfo {
             private: Some(value.is_private),
             // Bitbucket has no per-repo "delete source branch after merge" flag
             // exposed on the repository object.
+            delete_branch_on_merge: None,
+        }
+    }
+}
+
+impl From<but_azure::AzureRepository> for RepoInfo {
+    fn from(value: but_azure::AzureRepository) -> Self {
+        // Reading per-repository permissions needs the Security API and a
+        // broader token scope, so assume push access like Bitbucket's unknown
+        // case; Azure DevOps enforces permissions and branch policies itself.
+        RepoInfo {
+            permissions: Some(RepoPermissions {
+                admin: false,
+                maintain: false,
+                push: true,
+                triage: true,
+                pull: true,
+            }),
+            fork: value.is_fork,
+            private: value.is_private,
             delete_branch_on_merge: None,
         }
     }

@@ -165,6 +165,8 @@ export enum OnboardingEvent {
 	GitLabStoreSelfHostedPatFailed = "onboarding_gitlab_store_self_hosted_pat_failed",
 	BitbucketStoreApiToken = "onboarding_bitbucket_store_api_token",
 	BitbucketStoreApiTokenFailed = "onboarding_bitbucket_store_api_token_failed",
+	AzureStorePat = "onboarding_azure_store_pat",
+	AzureStorePatFailed = "onboarding_azure_store_pat_failed",
 	GitCheckCredentials = "onboarding_git_check_credentials",
 	GitCheckCredentialsFailed = "onboarding_git_check_credentials_failed",
 	GitAuthenticationContinue = "onboarding_git_authentication_continue",

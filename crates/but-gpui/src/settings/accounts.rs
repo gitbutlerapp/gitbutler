@@ -48,14 +48,14 @@ pub(super) struct Adding {
     /// GitHub Enterprise or self-hosted GitLab, whose URL `other` takes.
     self_hosted: bool,
     token: Entity<TextInput>,
-    /// The field before the token, when it's asked for: the server's URL, or the account's
-    /// email on Bitbucket.
+    /// The field before the token, when it's asked for: the server's URL, the account's
+    /// email on Bitbucket, or the organization on Azure DevOps.
     other: Entity<TextInput>,
 }
 
 impl Adding {
     fn asks_other(&self) -> bool {
-        self.self_hosted || self.forge == Forge::Bitbucket
+        self.self_hosted || matches!(self.forge, Forge::Bitbucket | Forge::Azure)
     }
 
     /// The page's name, after Integrations in the crumbs.
@@ -83,8 +83,13 @@ impl Adding {
                 "An Atlassian API token with scopes.",
                 Some("https://id.atlassian.com/manage-profile/security/api-tokens"),
             ),
-            // Nothing offers to add an Azure or GitButler Code token.
-            (Forge::Azure | Forge::GitButler, _) => ("", None),
+            (Forge::Azure, _) => (
+                "A personal access token with Code (Read & write) and Build (Read), made in \
+                 that organization's user settings.",
+                None,
+            ),
+            // Nothing offers to add a GitButler Code token.
+            (Forge::GitButler, _) => ("", None),
         }
     }
 }
@@ -95,7 +100,8 @@ fn forge_about(forge: Forge) -> &'static str {
         Forge::GitHub => "Sign in with the browser, or a token.",
         Forge::GitLab => "On gitlab.com or your own server.",
         Forge::Bitbucket => "On bitbucket.org.",
-        Forge::Azure | Forge::GitButler => "",
+        Forge::Azure => "On dev.azure.com.",
+        Forge::GitButler => "",
     }
 }
 
@@ -131,6 +137,7 @@ impl SettingsView {
         let token = cx.new(|cx| TextInput::new("Paste a token", false, cx).masked());
         let placeholder = match forge {
             Forge::Bitbucket => "you@example.com",
+            Forge::Azure => "your-organization",
             Forge::GitLab => "https://gitlab.example.com",
             _ => "https://github.example.com/api/v3",
         };
@@ -457,7 +464,7 @@ impl SettingsView {
                 None => row,
             });
         }
-        let add = [Forge::GitHub, Forge::GitLab, Forge::Bitbucket].map(|forge| {
+        let add = [Forge::GitHub, Forge::GitLab, Forge::Bitbucket, Forge::Azure].map(|forge| {
             let connect = button(
                 SharedString::from(format!("connect-{}", forge.name())),
                 "Connect",
@@ -581,6 +588,7 @@ impl SettingsView {
             (false, _) => {
                 let other = match (forge, adding.self_hosted) {
                     (Forge::Bitbucket, _) => Some("Email"),
+                    (Forge::Azure, _) => Some("Organization"),
                     (Forge::GitHub, true) => Some("API URL"),
                     (_, true) => Some("Server URL"),
                     _ => None,

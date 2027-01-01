@@ -17,15 +17,28 @@ fn repo_metadata_rejects_wrong_host_accounts_before_network() {
     }
     let file = tempfile::NamedTempFile::new().unwrap();
     let storage = but_forge_storage::Controller::from_path(file.path());
-    let azure = repo(ForgeName::Azure, "dev.azure.com");
+    let gitbutler = repo(ForgeName::GitButler, "code.gitbutler.com");
     let error = runtime
-        .block_on(get_repo_info(&None, &azure, &storage))
+        .block_on(get_repo_info(&None, &gitbutler, &storage))
         .unwrap_err();
     assert_eq!(
         error.to_string(),
-        "Fetching repo info for forge Azure is not implemented yet.",
-        "unsupported Azure must not touch account storage"
+        "Fetching repo info for forge GitButler is not implemented yet.",
+        "unsupported forges must not touch account storage"
     );
+}
+
+#[test]
+fn azure_repo_info_assumes_push_access_and_keeps_unknown_visibility() {
+    let info = RepoInfo::from(but_azure::AzureRepository {
+        id: "guid".into(),
+        is_fork: true,
+        is_private: None,
+    });
+    assert!(info.fork);
+    assert_eq!(info.private, None);
+    let perms = info.permissions.expect("permissions default to Some");
+    assert!(perms.push && perms.pull && !perms.admin);
 }
 
 fn bb_repo(permission: Option<&str>, is_fork: bool) -> but_bitbucket::BitbucketRepo {

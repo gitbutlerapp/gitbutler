@@ -19,8 +19,8 @@ impl ForgeName {
     /// Forges without one take the unsupported path everywhere instead of reaching for accounts.
     pub fn has_api(&self) -> bool {
         match self {
-            Self::GitHub | Self::GitLab | Self::Bitbucket => true,
-            Self::Azure | Self::GitButler => false,
+            Self::GitHub | Self::GitLab | Self::Bitbucket | Self::Azure => true,
+            Self::GitButler => false,
         }
     }
 
@@ -137,6 +137,7 @@ pub enum ForgeUser {
     GitHub(but_github::GithubAccountIdentifier),
     GitLab(but_gitlab::GitlabAccountIdentifier),
     Bitbucket(but_bitbucket::BitbucketAccountIdentifier),
+    Azure(but_azure::AzureAccountIdentifier),
     GitButler(but_gitbutler_code::GitbutlerCodeAccountIdentifier),
 }
 #[cfg(feature = "export-schema")]
@@ -161,11 +162,18 @@ impl ForgeUser {
             _ => None,
         }
     }
+    pub fn azure(&self) -> Option<&but_azure::AzureAccountIdentifier> {
+        match self {
+            ForgeUser::Azure(id) => Some(id),
+            _ => None,
+        }
+    }
     pub fn forge_name(&self) -> ForgeName {
         match self {
             ForgeUser::GitHub(_) => ForgeName::GitHub,
             ForgeUser::GitLab(_) => ForgeName::GitLab,
             ForgeUser::Bitbucket(_) => ForgeName::Bitbucket,
+            ForgeUser::Azure(_) => ForgeName::Azure,
             ForgeUser::GitButler(_) => ForgeName::GitButler,
         }
     }
@@ -175,6 +183,7 @@ impl ForgeUser {
             ForgeUser::GitHub(id) => id.custom_host(),
             ForgeUser::GitLab(id) => id.custom_host(),
             ForgeUser::Bitbucket(id) => id.custom_host(),
+            ForgeUser::Azure(id) => id.custom_host(),
             ForgeUser::GitButler(id) => id.custom_host(),
         }
     }

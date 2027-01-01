@@ -23,6 +23,8 @@ pub struct ForgeSettings {
     #[serde(default)]
     pub bitbucket: BitbucketSettings,
     #[serde(default)]
+    pub azure: AzureSettings,
+    #[serde(default)]
     pub gitbutler_code: GitbutlerCodeSettings,
     /// Cached user profiles, keyed by account `access_token_key`.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
@@ -163,6 +165,50 @@ impl BitbucketAccount {
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+pub struct AzureSettings {
+    #[serde(default, deserialize_with = "deserialize_lenient_vec")]
+    pub known_accounts: Vec<AzureAccount>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type")]
+pub enum AzureAccount {
+    /// An Azure DevOps personal access token. Identities are per organization,
+    /// so the account is too.
+    Pat {
+        // The organization the token was verified against.
+        organization: String,
+        // The sign-in name of the token's owner.
+        username: String,
+        // Key to retrieve the access token from secure storage.
+        access_token_key: String,
+    },
+}
+
+impl AzureAccount {
+    pub fn access_token_key(&self) -> &str {
+        match self {
+            AzureAccount::Pat {
+                access_token_key, ..
+            } => access_token_key,
+        }
+    }
+
+    pub fn username(&self) -> &str {
+        match self {
+            AzureAccount::Pat { username, .. } => username,
+        }
+    }
+
+    pub fn organization(&self) -> &str {
+        match self {
+            AzureAccount::Pat { organization, .. } => organization,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct GitbutlerCodeSettings {
     #[serde(default, deserialize_with = "deserialize_lenient_vec")]
     pub known_accounts: Vec<GitbutlerCodeAccount>,
@@ -277,6 +323,13 @@ mod tests {
                     access_token_key: "bitbucket_apitoken_bb@test.com".into(),
                 }],
             },
+            azure: AzureSettings {
+                known_accounts: vec![AzureAccount::Pat {
+                    organization: "contoso".into(),
+                    username: "az@test.com".into(),
+                    access_token_key: "azure_pat_contoso_az@test.com".into(),
+                }],
+            },
             gitbutler_code: GitbutlerCodeSettings {
                 known_accounts: vec![GitbutlerCodeAccount::DeviceLogin {
                     username: "codeuser".into(),
@@ -290,6 +343,7 @@ mod tests {
         assert_eq!(roundtripped.github.known_accounts.len(), 1);
         assert_eq!(roundtripped.gitlab.known_accounts.len(), 1);
         assert_eq!(roundtripped.bitbucket.known_accounts.len(), 1);
+        assert_eq!(roundtripped.azure.known_accounts.len(), 1);
         assert_eq!(roundtripped.gitbutler_code.known_accounts.len(), 1);
     }
 

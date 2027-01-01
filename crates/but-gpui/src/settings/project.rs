@@ -303,7 +303,8 @@ impl SettingsView {
             (None, _) => Row::new(
                 "Forge",
                 "Where pull requests and CI are, for a remote whose host doesn't say, as a \
-                 self-hosted forge's. GitHub, GitLab and Bitbucket can open pull requests.",
+                 self-hosted forge's. GitHub, GitLab, Bitbucket and Azure DevOps can open pull \
+                 requests.",
                 pick_forge,
             ),
         };

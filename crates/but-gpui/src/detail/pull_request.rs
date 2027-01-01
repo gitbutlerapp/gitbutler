@@ -725,17 +725,19 @@ impl Detail {
         let forge = (self.store.read(cx).workspace(project)).and_then(|ws| ws.forge);
         let title = match (self.shown_review_edit(project, review, cx), forge) {
             (Some((edit, saving)), _) => reword_editor(&edit.input, saving, theme),
-            (None, Some(Forge::GitHub | Forge::GitLab | Forge::Bitbucket)) => editable_title(
-                "review-title",
-                title,
-                "Edit title and description",
-                None,
-                theme,
-            )
-            .text_h2()
-            .on_click(cx.listener(|this, _, window, cx| this.start_review_edit(window, cx)))
-            .into_any_element(),
-            (None, Some(Forge::Azure | Forge::GitButler) | None) => {
+            (None, Some(Forge::GitHub | Forge::GitLab | Forge::Bitbucket | Forge::Azure)) => {
+                editable_title(
+                    "review-title",
+                    title,
+                    "Edit title and description",
+                    None,
+                    theme,
+                )
+                .text_h2()
+                .on_click(cx.listener(|this, _, window, cx| this.start_review_edit(window, cx)))
+                .into_any_element()
+            }
+            (None, Some(Forge::GitButler) | None) => {
                 div().text_h2().child(title).into_any_element()
             }
         };
