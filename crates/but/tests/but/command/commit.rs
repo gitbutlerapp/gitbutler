@@ -1324,7 +1324,7 @@ Hint: to apply these changes, stack bar on top of foo and try again with its ful
 }
 
 #[test]
-fn commit_that_stacking_on_the_named_branch_would_not_unblock_suggests_nothing() {
+fn commit_of_files_building_on_two_branches_names_both_and_suggests_what_unblocks_it() {
     let env = Sandbox::init_scenario_with_target_and_default_settings("three-stacks");
     env.setup_metadata(&["A", "B", "C"]);
     env.file("added", "one");
@@ -1334,16 +1334,27 @@ fn commit_that_stacking_on_the_named_branch_would_not_unblock_suggests_nothing()
     env.file("added", "two");
     env.invoke_bash("sed '1s/.*/first/' file >changed && mv changed file");
 
-    // Stacked on A, it's refused for the other file, and on the branch that added that, for A's.
     env.but("commit -m change -b new")
         .assert()
         .failure()
         .stderr_eq(snapbox::str![[r#"
-Error: Cannot commit: 1 change could not be applied:
+Error: Cannot commit: 2 changes could not be applied:
+  added
+    line 1 depends on added (ywu)
   file
     line 1 depends on A (psr)
 
+Hint: to apply these changes, stack the branches they depend on, with new on top, and try again:
+  but move added --above A
+  but branch new new --above added
+
 "#]]);
+
+    // Running what it suggests lets the same commit through.
+    env.but("move added --above A").assert().success();
+    env.but("branch new new --above added").assert().success();
+    env.but("commit -m change -b new").assert().success();
+    snapbox::assert_data_eq!(env.invoke_git("status --porcelain"), snapbox::str![]);
 }
 
 #[test]
