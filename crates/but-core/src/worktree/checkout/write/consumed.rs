@@ -39,6 +39,18 @@ pub(in crate::worktree::checkout) fn carry_into_index(
     Ok(changed)
 }
 
+/// The index of `tree`, with the stat and flags of the entries that `index` holds already, like
+/// after `git reset`. Whatever else `index` has staged is dropped.
+pub(in crate::worktree::checkout) fn reset_index(
+    repo: &gix::Repository,
+    index: &gix::index::File,
+    tree: gix::ObjectId,
+) -> anyhow::Result<gix::index::File> {
+    let mut reset = repo.index_from_tree(&tree)?;
+    reset.copy_metadata_from(index)?;
+    Ok(reset)
+}
+
 /// Clear the stat of every entry that is racy against the timestamp `index` was read with and
 /// whose file can't be shown to hold the entry's content, like Git does before writing an index. Rewriting the index
 /// moves its timestamp past such a stat, which then vouches for an edit made within the same

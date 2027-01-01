@@ -18,6 +18,28 @@ pub struct Options {
     /// is true, such a conflict is allowed; all stages in all conflicts will be
     /// written to the index.
     pub allow_uncommitted_changes_to_conflict_with_new_head: bool,
+    /// If set, carry these uncommitted changes to the new HEAD instead of the worktree's own. Can't
+    /// be used with [`Self::merge_base_override`].
+    pub swap_uncommitted_changes: Option<SwapUncommittedChanges>,
+}
+
+/// Uncommitted changes that take the place of the ones in a worktree, like popping a stash after
+/// the worktree's own changes were committed, saved or given up.
+///
+/// They are not staged afterwards, and neither is anything else: what only the index held, like a
+/// staged version of a file that was edited again, is dropped. If they conflict with the new HEAD
+/// and that is allowed, a file in the way of a directory is moved aside, or the other way around.
+#[derive(Debug, Clone, Copy)]
+pub struct SwapUncommittedChanges {
+    /// The tree of the whole worktree, including untracked files but not ignored ones, whose
+    /// changes the caller has committed or saved. Checkout refuses if the worktree holds other
+    /// changes. `None` discards what the worktree holds instead, even files that can't be read,
+    /// like if their filter fails.
+    pub worktree: Option<gix::ObjectId>,
+    /// The tree that `changed` was made on.
+    pub base: gix::ObjectId,
+    /// `base` with the uncommitted changes to carry.
+    pub changed: gix::ObjectId,
 }
 
 #[derive(Clone)]

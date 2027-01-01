@@ -758,6 +758,21 @@ fn leading_dirs_of(workdir: &Path, path: &Path) -> std::io::Result<Leading> {
     Ok(Leading::Dirs)
 }
 
+/// The metadata of what is at `path` in `workdir`, if anything is, without following symlinks.
+pub(super) fn metadata_in_worktree(
+    workdir: &Path,
+    path: &Path,
+) -> std::io::Result<Option<gix::index::fs::Metadata>> {
+    if !matches!(leading_dirs_of(workdir, path)?, Leading::Dirs) {
+        return Ok(None);
+    }
+    match gix::index::fs::Metadata::from_path_no_follow(path) {
+        Ok(md) => Ok(Some(md)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
 /// Fail unless the directories leading to `path` in `workdir` are all directories.
 fn in_worktree(workdir: &Path, path: &Path) -> std::io::Result<()> {
     match leading_dirs_of(workdir, path)? {

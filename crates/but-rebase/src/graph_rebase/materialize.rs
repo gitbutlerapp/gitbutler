@@ -2,7 +2,8 @@ use anyhow::{Context, Result, bail};
 use but_core::{
     ObjectStorageExt as _, RefMetadata, ensure_files_available,
     worktree::{
-        checkout::Options, ensure_index_ready, safe_checkout_from_head, safe_checkout_from_head_and,
+        checkout::{Options, SwapUncommittedChanges},
+        ensure_index_ready, safe_checkout_from_head, safe_checkout_from_head_and,
     },
 };
 use gix::{
@@ -32,6 +33,7 @@ struct HeadCheckout {
     ref_name: Option<gix::refs::FullName>,
     merge_base_override: Option<gix::ObjectId>,
     placement: HeadPlacement,
+    swap_uncommitted_changes: Option<SwapUncommittedChanges>,
 }
 
 struct LinkedCheckoutRepo {
@@ -269,23 +271,31 @@ fn linked_checkout_specs(checkouts: &[PaddedCheckout<'_>]) -> Result<Vec<LinkedC
 
 /// The editor's own `HEAD` checkout, if it recorded one.
 fn head_checkout(checkouts: &[PaddedCheckout<'_>]) -> Result<Option<HeadCheckout>> {
-    let Some((merge_base_override, placement, tip)) =
-        checkouts
-            .iter()
-            .find_map(|PaddedCheckout { checkout, tip }| match checkout {
-                Checkout::Head {
-                    merge_base_override,
-                    placement,
-                    ..
-                } => Some((*merge_base_override, *placement, tip)),
-                Checkout::Worktree { .. } => None,
-            })
+    let Some((merge_base_override, placement, swap_uncommitted_changes, tip)) = checkouts
+        .iter()
+        .find_map(|PaddedCheckout { checkout, tip }| match checkout {
+            Checkout::Head {
+                merge_base_override,
+                placement,
+                swap_uncommitted_changes,
+                ..
+            } => Some((
+                *merge_base_override,
+                *placement,
+                *swap_uncommitted_changes,
+                tip,
+            )),
+            Checkout::Worktree { .. } => None,
+        })
     else {
         return Ok(None);
     };
     let tip = tip
         .as_ref()
         .context("Checkout selector is pointing to none")?;
+    if merge_base_override.is_some() && swap_uncommitted_changes.is_some() {
+        bail!("Changes consumed from the worktree of HEAD can't be swapped as well");
+    }
     if matches!(placement, HeadPlacement::Switched) && tip.padding.is_some() {
         return Err(
             anyhow::anyhow!(but_error::Code::ConflictedCommitCheckout).context(format!(
@@ -299,6 +309,7 @@ fn head_checkout(checkouts: &[PaddedCheckout<'_>]) -> Result<Option<HeadCheckout
         ref_name: tip.ref_name.clone(),
         merge_base_override,
         placement,
+        swap_uncommitted_changes,
     }))
 }
 
@@ -380,7 +391,19 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
         let mut repo = self.repo.clone();
         let checkouts = self.padded_checkouts()?;
         let mut ref_edits = self.padded_ref_edits(&checkouts)?;
-        if !self.updates_references(&checkouts, &ref_edits) {
+        let swaps = checkouts.iter().any(|PaddedCheckout { checkout, .. }| {
+            matches!(
+                checkout,
+                Checkout::Head {
+                    swap_uncommitted_changes: Some(_),
+                    ..
+                }
+            )
+        });
+        if swaps && materialize_options.without_checkout {
+            bail!("Uncommitted changes can't be swapped without a checkout");
+        }
+        if !swaps && !self.updates_references(&checkouts, &ref_edits) {
             let extra_refs_to_refresh = branch_stacks
                 .persist(self.meta)?
                 .then(|| self.extra_refs_after_rebase())
@@ -442,10 +465,10 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
             let planned = linked_repos
                 .iter()
                 .map(|linked| (&linked.repo, linked.merge_base_override, linked.target))
-                .chain(
-                    head.iter()
-                        .map(|head| (&repo, head.merge_base_override, head.target)),
-                );
+                .chain(head.iter().map(|head| {
+                    let from = (head.swap_uncommitted_changes).and_then(|swap| swap.worktree);
+                    (&repo, from.or(head.merge_base_override), head.target)
+                }));
             for (repo, from, to) in planned {
                 let from = match from {
                     Some(id) => id,
@@ -460,11 +483,17 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
             });
             let any_moves = moving.next().is_some();
             for linked in moving {
-                ensure_index_ready(linked.target, &linked.repo, linked.merge_base_override)
-                    .with_context(|| linked.worktree.clone())?;
+                ensure_index_ready(
+                    linked.target,
+                    &linked.repo,
+                    linked.merge_base_override,
+                    false,
+                )
+                .with_context(|| linked.worktree.clone())?;
             }
             if let Some(head) = head.as_ref().filter(|_| any_moves) {
-                ensure_index_ready(head.target, &repo, head.merge_base_override)?;
+                let swaps = head.swap_uncommitted_changes.is_some();
+                ensure_index_ready(head.target, &repo, head.merge_base_override, swaps)?;
             }
             for linked_repo in linked_repos {
                 let outcome = safe_checkout_from_head(
@@ -475,6 +504,7 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
                         merge_base_override: linked_repo.merge_base_override,
                         allow_conflicted_commit_checkout: false,
                         allow_uncommitted_changes_to_conflict_with_new_head: true,
+                        swap_uncommitted_changes: None,
                     },
                 )
                 .with_context(|| linked_repo.worktree.clone())?;
@@ -499,6 +529,7 @@ impl<'ws, 'graph, M: RefMetadata> SuccessfulRebase<'ws, 'graph, M> {
                             head.placement,
                             HeadPlacement::Followed
                         ),
+                        swap_uncommitted_changes: head.swap_uncommitted_changes,
                     },
                     || {
                         let previous_tree = head_tree();

@@ -421,6 +421,7 @@ impl<'ws, 'meta, M: RefMetadata> Editor<'ws, 'meta, M> {
                 selector,
                 merge_base_override: None,
                 placement: Default::default(),
+                swap_uncommitted_changes: None,
             }))
             .collect();
         let extra_refs = (workspace.graph.options.extra_refs.iter())

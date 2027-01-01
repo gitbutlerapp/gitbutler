@@ -5,9 +5,12 @@ mod plan;
 mod protect;
 mod transaction;
 
-use anyhow::Context as _;
+use std::collections::BTreeSet;
 
-pub(super) use consumed::carry_into_index;
+use anyhow::Context as _;
+use bstr::BString;
+
+pub(super) use consumed::{carry_into_index, reset_index};
 use plan::Plan;
 
 /// Turn the worktree of `repo`, which matched `trees.baseline` (in Git form) when it was
@@ -25,22 +28,23 @@ use plan::Plan;
 /// they are. If `conflicts` is set, its unresolved conflicts are recorded as index stages.
 /// Paths the worktree already has as `trees.new_head` has them aren't written, but their index
 /// entries follow `trees.new_head` unless the user staged something there.
-/// `index` is what the index records before the checkout. It is written after the files, and then
-/// `finish` runs.
+/// `index` is what the index records before the checkout, or `trees.new_head` if `leave_unstaged`,
+/// which keeps it that way. It is written after the files, and then `finish` runs.
 pub(super) fn write_to_worktree(
     repo: &gix::Repository,
     trees: Trees,
     conflicts: Conflicts<'_>,
     mut index: LockedIndex,
+    leave_unstaged: bool,
     finish: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
-    let plan = Plan::new(&index.entries, &trees, conflicts);
+    let plan = Plan::new(&index.entries, &trees, conflicts, leave_unstaged);
     plan.refuse_paths_differing_only_in_case(
         &index.entries,
         repo.filesystem_options()?.ignore_case,
     )?;
     let staged = transaction::stage(repo, &trees.target, &plan)?;
-    let clearances = protect::worktree(repo, &trees.baseline, &plan)?;
+    let clearances = protect::worktree(repo, &trees.baseline, trees.discards, &plan)?;
     transaction::commit(repo, staged, &clearances, |placed| {
         plan.edit(&mut index.entries, &placed);
         index.write(finish)
@@ -70,6 +74,14 @@ impl LockedIndex {
             lock,
             entries: repo.index_or_empty()?.into_owned_or_cloned(),
         })
+    }
+
+    /// Write `entries` to a temporary file in the Git directory, for reads that need them before
+    /// [`Self::write()`].
+    pub fn write_copy(&self, repo: &gix::Repository) -> anyhow::Result<tempfile::NamedTempFile> {
+        let mut file = tempfile::NamedTempFile::new_in(repo.git_dir())?;
+        self.entries.write_to(&mut file, Default::default())?;
+        Ok(file)
     }
 
     /// Replace `.git/index` with `entries`, then run `finish`. If that fails, `.git/index` is put
@@ -131,8 +143,11 @@ pub(super) struct Trees {
     pub head: gix::index::State,
     /// The tree the checkout moves to.
     pub new_head: gix::index::State,
-    /// The worktree in Git form, as snapshotted before the checkout.
+    /// The worktree in Git form, as snapshotted before the checkout. A null id stands for content
+    /// that wasn't read, as it's discarded.
     pub baseline: gix::index::State,
+    /// Whether whatever the worktree holds is given up, so nothing in it has to be as in `baseline`.
+    pub discards: bool,
     /// `new_head` with the worktree's changes merged in: what the worktree becomes.
     pub target: gix::index::State,
 }
@@ -142,16 +157,119 @@ impl Trees {
         repo: &gix::Repository,
         head: gix::ObjectId,
         new_head: gix::ObjectId,
-        [baseline, target]: [gix::ObjectId; 2],
+        (baseline, discards): (gix::index::State, bool),
+        target: gix::ObjectId,
     ) -> anyhow::Result<Self> {
         repo.workdir().context("checkout needs a worktree")?;
         Ok(Trees {
             head: repo.index_from_tree(&head)?.into(),
             new_head: repo.index_from_tree(&new_head)?.into(),
-            baseline: repo.index_from_tree(&baseline)?.into(),
+            baseline,
+            discards,
             target: repo.index_from_tree(&target)?.into(),
         })
     }
+}
+
+/// The untracked files of a worktree that Git could track.
+#[derive(Default)]
+struct Untracked(Vec<BString>);
+
+impl gix::dir::walk::Delegate for Untracked {
+    fn should_interrupt(&self) -> bool {
+        gix::interrupt::is_triggered()
+    }
+
+    /// Skip what fails, like because its `.gitignore` can't be read. It may be ignored, so it stays.
+    fn visit_error(
+        &mut self,
+        path: &std::path::Path,
+        _operation: gix::dir::walk::Operation<'_>,
+        err: gix::Error,
+    ) -> Result<(), gix::Error> {
+        tracing::warn!(?path, ?err, "leaving an untracked file alone");
+        Ok(())
+    }
+
+    fn emit(
+        &mut self,
+        entry: gix::dir::EntryRef<'_>,
+        _collapsed: Option<gix::dir::entry::Status>,
+    ) -> gix::dir::walk::Action {
+        use gix::dir::entry::{Kind, Status};
+        if entry.status == Status::Untracked && entry.disk_kind != Some(Kind::Untrackable) {
+            self.0.push(entry.rela_path.into_owned());
+        }
+        std::ops::ControlFlow::Continue(())
+    }
+
+    fn can_recurse(&mut self, _entry: gix::dir::EntryRef<'_>, default: bool) -> bool {
+        default
+    }
+}
+
+/// What the worktree of `repo` holds, except that files have a null id unless their stat shows that
+/// they are like in the index.
+///
+/// Nothing is read, neither files, as their filter can fail or hang, nor `.gitmodules`, which can have
+/// conflict markers. That's why this doesn't use `gix`'s status.
+pub(super) fn unread_worktree(repo: &gix::Repository) -> anyhow::Result<gix::index::State> {
+    use gix::index::entry::{Flags, Mode, Stage};
+
+    let workdir = repo.workdir().context("checkout needs a worktree")?;
+    let index = repo.index_or_empty()?;
+    let fs = repo.filesystem_options()?;
+    let stat_options = repo
+        .checkout_options(gix::worktree::stack::state::attributes::Source::IdMapping)?
+        .stat_options;
+    let (mut unread, mut gone) = (BTreeSet::new(), BTreeSet::new());
+    for entry in index.entries() {
+        let rela_path = entry.path(&index);
+        let path = workdir.join(gix::path::from_bstr(rela_path)?);
+        let unchanged = match transaction::metadata_in_worktree(workdir, &path) {
+            Ok(Some(md)) => {
+                !protect::type_or_mode_changed(entry, &md, &fs)
+                    && (entry.mode == Mode::COMMIT
+                        || !entry.stat.is_racy(index.timestamp(), stat_options)
+                            && gix::index::entry::Stat::from_fs(&md)
+                                .is_ok_and(|stat| entry.stat.matches(&stat, stat_options)))
+            }
+            Ok(None) if entry.flags.contains(Flags::SKIP_WORKTREE) => true,
+            Ok(None) => {
+                gone.insert(rela_path.to_owned());
+                continue;
+            }
+            Err(_) => false,
+        };
+        if !unchanged || entry.stage() != Stage::Unconflicted {
+            unread.insert(rela_path.to_owned());
+        }
+    }
+
+    let untracked = repo
+        .dirwalk_options()?
+        .emit_ignored(None)
+        .emit_tracked(false)
+        .emit_untracked(gix::dir::walk::EmissionMode::Matching);
+    let mut walked = Untracked::default();
+    repo.dirwalk(&index, None::<&bstr::BStr>, untracked, &mut walked)?;
+    unread
+        .extend((walked.0.into_iter()).filter(|path| index.entry_by_path(path.as_ref()).is_none()));
+
+    let mut worktree: gix::index::State = (**index).clone().into();
+    worktree
+        .remove_entries(|_, rela_path, _| unread.contains(rela_path) || gone.contains(rela_path));
+    for rela_path in &unread {
+        worktree.dangerously_push_entry(
+            Default::default(),
+            repo.object_hash().null(),
+            Flags::empty(),
+            Mode::FILE,
+            rela_path.as_ref(),
+        );
+    }
+    worktree.sort_entries();
+    Ok(worktree)
 }
 
 /// Every stat field that changes when a file does, which includes the ctime when its mode or
@@ -192,12 +310,14 @@ mod tests {
         // The worktree had `dir/f` when it was snapshotted, then `dir` was replaced by a symlink.
         std::os::unix::fs::symlink("../outside", repo.workdir().unwrap().join("dir"))?;
 
-        let trees = Trees::new(&repo, baseline, target, [baseline, target])?;
+        let worktree = repo.index_from_tree(&baseline)?.into();
+        let trees = Trees::new(&repo, baseline, target, (worktree, false), target)?;
         super::write_to_worktree(
             &repo,
             trees,
             None,
             super::LockedIndex::acquire(&repo)?,
+            false,
             || Ok(()),
         )?;
 
