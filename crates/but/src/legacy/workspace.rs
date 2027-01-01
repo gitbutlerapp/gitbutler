@@ -6,6 +6,7 @@ use but_core::{
 use but_ctx::Context;
 use but_workspace::{
     RefInfo, branch,
+    legacy::push::{Force, RemoteCommits},
     ref_info::{self, Segment},
     ui,
 };
@@ -204,9 +205,42 @@ pub fn branches_to_push(
     branch: &gix::refs::FullNameRef,
 ) -> anyhow::Result<Vec<String>> {
     let (info, _) = head_info(ctx, true)?;
-    Ok(but_workspace::legacy::push::branches_to_push(&info, branch)
+    let repo = ctx.repo.get()?;
+    let branches =
+        but_workspace::legacy::push::branches_to_push(&repo, &info, branch, Force::KeepTheirs)?;
+    Ok((branches.into_iter())
         .map(|(_, ref_name)| ref_name.shorten().to_string())
         .collect())
+}
+
+/// What the remote has that a push of `branch` must not replace, for the lowest branch in
+/// [`branches_to_push()`] that had such commits at the last fetch.
+pub fn remote_commits_in_push(
+    ctx: &Context,
+    branch: &gix::refs::FullNameRef,
+) -> anyhow::Result<Option<RemoteCommits>> {
+    let (info, _) = head_info(ctx, true)?;
+    let (repo, meta) = (ctx.repo.get()?, ctx.project_meta()?);
+    // There, a push replaces no branch.
+    if repo.git_settings()?.gitbutler_gerrit_mode.unwrap_or(false) {
+        return Ok(None);
+    }
+    let branches =
+        but_workspace::legacy::push::branches_to_push(&repo, &info, branch, Force::KeepTheirs)?;
+    for (segment, ref_name) in branches.into_iter().rev() {
+        if let Some(upstream) = &segment.remote_tracking_ref_name
+            && let Some(remote) = RemoteCommits::find_before_push(
+                &repo,
+                &meta,
+                ctx.legacy_project.force_push_protection,
+                ref_name,
+                upstream.as_ref(),
+            )?
+        {
+            return Ok(Some(remote));
+        }
+    }
+    Ok(None)
 }
 
 /// The branches a review of `branch` stacks on followed by `branch` itself, base first: those

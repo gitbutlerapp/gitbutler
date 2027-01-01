@@ -254,7 +254,7 @@ Merge a branch directly onto the target branch, bypassing review
 ### but push [BRANCH]
 Push changes in a branch to remote
 - `[BRANCH]` Branch name or CLI ID to push; the branches below it in its stack are pushed with it. If omitted, a terminal prompts for a selection and a non-interactive run pushes every stack with unpushed commits. While the remote is empty, both include the target branch
-- `-s, --skip-force-push-protection` Skip force push protection checks
+- `-s, --skip-force-push-protection` Replace the remote branch even if it has commits that this one doesn't have
 - `--no-hooks` Bypass pre-push hooks
 - `-d, --dry-run` Show what would be pushed without pushing, and exit non-zero if the push would be refused
 
@@ -272,7 +272,7 @@ Create a new review for a branch, force-pushing it first
 - `[BRANCH]` The branch to create a review for. Without it, a terminal prompts for one (or confirms when only one branch lacks a review); a non-interactive run needs it
 - `-m, --message <MESSAGE>` Review title and description: the first line is the title, the rest is the description. Can be supplied any amount of times, each value being appended to the preceding ones with a blank line in between. A non-interactive run needs -m, -F, or -t
 - `-F, --file <FILE>` Read review title and description from FILE, or from stdin when FILE is -. The first line is the title, the rest is the description. With -m, the content is appended to that message, so -m can be the title and FILE the description
-- `-s, --skip-force-push-protection` Skip force push protection checks
+- `-s, --skip-force-push-protection` Replace the remote branch even if it has commits that this one doesn't have
 - `--no-hooks` Bypass pre-push hooks
 - `-t, --default` Use the default content for the review title and description, skipping any prompts. If the branch contains only a single commit, the commit message will be used
 - `-d, --draft` Create the review as a draft

@@ -44,6 +44,7 @@ EOF
             tmp.path().join("client"),
             TokioExecutor::default(),
             "origin",
+            None,
             Some(|_prompt: String| async { None::<String> }),
         )
         .await
@@ -92,6 +93,7 @@ mod silent_remote {
                 tmp.path(),
                 TokioExecutor::default(),
                 "origin",
+                None,
                 None::<fn(String) -> std::future::Ready<Option<String>>>,
             ),
         )

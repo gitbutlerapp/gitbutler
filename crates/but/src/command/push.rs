@@ -58,7 +58,7 @@ pub mod help {
         )?;
         writeln!(
             out,
-            "  -s, --skip-force-push-protection  Skip force push protection checks"
+            "  -s, --skip-force-push-protection  Replace the remote branch even if it has commits that this one doesn't have"
         )?;
         writeln!(
             out,

@@ -191,7 +191,7 @@ fn feature_push_to_fork_is_visible_to_review_creation() -> anyhow::Result<()> {
 
     but_api::legacy::workspace::workspace_branch_and_ancestors_push_only(
         &mut ctx,
-        false,
+        but_workspace::legacy::push::Force::No,
         false,
         branch.as_ref(),
         false,

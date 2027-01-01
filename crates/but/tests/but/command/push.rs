@@ -1198,12 +1198,10 @@ fn push_theirs(env: &Sandbox) {
     );
 }
 
-fn target_push_refusal(branch: &str) -> String {
-    format!(
-        "Error: 'origin/main' has commits that '{branch}' doesn't.\n\n\
-         Hint: To put your commits on top of them, run `but pull`, then push again. \
-         To replace them, push with `-s`\n"
-    )
+fn target_push_refusal() -> &'static str {
+    "Error: 'origin/main' has commits that 'main' doesn't.\n\n\
+     Hint: To put your commits on top of them, run `but pull`, then push again. \
+     To replace them, push with `-s`\n"
 }
 
 #[test]
@@ -1224,14 +1222,14 @@ fn pushing_the_target_branch_never_replaces_commits_it_never_had() {
         env.but("push feature")
             .assert()
             .failure()
-            .stderr_eq(target_push_refusal("feature"));
+            .stderr_eq(target_push_refusal());
     }
     env.but("pull").assert().success();
     env.but("undo").assert().success();
     env.but("push feature")
         .assert()
         .failure()
-        .stderr_eq(target_push_refusal("feature"));
+        .stderr_eq(target_push_refusal());
     env.but("pull").assert().success();
     env.but("push").assert().success();
     assert_eq!(
@@ -1248,7 +1246,7 @@ fn pushing_the_target_branch_never_replaces_commits_it_never_had() {
     env.but("push main")
         .assert()
         .failure()
-        .stderr_eq(target_push_refusal("main"));
+        .stderr_eq(target_push_refusal());
 
     env.but("push main --skip-force-push-protection")
         .assert()
@@ -1257,6 +1255,517 @@ fn pushing_the_target_branch_never_replaces_commits_it_never_had() {
         env.invoke_git("log --format=%s origin/main"),
         "again\ntheirs\nfirst"
     );
+
+    // What the branch had isn't the same as what it once pointed to.
+    for _ in 0..2 {
+        push_theirs(&env);
+    }
+    env.invoke_git("fetch -q");
+    env.invoke_git("reset -q --hard origin/main");
+    env.invoke_git("reset -q --hard origin/main~2");
+    env.invoke_git("commit -q --allow-empty -m rewritten");
+    env.invoke_bash(
+        r#"git --git-dir "$(git config remote.origin.url)" update-ref refs/heads/main main~1"#,
+    );
+    env.but("push main")
+        .assert()
+        .failure()
+        .stderr_eq(target_push_refusal());
+}
+
+/// A clone with `feature` pushed, which adds `mine.txt`.
+fn repo_with_pushed_feature() -> Sandbox {
+    let env = clone_of_empty_repo_with_commit();
+    env.file("mine.txt", "mine\n");
+    env.but("commit -b feature -m mine").assert().success();
+    env.but("push").assert().success();
+    env
+}
+
+/// Add a commit that writes the file `name` to `branch` on the remote, as when a teammate pushes,
+/// and return its short ID.
+fn commit_on_remote(env: &Sandbox, branch: &str, name: &str) -> String {
+    env.invoke_bash(format!(
+        r#"cd "$(git config remote.origin.url)" && export GIT_INDEX_FILE=theirs.index
+        git read-tree {branch}
+        git update-index --add --cacheinfo "100644,$(git rev-parse {branch} | git hash-object -w --stdin),{name}"
+        git update-ref refs/heads/{branch} "$(git commit-tree -m {name} -p {branch} "$(git write-tree)")""#,
+    ));
+    remote_log(env, branch, "%h")[..7].to_owned()
+}
+
+fn remote_log(env: &Sandbox, branch: &str, format: &str) -> String {
+    let remote = env.invoke_git("config remote.origin.url");
+    env.invoke_git(&format!(
+        "--git-dir {remote} log --format={format} {branch}"
+    ))
+}
+
+fn refusal_naming(theirs: &str) -> String {
+    format!(
+        "Error: 'origin/feature' has commits that 'feature' doesn't:\n  \
+         {theirs} theirs.txt\n\n\
+         Hint: To keep them, run `but pick {theirs} -b feature`, then try again. If you don't want \
+         them, run `but push feature -s`\n"
+    )
+}
+
+/// Amend `feature` by changing the file it adds.
+fn amend_feature(env: &Sandbox, content: &str) {
+    env.file("mine.txt", format!("{content}\n"));
+    env.but("amend -t feature mine.txt").assert().success();
+}
+
+#[test]
+fn a_push_never_replaces_commits_the_branch_never_had() {
+    for fetched in [false, true] {
+        let env = repo_with_pushed_feature();
+        let theirs = commit_on_remote(&env, "feature", "theirs.txt");
+        if fetched {
+            env.invoke_git("fetch -q");
+        }
+        amend_feature(&env, "amended");
+        env.but("push feature")
+            .assert()
+            .failure()
+            .stderr_eq(refusal_naming(&theirs));
+        env.but(format!("pick {theirs} -b feature"))
+            .assert()
+            .success();
+        env.but("push feature").assert().success();
+        assert_eq!(remote_log(&env, "feature", "%s"), "theirs.txt\nmine\nfirst");
+    }
+}
+
+/// The branch's reflog is gone then, but not the one of `origin/feature`.
+#[test]
+fn a_rewritten_branch_goes_out_after_it_was_deleted_and_restored() {
+    for prepare in [
+        "true",
+        // As in a clone with `--depth 1` or `--single-branch`.
+        "git config remote.origin.fetch +refs/heads/main:refs/remotes/origin/main
+         git update-ref -d refs/remotes/origin/feature",
+        "git config core.logAllRefUpdates false && rm .git/logs/refs/{heads,remotes/origin}/feature",
+    ] {
+        let env = repo_with_pushed_feature();
+        env.invoke_bash(prepare);
+        for content in ["amended", "again"] {
+            amend_feature(&env, content);
+            env.but("branch delete feature").assert().success();
+            env.but("undo").assert().success();
+            env.but("push feature").assert().success();
+        }
+
+        let theirs = commit_on_remote(&env, "feature", "theirs.txt");
+        amend_feature(&env, "once more");
+        env.but("branch delete feature").assert().success();
+        env.but("undo").assert().success();
+        env.but("push feature")
+            .assert()
+            .failure()
+            .stderr_eq(refusal_naming(&theirs));
+    }
+}
+
+#[test]
+fn commits_brought_in_from_the_remote_can_change_before_the_push() {
+    let env = repo_with_pushed_feature();
+    let theirs = ["theirs.txt"; 2].map(|name| commit_on_remote(&env, "feature", name));
+    env.invoke_git("fetch -q");
+    env.but(format!("pick {} -b feature", theirs.join(" ")))
+        .assert()
+        .success();
+    env.file("theirs.txt", "changed\n");
+    env.but("amend -t feature theirs.txt").assert().success();
+    env.but("push feature").assert().success();
+    assert_eq!(
+        remote_log(&env, "feature", "%s"),
+        "theirs.txt\ntheirs.txt\nmine\nfirst"
+    );
+}
+
+#[test]
+fn force_push_protection_keeps_commits_without_changes_too() {
+    let env = repo_with_pushed_feature();
+    env.invoke_bash(
+        r#"cd "$(git config remote.origin.url)"
+        git update-ref refs/heads/feature \
+            "$(git commit-tree -m theirs.txt -p feature "feature^{tree}")""#,
+    );
+    let theirs = remote_log(&env, "feature", "%h")[..7].to_owned();
+    amend_feature(&env, "amended");
+    let projects = env.app_data_dir().join("com.gitbutler.app/projects.json");
+    let off = std::fs::read_to_string(&projects).unwrap();
+    let on = off.replace(
+        r#""force_push_protection": false"#,
+        r#""force_push_protection": true"#,
+    );
+    assert_ne!(on, off);
+    std::fs::write(&projects, on).unwrap();
+
+    env.but("push feature")
+        .assert()
+        .failure()
+        .stderr_eq(refusal_naming(&theirs));
+    env.but(format!("pick {theirs} -b feature"))
+        .assert()
+        .success();
+    env.but("push feature").assert().success();
+    assert_eq!(remote_log(&env, "feature", "%s"), "theirs.txt\nmine\nfirst");
+}
+
+#[test]
+fn a_commit_from_the_remote_can_go_out_with_its_conflict_resolved() {
+    let env = repo_with_pushed_feature();
+    let theirs = commit_on_remote(&env, "feature", "mine.txt");
+    amend_feature(&env, "amended");
+    env.but("push feature").assert().failure();
+    env.but(format!("pick {theirs} -b feature"))
+        .assert()
+        .success();
+    env.file("resolved", "resolved\n");
+    env.but("resolve apply mine.txt:1 --file resolved")
+        .assert()
+        .success();
+    env.but("push feature").assert().success();
+    assert_eq!(remote_log(&env, "feature", "%s"), "mine.txt\nmine\nfirst");
+}
+
+#[test]
+fn commits_on_the_remote_can_be_replaced() {
+    let env = repo_with_pushed_feature();
+    commit_on_remote(&env, "feature", "theirs.txt");
+    env.invoke_bash(
+        r#"cd "$(git config remote.origin.url)"
+        git update-ref refs/heads/feature \
+            "$(git commit-tree -m revert -p feature "feature~^{tree}")""#,
+    );
+    amend_feature(&env, "amended");
+    env.but("push feature")
+        .assert()
+        .failure()
+        .stderr_eq(str![[r#"
+Error: 'origin/feature' has commits that 'feature' doesn't:
+  [..] theirs.txt
+  [..] revert
+
+Hint: To keep them, run `but pick [..] [..] -b feature`, then try again. If you don't want them, run `but push feature -s`
+
+"#]]);
+    env.but("push feature -s").assert().success();
+    assert_eq!(remote_log(&env, "feature", "%s"), "mine\nfirst");
+}
+
+/// `origin/feature` is missing or out of date here.
+#[test]
+fn a_rewritten_branch_goes_out_even_if_the_last_fetch_missed_where_it_is() {
+    for prepare in [
+        // As in a clone with `--depth 1` or `--single-branch`.
+        "git config remote.origin.fetch +refs/heads/main:refs/remotes/origin/main
+         git update-ref -d refs/remotes/origin/feature",
+        // That branch is gone from the remote, which fails every fetch.
+        "git config --add remote.origin.fetch +refs/heads/gone:refs/remotes/origin/gone
+         git update-ref -d refs/remotes/origin/feature",
+        // As after a push to the remote's URL.
+        "git update-ref refs/remotes/origin/feature main",
+        "git push -q origin :feature && git update-ref refs/remotes/origin/feature feature",
+    ] {
+        let env = repo_with_pushed_feature();
+        env.invoke_bash(prepare);
+        for content in ["amended", "again"] {
+            amend_feature(&env, content);
+            env.but("push feature").assert().success();
+            assert_eq!(
+                remote_log(&env, "feature", "%H"),
+                env.invoke_git("log --format=%H feature"),
+                "the remote has the amended commit"
+            );
+        }
+    }
+}
+
+/// The apps decide by `origin/feature` whether to force, so it can't show up where no fetch keeps
+/// it current.
+#[test]
+fn a_push_adds_no_remote_tracking_branch_that_the_clone_does_not_fetch() {
+    let env = repo_with_pushed_feature();
+    env.invoke_bash(
+        "git config remote.origin.fetch +refs/heads/main:refs/remotes/origin/main
+         git update-ref -d refs/remotes/origin/feature",
+    );
+    let refs = env.invoke_git("for-each-ref refs/remotes --format=%(refname)");
+    for content in ["amended", "again"] {
+        amend_feature(&env, content);
+        env.but("push feature").assert().success();
+        assert_eq!(
+            env.invoke_git("for-each-ref refs/remotes --format=%(refname)"),
+            refs
+        );
+    }
+    let theirs = commit_on_remote(&env, "feature", "theirs.txt");
+    amend_feature(&env, "once more");
+    env.but("push feature")
+        .assert()
+        .failure()
+        .stderr_eq(refusal_naming(&theirs));
+    assert_eq!(
+        env.invoke_git("for-each-ref refs/remotes --format=%(refname)"),
+        refs
+    );
+}
+
+#[test]
+fn a_push_keeps_that_they_took_a_file_out_of_my_commit() {
+    let env = repo_with_pushed_feature();
+    env.file("code.txt", "code\n");
+    env.file("secret.txt", "secret\n");
+    env.but("commit -b feature -m code").assert().success();
+    env.but("push feature").assert().success();
+    env.invoke_bash(
+        r#"remote=$(git config remote.origin.url)
+        git clone -q -b feature "$remote" "$remote.theirs" && cd "$remote.theirs"
+        git rm -q secret.txt && git commit -q --amend --no-edit && git push -q --force"#,
+    );
+    let theirs = remote_log(&env, "feature", "%H");
+
+    env.but("commit --empty -b feature -m more")
+        .assert()
+        .success();
+    env.but("push feature").assert().failure();
+    assert_eq!(remote_log(&env, "feature", "%H"), theirs);
+}
+
+#[test]
+fn a_refused_push_names_only_their_commits_if_they_put_them_below_mine() {
+    let env = repo_with_pushed_feature();
+    env.invoke_bash(
+        r#"remote=$(git config remote.origin.url)
+        git clone -q "$remote" "$remote.theirs" && cd "$remote.theirs"
+        git checkout -q --detach origin/feature~1
+        echo theirs >theirs.txt && git add . && git commit -q -m theirs.txt
+        git cherry-pick origin/feature && git push -q --force origin HEAD:feature"#,
+    );
+    let theirs = remote_log(&env, "feature~1", "%h")[..7].to_owned();
+    amend_feature(&env, "amended");
+    env.but("push feature")
+        .assert()
+        .failure()
+        .stderr_eq(refusal_naming(&theirs));
+    env.but(format!("pick {theirs} -b feature"))
+        .assert()
+        .success();
+    env.but("push feature").assert().success();
+    assert_eq!(remote_log(&env, "feature", "%s"), "theirs.txt\nmine\nfirst");
+}
+
+/// As with a fork to push to. Git forgets `origin/feature` when it prunes, as what it fetches from
+/// doesn't have that.
+#[test]
+fn a_push_to_another_url_than_the_fetch_checks_what_is_there() {
+    let env = repo_with_pushed_feature();
+    env.invoke_bash(
+        r#"fork=$(git config remote.origin.url); upstream=$fork.upstream
+        git init -q --bare "$upstream" && git push -q "$upstream" main
+        git config remote.origin.pushurl "$fork" && git config remote.origin.url "$upstream"
+        git fetch -q --prune origin"#,
+    );
+    amend_feature(&env, "amended");
+    env.but("push feature").assert().success();
+
+    // Someone else's branch with that name isn't in the way where a push doesn't go.
+    env.invoke_bash(
+        r#"cd "$(git config remote.origin.url)"
+        git update-ref refs/heads/feature \
+            "$(git commit-tree -m unrelated -p main "$(git hash-object -w -t tree /dev/null)")""#,
+    );
+    env.invoke_git("fetch -q origin");
+    amend_feature(&env, "amended more");
+    env.but("push feature --dry-run").assert().success();
+    env.but("push feature").assert().success();
+
+    env.invoke_bash(
+        r#"cd "$(git config remote.origin.pushurl)"
+        git update-ref refs/heads/feature \
+            "$(git commit-tree -m theirs.txt -p feature "main^{tree}")""#,
+    );
+    env.invoke_git("fetch -q --prune origin");
+    let fork = env.invoke_git("config remote.origin.pushurl");
+    let theirs = env.invoke_git(&format!("--git-dir {fork} log -1 --format=%h feature"));
+    amend_feature(&env, "again");
+    env.but("push feature")
+        .assert()
+        .failure()
+        .stderr_eq(refusal_naming(&theirs[..7]));
+}
+
+/// Git can't store `origin/feature/two` then.
+#[test]
+fn a_branch_goes_out_next_to_an_outdated_one_with_its_prefix() {
+    let env = repo_with_pushed_feature();
+    env.invoke_git("push -q origin :feature");
+    env.invoke_git("update-ref refs/remotes/origin/feature main");
+    env.but("reword feature -m feature/two").assert().success();
+    for content in ["amended", "again"] {
+        env.file("mine.txt", format!("{content}\n"));
+        env.but("amend -t feature/two mine.txt").assert().success();
+        env.but("push feature/two").assert().success();
+    }
+    assert_eq!(
+        remote_log(&env, "feature/two", "%H"),
+        env.invoke_git("log --format=%H feature/two")
+    );
+
+    let theirs = commit_on_remote(&env, "feature/two", "theirs.txt");
+    env.file("mine.txt", "once more\n");
+    env.but("amend -t feature/two mine.txt").assert().success();
+    env.but("push feature/two").assert().failure();
+    assert_eq!(
+        remote_log(&env, "feature/two", "%h")[..7],
+        theirs,
+        "what can't be fetched into `origin/feature/two` is still kept"
+    );
+}
+
+/// GitHub does that to the rest of a stack once the pull request at the bottom is merged, and for
+/// its "Update branch" button.
+#[test]
+fn a_branch_that_was_only_rebased_on_the_remote_still_goes_out() {
+    let env = repo_with_pushed_feature();
+    commit_on_remote(&env, "main", "new-on-main.txt");
+    env.invoke_bash(
+        r#"cd "$(git config remote.origin.url)"
+        tree=$(git merge-tree --write-tree main feature)
+        git update-ref refs/heads/feature "$(git commit-tree -m mine -p main $tree)""#,
+    );
+    env.but("pull").assert().success();
+    amend_feature(&env, "amended");
+    let mine = env.invoke_git("rev-parse feature");
+    env.but(format!("reword {mine} -m better"))
+        .assert()
+        .success();
+    env.but("push feature").assert().success();
+    assert_eq!(
+        remote_log(&env, "feature", "%H"),
+        env.invoke_git("log --format=%H feature")
+    );
+
+    // A commit on top of that is still someone's, even if it takes back what the merge brought in.
+    commit_on_remote(&env, "main", "newer-on-main.txt");
+    env.invoke_bash(
+        r#"cd "$(git config remote.origin.url)"
+        tree=$(git merge-tree --write-tree main feature)
+        git update-ref refs/heads/feature "$(git commit-tree -m merge -p feature -p main $tree)"
+        git update-ref refs/heads/feature \
+            "$(git commit-tree -m theirs.txt -p feature "feature^^{tree}")""#,
+    );
+    let theirs = remote_log(&env, "feature", "%h")[..7].to_owned();
+    env.but("pull").assert().success();
+    amend_feature(&env, "again");
+    env.but("push feature")
+        .assert()
+        .failure()
+        .stderr_eq(refusal_naming(&theirs));
+}
+
+#[test]
+fn a_partial_clone_asks_for_the_files_to_compare() {
+    let env = repo_with_pushed_feature();
+    commit_on_remote(&env, "feature", "mine.txt");
+    env.invoke_git("fetch -q");
+    env.invoke_bash(
+        r#"blob=$(git rev-parse origin/feature:mine.txt)
+        rm -f ".git/objects/${blob:0:2}/${blob:2}"
+        git config remote.origin.promisor true"#,
+    );
+    amend_feature(&env, "amended");
+    env.but("push feature").assert().failure().stderr_eq(str![[r#"
+Error: This partial clone hasn't downloaded the files of all commits on 'origin/feature'. Run `git log -m --stat [..] --not [..]` to download them, then try again.
+
+"#]]);
+}
+
+/// For a fork's pull request, GitHub's "Update branch" merges the target from another remote.
+#[test]
+fn a_fork_that_github_updated_still_goes_out() {
+    let env = repo_with_pushed_feature();
+    env.invoke_bash(
+        r#"upstream=$(git config remote.origin.url).upstream
+        git init -q --bare "$upstream" && git push -q "$upstream" main
+        git remote add upstream "$upstream" && git fetch -q upstream
+        git branch -q --set-upstream-to=upstream/main main"#,
+    );
+    env.but("config target upstream/main --push-remote origin")
+        .assert()
+        .success();
+    commit_on_remote(&env, "main", "new-on-main.txt");
+    env.invoke_bash(
+        r#"upstream=$(git config remote.upstream.url); cd "$(git config remote.origin.url)"
+        git push -q "$upstream" main
+        tree=$(git merge-tree --write-tree main feature)
+        git update-ref refs/heads/feature "$(git commit-tree -m merge -p feature -p main $tree)""#,
+    );
+    amend_feature(&env, "amended");
+    env.but("push feature").assert().success();
+    assert_eq!(remote_log(&env, "feature", "%s"), "mine\nfirst");
+}
+
+#[test]
+fn a_push_leaves_out_branches_that_are_only_behind_their_remote() {
+    let env = repo_with_pushed_feature();
+    commit_on_remote(&env, "feature", "theirs.txt");
+    env.invoke_git("fetch -q");
+    env.but("push").assert().success().stdout_eq(str![[r#"
+No branches have unpushed commits.
+
+"#]]);
+
+    env.but("branch new top -A feature").assert().success();
+    env.file("top.txt", "top\n");
+    env.but("commit -b top -m top").assert().success();
+    for command in ["push top --dry-run", "push --dry-run"] {
+        env.but(command).assert().success().stdout_eq(str![[r#"
+...
+┌─ Branch: top ↑ (on top of feature)
+│   → Would push to: origin/top
+...
+Summary: Would push 1 commit across 1 branch
+...
+"#]]);
+    }
+    env.but("push top").assert().success().stdout_eq(str![[r#"
+
+✓ Push completed successfully
+
+  top -> origin/top ((new branch) -> [..])
+
+"#]]);
+    assert_eq!(remote_log(&env, "feature", "%s"), "theirs.txt\nmine\nfirst");
+
+    // Once rewritten, the branch below has something to push, which would replace theirs.
+    amend_feature(&env, "amended");
+    for command in ["push top", "push top --dry-run"] {
+        env.but(command).assert().failure().stderr_eq(str![[r#"
+Error: 'origin/feature' has commits that 'feature' doesn't:
+  [..] theirs.txt
+
+Hint: To keep them, run `but pick [..] -b feature`, then try again. If you don't want them, run `but push feature -s`
+
+"#]]);
+    }
+}
+
+#[test]
+fn stacked_branches_that_swapped_names_both_go_out() {
+    let env = repo_with_pushed_feature();
+    env.but("branch new top -A feature").assert().success();
+    env.but("commit --empty -b top -m top").assert().success();
+    env.but("push top").assert().success();
+    for (from, to) in [("feature", "old"), ("top", "feature"), ("old", "top")] {
+        env.but(format!("reword {from} -m {to}")).assert().success();
+    }
+    env.but("push feature").assert().success();
+    assert_eq!(remote_log(&env, "feature", "%s"), "top\nmine\nfirst");
+    assert_eq!(remote_log(&env, "top", "%s"), "mine\nfirst");
 }
 
 /// Git makes `origin/main` the upstream of a branch or worktree started from it.

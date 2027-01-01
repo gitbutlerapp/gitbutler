@@ -46,7 +46,7 @@ pub mod pr {
             /// compatibility.
             #[clap(long, short = 'f', default_value_t = true, hide = true)]
             with_force: bool,
-            /// Skip force push protection checks
+            /// Replace the remote branch even if it has commits that this one doesn't have
             #[clap(long, short = 's')]
             skip_force_push_protection: bool,
             /// Bypass pre-push hooks.

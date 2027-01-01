@@ -1,7 +1,7 @@
 use anyhow::Context as _;
 use bstr::{BStr, ByteSlice};
 use but_ctx::Context;
-use but_workspace::ui::Commit;
+use but_workspace::{legacy::push::Force, ui::Commit};
 use gitbutler_project::Project;
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
@@ -311,7 +311,6 @@ pub async fn create_review(
     current_dir: &std::path::Path,
     branch: Option<String>,
     skip_force_push_protection: bool,
-    with_force: bool,
     run_hooks: bool,
     default: bool,
     draft: bool,
@@ -359,7 +358,6 @@ pub async fn create_review(
         &review_map,
         &lanes,
         skip_force_push_protection,
-        with_force,
         run_hooks,
         default,
         draft,
@@ -567,7 +565,6 @@ pub async fn handle_multiple_branches_in_workspace(
     review_map: &std::collections::HashMap<String, Vec<but_forge::ForgeReview>>,
     lanes: &[HeadInfoStack],
     skip_force_push_protection: bool,
-    with_force: bool,
     run_hooks: bool,
     default_message: bool,
     draft: bool,
@@ -617,7 +614,6 @@ pub async fn handle_multiple_branches_in_workspace(
             review_map,
             &mut handled,
             skip_force_push_protection,
-            with_force,
             run_hooks,
             default_message,
             draft,
@@ -727,7 +723,6 @@ async fn publish_reviews_for_branch_and_dependents(
     review_map: &std::collections::HashMap<String, Vec<but_forge::ForgeReview>>,
     handled: &mut std::collections::HashSet<String>,
     skip_force_push_protection: bool,
-    with_force: bool,
     run_hooks: bool,
     default_message: bool,
     draft: bool,
@@ -755,13 +750,13 @@ async fn publish_reviews_for_branch_and_dependents(
 
     let result = but_api::legacy::workspace::workspace_branch_and_ancestors_push_only(
         ctx,
-        with_force,
+        Force::KeepTheirs,
         skip_force_push_protection,
         branch.as_ref(),
         run_hooks,
         vec![],
     )
-    .map_err(|err| crate::command::legacy::push::explain_refused_target(ctx, branch_name, err))?;
+    .map_err(|err| crate::command::legacy::push::explain_refusal(ctx, branch_name, err))?;
 
     if let Some(out) = out.for_human() {
         // Show the remote the subject branch actually landed on, which may differ from the

@@ -41,7 +41,7 @@ fn feature_push_uses_publication_remote_without_target_upstream() -> anyhow::Res
         &info,
         &mut db,
         false,
-        false,
+        but_workspace::legacy::push::Force::No,
         false,
         false,
         branch.as_ref(),

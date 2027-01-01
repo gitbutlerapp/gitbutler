@@ -4,7 +4,7 @@ use anyhow::Context as _;
 use but_api::legacy::workspace::WorkspaceBranchAndAncestorsPushOutcome;
 use but_core::{RepositoryExt, extract_remote_name_and_short_name, sync::RepoShared};
 use but_ctx::Context;
-use but_workspace::legacy::push::UnpublishedTarget;
+use but_workspace::legacy::push::{Force, RemoteCommits, UnpublishedTarget, is_only_behind};
 use gitbutler_git::PushResult;
 use gix::prelude::ObjectIdExt as _;
 use serde::Serialize;
@@ -220,7 +220,7 @@ fn handle_dry_run(ctx: &mut Context, args: &Command, out: &mut OutputChannel) ->
         // A refused push sends nothing, so there is nothing to preview.
         MergedUpstream::from_ctx(ctx, args.allow_merged)?
             .ensure_branch_not_merged(branch.as_ref())?;
-        check_for_conflicted_commits(ctx, &branch_name)?;
+        check_for_refusals(ctx, &branch_name, args)?;
         target = unpublished_target(ctx, Some(&branch_name))?;
         let to_push = if target.is_some() {
             Vec::new()
@@ -249,7 +249,7 @@ fn handle_dry_run(ctx: &mut Context, args: &Command, out: &mut OutputChannel) ->
             let target = target.as_ref().filter(is_target);
             let check = match refused_target {
                 Some(refused) => Err(waits_for_target(refused)),
-                None => check_for_conflicted_commits(ctx, &candidate.branch_name),
+                None => check_for_refusals(ctx, &candidate.branch_name, args),
             };
             match check {
                 // The target is pushed alone.
@@ -915,7 +915,7 @@ async fn push_single_branch_impl(
         // The target is in no lane and has no review to sync.
         but_api::legacy::workspace::workspace_branch_and_ancestors_push_only(
             ctx,
-            args.with_force,
+            Force::KeepTheirs,
             args.skip_force_push_protection,
             branch.as_ref(),
             !args.no_hooks,
@@ -926,31 +926,62 @@ async fn push_single_branch_impl(
             review_sync: but_forge::ReviewSyncOutcome::NotNeeded,
         })
     } else {
-        but_api::legacy::workspace::workspace_branch_and_ancestors_push(
+        but_api::legacy::workspace::workspace_branch_and_ancestors_push_with(
             ctx.to_sync(),
-            args.with_force,
+            Force::KeepTheirs,
             args.skip_force_push_protection,
-            branch.to_string(),
+            branch,
             !args.no_hooks,
             gerrit_flags,
         )
         .await
     };
-    result.map_err(|err| explain_refused_target(ctx, branch_name, err))
+    result.map_err(|err| explain_refusal(ctx, branch_name, err))
 }
 
-/// Say what to do if `err` is about commits on the target's upstream that pushing `branch_name`
-/// would replace.
-pub(crate) fn explain_refused_target(
-    ctx: &Context,
-    branch_name: &str,
-    err: anyhow::Error,
-) -> CliError {
-    // Pushes to other branches are forced.
-    if err.downcast_ref() != Some(&but_error::Code::GitNonFastForward) {
+/// Say what to do if `err` is about commits on the remote that pushing `branch_name` would replace.
+pub(crate) fn explain_refusal(ctx: &Context, branch_name: &str, err: anyhow::Error) -> CliError {
+    let refusal = if let Some(remote) = err.downcast_ref() {
+        refused_branch(ctx, remote)
+    } else if err.downcast_ref() == Some(&but_error::Code::GitNonFastForward) {
+        // Only pushes to the target fail like this.
+        refused_target(ctx, branch_name)
+    } else if err.downcast_ref() == Some(&but_error::Code::GitForcePushProtection) {
+        Ok(bad_input(
+            "Git refused to replace what is on the remote, as it may have commits that you don't.",
+        )
+        .hint("Someone may have pushed just now, so try again")
+        .into())
+    } else {
         return err.into();
+    };
+    refusal.unwrap_or_else(|_| err.into())
+}
+
+fn refused_branch(ctx: &Context, remote: &RemoteCommits) -> anyhow::Result<CliError> {
+    let repo = ctx.repo.get()?.clone().for_commit_shortening();
+    let branch = remote.branch.shorten();
+    if ctx.project_meta()?.remote_target_ref(&repo)?.as_ref() == Some(&remote.upstream) {
+        return refused_target(ctx, &branch.to_string());
     }
-    refused_target(ctx, branch_name).unwrap_or_else(|_| err.into())
+    let mut message = format!("{remote}:");
+    let mut picks = String::new();
+    for id in &remote.commits {
+        let commit = dry_run_commit(
+            &repo,
+            *id,
+            &repo.find_commit(*id)?.message_raw()?.to_owned(),
+        );
+        write!(message, "\n  {} {}", commit.sha_short, commit.message)?;
+        write!(picks, " {}", commit.sha_short)?;
+    }
+    let branch = branch.to_string();
+    let branch = crate::utils::rejection::shell_quote(&branch);
+    let hint = format!(
+        "To keep them, run `but pick{picks} -b {branch}`, then try again. If you don't want them, \
+         run `but push {branch} -s`"
+    );
+    Ok(bad_input(message).hint(hint).into())
 }
 
 fn refused_target(ctx: &Context, branch_name: &str) -> anyhow::Result<CliError> {
@@ -1329,10 +1360,14 @@ fn get_push_candidates(ctx: &Context) -> anyhow::Result<Vec<PushCandidate>> {
     for stack in &lanes {
         // Branches are ordered topmost-first; the first one with unpushed
         // commits is the candidate, everything below it comes along.
-        let mut unpushed = stack.branches.iter().filter_map(|branch| {
-            let count = branch_unpushed_count(branch);
-            (count > 0).then(|| (branch.name.clone(), count))
-        });
+        let mut unpushed = Vec::new();
+        for branch in &stack.branches {
+            let count = branch_unpushed_count(ctx, branch)?;
+            if count > 0 {
+                unpushed.push((branch.name.clone(), count));
+            }
+        }
+        let mut unpushed = unpushed.into_iter();
         if let Some((branch_name, count)) = unpushed.next() {
             let mut unpushed_commits = count;
             let mut includes = Vec::new();
@@ -1374,7 +1409,10 @@ fn unpublished_target(
     Ok((!is_in_lane).then_some(target))
 }
 
-fn branch_unpushed_count(branch: &crate::legacy::workspace::HeadInfoBranch) -> usize {
+fn branch_unpushed_count(
+    ctx: &Context,
+    branch: &crate::legacy::workspace::HeadInfoBranch,
+) -> anyhow::Result<usize> {
     // Count only commits that are LocalOnly (not pushed to remote).
     // LocalAndRemote means it exists on both, Integrated means it's already in base.
     let local_only_count = branch
@@ -1385,7 +1423,7 @@ fn branch_unpushed_count(branch: &crate::legacy::workspace::HeadInfoBranch) -> u
 
     // Additionally check if push_status indicates there are unpushed commits
     // even if we don't find any LocalOnly commits (e.g., for new branches).
-    match branch.push_status {
+    let count = match branch.push_status {
         but_workspace::ui::PushStatus::CompletelyUnpushed => {
             branch.commits.len().max(local_only_count)
         }
@@ -1394,7 +1432,19 @@ fn branch_unpushed_count(branch: &crate::legacy::workspace::HeadInfoBranch) -> u
             local_only_count.max(1) // At least 1 if push_status says so
         }
         _ => local_only_count,
+    };
+    // A branch that is only behind its remote has nothing to push, though its status asks for force.
+    if count > 0
+        && let Some(upstream) = &branch.remote_tracking_ref_name
+        && is_only_behind(
+            &*ctx.repo.get()?,
+            branch.reference.as_ref(),
+            upstream.as_ref(),
+        )?
+    {
+        return Ok(0);
     }
+    Ok(count)
 }
 
 fn get_branches_with_unpushed_info(ctx: &Context) -> anyhow::Result<Vec<(String, usize, String)>> {
@@ -1411,7 +1461,7 @@ fn get_branches_with_unpushed_info(ctx: &Context) -> anyhow::Result<Vec<(String,
         for branch in &stack.branches {
             branches_info.push((
                 branch.name.clone(),
-                branch_unpushed_count(branch),
+                branch_unpushed_count(ctx, branch)?,
                 stack_name.clone(),
             ));
         }
@@ -1632,6 +1682,19 @@ fn gerrit_review_ref(
             .unwrap_or_else(|| target_ref_name.shorten().to_string());
 
     Ok(format!("refs/for/{target_branch}"))
+}
+
+/// Fail like a push of `branch_name` would, as far as the last fetch tells.
+fn check_for_refusals(ctx: &Context, branch_name: &str, args: &Command) -> CliResult<()> {
+    check_for_conflicted_commits(ctx, branch_name)?;
+    if args.skip_force_push_protection {
+        return Ok(());
+    }
+    let branch = gix::refs::Category::LocalBranch.to_full_name(branch_name)?;
+    match crate::legacy::workspace::remote_commits_in_push(ctx, branch.as_ref())? {
+        Some(remote) => Err(refused_branch(ctx, &remote)?),
+        None => Ok(()),
+    }
 }
 
 /// The push covers the branch and everything beneath it, named by a branch
