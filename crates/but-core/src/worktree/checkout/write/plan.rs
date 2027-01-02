@@ -56,17 +56,26 @@ pub(super) struct Plan {
     /// Index entries of paths `new_head` deletes.
     removals: Vec<BString>,
     conflicts: Vec<ConflictEntry>,
+    /// The index holds `new_head` already, and only takes the stat of files written like that.
+    /// Everything else in `changes` is an uncommitted change that stays unstaged.
+    leave_unstaged: bool,
 }
 
 impl Plan {
     /// Plan the checkout of `trees` over an index that has `index`'s entries.
-    pub fn new(index: &gix::index::State, trees: &Trees, conflicts: Conflicts<'_>) -> Self {
+    pub fn new(
+        index: &gix::index::State,
+        trees: &Trees,
+        conflicts: Conflicts<'_>,
+        leave_unstaged: bool,
+    ) -> Self {
         let changes = changes(&trees.baseline, &trees.target);
         Plan {
             records: already_in_worktree(trees, index, &changes),
             removals: deleted_by_new_head(trees, index),
             conflicts: conflict_stages(conflicts),
             changes,
+            leave_unstaged,
         }
     }
 
@@ -134,14 +143,28 @@ impl Plan {
         for (path, content) in &self.records {
             edit.upsert(path.as_ref(), content.id, content.mode, Stat::Unknown);
         }
+        // An uncommitted change is one that the index, which holds `new_head`, has otherwise. It stays
+        // unstaged, but without flags like `assume-unchanged`, which would hide it.
+        let stays_unstaged = |edit: &mut Edit<'_>, path: &BStr, content: Option<Content>| {
+            let new_head = Content::at(edit.state(), path);
+            let unstaged = self.leave_unstaged && new_head != content;
+            if let Some(new_head) = new_head.filter(|_| unstaged) {
+                edit.upsert(path, new_head.id, new_head.mode, Stat::Unknown);
+            }
+            unstaged
+        };
         for path in self
             .deletions()
             .chain(self.removals.iter().map(AsRef::as_ref))
         {
-            edit.remove(path);
+            if !stays_unstaged(edit, path, None) {
+                edit.remove(path);
+            }
         }
         for (path, content) in self.writes() {
-            edit.upsert(path, content.id, content.mode, placed.stat(path));
+            if !stays_unstaged(edit, path, Some(content)) {
+                edit.upsert(path, content.id, content.mode, placed.stat(path));
+            }
         }
         for ConflictEntry {
             path,

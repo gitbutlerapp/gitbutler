@@ -1,5 +1,8 @@
 use bstr::ByteSlice;
-use but_core::worktree::{checkout, safe_checkout_from_head};
+use but_core::{
+    RepositoryExt as _,
+    worktree::{checkout, safe_checkout_from_head},
+};
 use but_testsupport::{
     CommandExt, git, git_at_dir, git_status, open_repo, read_only_in_memory_scenario,
     visualize_commit_graph_all, visualize_disk_tree_skip_dot_git, visualize_index,
@@ -3047,6 +3050,409 @@ fn status_does_not_clean_filtered_files_written_by_checkout() -> anyhow::Result<
         !std::fs::read_to_string(&clean_calls)?.contains("a.secret"),
         "the index records the written file's stat, so status needs no clean filter run to compare it"
     );
+    Ok(())
+}
+
+/// Everything the worktree of `repo` holds, as the changes a caller has committed or saved.
+fn worktree_tree(repo: &gix::Repository) -> anyhow::Result<gix::ObjectId> {
+    let mut repo = repo.clone();
+    repo.config_snapshot_mut()
+        .set_value(&gix::config::tree::Status::SHOW_UNTRACKED_FILES, "all")?;
+    #[expect(deprecated)]
+    repo.create_wd_tree(0)
+}
+
+fn swap_uncommitted_changes(
+    repo: &gix::Repository,
+    new_head: gix::ObjectId,
+    swap: checkout::SwapUncommittedChanges,
+) -> anyhow::Result<checkout::Outcome> {
+    safe_checkout_from_head(
+        new_head,
+        repo,
+        checkout::Options {
+            allow_uncommitted_changes_to_conflict_with_new_head: true,
+            swap_uncommitted_changes: Some(swap),
+            ..Default::default()
+        },
+    )
+}
+
+#[test]
+fn swapped_changes_take_the_place_of_the_worktrees_own() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("single-unsigned");
+    let workdir = repo.workdir().expect("non-bare");
+    commit_in_worktree(
+        &repo,
+        &[
+            ("a", "base\n"),
+            ("b", "base\n"),
+            ("c", "base\n"),
+            ("d", "base\n"),
+        ],
+    )?;
+    let base = repo.head_tree_id()?.detach();
+    let changed = commit_files(
+        &repo,
+        "saved",
+        &[
+            ("b", Some("saved\n")),
+            ("d", None),
+            ("saved", Some("saved\n")),
+        ],
+    )?;
+    let changed = repo.find_commit(changed)?.tree_id()?.detach();
+    let new_head = commit_files(&repo, "move on", &[("c", Some("new\n"))])?;
+    git(&repo)
+        .args(["config", "status.showUntrackedFiles", "no"])
+        .run();
+    let repo = open_repo(workdir)?;
+    std::fs::write(workdir.join("a"), "own\n")?;
+    std::fs::write(workdir.join("staged"), "own\n")?;
+    git(&repo).args(["add", "staged"]).run();
+    std::fs::write(workdir.join("own"), "own\n")?;
+    let worktree = worktree_tree(&repo)?;
+
+    let outcome = swap_uncommitted_changes(
+        &repo,
+        new_head,
+        checkout::SwapUncommittedChanges {
+            worktree: Some(worktree),
+            base,
+            changed,
+        },
+    )?;
+
+    assert!(!outcome.conflict_occurred);
+    git(&repo)
+        .args(["config", "status.showUntrackedFiles", "all"])
+        .run();
+    assert_eq!(
+        git_status(&repo)?,
+        " M b\n D d\n?? saved\n",
+        "the saved changes are there, unstaged, and the worktree's own are gone"
+    );
+    assert_eq!(std::fs::read_to_string(workdir.join("b"))?, "saved\n");
+    assert_eq!(std::fs::read_to_string(workdir.join("c"))?, "new\n");
+    Ok(())
+}
+
+#[test]
+fn swapping_refuses_a_worktree_with_changes_the_caller_does_not_know() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("single-unsigned");
+    let workdir = repo.workdir().expect("non-bare");
+    commit_in_worktree(&repo, &[("a", "base\n")])?;
+    let base = repo.head_tree_id()?.detach();
+    let new_head = commit_files(&repo, "move on", &[("a", Some("new\n"))])?;
+    let worktree = worktree_tree(&repo)?;
+    std::fs::write(
+        workdir.join("late"),
+        "written after the worktree was saved\n",
+    )?;
+    let before = (
+        disk(&repo)?,
+        std::fs::read(repo.index_path())?,
+        repo.head_id()?.detach(),
+    );
+
+    let err = swap_uncommitted_changes(
+        &repo,
+        new_head,
+        checkout::SwapUncommittedChanges {
+            worktree: Some(worktree),
+            base,
+            changed: base,
+        },
+    )
+    .expect_err("the late file would be lost");
+
+    snapbox::assert_data_eq!(
+        err.to_string(),
+        snapbox::str!["The worktree changed while its changes were being committed or saved"]
+    );
+    let after = (
+        disk(&repo)?,
+        std::fs::read(repo.index_path())?,
+        repo.head_id()?.detach(),
+    );
+    assert_eq!(after, before);
+    Ok(())
+}
+
+#[test]
+fn swapping_discards_a_worktree_that_cannot_be_read() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("single-unsigned");
+    let workdir = repo.workdir().expect("non-bare");
+    commit_in_worktree(
+        &repo,
+        &[
+            (".gitattributes", "*.utf16 working-tree-encoding=UTF-16LE\n"),
+            (".gitmodules", "[submodule \"sm\"]\n\tpath = sm\n"),
+            ("deleted", "base\n"),
+            ("dir/file", "base\n"),
+            ("file", "base\n"),
+            ("same", "base\n"),
+        ],
+    )?;
+    let base = repo.head_tree_id()?.detach();
+    let saved = [
+        ("ignored/saved", Some("saved\n")),
+        ("saved", Some("saved\n")),
+    ];
+    let changed = commit_files(&repo, "saved", &saved)?;
+    let changed = repo.find_commit(changed)?.tree_id()?.detach();
+    std::fs::write(workdir.join(".gitmodules"), "<<<<<<< ours\n")?;
+    std::fs::remove_file(workdir.join("deleted"))?;
+    std::fs::remove_dir_all(workdir.join("dir"))?;
+    std::fs::write(workdir.join("dir"), "own\n")?;
+    std::fs::remove_file(workdir.join("file"))?;
+    std::fs::create_dir(workdir.join("file"))?;
+    std::fs::write(workdir.join("file/own"), "own\n")?;
+    std::fs::write(workdir.join("staged"), "own\n")?;
+    git(&repo).args(["add", "staged"]).run();
+    std::fs::write(workdir.join("odd.utf16"), "odd")?;
+    worktree_tree(&repo).expect_err("an odd number of bytes isn't UTF-16");
+    #[cfg(unix)]
+    let _socket = {
+        use std::os::unix::fs::PermissionsExt as _;
+        let ignore = workdir.join("ignored/.gitignore");
+        std::fs::create_dir(workdir.join("ignored"))?;
+        std::fs::write(workdir.join("ignored/saved"), "own\n")?;
+        std::fs::write(&ignore, "own\n")?;
+        std::fs::set_permissions(&ignore, std::fs::Permissions::from_mode(0o000))?;
+        std::os::unix::net::UnixListener::bind(workdir.join("socket"))?
+    };
+
+    swap_uncommitted_changes(
+        &repo,
+        repo.head_id()?.detach(),
+        checkout::SwapUncommittedChanges {
+            worktree: None,
+            base,
+            changed,
+        },
+    )?;
+
+    #[cfg(unix)]
+    {
+        assert!(
+            workdir.join("socket").symlink_metadata().is_ok(),
+            "it was never saved, as Git can't track it"
+        );
+        std::fs::remove_file(workdir.join("ignored/.gitignore"))?;
+        std::fs::remove_file(workdir.join("socket"))?;
+    }
+    assert_eq!(git_status(&repo)?, "?? ignored/\n?? saved\n");
+    assert_eq!(
+        std::fs::read_to_string(workdir.join("ignored/saved"))?,
+        "saved\n"
+    );
+    assert_eq!(std::fs::read_to_string(workdir.join("dir/file"))?, "base\n");
+    Ok(())
+}
+
+#[test]
+fn swapped_changes_merge_with_the_attributes_of_the_new_head() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("single-unsigned");
+    commit_in_worktree(&repo, &[("text", "base\n"), ("union", "base\n")])?;
+    let base = repo.head_tree_id()?.detach();
+    let changed = commit_files(
+        &repo,
+        "saved",
+        &[("text", Some("saved\n")), ("union", Some("saved\n"))],
+    )?;
+    let new_head = commit_files(
+        &repo,
+        "move on",
+        &[
+            (".gitattributes", Some("union merge=union\n")),
+            ("text", Some("new\n")),
+            ("union", Some("new\n")),
+        ],
+    )?;
+
+    let outcome = swap_uncommitted_changes(
+        &repo,
+        new_head,
+        checkout::SwapUncommittedChanges {
+            worktree: Some(worktree_tree(&repo)?),
+            base,
+            changed: repo.find_commit(changed)?.tree_id()?.detach(),
+        },
+    )?;
+
+    assert!(outcome.conflict_occurred);
+    let workdir = repo.workdir().expect("non-bare");
+    assert_eq!(
+        std::fs::read_to_string(workdir.join("union"))?,
+        "saved\nnew\n"
+    );
+    assert_eq!(git_status(&repo)?, "UU text\n M union\n");
+    let no_temporary_index = std::fs::read_dir(repo.git_dir())?
+        .filter_map(Result::ok)
+        .all(|entry| !entry.file_name().to_string_lossy().starts_with(".tmp"));
+    assert!(no_temporary_index);
+    Ok(())
+}
+
+#[test]
+fn swapped_changes_to_a_filtered_text_file_are_merged_once() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("single-unsigned");
+    for command in ["clean", "smudge"] {
+        git(&repo)
+            .args(["config", &format!("filter.pass.{command}"), "cat"])
+            .run();
+    }
+    let workdir = repo.workdir().expect("non-bare");
+    let repo = open_repo(workdir)?;
+    let text = "1\n2\n3\n4\n5\n6\n7\n";
+    commit_in_worktree(
+        &repo,
+        &[(".gitattributes", "text filter=pass\n"), ("text", text)],
+    )?;
+    let base = repo.head_tree_id()?.detach();
+    let changed = commit_files(
+        &repo,
+        "saved",
+        &[("text", Some(&text.replace('1', "saved")))],
+    )?;
+    let new_head = commit_files(
+        &repo,
+        "move on",
+        &[("text", Some(&text.replace('7', "new")))],
+    )?;
+
+    swap_uncommitted_changes(
+        &repo,
+        new_head,
+        checkout::SwapUncommittedChanges {
+            worktree: Some(worktree_tree(&repo)?),
+            base,
+            changed: repo.find_commit(changed)?.tree_id()?.detach(),
+        },
+    )?;
+
+    assert_eq!(
+        std::fs::read_to_string(workdir.join("text"))?,
+        "saved\n2\n3\n4\n5\n6\nnew\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn swapped_changes_show_even_if_the_index_hid_changes_to_the_file() -> anyhow::Result<()> {
+    for (flag, saved, status) in [
+        ("--assume-unchanged", Some("saved\n"), " M a\n"),
+        ("--skip-worktree", Some("saved\n"), " M a\n"),
+        ("--assume-unchanged", None, " D a\n"),
+        ("--skip-worktree", None, " D a\n"),
+    ] {
+        let (repo, _tmp) = writable_scenario("single-unsigned");
+        commit_in_worktree(&repo, &[("a", "base\n")])?;
+        let base = repo.head_tree_id()?.detach();
+        let changed = commit_files(&repo, "saved", &[("a", saved)])?;
+        git(&repo).args(["update-index", flag, "a"]).run();
+
+        swap_uncommitted_changes(
+            &repo,
+            repo.head_id()?.detach(),
+            checkout::SwapUncommittedChanges {
+                worktree: Some(worktree_tree(&repo)?),
+                base,
+                changed: repo.find_commit(changed)?.tree_id()?.detach(),
+            },
+        )?;
+
+        assert_eq!(git_status(&repo)?, status, "{flag}");
+    }
+    Ok(())
+}
+
+#[test]
+fn swapped_changes_follow_a_rename() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("single-unsigned");
+    let text = "1\n2\n3\n4\n5\n6\n7\n";
+    let saved = text.replace('1', "saved");
+    commit_in_worktree(&repo, &[("old", text)])?;
+    let base = repo.head_tree_id()?.detach();
+    let changed = commit_files(&repo, "saved", &[("old", Some(&saved))])?;
+    let new_head = commit_files(&repo, "rename", &[("old", None), ("new", Some(text))])?;
+
+    let outcome = swap_uncommitted_changes(
+        &repo,
+        new_head,
+        checkout::SwapUncommittedChanges {
+            worktree: Some(worktree_tree(&repo)?),
+            base,
+            changed: repo.find_commit(changed)?.tree_id()?.detach(),
+        },
+    )?;
+
+    assert!(!outcome.conflict_occurred);
+    assert_eq!(git_status(&repo)?, " M new\n");
+    let workdir = repo.workdir().expect("non-bare");
+    assert_eq!(std::fs::read_to_string(workdir.join("new"))?, saved);
+    Ok(())
+}
+
+#[test]
+fn swapped_changes_can_conflict_where_the_worktree_has_a_directory() -> anyhow::Result<()> {
+    for discard in [false, true] {
+        let (repo, _tmp) = writable_scenario("single-unsigned");
+        let workdir = repo.workdir().expect("non-bare");
+        commit_in_worktree(&repo, &[("a", "base\n")])?;
+        let base = repo.head_tree_id()?.detach();
+        let changed = commit_files(&repo, "saved", &[("a", Some("saved\n"))])?;
+        let new_head = commit_files(&repo, "move on", &[("a", Some("new\n"))])?;
+        std::fs::remove_file(workdir.join("a"))?;
+        std::fs::create_dir(workdir.join("a"))?;
+        std::fs::write(workdir.join("a/own"), "own\n")?;
+        let worktree = match discard {
+            true => None,
+            false => Some(worktree_tree(&repo)?),
+        };
+
+        let outcome = swap_uncommitted_changes(
+            &repo,
+            new_head,
+            checkout::SwapUncommittedChanges {
+                worktree,
+                base,
+                changed: repo.find_commit(changed)?.tree_id()?.detach(),
+            },
+        )?;
+
+        assert!(outcome.conflict_occurred);
+        assert_eq!(git_status(&repo)?, "UU a\n", "discard: {discard}");
+        assert_eq!(
+            std::fs::read_to_string(workdir.join("a"))?,
+            "<<<<<<< ours\nsaved\n=======\nnew\n>>>>>>> theirs\n"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_swapped_file_in_the_way_of_a_directory_is_moved_aside() -> anyhow::Result<()> {
+    let (repo, _tmp) = writable_scenario("single-unsigned");
+    let base = repo.head_tree_id()?.detach();
+    let changed = commit_files(&repo, "saved", &[("d", Some("saved\n"))])?;
+    let new_head = commit_files(&repo, "move on", &[("d/f", Some("new\n"))])?;
+
+    swap_uncommitted_changes(
+        &repo,
+        new_head,
+        checkout::SwapUncommittedChanges {
+            worktree: Some(worktree_tree(&repo)?),
+            base,
+            changed: repo.find_commit(changed)?.tree_id()?.detach(),
+        },
+    )?;
+
+    let workdir = repo.workdir().expect("non-bare");
+    assert_eq!(std::fs::read_to_string(workdir.join("d/f"))?, "new\n");
+    assert_eq!(std::fs::read_to_string(workdir.join("d~ours"))?, "saved\n");
+    assert_eq!(git_status(&repo)?, "AU d~ours\n");
     Ok(())
 }
 

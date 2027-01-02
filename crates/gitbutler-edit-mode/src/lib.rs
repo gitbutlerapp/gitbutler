@@ -8,6 +8,7 @@ use but_core::{
     ensure_files_available,
     ref_metadata::StackId,
     update_head_reference,
+    worktree::checkout,
 };
 use but_ctx::{
     Context,
@@ -353,35 +354,39 @@ pub(crate) fn abort_and_return_to_workspace(
     force: bool,
     perm: &mut RepoExclusive,
 ) -> Result<()> {
-    if !force && !changes_from_initial(ctx, perm.read_permission())?.is_empty() {
+    let repo = &*ctx.repo.get()?;
+    // Reading edits that are discarded anyway can fail, which would leave no way out.
+    let worktree = (!force).then(|| worktree_tree(repo)).transpose()?;
+    if let Some(worktree) = worktree
+        && !changes_since_entering(ctx, perm.read_permission(), worktree)?.is_empty()
+    {
         bail!(
             "The working tree differs from the original commit. A forced abort is necessary.\nIf you are seeing this message, please report it as a bug. The UI should have prevented this line getting hit."
         );
     }
 
-    #[expect(deprecated, reason = "checkout/materialization boundary")]
-    let repo = &*ctx.git2_repo.get()?;
+    return_to_workspace(ctx, repo, worktree)?;
+    cleanup_edit_mode(ctx, repo)
+}
 
-    // Move `HEAD` first: with `HEAD` at the edited commit, the checkout wouldn't bring back a file
-    // where that commit has a directory that is gone from disk, or the other way around.
-    repo.set_head(WORKSPACE_BRANCH_REF)
-        .context("Failed to set head reference")?;
-
-    let uncommited_changes = get_uncommitted_changes(&*ctx.repo.get()?)?;
-    let uncommited_changes = repo.find_tree(uncommited_changes.to_git2())?;
-
-    if let Err(err) = repo.checkout_tree(
-        uncommited_changes.as_object(),
-        Some(CheckoutBuilder::new().force().remove_untracked(true)),
-    ) {
-        // Stay in edit mode, so one can try again.
-        repo.set_head(EDIT_BRANCH_REF)
-            .context("Failed to set head reference")?;
-        return Err(err.into());
-    }
-
-    cleanup_edit_mode(ctx, &*ctx.repo.get()?)?;
-
+/// Check out the workspace with the uncommitted changes that entering saved. What the worktree holds
+/// now is discarded, but if `worktree` is given, only as long as it is that.
+fn return_to_workspace(
+    ctx: &Context,
+    repo: &gix::Repository,
+    worktree: Option<gix::ObjectId>,
+) -> Result<()> {
+    #[expect(deprecated)]
+    let mut workspace = workspace_from_workspace_ref(ctx)?;
+    let mut meta = ctx.meta()?;
+    let mut db = ctx.db.get_cache_mut()?;
+    let mut editor = Editor::create(&mut workspace, &mut meta, repo, &mut db)?;
+    editor.swap_uncommitted_changes(checkout::SwapUncommittedChanges {
+        worktree,
+        base: open_workspace_ref(repo)?.peel_to_tree()?.id,
+        changed: get_uncommitted_changes(repo)?,
+    })?;
+    editor.rebase()?.materialize(Default::default())?;
     Ok(())
 }
 
@@ -552,6 +557,16 @@ pub(crate) fn starting_index_state(
 }
 
 pub(crate) fn changes_from_initial(ctx: &Context, perm: &RepoShared) -> Result<Vec<TreeChange>> {
+    let worktree = worktree_tree(&*ctx.repo.get()?)?;
+    changes_since_entering(ctx, perm, worktree)
+}
+
+/// What differs between the commit being edited and `worktree`.
+fn changes_since_entering(
+    ctx: &Context,
+    perm: &RepoShared,
+    worktree: gix::ObjectId,
+) -> Result<Vec<TreeChange>> {
     let OperatingMode::Edit(metadata) = operating_mode(ctx, perm)? else {
         bail!("Starting index state can only be fetched while in edit mode")
     };
@@ -559,9 +574,8 @@ pub(crate) fn changes_from_initial(ctx: &Context, perm: &RepoShared) -> Result<V
     let repo = &*ctx.repo.get()?;
     let commit = repo.find_commit(metadata.commit_oid)?;
     let base = but_core::Commit::try_from(commit)?.tree_id_or_auto_resolution()?;
-    let head = worktree_tree(repo)?;
 
     let repo = ctx.repo.get()?;
-    let tree_changes = but_core::diff::tree_changes(&repo, Some(base.into()), head)?;
+    let tree_changes = but_core::diff::tree_changes(&repo, Some(base.into()), worktree)?;
     Ok(tree_changes)
 }

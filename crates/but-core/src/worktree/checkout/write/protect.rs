@@ -51,14 +51,16 @@ pub(super) enum Reason {
 ///
 /// Like Git, a change of type or executable bit counts, files are hashed through the worktree
 /// filters like the snapshot, and a missing file loses nothing. Files the snapshot doesn't have
-/// appeared after it, unless they're ignored, which Git replaces too.
+/// appeared after it, unless they're ignored, which Git replaces too. If the checkout `discards` the
+/// worktree, none of that is checked, and no file is read.
 pub(super) fn worktree(
     repo: &gix::Repository,
     baseline: &gix::index::State,
+    discards: bool,
     plan: &Plan,
 ) -> anyhow::Result<Vec<Clearance>> {
     let (pipeline, index) = repo.filter_pipeline(None)?;
-    let mut judge = Judge::new(repo, baseline, &index, pipeline)?;
+    let mut judge = Judge::new(repo, baseline, discards, &index, pipeline)?;
     let mut removals = objects_to_remove(&mut judge, plan)?;
     refuse_unless_empty(
         judge_each_once(&mut judge, &mut removals)?,
@@ -179,6 +181,7 @@ struct Judge<'a> {
     repo: &'a gix::Repository,
     workdir: std::path::PathBuf,
     baseline: &'a gix::index::State,
+    discards: bool,
     /// Baseline paths by their lowercase form, if the filesystem ignores case.
     baseline_folded: Option<BTreeMap<BString, BString>>,
     index: &'a gix::index::State,
@@ -193,6 +196,7 @@ impl<'a> Judge<'a> {
     fn new(
         repo: &'a gix::Repository,
         baseline: &'a gix::index::State,
+        discards: bool,
         index: &'a gix::index::State,
         pipeline: gix::filter::Pipeline<'a>,
     ) -> anyhow::Result<Self> {
@@ -211,6 +215,7 @@ impl<'a> Judge<'a> {
                 .stat_options,
             repo,
             baseline,
+            discards,
             index,
             pipeline,
             fs,
@@ -336,6 +341,9 @@ impl<'a> Judge<'a> {
 
     fn judge(&mut self, rela_path: &BStr) -> anyhow::Result<Verdict> {
         let md = gix::index::fs::Metadata::from_path_no_follow(&self.path(rela_path)?)?;
+        if self.discards {
+            return Ok(Verdict::Snapshotted(gix::index::entry::Stat::from_fs(&md)?));
+        }
         match self.baseline_entry(rela_path) {
             Some((path, expected)) => self.compare(rela_path, path, &expected, &md),
             None if self.is_ignored(rela_path)? => Ok(Verdict::Ignored),
@@ -352,10 +360,11 @@ impl<'a> Judge<'a> {
         md: &gix::index::fs::Metadata,
     ) -> anyhow::Result<Verdict> {
         // A submodule's directory must still be one, but what's in it isn't checkout's to judge.
-        let same = !type_or_mode_changed(expected, md, &self.fs)
-            && (expected.mode == gix::index::entry::Mode::COMMIT
-                || self.unchanged_since_indexed(rela_path, expected, md)
-                || self.content_matches(rela_path, expected, md)?);
+        let same = expected.id.is_null()
+            || !type_or_mode_changed(expected, md, &self.fs)
+                && (expected.mode == gix::index::entry::Mode::COMMIT
+                    || self.unchanged_since_indexed(rela_path, expected, md)
+                    || self.content_matches(rela_path, expected, md)?);
         Ok(match same {
             true => Verdict::Snapshotted(gix::index::entry::Stat::from_fs(md)?),
             false => Verdict::Changed(snapshot_path),
@@ -446,7 +455,7 @@ fn folded_paths(baseline: &gix::index::State) -> BTreeMap<BString, BString> {
 }
 
 /// Like Git, a type change or a change of the executable bit counts as a change.
-fn type_or_mode_changed(
+pub(super) fn type_or_mode_changed(
     expected: &gix::index::Entry,
     md: &gix::index::fs::Metadata,
     fs: &gix::fs::Capabilities,

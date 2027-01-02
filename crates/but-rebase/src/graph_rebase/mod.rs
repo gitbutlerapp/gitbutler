@@ -6,6 +6,7 @@
 mod creation;
 pub mod rebase;
 pub mod traverse;
+use but_core::worktree::checkout::SwapUncommittedChanges;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::{Context, Result, bail};
@@ -256,6 +257,7 @@ pub(crate) enum Checkout {
         /// and don't reappear as uncommitted changes.
         merge_base_override: Option<gix::ObjectId>,
         placement: HeadPlacement,
+        swap_uncommitted_changes: Option<SwapUncommittedChanges>,
     },
     /// A visible linked worktree whose `HEAD` should follow this edit.
     Worktree {
@@ -658,9 +660,7 @@ impl<'ws, 'meta, M: RefMetadata> SuccessfulRebase<'ws, 'meta, M> {
         Ok(CommitIdentifiers { id, change_id })
     }
 
-    /// If the successful rebase is materialized, will any references be updated
-    ///
-    /// Materialization will be a no-op
+    /// Whether materializing the rebase would update any reference.
     pub fn references_updated(&self) -> Result<bool> {
         let checkouts = self.padded_checkouts()?;
         let ref_edits = self.padded_ref_edits(&checkouts)?;

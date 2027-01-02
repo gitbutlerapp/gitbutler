@@ -1557,21 +1557,34 @@ fn materialize_moves_a_detached_head_along_with_its_rewritten_commit() -> Result
     Ok(())
 }
 
-/// Drop the commit at `HEAD` and materialize that.
-fn drop_head_commit(
+/// Run `edit` on an editor for the fixture's `HEAD` and materialize it.
+fn edit_and_materialize(
     repo: &gix::Repository,
     meta: &mut but_meta::VirtualBranchesMetadata,
     db: &mut but_db::DbHandle,
+    edit: impl FnOnce(&mut Editor<'_, '_, but_meta::VirtualBranchesMetadata>) -> Result<()>,
 ) -> Result<()> {
     let mut ws =
         but_testsupport::graph_from_head(repo, &*meta, Default::default(), db, standard_options())?
             .validated()?
             .into_workspace()?;
     let mut editor = Editor::create(&mut ws, meta, repo, db)?;
-    let head = editor.select_commit(repo.head_id()?.detach())?;
-    editor.replace_with_none(head)?;
+    edit(&mut editor)?;
     editor.rebase()?.materialize(Default::default())?;
     Ok(())
+}
+
+/// Drop the commit at `HEAD` and materialize that.
+fn drop_head_commit(
+    repo: &gix::Repository,
+    meta: &mut but_meta::VirtualBranchesMetadata,
+    db: &mut but_db::DbHandle,
+) -> Result<()> {
+    edit_and_materialize(repo, meta, db, |editor| {
+        let head = editor.select_commit(repo.head_id()?.detach())?;
+        editor.replace_with_none(head)?;
+        Ok(())
+    })
 }
 
 #[test]
@@ -1664,5 +1677,59 @@ fn a_branch_that_cannot_be_deleted_after_head_moved_keeps_the_checkout() -> Resu
 
     assert_eq!(repo.head_id()?, parent, "it moved before the failure");
     assert_eq!(git_status(&repo)?, "", "the files still match it");
+    Ok(())
+}
+
+#[test]
+fn an_edit_carries_swapped_changes_instead_of_the_worktrees_own() -> Result<()> {
+    use but_core::{RepositoryExt as _, worktree::checkout::SwapUncommittedChanges};
+    let (repo, _tmpdir, mut meta, mut db) = fixture_writable("four-commits")?;
+    let worktree = repo.workdir().unwrap();
+    let base = repo.head_tree_id()?.detach();
+    let tree_with = |name: &str| -> Result<gix::ObjectId> {
+        std::fs::write(worktree.join(name), "uncommitted\n")?;
+        #[expect(deprecated)]
+        let tree = repo.create_wd_tree(0)?;
+        Ok(tree)
+    };
+    let changed = tree_with("saved")?;
+    std::fs::remove_file(worktree.join("saved"))?;
+    let swap = SwapUncommittedChanges {
+        worktree: Some(tree_with("own")?),
+        base,
+        changed,
+    };
+
+    let err = edit_and_materialize(&repo, &mut meta, &mut db, |editor| {
+        editor.set_merge_base_override(swap.base);
+        editor.swap_uncommitted_changes(swap)
+    })
+    .expect_err("there is nothing left to consume in changes that are swapped");
+    snapbox::assert_data_eq!(
+        err.to_string(),
+        snapbox::str!["Changes consumed from the worktree of HEAD can't be swapped as well"]
+    );
+    assert_eq!(git_status(&repo)?, "?? own\n");
+
+    edit_and_materialize(&repo, &mut meta, &mut db, |editor| {
+        editor.swap_uncommitted_changes(swap)
+    })?;
+    assert_eq!(
+        git_status(&repo)?,
+        "?? saved\n",
+        "they are swapped even though no reference changed"
+    );
+
+    let head = repo.head_id()?.detach();
+    edit_and_materialize(&repo, &mut meta, &mut db, |editor| {
+        let head = editor.select_commit(head)?;
+        editor.replace_with_none(head)?;
+        editor.swap_uncommitted_changes(SwapUncommittedChanges {
+            worktree: Some(changed),
+            ..swap
+        })
+    })?;
+    assert_eq!(git_status(&repo)?, "?? saved\n");
+    assert!(!worktree.join("c").exists(), "the commit was dropped");
     Ok(())
 }

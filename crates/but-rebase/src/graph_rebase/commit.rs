@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, bail};
 use but_core::commit::SignCommit;
+use but_core::worktree::checkout::SwapUncommittedChanges;
 use but_core::{RefMetadata, commit::Headers};
 use gix::prelude::ObjectIdExt;
 
@@ -37,6 +38,26 @@ impl<M: RefMetadata> Editor<'_, '_, M> {
                 super::Checkout::Worktree { .. } => {}
             }
         }
+    }
+
+    /// Carry other uncommitted changes to where `HEAD` ends up than the ones in its worktree,
+    /// which were committed, saved or given up. This counts as something to materialize even if no
+    /// reference changes.
+    ///
+    /// Materializing fails before it changes the worktree of `HEAD` or any reference if that
+    /// worktree holds anything but [`SwapUncommittedChanges::worktree`], if set, or if [`Self::set_merge_base_override()`] was used too.
+    pub fn swap_uncommitted_changes(&mut self, swap: SwapUncommittedChanges) -> Result<()> {
+        for checkout in &mut self.checkouts {
+            if let super::Checkout::Head {
+                swap_uncommitted_changes,
+                ..
+            } = checkout
+            {
+                *swap_uncommitted_changes = Some(swap);
+                return Ok(());
+            }
+        }
+        bail!("HEAD has no checkout recorded in the editor")
     }
 
     /// Like [`Self::set_merge_base_override()`], but for the checkout of the linked

@@ -61,7 +61,7 @@ impl Intent for Cancel {
             {
                 return Ok(false);
             }
-            modes::abort_edit_and_return_to_workspace_with_perm(ctx, true, perm)?;
+            modes::abort_edit_and_return_to_workspace_with_perm(ctx, self.force, perm)?;
             Ok(true)
         })
     }

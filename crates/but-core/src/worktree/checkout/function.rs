@@ -8,7 +8,7 @@ use tracing::instrument;
 
 use crate::{RepositoryExt, git_config::FSYNC_CONFIG_OVERRIDES, update_head_reference};
 
-use super::{Options, Outcome, UncommittedChangesInTheWay, write};
+use super::{Options, Outcome, SwapUncommittedChanges, UncommittedChangesInTheWay, write};
 
 /// Perform all file operations necessary to turn the *worktree* of `repo` into
 /// `new_head_id^{tree}`.
@@ -44,6 +44,7 @@ pub fn safe_checkout_from_head_and(
         merge_base_override,
         allow_conflicted_commit_checkout,
         allow_uncommitted_changes_to_conflict_with_new_head,
+        swap_uncommitted_changes,
     }: Options,
     finish: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<Outcome> {
@@ -59,16 +60,21 @@ pub fn safe_checkout_from_head_and(
         );
     }
 
+    let swaps = swap_uncommitted_changes.is_some();
+    if swaps && merge_base_override.is_some() {
+        bail_precondition!("Changes consumed from the worktree can't be swapped as well");
+    }
     let mut conflict_occurred = false;
     if let Some(([old_tree, new_tree], mut index, carried)) =
-        lock_index(new_head_id, repo, merge_base_override)?
+        lock_index(new_head_id, repo, merge_base_override, swaps)?
     {
-        if old_tree != new_tree {
+        if swaps || old_tree != new_tree {
             conflict_occurred = write_merged_worktree(
                 repo,
                 [old_tree, new_tree],
                 index,
                 allow_uncommitted_changes_to_conflict_with_new_head,
+                swap_uncommitted_changes,
                 finish,
             )?;
         } else if carried {
@@ -111,21 +117,26 @@ pub fn safe_checkout_from_head_and(
 /// index of `repo` locked, or because the index has unresolved conflicts.
 ///
 /// Call it before the first of several checkouts, as failing at a later one would leave the work
-/// half done.
+/// half done. Pass `swaps` if it has [`Options::swap_uncommitted_changes`].
 pub fn ensure_index_ready(
     new_head_id: gix::ObjectId,
     repo: &gix::Repository,
     merge_base_override: Option<gix::ObjectId>,
+    swaps: bool,
 ) -> anyhow::Result<()> {
-    lock_index(new_head_id, repo, merge_base_override).map(drop)
+    lock_index(new_head_id, repo, merge_base_override, swaps).map(drop)
 }
 
 /// The trees that checking out `new_head_id` moves between, the locked index with the changes
 /// `merge_base_override` consumed, and whether these changed it. `None` if there is nothing to do.
+///
+/// If the checkout `swaps` the uncommitted changes, there is always something to do, and the index
+/// is that of `new_head_id` without anything staged.
 fn lock_index(
     new_head_id: gix::ObjectId,
     repo: &gix::Repository,
     merge_base_override: Option<gix::ObjectId>,
+    swaps: bool,
 ) -> anyhow::Result<Option<([gix::ObjectId; 2], write::LockedIndex, bool)>> {
     let head_tree = repo.head_tree_id_or_empty()?.detach();
     let old_tree = match merge_base_override {
@@ -133,6 +144,11 @@ fn lock_index(
         None => head_tree,
     };
     let new_tree = repo.find_object(new_head_id)?.peel_to_tree()?.id;
+    if swaps {
+        let mut index = write::LockedIndex::acquire(repo)?;
+        index.entries = write::reset_index(repo, &index.entries, new_tree)?;
+        return Ok(Some(([new_tree, new_tree], index, true)));
+    }
     if merge_base_override.is_none() && old_tree == new_tree {
         return Ok(None);
     }
@@ -159,13 +175,15 @@ fn lock_index(
     Ok(Some(([old_tree, new_tree], index, carried)))
 }
 
-/// Merge the worktree into the change from `old_tree` to `new_tree`, and write the result to the
-/// worktree and `index`. Return `true` if conflicts were written, which `allow_conflicts` permits.
+/// Merge the worktree, or the changes to `swap` it for, into the change from `old_tree` to
+/// `new_tree`, and write the result to the worktree and `index`. Return `true` if conflicts were
+/// written, which `allow_conflicts` permits.
 fn write_merged_worktree(
     repo: &gix::Repository,
     [old_tree, new_tree]: [gix::ObjectId; 2],
     index: write::LockedIndex,
     allow_conflicts: bool,
+    swap: Option<SwapUncommittedChanges>,
     finish: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<bool> {
     // Reopen to ensure that there is no "object memory" (i.e. all object
@@ -174,16 +192,63 @@ fn write_merged_worktree(
         repo.git_dir(),
         gix::open::Options::default().config_overrides(FSYNC_CONFIG_OVERRIDES),
     )?;
-    #[allow(deprecated)]
-    let wd_tree_id = repo.create_wd_tree(u64::MAX)?;
+    if swap.is_some() {
+        repo.config_snapshot_mut()
+            .set_value(&gix::config::tree::Status::SHOW_UNTRACKED_FILES, "all")?;
+    }
+    let (merge_base, uncommitted, baseline) = match swap {
+        Some(swap) if swap.worktree.is_none() => {
+            let baseline = (write::unread_worktree(&repo)?, true);
+            (swap.base, swap.changed, baseline)
+        }
+        _ => {
+            #[allow(deprecated)]
+            let wd_tree_id = repo.create_wd_tree(u64::MAX)?;
+            let (merge_base, uncommitted) = match swap {
+                Some(swap) if swap.worktree != Some(wd_tree_id) => {
+                    bail_precondition!(
+                        "The worktree changed while its changes were being committed or saved"
+                    )
+                }
+                Some(swap) => (swap.base, swap.changed),
+                None => (old_tree, wd_tree_id),
+            };
+            let baseline = (repo.index_from_tree(&wd_tree_id)?.into(), false);
+            (merge_base, uncommitted, baseline)
+        }
+    };
     repo.config_snapshot_mut()
         .set_value(&gix::config::tree::Merge::RENORMALIZE, "true")?;
-    let mut outcome = repo.merge_trees(
-        old_tree,
-        wd_tree_id,
+    // Merging reads attributes from the index file, which still belongs to what is swapped out.
+    // All sides are in Git form, so there is nothing to renormalize, and `gix` repeats the content of
+    // files it runs filter processes on for that.
+    let new_index = swap.map(|_| index.write_copy(&repo)).transpose()?;
+    let merge_repo = match new_index.as_ref().and_then(|file| file.path().file_name()) {
+        Some(name) => gix::open_opts(
+            repo.git_dir(),
+            gix::open::Options::default().config_overrides(
+                FSYNC_CONFIG_OVERRIDES
+                    .map(ToOwned::to_owned)
+                    .into_iter()
+                    .chain([
+                        "merge.renormalize=false".into(),
+                        format!("gitoxide.core.indexFile={}", name.to_string_lossy()),
+                    ]),
+            ),
+        )?,
+        None => repo.clone(),
+    };
+    let mut merge_options = repo.tree_merge_options()?;
+    // Looking for renames reads files, which a partial clone can lack.
+    if swap.is_none() || merge_base == new_tree {
+        merge_options = merge_options.with_rewrites(None);
+    }
+    let mut outcome = merge_repo.merge_trees(
+        merge_base,
+        uncommitted,
         new_tree,
         repo.default_merge_labels(),
-        repo.tree_merge_options()?.with_rewrites(None),
+        merge_options,
     )?;
     let checkout_target_id = crate::write_edited_tree(&mut outcome.tree)?;
 
@@ -202,16 +267,16 @@ fn write_merged_worktree(
                         .filter(|path| !path.is_symlink())
                         .and_then(|path| path.read_dir().ok())
                         .is_some_and(|mut files| files.next().is_some());
-                if matches!(
+                let is_file_directory_conflict = matches!(
                     conflict.resolution,
                     Err(
                         ResolutionFailure::OursModifiedTheirsDirectoryThenOursRenamed { .. }
                             | ResolutionFailure::OursDirectoryTheirsNonDirectoryTheirsRenamed { .. }
                     )
                 ) || conflict.ours.entry_mode().is_tree()
-                    || conflict.theirs.entry_mode().is_tree()
-                    || directory_in_the_way
-                {
+                    || conflict.theirs.entry_mode().is_tree();
+                // Swapped changes aren't in the worktree yet, and what is there was saved or given up.
+                if swap.is_none() && (is_file_directory_conflict || directory_in_the_way) {
                     bail_precondition!(
                         "Cannot check out due to a file-directory conflict at '{}': \
                          a file and a directory cannot occupy the same path, and checkout \
@@ -237,7 +302,14 @@ fn write_merged_worktree(
     let conflicts = conflict_occurred
         .then(|| outcome.index(unresolved, None))
         .transpose()?;
-    let trees = write::Trees::new(&repo, old_tree, new_tree, [wd_tree_id, checkout_target_id])?;
-    write::write_to_worktree(&repo, trees, conflicts.as_ref(), index, finish)?;
+    let trees = write::Trees::new(&repo, old_tree, new_tree, baseline, checkout_target_id)?;
+    write::write_to_worktree(
+        &repo,
+        trees,
+        conflicts.as_ref(),
+        index,
+        swap.is_some(),
+        finish,
+    )?;
     Ok(conflict_occurred)
 }
